@@ -1,6 +1,8 @@
 # test/phase0/ — Phase 0 技术准入（G01–G08）验证工作区
 
-本目录用于归档 Phase 0 各个技术准入项（`G01–G08`，见 [PRD.md](../../PRD.md) 13.1 节与 [docs/ROADMAP.md](../../docs/ROADMAP.md)）的可复现原型、测试日志、基准数据与实机报告：
+本目录用于归档 Phase 0 各个技术准入项（`G01–G08`，见 [PRD.md](../../PRD.md) 13.1 节与 [docs/ROADMAP.md](../../docs/ROADMAP.md)）的可复现原型、测试日志、基准数据与实机报告。
+
+每个子目录在宣布对应 Gate 退出前，必须基于 [TEMPLATE.md](TEMPLATE.md) 提交完整的 `REPORT.md` 与脱敏实测证据：
 
 - `g01-core-hooks/` — 官方核心与 MetaCubeX 分支路径与逐对端流量计数钩子原型
 - `g02-mihomo-lifecycle/` — Mihomo 代理拨号、UDP 与重载生命周期验证

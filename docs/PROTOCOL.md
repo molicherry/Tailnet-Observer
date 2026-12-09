@@ -73,7 +73,45 @@
 
 ---
 
-## 5. API 功能面索引（`PRD 8.6`）
+## 5. 规范枚举与核心事件目录（`PRD 6.2`, `6.4`）
+
+### 5.1 核心枚举值
+
+| 字段 | 规范枚举值 |
+|---|---|
+| `path_type` | `direct_ipv4` \| `direct_ipv6` \| `derp` \| `peer_relay` \| `mixed` \| `unknown` |
+| `activity` | `active` \| `idle` \| `negotiating` \| `unknown` |
+| `reachability` | `reachable` \| `timeout` \| `unreachable` \| `untested` |
+| `lifecycle` | `running` \| `stopped` \| `reloading` \| `suspended` \| `suspended_suspected` \| `unknown` |
+| `reporting` | `healthy` \| `unavailable` \| `unknown` |
+| `freshness` | `fresh` \| `stale` \| `missing` |
+| `source` | `observed` \| `probed` \| `inferred` \| `configured` \| `unknown` |
+| `confidence` | `high` \| `medium` \| `low` \| `unknown` |
+
+### 5.2 最小事件目录（15 类核心事件）
+
+`path.selected`、`path.changed`、`path.degraded`、`path.recovered`、`endpoint.changed`、`discovery.started`、`discovery.result`、`derp.connected`、`derp.disconnected`、`network.changed`、`proxy.changed`、`instance.reloaded`、`probe.completed`、`agent.offline`（仅采集器失联语义）、`telemetry.dropped`。
+
+---
+
+## 6. 双向时钟交换与限额框架（Phase 1 冻结数值）
+
+### 6.1 双向时钟估计交换载荷骨架（`T77`）
+
+注册或周期心跳请求可附带 `client_send_time_ns`（`t1`）；Server 响应返回 `server_recv_time_ns`（`t2`）、`server_send_time_ns`（`t3`）；客户端记录接收时刻 `t4` 并据此计算局部时钟偏移与半往返误差参考。
+
+### 6.2 协议硬限额与 HTTP 响应语义（具体上限待 Phase 0 压测后于 Phase 1 冻结）
+
+- **待冻结上限项**：单批最大事件/样本数、压缩请求体最大字节数、解压后最大字节数、单字段最大长度、每 Agent 上报速率配额。
+- **HTTP 状态码客户端行为**：
+  - `200 / 202`：仅持久化提交后返回 `BatchAck`（含 `acked_through_seq`），客户端才可推进本地队列游标；
+  - `401 / 403`：身份或授权拒绝，**严禁触发公网备用回退**，标记认证失败并等待凭据更新；
+  - `409`：同幂等键载荷冲突或目标绑定不匹配，停止重放该批次并记录审计；
+  - `429 / 5xx`：采用指数退避 + 随机抖动；未启用公网备用时仅本地有界缓存。
+
+---
+
+## 7. API 功能面索引（`PRD 8.6`）
 
 | 端点 | 用途 | 暴露域 |
 |---|---|---|

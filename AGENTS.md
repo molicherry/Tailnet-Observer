@@ -30,20 +30,53 @@
 
 ---
 
-## 3. 代码与包依赖边界
+## 3. 代码与包依赖边界（自动化守卫）
 
-1. **`internal/server` 与 `internal/manager` / `internal/runner` 隔离**：
-   - `internal/server` **严禁**直接导入 `internal/manager` 或 `internal/runner`；两者仅能通过 `pkg/protocol` 定义的受限接口（计划提交与状态只读查询）通信。
-   - `Server` 与 `Manager` 各自维护独立存储层配置与凭据空间，禁止共享数据库或写入密钥。
+以下边界由 [test/arch/boundary_test.go](test/arch/boundary_test.go) 自动解析 Go AST 强制校验，并在 `go test ./...` 与 CI 中持续执行；任何违反均直接导致构建失败：
+
+1. **`pkg/protocol` 纯净层**：严禁导入 `internal/*` 或 `pkg/sdk`。
 2. **`pkg/sdk` 边界**：
-   - `pkg/sdk` 仅通过只读/非阻塞 Adapter 采集事件与状态，**严禁**包含控制 VPN 路由、DNS、TUN 启停或自动修复网络的代码。
+   - 严禁导入任何 `internal/*` 包。
+   - 仅通过只读/非阻塞 Adapter 采集事件与状态，**严禁**包含控制 VPN 路由、DNS、TUN 启停或自动修复网络的代码。
    - 对接 Mihomo Embedded 时，遥测拨号必须复用对应出站自身的 `tsnet` Dialer（或经绑定的显式 `server_tailnet_ip` 专用拨号器），不得回退至任意代理组或普通系统网络（除非满足 `8.1.1` 公网备用条件）。
-3. **上游补丁独立维护**：
+3. **`internal/server`、`internal/manager`、`internal/runner` 与 `internal/diagnostics` 隔离**：
+   - `internal/server` **严禁**直接导入 `internal/manager` 或 `internal/runner`；两者仅能通过 `pkg/protocol` 定义的受限接口通信。
+   - `internal/manager` **严禁**导入 `internal/server`。
+   - `internal/runner` **严禁**导入 `internal/server` 或 `internal/manager`。
+   - `internal/diagnostics` **严禁**导入 `internal/manager` 或 `internal/runner`。
+   - `Server` 与 `Manager` 各自维护独立存储层配置与凭据空间，禁止共享数据库或写入密钥。
+4. **生产代码 TLS 校验守卫**：
+   - 除 `*_test.go` 外，所有 `cmd/`、`pkg/`、`internal/` 源码中严禁出现 `InsecureSkipVerify`。
+5. **上游补丁独立维护**：
    - 对官方 Tailscale、MetaCubeX Tailscale、Mihomo、FlClash 的修改必须保留在 `upstream/` 对应独立目录与固定 commit 补丁链中，严禁混合修改或直接替换 Mihomo 原有网络核心分支。
 
 ---
 
-## 4. 变更与提交流程
+## 4. 日常编码与工程纪律
+
+### 4.1 Go 工程规范
+- **非阻塞与锁纪律**：观测钩子（`pkg/sdk` 及上游 Adapter）必须使用有界队列和非阻塞发送，严禁在持有核心网络锁期间执行文件、数据库或网络 I/O。
+- **上下文传播**：所有 I/O、网络请求、主动探测与后台任务必须接受并正确响应 `context.Context` 取消与超时控制。
+- **错误处理与日志脱敏**：严禁静默吞掉错误（`_ = err`）；返回错误应附带上下文信息（`fmt.Errorf("...: %w", err)`）；日志输出前必须经过敏感字段白名单脱敏（`T40`）。
+- **并发与竞态检查**：涉及并发队列、状态机或共享映射的代码必须编写并发单元测试并通过 `go test -race ./...`（CI 在 Linux 环境下强制执行 `-race`）。
+- **依赖克制**：严禁未经 ADR 批准引入 ORM、消息队列（Redis/Kafka）、外部时序数据库或与主许可冲突的第三方依赖（`PRD 4.4`, `11.4`）。
+- **测试数据脱敏**：严禁在代码、测试固件或示例日志中提交真实 Token、Tailscale Auth Key、私钥、真实用户域名/IP 或未脱敏抓包。
+
+### 4.2 前端（`web/`）与桌面端（`desktop/`）规范
+- **方案 A 非安全上下文兼容**：前端在 `http://<Tailnet-IP>:8080` 下无法使用 `navigator.clipboard`、Service Worker 与 WebAuthn。所有安装配置、YAML、HuJSON Patch 与脚本导出**必须**同时提供文件下载与可选择文本框手动复制降级，严禁仅依赖 `document.execCommand('copy')` 或复制失败时虚报成功。
+- **权限边界**：`web/` 前端严禁硬编码、持久化或代理转发 DERP Manager 高风险审批凭据。
+
+---
+
+## 5. 变更与提交流程
 
 - **架构决策**：凡涉及接口冻结、资源预算调整（`12.1`）、上游依赖选型或跨边界变更，先在 `docs/adr/` 新增 ADR 并引用对应 PRD ID。
-- **文档与代码同步校验**：提交前必须确保 `go vet ./...`、`go test ./...` 与 `scripts/check-docs.ps1` 全部通过。
+- **Commit 规范**：采用 Conventional Commits 前缀：`feat:`、`fix:`、`docs:`、`test:`、`refactor:`、`chore:`。
+- **提交前强制验证**：每次提交前必须本地运行并确认全部通过（禁止跳过检查或伪造输出）：
+
+```powershell
+gofmt -l .
+go vet ./...
+go test ./...
+powershell -ExecutionPolicy Bypass -File scripts/check-docs.ps1
+```

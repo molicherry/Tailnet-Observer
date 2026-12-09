@@ -70,3 +70,39 @@ flowchart TD
   - 关键本机检查失败时**立即回滚**，不等待超时；
   - 截止时间到仍未收到 `Manager` 签发的有效提交确认（绑定任务 ID、版本、摘要与 nonce）时，**即使本机自检正常也默认自动回滚至上一版本/配置**，防止管理链路或远端连通性不可逆受损；
   - 首次部署尚未发布 Map 时中止不伪造旧版本；Map 已发布但控制面不可达时标记 `RollbackPending`，保持本机可用服务并输出人工补偿步骤。
+
+---
+
+## 5. 部署状态机转移与确认/Runner 契约（`PRD 9.3`, `9.4`, `T80`）
+
+### 5.1 任务核心状态转移矩阵（17 状态）
+
+| 当前状态 | 触发事件 / 条件 | 下一状态 | 说明 |
+|---|---|---|---|
+| `Draft` | 参数与目标预检通过 | `Validated` | 校验端口、域名、Region ID（`900–999`） |
+| `Validated` | 提交审批请求 | `AwaitingApproval` | 绑定计划摘要、版本与有效期 |
+| `AwaitingApproval` | Manager 独立审批通过 / 拒绝或取消 | `Approved` / `Cancelled` | Server 机器身份不可审批 |
+| `Approved` | 派发 Runner 开始执行 | `Deploying` | 升级前持久化旧版本、配置与恢复动作 |
+| `Deploying` | 启动本机限时确认计时与自检 | `Verifying` | 关键失败直接进入 `RollingBack` |
+| `Verifying` | 自动发布模式 / 仅导出 Patch 模式 | `Publishing` / `AwaitingManualPublish` | 遇 HTTP 412 中止写入并重新审批 |
+| `Publishing` | 条件发布成功，等待多点验证 | `Monitoring` | 检查至少两个获准节点看到新 Map |
+| `AwaitingManualPublish` | 管理员确认人工合入并核对传播 | `Monitoring` | 未合入超时则中止候选，不误触发旧服务回滚 |
+| `Monitoring` | 外部与端到端验证通过 | `AwaitingCommit` | 准备签发绑定摘要的提交确认 |
+| `AwaitingCommit` | 收到有效提交确认 / 超时未确认 | `Committed` / `RollingBack` | 超时即使本机健康也回退未提交升级 |
+| `Committed` | 解除回退计时并转入常规巡检 | `Completed` | 记录审计与基线 |
+| `Deploying` / `Verifying` / `Publishing` | 补偿回退成功 / 需人工干预 / 不可恢复失败 | `RolledBack` / `RollbackPending` / `Failed` | 控制面失联不破坏已运行的本机服务 |
+
+### 5.2 `T80` 提交确认载荷与 Runner 白名单动作边界
+
+- **提交确认字段（由 Manager 签发，幂等防重放）**：`job_id`、`plan_digest`、`resource_id`、`target_version`、`nonce`、`issued_at`、`expires_at`（严禁由 `Server` 签发或用普通心跳替代）。
+- **Runner 白名单动作边界**：
+
+| 动作 | 作用范围与约束 |
+|---|---|
+| `preflight` | 只读检查 OS/架构、端口冲突、域名解析、证书模式、同机 `tailscaled` revision |
+| `install` / `upgrade` | 仅安装/切换固定版本与校验和匹配的 `derper` 及托管验证实例；`upgrade` 前强制持久化恢复点 |
+| `configure` | 仅写入受管资源独立配置目录与受控外部 ACME 证书文件，严禁修改宿主机全局网络/反代 |
+| `start` / `stop` / `healthcheck` | 仅操作受管 `derper` 与托管验证用 `tailscaled` 服务并上报进程/TLS/STUN/Verify 状态 |
+| `rollback` | 仅恢复已持久化的上一可用版本与配置；由关键检查失败立即触发或确认超时触发 |
+| `remove` | 仅清理本项目受管资源（若已发布 Map，须先完成 Map 下线与传播等待） |
+

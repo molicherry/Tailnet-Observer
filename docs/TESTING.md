@@ -40,3 +40,45 @@
 - Android 真实设备前后台电量对比与省电自适应验证。
 
 所有 Phase 0 冻结后的量化门槛变更必须通过 ADR 审批，禁止静默放宽或删除测试。
+
+---
+
+## 4. `AT01–AT34` 系统验收追踪矩阵
+
+| 验收 ID | 级别 | 核心验证层级 | 归属测试域 / 目录 | 关键失败判定证据 |
+|---|---|---|---|---|
+| `AT01` | P0 | 集成 / 真机实测 | `test/phase0/g05-controlplane/`、`internal/controlplane` | 关闭官方 HTTPS/MagicDNS 时 A 正常、C 公共 CA 正常、三端互通失败即不通过 |
+| `AT02` | P0 | 集成 / 网络对照 | `test/phase0/g01-core-hooks/`、`pkg/sdk` | 路径类型与独立抓包/状态不一致或无证据填充 |
+| `AT03` | P0 | 单元 / 集成 | `internal/diagnostics`、`pkg/sdk` | 初次协商与直连退化混淆、Mixed 重复计数 |
+| `AT04` | P0 | 单元 / 集成 | `internal/diagnostics` | 未知/失联外推为直连或未剔除 Ephemeral 节点 |
+| `AT05` | P0 | 单元 / 集成 | `internal/diagnostics` | 凭第三节点编造路径、陈旧 Full 覆盖新鲜 Lite |
+| `AT06` | P0 | 单元 / 故障注入 | `pkg/protocol`、`internal/diagnostics` | 合并探测协议、超时当 RTT、离线误判为时钟偏差 |
+| `AT07` | P0 | 集成 / 真机实测 | `internal/diagnostics`、`pkg/sdk` | MTU 黑洞或 MagicDNS/FakeIP 冲突未展示真实证据 |
+| `AT08` | P0 | 集成 | `upstream/mihomo`、`pkg/sdk` | 多出站共享 `tsnet` 生成重复逻辑节点 |
+| `AT09` | P0 | 真机 E2E（未 root Android） | `test/phase0/g03-android-flclash/` | 改动 FlClash UI、任务泄漏、TUN 递归回环 |
+| `AT10` | P0 | 集成 / 安全测试 | `pkg/sdk`、`internal/server` | 换目标自动转发旧凭据/历史队列、未授权公网备用、日志泄漏凭据 |
+| `AT11` | P0 | 真机 E2E（Win10/11 x64） | `test/phase0/g04-windows-full/`、`desktop/` | 服务/驱动/`wintun.dll` 失败、要求关闭防护、清单验签失败 |
+| `AT12` | P0 | 集成 / 实机 | `cmd/observer-agent-full`、`desktop/` | 迁移失败未恢复旧服务或强行合并不同节点历史 |
+| `AT13` | P0 | 故障注入 | `pkg/sdk`、`internal/server` | 未授权回退公网、认证失败触发回退、队列未有界补传 |
+| `AT14` | P0 | 单元 / 故障注入 | `pkg/sdk`、`internal/storage` | 乱序/重启导致重复计数、死锁或无记录缺口 |
+| `AT15` | P0 | 集成 / 部署测试 | `deploy/`、`internal/server`、`internal/manager` | Server/Manager 共享凭据库、Manager 接入 Tunnel |
+| `AT16` | P0 | 安全渗透 / 单元 | `internal/manager`、`test/arch` | Server 伪造批准、审批重放或计划变更后旧授权生效 |
+| `AT17` | P0 | 安全单元 / 集成 | `internal/runner` | Runner 接受任意 Shell/路径/容器操作 |
+| `AT18` | P0 | 集成 / VPS 实测 | `test/phase0/g06-derp-runner/`、`internal/runner` | 端口/Map 不一致、非 443 未用 `-certmode=manual`、成员校验失效 |
+| `AT19` | P1 | 集成（P1 验收） | `internal/controlplane`（Headscale） | Headscale 验证端不可达时出现 fail-open 匿名中继 |
+| `AT20` | P0 | 集成 / API 实测 | `internal/manager`、`internal/controlplane` | 丢失 HuJSON 注释、未用 ETag/`If-Match`、412 未中止 |
+| `AT21` | P0 | 故障注入 | `internal/runner`、`internal/manager` | 确认超时未回退、覆盖外部变更或无 `RollbackPending` |
+| `AT22` | P0 | 集成 / 单元 | `internal/diagnostics`、`internal/manager` | 未被使用标为已验证、月度流量告警缺失 |
+| `AT23` | P0 | 安全单元 / 集成 | `pkg/sdk`、`internal/server` | 允许伪造 CGNAT、TLS 降级 A/HTTP、公网注册未拒绝 |
+| `AT24` | P0 | 单元 / 安全扫描 | `pkg/sdk`、`internal/server` | 私钥/Auth Key/Token/业务内容进入遥测或导出 |
+| `AT25` | P0 | 性能基准对照 | `test/phase0/g08-benchmarks/` | 超过 `12.1` 冻结阈值或队列满阻塞数据面 |
+| `AT26` | P0 | 故障注入 | `internal/storage` | 直接拷贝 WAL、长读/分批删除锁死或磁盘满崩溃 |
+| `AT27` | P0 | 端到端 / 前端 | `cmd/observer-cli`、`web/` | A 依赖官方 HTTPS/MagicDNS、HTTP 下复制无降级 |
+| `AT28` | P0 | CI / 发布审计 | `.github/workflows/`、`docs/UPSTREAM.md` | 缺失 SHA-256/签名清单/SBOM/GPL 对应源码 |
+| `AT29` | P0 | 安全集成 | `internal/server`（Tunnel Origin） | 公网身份访问注册/策略/诊断/Manager |
+| `AT30` | P0 | 单元 / 并发压测 | `internal/diagnostics`、`pkg/protocol` | 同源计数器重复累加或冲突未标记 |
+| `AT31` | P0 | 单元 / 集成 | `pkg/sdk`、`internal/server` | Passive 发探测、Survey 无预算上限或未取消 |
+| `AT32` | P0 | 状态机 / 故障注入 | `internal/runner`、`internal/manager` | 首次无旧版伪造回退、人工 Patch 误触发回滚 |
+| `AT33` | P0 | 真机 E2E（未 root Android） | `test/phase0/g03-android-flclash/` | 原 UI 改动、订阅直配失效、未隔离目标凭据 |
+| `AT34` | P0 / P1 | 安全审计 / 集成 | `internal/manager`、`internal/server` | 复用审批会话、明文审批、P1 Webhook SSRF 未拦截 |
+

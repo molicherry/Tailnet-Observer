@@ -73,3 +73,67 @@ flowchart TB
 - **只读 Provider（Server / Agent 辅助可用）**：查询控制平面类型、版本能力、可见节点与现有 DERP Map；
 - **写入 Provider（仅 `Manager` 持有凭据与调用）**：读取原始 HuJSON Policy + `ETag`、计算受管 `derpMap` 差异、执行 `If-Match` 条件发布与回滚。
 - v1.0 仅交付官方 Tailscale Provider，Headscale Provider 接口在架构中预留并于 P1 实现。
+
+---
+
+## 5. 核心接口契约骨架（Phase 0 接口草案，Phase 1 冻结）
+
+以下 Go 接口为模块边界抽象示意，具体方法签名在 Phase 0 (`G01–G05`) 原型验证后通过 ADR 冻结：
+
+```go
+// pkg/sdk：采集适配、专用拨号与异步上报骨架（严禁阻塞数据面或修改 VPN 决策）
+type Adapter interface {
+    Capabilities(ctx context.Context) (protocol.Capabilities, error)
+    SubscribeEvents(ctx context.Context, out chan<- protocol.Event) error
+    Snapshot(ctx context.Context) (protocol.NodeSnapshot, error)
+}
+
+type Dialer interface {
+    // DialContext 复用绑定 Tailnet/tsnet 通道，或仅在满足 8.1.1 时走认证公网备用。
+    // 当配置 server_tailnet_ip 时直拨该地址并保留原 URL Host/SNI 验证。
+    DialContext(ctx context.Context, network, addr string) (net.Conn, error)
+}
+
+type Uploader interface {
+    SendBatch(ctx context.Context, batch protocol.TelemetryBatch) (protocol.BatchAck, error)
+}
+```
+
+```go
+// internal/controlplane：读写隔离的控制平面接口骨架
+type ReadOnlyProvider interface {
+    Type() string
+    DiscoverNodes(ctx context.Context) ([]protocol.ControlPlaneNode, error)
+    CurrentDERPMap(ctx context.Context) (protocol.DERPMapSnapshot, error)
+}
+
+// 仅允许 internal/manager 实例化与调用
+type DERPWriteProvider interface {
+    ReadOnlyProvider
+    GetPolicyWithETag(ctx context.Context) (rawHuJSON []byte, etag string, err error)
+    PutPolicyIfMatch(ctx context.Context, rawHuJSON []byte, etag string) (newETag string, err error)
+}
+```
+
+---
+
+## 6. 独立存储与 Web 会话矩阵（`PRD 8.1.2`, `8.7`）
+
+### 6.1 分库逻辑表分组（SQLite WAL）
+
+- **Server 数据库**（启用 `auto_vacuum=INCREMENTAL`，在线备份强制 `VACUUM INTO` / Backup API，按时间窗分批小事务清理）：
+  - 身份与拓扑：`tailnets`, `devices`, `instances`, `nodes`, `agents`, `agent_sessions`, `users`
+  - 观测与统计：`links`, `link_samples`, `link_probes`, `link_intervals`, `link_rollups`, `path_counters`, `network_samples`, `proxy_samples`, `events`
+  - 分析、诊断与治理：`derp_regions`, `derp_servers`, `derp_samples`, `diagnostics`, `watch_rules`, `alert_rules`, `audit_logs`, `settings`
+- **Manager 数据库**（物理分库、独立目录与独立密钥存储）：
+  - `managed_hosts`, `runners`, `managed_resources`, `deployment_plans`, `approvals`, `deployment_jobs`, `deployment_revisions`, `health_checks`, `audit_logs`, `settings`
+
+### 6.2 会话、Cookie 与认证隔离
+
+| 入口场景 | Cookie 属性与会话作用域 | 浏览器能力限制与对策 |
+|---|---|---|
+| **Server 方案 A（Tailnet HTTP）** | `HttpOnly` + `SameSite` + CSRF Token + Host 白名单；禁止声明 `Secure` | 禁止强制依赖 `navigator.clipboard`、Service Worker、WebAuthn；提供文件下载与文本框手动复制 |
+| **Server 方案 C（Tailnet HTTPS）** | `Secure` + `HttpOnly` + 独立 Origin 会话，不与 A 或公网共享高权限 Cookie | 可使用安全上下文 API，仍保留下载降级 |
+| **Server 公网 Web（Tunnel）** | `Secure` + 独立公网域名作用域 + 强密码/防爆破（建议 TOTP） | 禁止访问初始注册、改密、凭据绑定、远程诊断或 Manager 审批 |
+| **Manager 审批页（仅 Tailnet HTTPS）** | 完全独立主机名、Cookie 作用域与独立管理员密码/TOTP；禁止嵌入 Server `iframe` | 方案 A 未配置域名证书时**不开放 Web 审批页**，仅使用本机 CLI |
+
