@@ -1,0 +1,67 @@
+# Binaries & build outputs
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+*.prof
+/bin/
+/dist/
+/build/
+coverage.out
+coverage.txt
+
+# Node / frontend
+node_modules/
+.pnpm-store/
+web/dist/
+web/.vite/
+
+# Desktop / Wails
+desktop/build/bin/
+desktop/frontend/dist/
+
+# Android / Gradle / keystores
+*.apk
+*.aab
+*.ap_
+*.jks
+*.keystore
+local.properties
+.gradle/
+
+# SQLite databases & WAL files
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+
+# Secrets, certs, and local runtime configs
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.crt
+*.p12
+*.pfx
+server/data/
+server/state/
+manager/data/
+manager/state/
+
+# Upstream checkout working trees (managed via patch tracks)
+upstream/*/.git
+upstream/*/src/
+
+# OS & IDE
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*.swo

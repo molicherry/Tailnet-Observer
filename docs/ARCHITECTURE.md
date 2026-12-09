@@ -1,0 +1,75 @@
+# ARCHITECTURE.md — 系统架构与模块边界规范
+
+> 状态：Phase 0 架构基线草案  
+> 权威依据：[PRD.md](../PRD.md)（第 4、6、7、8 节；`D01–D10`、`T1–T80`）
+
+---
+
+## 1. 总体组件拓扑
+
+```mermaid
+flowchart TB
+    UI["浏览器 / CLI"] -->|"Scheme A: Tailnet HTTP / Scheme C: 自有域名 HTTPS"| S["Observer Server"]
+    subgraph Clients["被观测设备"]
+        L["Agent Lite + 现有 Tailscale"]
+        F["Agent Full + 增强 tailscaled"]
+        E["FlClash + 增强 Mihomo / tsnet"]
+    end
+    L -->|"Tailnet 遥测"| S
+    F -->|"Tailnet 遥测"| S
+    E -->|"复用出站 tsnet 遥测"| S
+    S --- DB[("Server SQLite WAL")]
+
+    P["公网 Web / 已注册 Agent"] -->|"独立授权 HTTPS 路由"| CF["可选 cloudflared"]
+    CF -->|"隔离网络 observer-origin"| O["Origin Listener"]
+    O -->|"按授权路由过滤"| S
+
+    S -->|"Tailnet 受限计划提交 / 只读状态"| M["独立 DERP Manager"]
+    UI -->|"独立 Tailnet HTTPS Web 或本机 CLI 审批"| M
+    M --- MDB[("Manager SQLite WAL")]
+    M -->|"Tailnet 受限任务 / 确认"| R["DERP Runner"]
+    R -->|"本机受控部署与 T80 自动回退"| D["derper + 同机验证 tailscaled"]
+    M -->|"OAuth HuJSON + ETag/If-Match 或 Patch"| CP["Tailscale 官方 API (v1.0) / Headscale (P1)"]
+```
+
+---
+
+## 2. Go 模块与包依赖边界
+
+| 包路径 | 职责 | 允许依赖 | 禁止依赖 |
+|---|---|---|---|
+| `pkg/protocol` | 版本化遥测 Envelope、能力声明、事件/错误码、计划摘要模型 | 仅标准库 | 任何 `internal/*`、`pkg/sdk` |
+| `pkg/sdk` | 公共 Adapter 接口、非阻塞有界事件队列、采样/探测调度、上报器 | `pkg/protocol`、标准库 | `internal/server`、`internal/manager`、`internal/runner` |
+| `internal/storage` | Server/Manager 各自独立的 SQLite WAL 连接、迁移、在线备份（`VACUUM INTO`）、分批留存清理 | `pkg/protocol`、数据库驱动 | 跨库共享实例或混合密钥 |
+| `internal/diagnostics` | 三层模型聚合、时间质量/偏差估计（`T77`）、多采集器仲裁（`T78`）、`R01–R15` 可解释规则 | `pkg/protocol`、`internal/storage` | `internal/manager`、`internal/runner` |
+| `internal/controlplane` | `ControlPlaneProvider` 抽象（只读能力、v1.0 官方 API / P1 Headscale 预留） | `pkg/protocol` | 直接持有 `Server` Web 会话状态 |
+| `internal/server` | `tsnet` 服务、注册绑定、遥测入库、分析查询、可选隔离 Origin、向 Manager 提交计划 | `pkg/protocol`、`internal/storage`、`internal/diagnostics` | **`internal/manager`、`internal/runner`**、控制平面写凭据 |
+| `internal/manager` | 计划校算、独立审批、OAuth/HuJSON/ETag 发布、Patch 导出、Runner 任务编排 | `pkg/protocol`、`internal/storage`、`internal/controlplane` | **`internal/server`**、任何公网/Tunnel Origin 监听 |
+| `internal/runner` | 白名单本机部署动作、同 revision `tailscaled` 校验托管、`T80` 限时确认与超时自动回退 | `pkg/protocol` | `internal/server`、自由 Shell 执行 |
+
+---
+
+## 3. 通信模式与拨号设计（`D06` / `T39` / `T54`）
+
+### 3.1 方案 A（默认）与方案 C（可选）
+
+- **方案 A（Tailnet HTTP，P0 默认）**：`Observer Server` 通过 `tsnet.Listen` 在 Tailnet 私有通道监听 HTTP（默认 `:8080`）。不要求用户开启 MagicDNS、官方 HTTPS Certificates 或配置域名/证书。Client 必须验证实际出站经由指定 Tailnet 且对端符合本地配置绑定的 `server_node_id`，禁止在未验证的非 Tailnet 通路发送凭据。
+- **方案 C（自有域名公共 CA HTTPS，P0 可选）**：在同一 `tsnet` Listener 上叠加 `tls.NewListener` 加载公共 CA 证书链与私钥。不自动降级为 A 或 HTTP。
+- **可选 `server_tailnet_ip` 专用直拨（C 模式下绕过 DNS Rebinding / FakeIP）**：当用户配置 `server_tailnet_ip`（合法 Tailnet IPv4/IPv6）时，SDK 专用 Dialer 直接向该 IP 与 URL 端口建连，但**必须保留原 URL 主机名作为 HTTP `Host`、TLS `SNI` 与证书链校验目标**，同时通过指定 Tailnet 节点映射验证 `server_node_id`。此机制仅作用于 SDK 专用拨号器，不修改系统或 Mihomo 全局 DNS/FakeIP 规则。
+
+### 3.2 独立 Tunnel Origin 隔离（`T76`）
+
+- 当且仅当用户显式开启公网 Web 或公网备用遥测时，启动绑定隔离网络 `observer-origin`（仅供 `cloudflared` 访问）的独立 Origin Listener。
+- Origin Listener 与 `tsnet` Listener 严格区分路由表与鉴权中间件：
+  - 公网备用遥测路由仅接受已完成 Tailnet 绑定的已注册 Agent 上传有界遥测并返回 ACK，严禁初始注册、凭据签发/轮换、策略拉取或诊断指令下发；
+  - 敏感管理动作（初始设置、改密、凭据绑定/撤销、触发远程探测、改变安全策略）仅限 Tailnet 私有 Listener；
+  - `DERP Manager` 与 `Runner` 严禁接入 `observer-origin`。
+
+---
+
+## 4. 控制平面抽象（`D02` / `7.6`）
+
+`internal/controlplane` 定义双接口分离：
+- **只读 Provider（Server / Agent 辅助可用）**：查询控制平面类型、版本能力、可见节点与现有 DERP Map；
+- **写入 Provider（仅 `Manager` 持有凭据与调用）**：读取原始 HuJSON Policy + `ETag`、计算受管 `derpMap` 差异、执行 `If-Match` 条件发布与回滚。
+- v1.0 仅交付官方 Tailscale Provider，Headscale Provider 接口在架构中预留并于 P1 实现。

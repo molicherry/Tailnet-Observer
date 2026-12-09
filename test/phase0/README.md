@@ -1,0 +1,12 @@
+# test/phase0/ — Phase 0 技术准入（G01–G08）验证工作区
+
+本目录用于归档 Phase 0 各个技术准入项（`G01–G08`，见 [PRD.md](../../PRD.md) 13.1 节与 [docs/ROADMAP.md](../../docs/ROADMAP.md)）的可复现原型、测试日志、基准数据与实机报告：
+
+- `g01-core-hooks/` — 官方核心与 MetaCubeX 分支路径与逐对端流量计数钩子原型
+- `g02-mihomo-lifecycle/` — Mihomo 代理拨号、UDP 与重载生命周期验证
+- `g03-android-flclash/` — 未 root Android 实机零 UI 订阅直配、上报防回环与省电测试报告
+- `g04-windows-full/` — Windows x64 服务、官方签名 `wintun.dll`、RDP 与卸载验证
+- `g05-controlplane/` — 官方 Tailscale 登录、A/C 模式、OAuth scope 与 HuJSON/ETag 条件更新实测
+- `g06-derp-runner/` — Runner 最小权限、同 revision `tailscaled`、DNS-01 与 `T80` 回退状态机验证
+- `g07-isolation/` — Manager 独立审批、Tunnel Origin 隔离、时钟估计与缓存故障注入
+- `g08-benchmarks/` — 资源、吞吐、电量与数据库压测基线数据（冻结 ADR 依据）

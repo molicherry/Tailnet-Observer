@@ -1,0 +1,13 @@
+# 架构决策记录（ADR）索引
+
+本目录存放 Tailnet Observer 的正式架构决策记录（Architecture Decision Records）。
+
+## 使用原则
+
+- 任何涉及 `PRD.md` 中工程待定项的冻结（如上游固定 commit、量化性能阈值、协议 schema 细节、数据库选型调整）或边界调整，均须新增一份编号递增的 ADR（如 `0001-pin-upstream-commits.md`）。
+- 每份 ADR 必须明确引用所关联的 PRD 稳定编号（`D01–D10`、`T1–T80`、`G01–G08`、`A01–A14`），并记录背景、备选方案、最终决策与安全/兼容影响。
+- ADR 不得擅自推翻 [AGENTS.md](../../AGENTS.md) 与 [PRD.md](../../PRD.md) 中的用户已确认红线；若确实需要变更产品边界，必须先由项目负责人批准并修订 `PRD.md`。
+
+## 目录
+
+- [0000-template.md](0000-template.md) — ADR 标准模板

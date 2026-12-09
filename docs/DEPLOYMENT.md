@@ -1,0 +1,62 @@
+# DEPLOYMENT.md — 部署拓扑、A/C 模式与 FlClash 接入指南
+
+> 状态：Phase 0 部署规范草案  
+> 权威依据：[PRD.md](../PRD.md)（`D06`、`D07`、`D10`；第 7.5、8.1、11 节）
+
+---
+
+## 1. 部署组合与 Docker Compose Profile
+
+参考配置模板见 [deploy/docker/compose.example.yml](../deploy/docker/compose.example.yml)。
+
+| 部署组合 | 启动命令示意 | 说明 |
+|---|---|---|
+| **Server Only（默认基础监控）** | `docker compose up -d` | 仅启动 `observer-server`，内嵌 `tsnet` 入网，提供全套监控、诊断与 DERP 分析 |
+| **Server + Manager（自动管理 DERP）** | `docker compose --profile derp up -d` | 启动独立的 `derp-manager` 容器（独立配置/数据库/Tailnet 身份） |
+| **可选 Server 公网入口** | `docker compose --profile public-tunnel up -d` | 需同时生成启用 `observer-origin` 隔离网络的 Compose override；**严禁让 `derp-manager` 接入 Origin** |
+
+---
+
+## 2. 方案 A（默认）与方案 C（可选）选择
+
+| 对比项 | 方案 A：Tailnet HTTP（P0 默认） | 方案 C：自有域名公共 CA HTTPS（P0 可选） |
+|---|---|---|
+| 前置域名 / 证书 | **不需要** | 需要自有域名（DNS-only 解析至 Tailnet IP）+ 公共 CA 证书链/私钥 |
+| 官方 HTTPS Certificates / MagicDNS | **不需要** | **不需要** |
+| Server 访问地址示例 | `http://100.100.10.20:8080` | `https://observer.example.com` |
+| 安全边界 | 依赖 WireGuard 端到端加密与 Tailnet 路由/节点绑定校验；Web 复制提供文件下载与文本框降级 | 在 Tailnet 通道上增加应用层 TLS；**禁止自动降级为 HTTP**；申请公共证书将进入 CT 日志 |
+| Manager 高风险审批 | 仅通过主机本机 CLI（`observer-derp-manager approve <plan-id>`） | 可使用 Manager 独立 Tailnet HTTPS 审批页或本机 CLI |
+
+### DNS Rebinding 与 FakeIP 排障说明（C 模式）
+
+- 部分路由器默认启用 DNS Rebinding Protection，会拦截将公网域名解析为 `100.64.0.0/10`（RFC6598）的结果；Mihomo FakeIP 环境下该域名也可能返回 `198.18.0.0/16` 虚拟 IP。
+- **SDK / Agent 侧**：可在配置中显式填写 `server_tailnet_ip`（Server 的实际 Tailnet IPv4/IPv6），专用拨号器将直连该地址并校验 `server_node_id`，同时保留原域名作为 HTTP `Host` 与 TLS `SNI` 验证证书链，无需改动全局 DNS/FakeIP。
+- **浏览器侧**：在本地路由/Mihomo 中仅针对该自有域名配置 Split DNS、Rebinding 例外或 FakeIP Filter，不建议全局关闭 Rebinding 防护。
+
+---
+
+## 3. FlClash / Mihomo 订阅直配流程（`D07` / `T73`）
+
+在用户自己维护或信任的私有订阅/普通 Mihomo 配置的 `tailscale` 出站节点下直接添加 `observer` 配置段（**不修改 FlClash Flutter UI，不需要独立本地 Override 或 root**）：
+
+```yaml
+proxies:
+  - name: Tailscale
+    type: tailscale
+    hostname: mihomo-1
+    auth-key: "<tailscale-auth-key>"
+    udp: true
+    observer:
+      enabled: true
+      server: http://100.100.10.20:8080
+      server_node_id: "<stable-server-node-id>"
+      server_tailnet_ip: ""         # 方案 C 遇到 DNS 拦截时填写 Server 实际 Tailnet IP
+      token: "<observer-agent-token>"
+      mode: adaptive
+      transport: tailnet
+      public_fallback_enabled: false
+      public_fallback_url: ""
+      mobile_battery_adaptive: true
+```
+
+> **信任风险提示**：`token` 以明文随用户所选订阅分发，订阅托管方与分发链路均可读取该凭据；请务必仅在自行控制或可信的私有订阅中使用，为每个节点签发独立可撤销 Token，切勿将含有效凭据的订阅公开分享。

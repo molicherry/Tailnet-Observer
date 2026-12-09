@@ -1,0 +1,37 @@
+# ROADMAP.md — 开发阶段与 Phase 0 执行计划
+
+> 状态：准备进入 Phase 0  
+> 权威依据：[PRD.md](../PRD.md)（第 13.1、14 节）
+
+---
+
+## 1. 阶段总览
+
+| 阶段 | 核心交付 | 退出条件 |
+|---|---|---|
+| **Phase 0 技术验证** | 高风险原型与 ADR 冻结 | `G01–G08` 均有可复现证据或明确解决计划 |
+| **Phase 1 SDK 与协议** | `pkg/protocol`、`pkg/sdk`、幂等/时钟/仲裁/凭据隔离 | 统一 SDK 单元与协议安全测试通过 |
+| **Phase 2 Server + Lite** | `observer-server`、`observer-agent-lite`、Web/CLI、方案 A/C | Server-only 与 A/C 通过验证；Tunnel 隔离通过 |
+| **Phase 3A Full Linux/Docker** | `upstream/tailscale` 补丁、`observer-agent-full`、迁移工具 | Linux/Docker 系统级 VPN 与深度观测通过 |
+| **Phase 3B Mihomo / FlClash** | `upstream/mihomo` & `upstream/flclash`、订阅直配、签名 APK | 未 root Android 实机测试与零 UI 变更核查通过 |
+| **Phase 3C Windows Full** | `desktop/`（Wails GUI + 服务 + `wintun.dll` 安装器） | Windows x64 完整验收门槛（`AT11`）通过 |
+| **Phase 4 DERP** | Survey、`observer-derp-manager`、`observer-derp-runner`、`T80` 回退 | `AT15–AT22`（`AT19` 留作 P1）、`AT31`、`AT32` 通过 |
+| **Phase 5 深化诊断与长期运行** | `R01–R15` 关联、长期稳定性、SQLite 压测、收益评估 | P0 全量诊断与长期运行达标 |
+| **Phase 6 正式公开发布** | 兼容矩阵、全平台回归、SBOM/许可/签名清单、发布制品 | 全部 P0 `AT01–AT34` 通过并留档 |
+
+---
+
+## 2. Phase 0 优先执行顺序（先攻克最高技术风险）
+
+1. **Step P0-1（`G01` + `G02`）：核心观测钩子与 Mihomo 生命周期原型**
+   - 固定官方 `tailscale` 与 `mihomo` / `metacubex-tailscale` 测试 commit；
+   - 验证从 Magicsock/DERP/Peer Relay 获取实际选路与逐对端逐路径字节计数的最小非阻塞钩子，确认不修改路由决策且不与 Mihomo 重载/懒启动冲突。
+2. **Step P0-2（`G03`）：未 root Android FlClash 订阅直配与上报原型**
+   - 验证在完全不修改 Flutter UI 的前提下，现有订阅 YAML 中的 `proxies[].observer` 字段可无损透传进入 Go 内核；
+   - 验证复用出站 `tsnet` 拨号、`server_tailnet_ip` 绕过 FakeIP/DNS Rebinding、方案 A/C 通信、独立公网备用防回环以及更换目标后的凭据/队列隔离。
+3. **Step P0-3（`G05` + `G06`）：官方控制平面 HuJSON/ETag 与 DERP Runner 原型**
+   - 验证 Tailscale OAuth Client 最小 scope 与 `ETag`/`If-Match` + 412 冲突处理、HuJSON 注释保留；
+   - 验证同 revision `tailscaled` + `derper --verify-clients`、自定义端口 `-certmode=manual` + DNS-01 外部签发，以及 `T80` 限时确认超时自动回退状态机。
+4. **Step P0-4（`G04` + `G07` + `G08`）：Windows 完整客户端、隔离与性能基线冻结**
+   - 验证 Windows x64 服务安装 + 官方签名 `wintun.dll` + 签名发布清单流程；
+   - 完成 `observer-origin` 隔离、`T77` 时钟双向估计、`G08` 性能基线压测并产出一系列 ADR 冻结正式工程参数。

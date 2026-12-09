@@ -1,0 +1,90 @@
+# PROTOCOL.md — 遥测协议、时间质量与仲裁规范
+
+> 状态：Phase 0 协议草案（字段将在 Phase 1 冻结）  
+> 权威依据：[PRD.md](../PRD.md)（`T31`、`T35`、`T40`、`T73`、`T77`、`T78`；第 6、8.5、8.6 节）
+
+---
+
+## 1. 传输与通用 Envelope（`schema_version: 1`）
+
+- **协议格式**：版本化 JSON + HTTP(S) 批量上报，支持可选 `gzip`（严格限制请求体与解压后字节上限）。
+- **幂等键**：`(agent_id, instance_id / session_id, sequence)`；`agent_id` 必须由 Server 认证上下文确定，不信任载荷内自报字段。Server 仅在事务持久化提交后返回 ACK；同幂等键不同载荷必须告警并拒绝覆盖。
+
+```json
+{
+  "schema_version": 1,
+  "tailnet_id": "tn_01",
+  "agent_id": "ag_01",
+  "instance_id": "inst_01",
+  "session_id": "session_01",
+  "sequence": 10428,
+  "observed_at": "2026-12-09T00:30:00Z",
+  "sent_at": "2026-12-09T00:30:02Z",
+  "monotonic_offset_ns": 15000000000,
+  "counter_source_id": "tsnet:mihomo-1:boot_03",
+  "source_node_id": "node_work",
+  "target_node_id": "node_mihomo_1",
+  "event": "path.changed",
+  "source": "observed",
+  "confidence": "high",
+  "path": {
+    "previous": "direct_ipv6",
+    "current": "derp",
+    "derp_region_id": 900
+  },
+  "activity": "active",
+  "rtt_ms": null,
+  "reason_code": "unknown"
+}
+```
+
+---
+
+## 2. 时钟偏差估计与时间质量（`T77` / `8.5.1`）
+
+1. **禁止用单次事件滞后推算时钟偏差**：离线两小时后补传会导致 `received_at - observed_at ≈ 7200s`，这属于 `delivery_delay_ms`，不是时钟偏差。
+2. **独立双向时间戳交换**：在注册与周期心跳阶段交换四元组 `(t1, t2, t3, t4)`：
+   - `clock_offset_ms = ((t2 - t1) + (t3 - t4)) / 2`
+   - `rtt_ms = (t4 - t1) - (t3 - t2)`
+   - 仅采用合理正值的最近有效样本，结合往返半值与估计老化记录 `clock_uncertainty_ms`。
+3. **「仅打标」与异常时间隔离**：
+   - 始终保留原始 `observed_at` 不覆盖；
+   - 偏差超过阈值（建议 ±30 秒）或不确定性过大时标注时间质量警告，并在跨节点因果规则中自动降低置信度；
+   - 明显未来时间或严重越界时间戳进入有界隔离/标记，禁止污染实时主视图或创建无限未来分区；
+   - 同一会话内部时长计算优先使用 `monotonic_offset_ns`。
+
+---
+
+## 3. 多采集器仲裁与计数器去重（`T78` / `6.2`）
+
+1. **方向独立**：`A→B` 与 `B→A` 独立存储、独立统计，允许真实非对称路径。
+2. **仲裁顺序**：先核验可信身份、逻辑节点与会话有效窗口，再按同指标、同方向、同窗口比对；在新鲜度与证据可比前提下以 `Full / Embedded 核心实测 > Lite 轮询 > 远端间接推断` 为参考。**陈旧的高优先级采集器样本不得覆盖新鲜的低优先级样本**；不可比或矛盾证据保留来源并标记 `conflict`。
+3. **计数器去重**：每组流量增量绑定去重键 `(counter_source_id, boot_generation, peer_id, direction, path_type, layer)`；多个采集器观测同一底层核心时仅择一连续序列计算增量，重置或切换来源时重建基线并标记缺口。
+
+---
+
+## 4. 凭据模型与目标切换隔离（`T73` / `8.2.1`）
+
+- 支持三种互斥客户端凭据输入方式（三选一，冲突时拒绝启动并脱敏报错）：
+  1. `token`：预签发、绑定具体目标与节点的独立可撤销 Agent Token（Embedded 私有订阅直配推荐）；
+  2. `bootstrap_token`：短效一次性引导凭据，首次经已验证 Tailnet 注册后由 Server 原子消费并颁发长期机器凭据持久化至应用私有目录；
+  3. `token_ref`：指向受保护本地凭据存储的引用。
+- **跨目标隔离红线**：SDK 持久化凭据与离线缓存队列必须绑定命名空间 `(server_node_id, tailnet_id, local_node_id, instance_id)`。订阅或配置更改了 `server`、`server_node_id` 或公网备用入口时，必须立即停止旧连接与旧队列上报，禁止把旧目标凭据或未发送的历史数据转发给新目标。
+
+---
+
+## 5. API 功能面索引（`PRD 8.6`）
+
+| 端点 | 用途 | 暴露域 |
+|---|---|---|
+| `POST /api/v1/agents/register` | 首次注册与节点/实例能力绑定 | **仅 Tailnet 私有 Listener** |
+| `POST /api/v1/telemetry/batch` | 批量遥测上报与持久化 ACK | Tailnet（默认）/ 授权公网备用（仅限已绑定凭据） |
+| `GET /api/v1/agents/policy` | 获取本地可否决的采集与诊断策略 | **仅 Tailnet 私有 Listener** |
+| `GET /api/v1/nodes`, `/links`, `/topology` | 节点、链路矩阵与拓扑查询 | Tailnet / 授权公网 Web |
+| `GET /api/v1/links/{id}/history`, `/events` | 历史路径时间轴与事件查询 | Tailnet / 授权公网 Web |
+| `POST /api/v1/diagnostics`, `GET .../diagnostics/{id}` | 限权主动诊断与 Survey 状态 | 触发仅 Tailnet 私有入口 |
+| `GET /api/v1/derp/regions`, `/derp/analysis` | DERP 区域分析与月度配额视图 | Tailnet / 授权公网 Web |
+| `POST /api/v1/derp/plans`, `GET /api/v1/derp/jobs` | 向 Manager 提交计划草案 / 查询状态 | Tailnet / 授权公网 Web（仅草拟，无审批权） |
+| `GET /api/v1/stream` | SSE 实时增量推送（含事件游标） | Tailnet / 授权公网 Web |
+| `GET /metrics` | 授权 Prometheus 聚合指标（P1） | 仅授权监控通道 |
+| Manager 独立 API | 高风险审批、Runner 注册/拉取任务、条件发布与回滚 | **仅 Manager 独立 Tailnet Listener / 本机 CLI** |

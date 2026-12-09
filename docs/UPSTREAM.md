@@ -1,0 +1,35 @@
+# UPSTREAM.md — 上游补丁链、固定版本与合规矩阵
+
+> 状态：Phase 0 准备中（具体 commit 将在 Phase 0 实测冻结）  
+> 权威依据：[PRD.md](../PRD.md)（`T27`、`T41`、`T55`、`T56`；第 7.5、11.4 节）
+
+---
+
+## 1. 四条独立上游补丁链
+
+严禁长期混合修改上游源码；所有针对上游的最小观测钩子与集成补丁均按对应仓库独立维护在 `upstream/` 下：
+
+| 补丁轨 | 上游仓库 | 用途 | 固定 Commit（Phase 0 冻结） |
+|---|---|---|---|
+| `upstream/tailscale` | `github.com/tailscale/tailscale` | `Agent Full` 系统核心与 `derper`/同 revision 验证 `tailscaled` | `TBD (Phase 0)` |
+| `upstream/metacubex-tailscale` | MetaCubeX 维护的 Tailscale 分支 | Mihomo 内置 `tsnet` 的最小路径与流量计数钩子 | `TBD (Phase 0)` |
+| `upstream/mihomo` | `github.com/MetaCubeX/mihomo` | `Agent Embedded` 适配器、订阅配置透传、生命周期钩子 | `TBD (Phase 0)` |
+| `upstream/flclash` | `github.com/chen08209/FlClash` | 仅必要非 UI 构建与内核配置传递集成（**严禁改动 Flutter UI**） | `TBD (Phase 0)` |
+| 驱动预编译二进制 | `wintun.net` | Windows Full 复用微软 WHQL 签名的 `wintun.dll` | `TBD (Phase 0)` |
+
+---
+
+## 2. 开源许可证与分发义务核对（`T55`, `T56`）
+
+- **主项目与 SDK**：`pkg/sdk` 建议采用 MIT（与目标上游兼容），主仓库许可建议 MIT 或 Apache-2.0（最终由项目负责人确认后发布 `LICENSE`）。
+- **Tailscale 上游（BSD-3-Clause）**：保留原始版权、许可与 `NOTICE` 声明，不得暗示为 Tailscale 官方发行。
+- **Mihomo / FlClash（GPL-3.0）**：衍生二进制与 `FlClash-Observer-arm64.apk` 必须按对应 GPL 义务同步公开对应修改源码、补丁、构建脚本与许可证声明。
+- **Windows Wintun（`wintun.dll`）**：核对 Wintun 分发许可条款；Windows 应用层可执行文件允许未签名发布，但必须同步交付可独立验证的签名发布清单、可信公钥与 SHA-256 校验和。
+
+---
+
+## 3. 安全更新跟踪与补丁重放流程（`T27`, `T41`）
+
+1. **跟踪与评估**：定期比对上述 4 条上游安全公告（对应 `SECURITY.md` 的 24 小时评估 / 7 天修复目标）；
+2. **重放与回归**：在独立分支重放最小观测补丁，执行对应上游兼容矩阵测试（`G01–G03`、`AT01`、`AT08`、`AT09`、`AT28`）；
+3. **版本升级安全**：发布新版本必须保留可恢复的旧状态或明确的不兼容提示，禁止静默降级状态目录。
