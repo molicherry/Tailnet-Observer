@@ -1,0 +1,78 @@
+[English](../../README.md) | [简体中文](README.md)
+
+# Tailnet Observer（简体中文简介）
+
+> **当前阶段：Phase 0 准备与架构基线阶段**  
+> 仓库目前仅包含权威需求基线、工程规范与最小代码骨架，尚未完成核心原型、编译产物或发布准入验证（见 [PRD.md](../../PRD.md) 与 [docs/ROADMAP.md](../ROADMAP.md)）。
+
+Tailnet Observer 是一个面向公众发布的开源、自托管、Tailnet 原生网络可观测性、故障诊断及 DERP 基础设施管理平台。`v1.0` 首版正式支持**官方 Tailscale**（并预留 `ControlPlaneProvider` 抽象以在 `P1` 兼容 Headscale），提供 **Agent Lite**、**Agent Full**（含 Windows 完整客户端）与 **Agent Embedded**（Mihomo / FlClash 内嵌）三种接入模式，以及可选独立部署的 **DERP Manager / Runner**。
+
+---
+
+## 核心文档索引
+
+| 文档 | 说明 |
+|---|---|
+| [PRD.md](../../PRD.md) | **唯一权威产品需求规格说明书**（`v1.3.1`；编号 `D01–D10`、`T1–T80`、`AT01–AT34`、`G01–G08`、`A01–A14`） |
+| [AGENTS.md](../../AGENTS.md) | AI 编码代理与贡献者强制开发红线 |
+| [CONTRIBUTING.md](CONTRIBUTING.md)（[English](../../CONTRIBUTING.md)） | 分支模型、Commit 规范、PR 审查与文档同步清单 |
+| [SECURITY.md](SECURITY.md)（[English](../../SECURITY.md)） | 安全信任边界、A/C 与 Origin 隔离、订阅信任边界及 24h/7d SLA |
+| [CHANGELOG.md](CHANGELOG.md)（[English](../../CHANGELOG.md)） | 版本与基线变更日志 |
+| [docs/VERSIONING.md](../VERSIONING.md) | SemVer、多组件/协议/数据库兼容矩阵、签名发布清单与回滚规范 |
+| [docs/DOCS.md](../DOCS.md) | 双语文档维护规范、需求编号引用与断链校验 |
+| [docs/ARCHITECTURE.md](../ARCHITECTURE.md) | 系统拓扑、Go 包边界、A/C 拨号设计、存储与会话矩阵 |
+| [docs/PROTOCOL.md](../PROTOCOL.md) | 遥测 Envelope（`schema_version`）、`T77` 时钟估计、`T78` 仲裁去重 |
+| [docs/DERP.md](../DERP.md) | Manager/Runner 隔离、HuJSON/ETag 发布、`T80` 超时自动回退 |
+| [docs/DEPLOYMENT.md](../DEPLOYMENT.md) | 部署组合、方案 A/C 配置与 FlClash 私有订阅直配流程 |
+| [docs/UPSTREAM.md](../UPSTREAM.md) | 四条独立上游补丁链与开源许可合规矩阵 |
+| [docs/TESTING.md](../TESTING.md) | `G01–G08`、`AT01–AT34` 验收追踪、测试编写与覆盖率规范 |
+| [docs/ROADMAP.md](../ROADMAP.md) | Phase 0–6 路线图与 Phase 0 优先执行计划 |
+| [docs/adr/README.md](../adr/README.md) | 架构决策记录（ADR）索引 |
+
+---
+
+## 仓库目录结构
+
+```text
+.
+├── PRD.md                    # 唯一权威产品需求规格说明书（v1.3.1）
+├── AGENTS.md                 # AI 编码代理与贡献者强制开发约束
+├── CONTRIBUTING.md           # 贡献指南与 PR 规范（英文主入口）
+├── SECURITY.md               # 安全边界与漏洞响应 SLA（英文主入口）
+├── CHANGELOG.md              # 变更日志（英文主入口）
+├── .golangci.yml             # golangci-lint v2 代码检查配置
+├── go.mod                    # Go 模块根（Phase 0 零外部依赖骨架）
+├── cmd/                      # 可执行入口骨架（server、lite、full、manager、runner、cli）
+├── pkg/                      # 公共协议与非阻塞 Observer SDK
+├── internal/                 # 严格隔离的内部业务域
+├── web/                      # 前端 Dashboard 占位（Vue 3 + TypeScript + Vite）
+├── desktop/                  # Windows 完整客户端占位（Wails + 上游签名 wintun.dll）
+├── upstream/                 # 四条独立上游补丁链与固定 commit 管理
+├── deploy/                   # Docker Compose 示例与 systemd 部署说明
+├── docs/                     # 工程规范、ADR 与中文关键文档（docs/zh-CN/）
+├── scripts/                  # 文档与 CI 校验脚本
+└── test/                     # 自动化包边界守卫（arch/）与 Phase 0 实证目录（phase0/）
+```
+
+---
+
+## 本地开发环境与自检
+
+- **Go**：1.26+（当前验证基线 `go1.26.1`）
+- **Node.js / pnpm**：Node 22+ / pnpm 11+（后续用于 `web/` 与 `desktop/` 前端构建）
+- **Git**：2.40+
+
+每次提交前请运行：
+
+```powershell
+gofmt -l .
+go vet ./...
+go test -race ./...
+powershell -ExecutionPolicy Bypass -File scripts/check-docs.ps1
+```
+
+---
+
+## 许可证状态声明（TBD）
+
+依据 [PRD.md](../../PRD.md)（`11.4` 节与 `A10`），本项目最终许可证（建议 `pkg/sdk` 采用 MIT、主仓库采用 MIT 或 Apache-2.0）以及上游衍生制品（Tailscale、Mihomo/FlClash GPL 上游、Windows `wintun.dll`）的具体分发义务，将在完成依赖与商标审查并由项目负责人确认后正式落盘 `LICENSE` 与 `NOTICE` 文件。在此之前，禁止在仓库中擅自添加或伪造许可证声明。

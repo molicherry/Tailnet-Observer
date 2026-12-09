@@ -68,8 +68,11 @@
 
 ---
 
-## 5. 变更与提交流程
+## 5. 变更、发布与协同规范
 
+- **分支与 PR 流程**：遵循 [CONTRIBUTING.md](CONTRIBUTING.md)（中文见 [docs/zh-CN/CONTRIBUTING.md](docs/zh-CN/CONTRIBUTING.md)）与 [.golangci.yml](.golangci.yml)。
+- **文档与双语同步**：遵循 [docs/DOCS.md](docs/DOCS.md)；变更接口或行为须同步更新对应 `docs/` 文档，变更公开关键文档须同步双语版本。
+- **版本与测试规范**：版本、协议兼容与制品发布遵循 [docs/VERSIONING.md](docs/VERSIONING.md)；测试标签隔离、Mock/脱敏与覆盖率要求遵循 [docs/TESTING.md](docs/TESTING.md)。
 - **架构决策**：凡涉及接口冻结、资源预算调整（`12.1`）、上游依赖选型或跨边界变更，先在 `docs/adr/` 新增 ADR 并引用对应 PRD ID。
 - **Commit 规范**：采用 Conventional Commits 前缀：`feat:`、`fix:`、`docs:`、`test:`、`refactor:`、`chore:`。
 - **提交前强制验证**：每次提交前必须本地运行并确认全部通过（禁止跳过检查或伪造输出）：

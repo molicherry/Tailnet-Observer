@@ -1,0 +1,39 @@
+version: "2"
+
+run:
+  timeout: 5m
+
+linters:
+  default: none
+  enable:
+    - bodyclose
+    - errcheck
+    - errorlint
+    - gosec
+    - govet
+    - ineffassign
+    - misspell
+    - revive
+    - staticcheck
+    - unused
+  settings:
+    errcheck:
+      check-type-assertions: true
+      check-blank: true
+    gosec:
+      excludes:
+        - G104 # Covered more strictly by errcheck with check-blank: true
+    revive:
+      rules:
+        - name: exported
+        - name: var-naming
+        - name: context-as-argument
+        - name: error-return
+        - name: error-strings
+  exclusions:
+    paths:
+      - test/phase0
+
+formatters:
+  enable:
+    - gofmt

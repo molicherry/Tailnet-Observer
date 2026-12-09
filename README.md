@@ -1,83 +1,78 @@
+[English](README.md) | [简体中文](docs/zh-CN/README.md)
+
 # Tailnet Observer
 
-> **当前阶段：Phase 0 准备与架构基线阶段**  
-> 仓库目前仅包含需求基线、工程规范与最小代码骨架，尚未完成核心原型、编译产物或发布准入验证（见 [PRD.md](PRD.md) 与 [docs/ROADMAP.md](docs/ROADMAP.md)）。
+> **Current Stage: Phase 0 Preparation & Engineering Baseline**  
+> This repository currently contains the authoritative requirements baseline, engineering specifications, and minimal code scaffolds. Core prototypes, compiled binaries, and release gates are not yet implemented or verified (see [PRD.md](PRD.md) and [docs/ROADMAP.md](docs/ROADMAP.md)).
 
-Tailnet Observer 是一个面向公众发布的开源、自托管、Tailnet 原生网络可观测性、故障诊断及 DERP 基础设施管理平台。v1.0 首版正式支持官方 Tailscale（并预留 Headscale P1 扩展抽象），提供 **Agent Lite**、**Agent Full**（含 Windows 完整客户端）与 **Agent Embedded**（Mihomo / FlClash 内嵌）三种接入模式，以及可选独立部署的 **DERP Manager / Runner**。
-
----
-
-## 核心文档索引
-
-- 唯一权威需求基线：[PRD.md](PRD.md)（v1.3.1，稳定编号 `D01–D10`、`T1–T80`、`AT01–AT34`、`G01–G08`）
-- AI 与贡献者开发红线：[AGENTS.md](AGENTS.md)
-- 安全模型与漏洞响应：[SECURITY.md](SECURITY.md)
-- 架构与模块边界：[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
-- 遥测协议与时间/仲裁规范：[docs/PROTOCOL.md](docs/PROTOCOL.md)
-- DERP 部署与回滚规范：[docs/DERP.md](docs/DERP.md)
-- 部署与 A/C 通信配置：[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)
-- 上游补丁链与合规矩阵：[docs/UPSTREAM.md](docs/UPSTREAM.md)
-- 测试与 Phase 0 准入：[docs/TESTING.md](docs/TESTING.md)
-- 开发路线图与 Phase 0 计划：[docs/ROADMAP.md](docs/ROADMAP.md)
-- 架构决策记录（ADR）：[docs/adr/README.md](docs/adr/README.md)
+Tailnet Observer is an open-source, self-hosted, Tailnet-native network observability, fault diagnostics, and DERP infrastructure management platform. Version `v1.0` targets **official Tailscale** (with `ControlPlaneProvider` abstraction reserved for Headscale in `P1`), delivering three agent modes (**Agent Lite**, **Agent Full** including a Windows desktop client, and **Agent Embedded** for Mihomo / FlClash) alongside an optional standalone **DERP Manager / Runner**.
 
 ---
 
-## 仓库目录结构
+## Documentation Index
+
+| Document | Purpose |
+|---|---|
+| [PRD.md](PRD.md) | **Sole authoritative requirements baseline** (`v1.3.1`, Chinese; IDs `D01–D10`, `T1–T80`, `AT01–AT34`, `G01–G08`, `A01–A14`) |
+| [AGENTS.md](AGENTS.md) | Mandatory rules for AI coding agents & contributors |
+| [CONTRIBUTING.md](CONTRIBUTING.md) ([中文](docs/zh-CN/CONTRIBUTING.md)) | Branching, commits, PR review, and doc-sync checklist |
+| [SECURITY.md](SECURITY.md) ([中文](docs/zh-CN/SECURITY.md)) | Trust boundaries, A/C & Origin isolation, subscription trust, 24h/7d SLA |
+| [CHANGELOG.md](CHANGELOG.md) ([中文](docs/zh-CN/CHANGELOG.md)) | Release and baseline change log |
+| [docs/VERSIONING.md](docs/VERSIONING.md) | SemVer, component/protocol/DB compatibility, release signing & rollback rules |
+| [docs/DOCS.md](docs/DOCS.md) | Bilingual documentation rules, ID references, and link checks |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | System topology, Go package boundaries, A/C dialers, storage & session matrix |
+| [docs/PROTOCOL.md](docs/PROTOCOL.md) | Telemetry envelope (`schema_version`), `T77` clock estimation, `T78` arbitration |
+| [docs/DERP.md](docs/DERP.md) | Manager/Runner isolation, HuJSON/ETag publishing, `T80` Dead Man's Switch |
+| [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | Deployment profiles, Scheme A vs. Scheme C, FlClash subscription config |
+| [docs/UPSTREAM.md](docs/UPSTREAM.md) | Four isolated upstream patch tracks & license compliance matrix |
+| [docs/TESTING.md](docs/TESTING.md) | `G01–G08`, `AT01–AT34` traceability, test-authoring & coverage rules |
+| [docs/ROADMAP.md](docs/ROADMAP.md) | Phase 0–6 roadmap and prioritized Phase 0 execution plan |
+| [docs/adr/README.md](docs/adr/README.md) | Architecture Decision Records (ADRs) |
+
+---
+
+## Repository Structure
 
 ```text
 .
-├── PRD.md                    # 唯一权威产品需求规格说明书（v1.3.1）
-├── AGENTS.md                 # AI 编码代理与贡献者强制开发约束
-├── SECURITY.md               # 安全边界、威胁模型与漏洞披露 SLA
-├── go.mod                    # Go 模块根（Phase 0 骨架，零外部依赖）
-├── cmd/                      # 各组件可执行入口骨架
-│   ├── observer-server/
-│   ├── observer-agent-lite/
-│   ├── observer-agent-full/
-│   ├── observer-derp-manager/
-│   ├── observer-derp-runner/
-│   └── observer-cli/
-├── pkg/                      # 公共 SDK 与版本化协议包
-│   ├── protocol/
-│   └── sdk/
-├── internal/                 # 内部隔离业务域
-│   ├── server/
-│   ├── manager/
-│   ├── runner/
-│   ├── controlplane/
-│   ├── diagnostics/
-│   └── storage/
-├── web/                      # 前端 Dashboard 占位（Vue 3 + TypeScript + Vite）
-├── desktop/                  # Windows 完整客户端占位（Wails + 上游签名 Wintun）
-├── upstream/                 # 四条独立上游补丁链与固定 commit 管理
-├── deploy/                   # Docker Compose 示例与 systemd 部署说明
-├── docs/                     # 工程规范与 ADR 目录
-├── scripts/                  # 文档/CI 校验脚本
-└── test/phase0/              # Phase 0 技术准入（G01–G08）原型与证据归档
+├── PRD.md                    # Sole authoritative PRD (v1.3.1)
+├── AGENTS.md                 # Mandatory engineering & safety red lines
+├── CONTRIBUTING.md           # Contribution & PR workflow (English)
+├── SECURITY.md               # Security boundaries & vulnerability SLA (English)
+├── CHANGELOG.md              # Changelog (English)
+├── .golangci.yml             # golangci-lint v2 rules
+├── go.mod                    # Go module root (Phase 0 zero-dependency scaffold)
+├── cmd/                      # Binary entrypoints (server, lite, full, manager, runner, cli)
+├── pkg/                      # Shared protocol & non-blocking Observer SDK
+├── internal/                 # Strictly isolated internal domains
+├── web/                      # Web Dashboard placeholder (Vue 3 + TypeScript + Vite)
+├── desktop/                  # Windows Full client placeholder (Wails + signed wintun.dll)
+├── upstream/                 # 4 isolated upstream patch tracks
+├── deploy/                   # Docker Compose & systemd templates
+├── docs/                     # Engineering specs, ADRs & Chinese docs (docs/zh-CN/)
+├── scripts/                  # Doc & CI verification scripts
+└── test/                     # Automated boundary tests (arch/) & Phase 0 evidence (phase0/)
 ```
 
 ---
 
-## 本地开发环境要求
+## Local Toolchain & Checks
 
-当前仓库基础骨架验证环境：
+- **Go**: `1.26+` (verified on `go1.26.1`)
+- **Node.js / pnpm**: `Node 22+` / `pnpm 11+` (for upcoming `web/` & `desktop/` frontend)
+- **Git**: `2.40+`
 
-- **Go**：1.26+（当前验证基线 `go1.26.1`）
-- **Node.js / pnpm**：Node 22+ / pnpm 11+（后续用于 `web/` 与 `desktop/` 前端构建）
-- **Git**：2.40+
-- **Docker / Android SDK / Wails**：按后续各 Phase 模块按需启用
-
-常用本地自检命令：
+Run local verification before every commit:
 
 ```powershell
+gofmt -l .
 go vet ./...
-go test ./...
+go test -race ./...
 powershell -ExecutionPolicy Bypass -File scripts/check-docs.ps1
 ```
 
 ---
 
-## 许可证状态声明（TBD）
+## License Status (TBD)
 
-依据 [PRD.md](PRD.md)（`11.4` 节与 `A10`），本项目最终许可证（建议 `pkg/sdk` 采用 MIT、主仓库采用 MIT 或 Apache-2.0）以及上游衍生制品（Tailscale、Mihomo/FlClash GPL 上游、Windows Wintun 驱动）的具体分发义务，将在完成依赖与商标审查并由项目负责人确认后正式落盘 `LICENSE` 与 `NOTICE` 文件。在此之前，禁止在仓库中擅自添加或伪造许可证声明。
+Per [PRD.md](PRD.md) (`11.4` and `A10`), the final project license (`MIT` recommended for `pkg/sdk`, `MIT` or `Apache-2.0` for the main repository) and upstream distribution obligations (Tailscale BSD-3-Clause, Mihomo/FlClash GPL-3.0, Windows `wintun.dll`) will be finalized after full dependency and trademark review by the project maintainer before adding `LICENSE` and `NOTICE`.

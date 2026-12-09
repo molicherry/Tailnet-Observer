@@ -82,3 +82,39 @@
 | `AT33` | P0 | 真机 E2E（未 root Android） | `test/phase0/g03-android-flclash/` | 原 UI 改动、订阅直配失效、未隔离目标凭据 |
 | `AT34` | P0 / P1 | 安全审计 / 集成 | `internal/manager`、`internal/server` | 复用审批会话、明文审批、P1 Webhook SSRF 未拦截 |
 
+---
+
+## 5. 测试编写、构建标签与覆盖率细则
+
+### 5.1 Go 构建标签隔离
+
+| 运行模式 | 构建标签 | 触发方式 | 适用测试类型 |
+|---|---|---|---|
+| **默认本地 / CI 测试** | 无标签 | `go test -race ./...` | 纯单元测试、Go AST 边界守卫（`test/arch`）、基于 `httptest` / 内存队列 / 临时目录的快速确定性测试 |
+| **集成测试** | `//go:build integration` | `go test -tags=integration -race ./...` | Docker Compose 拓扑、受控本地 `tailscaled`、SQLite 并发压测与真实控制平面沙盒联调 |
+| **真机端到端测试** | `//go:build e2e` | `go test -tags=e2e ./...` | 未 root Android 实机 FlClash APK、Windows x64 实机驱动/服务安装、VPS 真实 DERP 部署演练 |
+
+> **红线**：不带标签的 `go test ./...` 严禁依赖外网、Tailscale 真实账号、Docker Daemon 或人工交互，必须离线秒级完成。
+
+### 5.2 测试编写工程规范
+
+1. **表驱动与独立上下文**：状态机、协议校验、诊断规则（`R01–R15`）与边界条件优先采用表驱动测试（`t.Run(...)`）；所有并发与异步队列测试必须通过 `go test -race`。
+2. **零外部副作用与假时钟**：
+   - 文件与 SQLite 测试统一使用 `t.TempDir()` 与独立内存/临时库文件；
+   - `T77`（时钟偏移/迟到聚合）与 `T80`（DERP 5 分钟确认超时自动回退）必须通过可注入时钟接口测试，严禁在单元测试中使用长 `time.Sleep`。
+3. **核心红线必测项**：
+   - 凡涉及遥测、队列、日志、导出的包，必须包含构造含 `tskey-` / `token` / 私钥 / 业务载荷的测试输入并断言输出中零明文泄漏（`T40`）；
+   - 凡涉及客户端切换目标或 TLS 校验的包，必须验证「换目标不复用旧凭据/队列」与「错误证书拒绝且不降级 HTTP」。
+4. **测试数据脱敏**：测试固件、黄金输出与示例日志严禁出现真实用户的 Auth Key、Agent Token、私钥、生产域名或真实公网 IP（使用 RFC 5737 / `.example.com` / 占位符）。
+
+### 5.3 模块覆盖率最低基线（自 Phase 1 生效）
+
+| 包路径 | 最低语句覆盖率建议 | 说明 |
+|---|---|---|
+| `pkg/protocol`、`internal/diagnostics` | **≥ 80%** | 协议编解码、幂等键、时钟估计与诊断规则核心逻辑 |
+| `internal/manager`、`internal/runner` | **≥ 80%** | 审批校验、HuJSON/ETag 冲突、`T80` 回退状态机与白名单边界 |
+| `pkg/sdk`、`internal/server`、`internal/storage` | **≥ 70%** | 非阻塞队列、拨号隔离、Tunnel Origin 路由过滤、SQLite WAL 热备与分批清理 |
+
+> 覆盖率指标用于发现未覆盖分支，严禁通过无断言占位测试或跳过/放宽断言来刷高覆盖率（`AGENTS.md` 第 1 节）。
+
+
