@@ -9,6 +9,21 @@ Tailnet Observer 是一个面向公众发布的开源、自托管、Tailnet 原�
 
 ---
 
+## 我该下载哪个产物？（按场景速查）
+
+首次部署只需先启动 **1 台 `observer-server`**，后续其余客户端与 DERP 节点均由 Server Web 后台的「添加设备 / 添加 VPS」向导直接给出精准下载链接与配置（详见 [.github/release-template.md](../../.github/release-template.md) 与 [docs/DEPLOYMENT.md](../DEPLOYMENT.md)）：
+
+| 你的使用场景 / 设备 | 对应产物 | 说明 |
+|---|---|---|
+| **中控后台（必装，1 台）** | `docker compose`（`observer-server`） | 核心监控、诊断与 Web 后台；需要自动管 DERP 加 `--profile derp` |
+| **已装原版 Tailscale，不想动原有 VPN** | `observer-agent-lite` | 轻量只读采集，不替换原客户端（`Linux` / `Docker` / `Windows`） |
+| **想替代原版 Tailscale、获取逐链路精确流量** | `Observer-Setup-x64.exe`（Windows）<br>`observer-agent-full`（Linux/Docker） | 内置增强核心；Windows 版复用官方微软 WHQL 签名 `wintun.dll` |
+| **通过 FlClash / Mihomo 接入 Tailnet** | `FlClash-Observer-arm64.apk`（Android）<br>`mihomo-observer`（Linux/Windows/Docker） | 复用原有出站 `tsnet`，FlClash 原 UI 完全不改（`D07`） |
+| **自建 DERP 中继 VPS（可选）** | `observer-derp-runner` | **仅装在受管 DERP VPS 上**，普通设备切勿下载安装 |
+| **独立命令行与 `doctor` 自检** | `observer-cli` | 随套件分发或独立下载使用（`T75`） |
+
+---
+
 ## 核心文档索引
 
 | 文档 | 说明 |

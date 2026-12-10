@@ -9,6 +9,21 @@ Tailnet Observer is an open-source, self-hosted, Tailnet-native network observab
 
 ---
 
+## Quick Artifact Selection (Which Download Do I Need?)
+
+Start with **1× `observer-server`**, then follow the Server Web UI (**Agents → Add Device** or **DERP → Add VPS**) for guided downloads and scoped tokens (full template in [.github/release-template.md](.github/release-template.md) and [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)):
+
+| Scenario / Device | Artifact / Mode | Purpose |
+|---|---|---|
+| **Control Server (Required, 1 host)** | `docker compose` (`observer-server`) | Monitoring, diagnostics, Web UI (add `--profile derp` for `observer-derp-manager`) |
+| **Existing official Tailscale (keep VPN untouched)** | `observer-agent-lite` | Lightweight read-only LocalAPI collector (`Linux` / `Docker` / `Windows`) |
+| **Replace official Tailscale (per-peer/path metrics)** | `Observer-Setup-x64.exe` (Windows)<br>`observer-agent-full` (Linux/Docker) | Patched Tailscale core; Windows bundles upstream signed `wintun.dll` |
+| **FlClash / Mihomo proxy nodes** | `FlClash-Observer-arm64.apk` (Android)<br>`mihomo-observer` (Linux/Windows/Docker) | Reuses existing outbound `tsnet`; zero FlClash UI changes (`D07`) |
+| **Self-hosted DERP VPS only (Optional)** | `observer-derp-runner` | **Only for managed DERP VPS hosts** (never install on regular PCs/phones) |
+| **Standalone CLI / `doctor`** | `observer-cli` | Query, diagnostics, and preflight checks (`T75`) |
+
+---
+
 ## Documentation Index
 
 | Document | Purpose |

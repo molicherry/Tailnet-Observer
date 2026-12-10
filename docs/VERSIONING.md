@@ -43,15 +43,15 @@
 
 ## 3. 发布产物清单、签名与上游合规（`PRD 11.3`, `11.4`, `T56`）
 
-每次正式发布（`v0.x` 里程碑制品及 `v1.0.0+`）必须配套发布以下校验与合规文件：
+每次正式发布（`v0.x` 里程碑制品及 `v1.0.0+`）统一使用 [.github/release-template.md](../.github/release-template.md) 模板，按统一命名规范（`<component>_vX.Y.Z_<os>_<arch>.tar.gz`/`.zip`、`Observer-Setup-vX.Y.Z-x64.exe`、`FlClash-Observer-vX.Y.Z-arm64-v8a.apk`）配套发布以下校验与合规文件：
 
 | 产物 / 清单 | 发布与校验要求 |
 |---|---|
-| 二进制与镜像 | `observer-server`、`observer-agent-lite`、`observer-agent-full`、`observer-derp-manager`、`observer-derp-runner`、`observer-cli`（覆盖支持平台矩阵） |
-| Windows 客户端 | `Observer-Setup-x64.exe` / MSI（应用层允许未签名；**驱动层复用合规上游微软 WHQL 签名 `wintun.dll`**；不得要求关闭安全防护） |
-| Android 客户端 | `FlClash-Observer-arm64.apk`（使用项目独立 Release Keystore 签名；签名密钥与普通 CI 凭据物理隔离） |
-| 校验与签名清单 | 全部制品的 `SHA256SUMS` + **独立签名发布清单 + 可信验证公钥** + 构建溯源（不得将 SHA-256 哈希宣称为发布者身份认证） |
-| 合规文档与源码 | `SBOM`、`LICENSE`、`NOTICE`、第三方声明、版本兼容矩阵（`T57`）、对应上游补丁与 **GPL 衍生制品（Mihomo/FlClash）完整对应源码及构建脚本** |
+| 二进制与镜像 | `observer-server`、`observer-agent-lite`、`observer-agent-full`、`observer-derp-manager`、`observer-derp-runner`（附同 revision `derper` 及验证 `tailscaled`）、`observer-cli`（覆盖支持平台矩阵） |
+| Windows 客户端 | `Observer-Setup-vX.Y.Z-x64.exe` / MSI（应用层允许未签名；**驱动层复用合规上游微软 WHQL 签名 `wintun.dll`**；不得要求关闭安全防护） |
+| Android 客户端 | `FlClash-Observer-vX.Y.Z-arm64-v8a.apk`（使用项目独立 Release Keystore 签名；签名密钥与普通 CI 凭据物理隔离） |
+| 校验与签名清单 | 全部制品的 `SHA256SUMS` + **独立签名发布清单（`RELEASE_MANIFEST.txt.sig`）+ 可信验证公钥** + 构建溯源（不得将 SHA-256 哈希宣称为发布者身份认证） |
+| 合规文档与源码 | `SBOM`、`LICENSE`、`NOTICE`、第三方声明、版本兼容矩阵（`T57`）、对应上游补丁与 **GPL 衍生制品（`mihomo-observer` / `FlClash-Observer`）完整对应源码及构建脚本** |
 
 ---
 

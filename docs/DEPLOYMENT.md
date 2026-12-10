@@ -60,3 +60,17 @@ proxies:
 ```
 
 > **信任风险提示**：`token` 以明文随用户所选订阅分发，订阅托管方与分发链路均可读取该凭据；请务必仅在自行控制或可信的私有订阅中使用，为每个节点签发独立可撤销 Token，切勿将含有效凭据的订阅公开分享。
+
+---
+
+## 4. 用户选型指引与防装错设计（4 层分流机制）
+
+为避免普通用户在 9 类发布产物中选错，项目采用以下 4 层分流与防误装机制（对应 [PRD.md](../PRD.md) 第 10 节、`T22`、`T75`）：
+
+1. **单一入门入口**：首次安装只需在 1 台长期在线服务器启动 **`observer-server`**（`docker compose up -d`），无需预先理解其余组件。
+2. **Server Web 交互式添加向导**：
+   - 在 **Agents → 添加设备** 选择目标设备类型（Linux/Docker/Windows/Android FlClash/独立 Mihomo）与接入意图（保留原版 Tailscale → 推荐 `observer-agent-lite`；替换为增强核心 → `observer-agent-full` / `Observer-Setup-x64.exe`），系统直接给出**唯一对应下载链接、SHA-256 校验命令及带 `server_node_id` 的最小配置**；
+   - 在 **DERP → 添加候选 VPS** 仅在需要自建中继时提供 `observer-derp-runner` 引导命令。
+3. **场景分组 Release 页面**：所有正式 GitHub Release 统一采用 [.github/release-template.md](../.github/release-template.md) 顶部速查表与分组清单，显式标明 `observer-derp-runner` 仅用于 DERP VPS。
+4. **安装器与 `doctor` 冲突预检**：在已运行原版 `tailscaled` 的主机安装或启动 `observer-agent-full` 时，预检机制检测到已有核心即中止自动覆盖，明确提示「无侵入监控请改用 `observer-agent-lite`，或按 `T22` 安全迁移流程备份停旧后再切换」。
+

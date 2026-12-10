@@ -33,3 +33,16 @@
 1. **跟踪与评估**：定期比对上述 4 条上游安全公告（对应 `SECURITY.md` 的 24 小时评估 / 7 天修复目标）；
 2. **重放与回归**：在独立分支重放最小观测补丁，执行对应上游兼容矩阵测试（`G01–G03`、`AT01`、`AT08`、`AT09`、`AT28`）；
 3. **版本升级安全**：发布新版本必须保留可恢复的旧状态或明确的不兼容提示，禁止静默降级状态目录。
+
+---
+
+## 4. 仓库边界与分仓演进策略
+
+本项目采用**「1 个自研主仓库 + 按需拆分的第三方上游 Fork 仓库」**策略，避免把纯自研 Go 组件强行拆分导致跨仓协议协调成本失控，同时确保 GPL-3.0 上游合规与异构构建隔离：
+
+| 仓库归属 | 包含内容 | 分仓原则与阶段 |
+|---|---|---|
+| **主仓库（`Tailnet-Observer`）** | 全部 6 个自研 Go 组件（`server`、`agent-lite`、`agent-full`、`derp-manager`、`derp-runner`、`cli`）、`pkg/protocol`、`pkg/sdk`、`web/`（Vue 3）、`desktop/`（Windows Wails） | **始终保留在主仓库，不拆仓**（共享强协同协议与 [test/arch/boundary_test.go](../test/arch/boundary_test.go) 编译期边界守卫，运行期各自独立部署） |
+| **建议独立 Fork 仓库（2 个）** | 1. **`mihomo-observer`**（基于 `MetaCubeX/mihomo`，GPL-3.0）<br>2. **`FlClash-Observer`**（基于 `chen08209/FlClash`，GPL-3.0，Flutter/Android NDK/Gradle） | Phase 0–2 暂在 `upstream/` 维护原型补丁；**进入 Phase 3B 公开发布前拆为独立公开 Fork 仓库**（自然满足 GPL 源码公开义务与上游 rebase 节奏），主仓锁定其固定 commit 并在总 Release 汇总下载入口 |
+| **条件性 Fork（2 个）** | 3. **`tailscale`**（基于官方 `tailscale/tailscale`，BSD-3-Clause）<br>4. **`metacubex-tailscale`**（基于 MetaCubeX 分支，BSD-3-Clause） | **默认以轻量 `.patch` 补丁轨形式保留在主仓 `upstream/`**；仅当后续需要长期高频同步上游并携带大量补丁时，再拆出独立 Fork 仓库 |
+
