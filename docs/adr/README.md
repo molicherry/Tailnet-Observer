@@ -11,3 +11,4 @@
 ## 目录
 
 - [0000-template.md](0000-template.md) — ADR 标准模板
+- [0001-pin-upstream-commits.md](0001-pin-upstream-commits.md) — 锁定 Phase 0 上游源码版本与 G01–G03 最小补丁方案

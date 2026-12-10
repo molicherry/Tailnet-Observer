@@ -12,7 +12,7 @@ if ($rootPrds.Count -ne 1 -or $rootPrds[0].Name -ne 'PRD.md') {
 
 # 2. Check all Markdown files for balanced fences, Mermaid hygiene, and broken relative links
 $mdFiles = Get-ChildItem -Path $repoRoot -Recurse -Filter '*.md' -File |
-    Where-Object { $_.FullName -notmatch '\\\.git\\' -and $_.FullName -notmatch '\\node_modules\\' }
+    Where-Object { $_.FullName -notmatch '\\\.git\\' -and $_.FullName -notmatch '\\node_modules\\' -and $_.FullName -notmatch '\\upstream\\[^\\]+\\src\\' }
 
 $linkRegex = [regex]'\[[^\]]+\]\(([^)\s]+)(?:\s+"[^"]*")?\)'
 $inlineCodeRegex = [regex]'`[^`]*`'

@@ -11,11 +11,11 @@
 
 | 补丁轨 | 上游仓库 | 用途 | 固定 Commit（Phase 0 冻结） |
 |---|---|---|---|
-| `upstream/tailscale` | `github.com/tailscale/tailscale` | `Agent Full` 系统核心与 `derper`/同 revision 验证 `tailscaled` | `TBD (Phase 0)` |
-| `upstream/metacubex-tailscale` | MetaCubeX 维护的 Tailscale 分支 | Mihomo 内置 `tsnet` 的最小路径与流量计数钩子 | `TBD (Phase 0)` |
-| `upstream/mihomo` | `github.com/MetaCubeX/mihomo` | `Agent Embedded` 适配器、订阅配置透传、生命周期钩子 | `TBD (Phase 0)` |
-| `upstream/flclash` | `github.com/chen08209/FlClash` | 仅必要非 UI 构建与内核配置传递集成（**严禁改动 Flutter UI**） | `TBD (Phase 0)` |
-| 驱动预编译二进制 | `wintun.net` | Windows Full 复用微软 WHQL 签名的 `wintun.dll` | `TBD (Phase 0)` |
+| `upstream/tailscale` | `github.com/tailscale/tailscale` | `Agent Full` 系统核心与 `derper`/同 revision 验证 `tailscaled` | `v1.106.4` (`495fc46e0376ace00c2c941cafd9d43a7be01e73`) |
+| `upstream/metacubex-tailscale` | `github.com/metacubex/tailscale` | Mihomo 内置 `tsnet` 的最小路径与流量计数钩子 | `v0.0.0-20260821153257-ff0ecd818181` (`ff0ecd81818198276db45f60d6912b4ef518fac4`) |
+| `upstream/mihomo` | `github.com/MetaCubeX/mihomo` | `Agent Embedded` 适配器、订阅配置透传、生命周期钩子 | `v1.19.34` (`0455d0d28c4526937380505153e65a843d8612e8`) |
+| `upstream/flclash` | `github.com/chen08209/FlClash` | 仅必要非 UI 构建与内核配置传递集成（**严禁改动 Flutter UI**） | `v0.9.5` (`deba70d80d2af509171f9c6465de9d14719f0399`; `core/Clash.Meta` @ `fea29264f541cba170bb8b7dda84697aa1dbcc3b`) |
+| 驱动预编译二进制 | `wintun.net` | Windows Full 复用微软 WHQL 签名的 `wintun.dll` | `TBD (G04 Windows 实机验证)` |
 
 ---
 
