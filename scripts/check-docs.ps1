@@ -49,8 +49,10 @@ foreach ($file in $mdFiles) {
             continue
         }
 
-        # Strip inline code spans before scanning Markdown links
-        $cleanLine = $inlineCodeRegex.Replace($line, '')
+        # Blank out inline code spans before scanning Markdown links, but keep a
+        # placeholder: replacing with '' turns [\`x\`](path) into [](path), which the
+        # link regex then skips, silently exempting every backtick-labelled link.
+        $cleanLine = $inlineCodeRegex.Replace($line, 'CODE')
         foreach ($match in $linkRegex.Matches($cleanLine)) {
             $rawTarget = $match.Groups[1].Value.Trim('<', '>')
             if ([string]::IsNullOrWhiteSpace($rawTarget)) { continue }

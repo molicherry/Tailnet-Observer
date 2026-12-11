@@ -15,7 +15,7 @@
 | `FlClash` | `https://github.com/chen08209/FlClash.git` | `v0.9.5` (`deba70d80d2af509171f9c6465de9d14719f0399`) | `.gitmodules` 固定子模块 `core/Clash.Meta`；`build_config.yaml` 声明 `tags: with_gvisor`（未启用 `no_tailscale`） |
 | `FlClash` 内嵌 `core/Clash.Meta` | `https://github.com/chen08209/Clash.Meta.git` | `fea29264f541cba170bb8b7dda84697aa1dbcc3b` | `go.mod` 声明 `go 1.20`；关键文件与 `mihomo v1.19.34` 零字节差异，支持 `0001` 与 `0002` 无修改顺序应用 |
 | `mihomo`（基线对照） | `https://github.com/MetaCubeX/mihomo.git` | `v1.19.34` (`0455d0d28c4526937380505153e65a843d8612e8`) | 补丁 [`0001-tailscale-observer-lifecycle.patch`](../../../upstream/mihomo/0001-tailscale-observer-lifecycle.patch) + [`0002-tailscale-inbound-forwarding.patch`](../../../upstream/mihomo/0002-tailscale-inbound-forwarding.patch) 均严格限定 `adapter/` |
-| `metacubex-tailscale` | `https://github.com/metacubex/tailscale.git` | `ff0ecd81818198276db45f60d6912b4ef518fac4` | `FlClash` `core/go.mod` 直接固定相同版本 `v0.0.0-20260821153257-ff0ecd818181`，兼容 G01 [`0001-magicsock-observer-hooks.patch`](../../../upstream/metacubex/tailscale/0001-magicsock-observer-hooks.patch) |
+| `metacubex-tailscale` | `https://github.com/metacubex/tailscale.git` | `ff0ecd81818198276db45f60d6912b4ef518fac4` | `FlClash` `core/go.mod` 直接固定相同版本 `v0.0.0-20260821153257-ff0ecd818181`，兼容 G01 [`0001-magicsock-observer-hooks.patch`](../../../upstream/metacubex-tailscale/0001-magicsock-observer-hooks.patch) |
 | 测试硬件 / OS / 工具链 | Linux `linux/amd64` | `go1.24.3`（`GOTOOLCHAIN=auto` 下验证 `go1.27.4`）、Flutter `3.50.0` / Dart `3.14.0` | 存在 `/opt/android-sdk` 与 `adb`，缺失 `/opt/android-ndk`（`FlClash` CI 使用 NDK `r28c` / `28.2.13676358`）且无连接 Android 真机 |
 
 ### 1.1 Go 工具链与 `build_config.yaml` 对齐核查

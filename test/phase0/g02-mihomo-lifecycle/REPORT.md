@@ -13,7 +13,7 @@
 | 仓库 / 组件 | 仓库 URL / 来源 | 固定 Commit / 版本 | 校验和 / 备注 |
 |---|---|---|---|
 | `mihomo` | `https://github.com/MetaCubeX/mihomo.git` | `v1.19.34` (`0455d0d28c4526937380505153e65a843d8612e8`) | `go.mod` 声明 `go 1.20`；基础补丁 [`0001-tailscale-observer-lifecycle.patch`](../../../upstream/mihomo/0001-tailscale-observer-lifecycle.patch)（`4 files changed, 1607 insertions(+), 31 deletions(-)`）+ 叠加补丁 [`0002-tailscale-inbound-forwarding.patch`](../../../upstream/mihomo/0002-tailscale-inbound-forwarding.patch)（`4 files changed, 1311 insertions(+)`），均零 `go.mod`/`go.sum` 修改 |
-| `metacubex-tailscale` | `https://github.com/metacubex/tailscale.git` | `ff0ecd81818198276db45f60d6912b4ef518fac4` | 挂载 G01 补丁 [`0001-magicsock-observer-hooks.patch`](../../../upstream/metacubex/tailscale/0001-magicsock-observer-hooks.patch) 提供 `MagicSock` 计数与订阅接口 |
+| `metacubex-tailscale` | `https://github.com/metacubex/tailscale.git` | `ff0ecd81818198276db45f60d6912b4ef518fac4` | 挂载 G01 补丁 [`0001-magicsock-observer-hooks.patch`](../../../upstream/metacubex-tailscale/0001-magicsock-observer-hooks.patch) 提供 `MagicSock` 计数与订阅接口 |
 | 测试硬件 / OS / 工具链 | Linux `linux/amd64`，Intel Xeon @ 2.30GHz（2 vCPU）；真实联调为 Debian 12 / AMD EPYC 7K83 | 单测 `go1.24.3`；真实联调 `go1.27.5` | 仅测试时临时使用 `replace` 指向本地 `metacubex-tailscale`，导出补丁严格限定 `adapter/`；真实联调已接入真实 Tailnet 控制平面（见 3.3） |
 
 ### 1.1 补丁结构与生命周期契约
@@ -224,6 +224,34 @@ ok  	github.com/metacubex/mihomo/adapter/outbound	1.514s
 
 - 干净克隆 `mihomo @ 0455d0d2` 上 `0001` → `0002` 依次 `git apply --check` / `git apply` 均退出 `0`（`MIHOMO_STACKED_APPLY_OK`）。
 - `go vet -tags with_gvisor ./adapter ./adapter/outbound`、`go build -tags "with_gvisor,no_tailscale" ./adapter ./adapter/outbound` 退出 `0`；`rg -n "InsecureSkipVerify"` 零匹配。
+
+### 3.5 独立复现与安全护栏静态核查（2026-12-11）
+
+3.4 为补丁作者一侧的记录。本节由独立环境对同一 `0002` 补丁重新应用，并逐条核对其实现是否与 [`ADR-0002`](../../../docs/adr/0002-tailscale-inbound-forwarding.md) 第 3 节的安全护栏一致。
+
+**独立复现**（在已应用 `0001` 的 `mihomo @ 0455d0d2` 工作树上叠加，Debian 12 / `go1.27.5`）：
+
+- `git apply --check` 与 `git apply` 均退出 `0`，落地后为 `3 modified + 2 new`（`tailscale.go`、`tailscale_inbound.go`、`tailscale_inbound_test.go`、两个 `*_observer_test.go`）。
+- `go test -tags with_gvisor -race -run TestTailscaleInbound ./adapter ./adapter/outbound`：`ok 1.148s` / `ok 1.417s`，5 个测试全部 `PASS`。
+- 与既有 `TestTailscale*` 合并运行：`ok 1.170s` / `ok 1.479s`，`0001` 的 observer 行为无回归。
+- `go vet -tags with_gvisor` 与 `gofmt -l adapter/` 均无输出。
+
+**安全护栏静态核查**：
+
+| `ADR-0002` §3 护栏 | 核查方式 | 结果 |
+|---|---|---|
+| 严禁调用 `ListenFunnel` | 全补丁检索 | `0` 次出现 |
+| `funnel: true` 必须拒绝 | `validateSingleTailscaleInbound` | 返回 `Tailscale Funnel public exposure is forbidden` |
+| `allow-lan: true` 必须拒绝 | 同上 | 返回 `non-loopback LAN forwarding is forbidden` |
+| 目标仅限字面回环 | `targetAddr.Unmap()` + `!IsLoopback()` | 域名 / LAN / CGNAT / FakeIP / 未指定地址全部拒止，19 个矩阵用例覆盖 |
+| 独立直连回环拨号，严禁经代理或 TUN | 拨号实现 | `&net.Dialer{Timeout: tailscaleInboundDialTimeout}` 直接拨回环，无 proxy dialer 参与 |
+| 有界并发与超时 | 连接准入 | `make(chan struct{}, spec.maxConnections)` 信号量；`rejectedConns` 计数拒绝 |
+| 上限常量与 ADR 一致 | 常量定义 | `64 / 512 / 300s / 3600s`，与 ADR 第 3.1 条逐一对应 |
+| 复用同一 `tsnet.Server`，禁止第二个节点 | 启动路径 | `outbound.inbounds.startAsync(ctx, ensureStarted, outbound.server)`，`provider.Listen` 即 `server.Listen`；生产代码中无 `tsnet.Server{...}` 新建 |
+| 空 `inbounds` 保持 `T32` 惰性 | `TestTailscaleInbound_LazyStartPreservedWhenEmpty` | `PASS` |
+| 与 `observer.enabled` 解耦 | `TestTailscaleInbound_DecoupledFromObserverDisabled` | `PASS` |
+
+**结论**：独立复核与 3.4 一致，`0002` 的实现与 `ADR-0002` 护栏逐条对齐，未发现越界实现；`AT35` 的真实 Tailnet 反向入站与 Android 真机验证仍未执行。
 
 ---
 
