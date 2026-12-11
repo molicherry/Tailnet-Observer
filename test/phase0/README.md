@@ -12,3 +12,5 @@
 - `g06-derp-runner/` — Runner 最小权限、同 revision `tailscaled`、DNS-01 与 `T80` 回退状态机验证
 - `g07-isolation/` — Manager 独立审批、Tunnel Origin 隔离、时钟估计与缓存故障注入
 - `g08-benchmarks/` — 资源、吞吐、电量与数据库压测基线数据（冻结 ADR 依据）
+
+八个 gate 的当前结论、剩余阻塞按资源分类、以及 Phase 0 的退出判定，统一见 [`docs/PHASE0-EXIT-REVIEW.md`](../../docs/PHASE0-EXIT-REVIEW.md)。新增或更新任一 gate 报告后，应同步刷新该评审的第 2 节状态表。
