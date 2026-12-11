@@ -253,19 +253,64 @@ ok  	github.com/metacubex/mihomo/adapter/outbound	1.514s
 
 **结论**：独立复核与 3.4 一致，`0002` 的实现与 `ADR-0002` 护栏逐条对齐，未发现越界实现；`AT35` 的真实 Tailnet 反向入站与 Android 真机验证仍未执行。
 
+### 3.6 `AT35` 非 Android 侧实测：真实 Tailnet 反向入站（2026-12-11）
+
+`AT35` 原文要求「在 Mihomo 与 Android 未 root 实机验证」。Android 侧需要真机，但 **Mihomo 侧不需要**：本机已在真实 Tailnet 内，可直接用同一 Tailnet 的另一个节点发起反向连接。本节补的正是这一半。
+
+**被测配置**（刻意**不配置** `observer`，以同时验证 `T44` 的 `inbounds` / `observer` 解耦）：
+
+```yaml
+proxies:
+  - name: ts-at35
+    type: tailscale
+    hostname: mihomo-at35
+    auth-key: tskey-auth-<redacted>
+    state-dir: <SAFE_PATHS 内路径>
+    ephemeral: true
+    inbounds:
+      - name: loopback-http
+        network: tcp
+        listen: ":18080"
+        target: "127.0.0.1:18080"
+```
+
+被测端另起一个仅绑定回环的 HTTP 服务（`127.0.0.1:18080`，响应体 `AT35-LOOPBACK-OK`），随后从**同 Tailnet 的另一个节点**发起请求。
+
+**实测结果**（两次独立运行）：
+
+```text
+RESULT loopback=OK addr=127.0.0.1:18080
+RESULT parse=OK (observer omitted)
+run #1  node=100.64.0.2  GET /  -> HTTP 200  7.741 ms  body=AT35-LOOPBACK-OK
+run #2  node=100.64.0.3  GET /  -> HTTP 200  6.899 ms  body=AT35-LOOPBACK-OK
+```
+
+**同时验证的三项护栏**：
+
+| `ADR-0002` 要求 | 实测 |
+|---|---|
+| 监听仅存在于 `tsnet` 用户态，不绑定宿主网卡 | 运行期间宿主 `ss -lntp` 仅出现 `127.0.0.1:18080`（回环服务自身），**无 `0.0.0.0:18080`** |
+| 复用同一 `tsnet.Server`，不新增逻辑节点 | 单次运行只注册一个节点；两次运行的节点名相同但地址不同，属两次独立运行各自的 ephemeral 注册 |
+| `inbounds` 与 `observer` 解耦（`T44`） | 未配置任何 `observer` 段，入站转发仍正常接受并转发 |
+
+**由此确认**：`AT35` 的非 Android 部分已通过真实 Tailnet 验证——`proxies[].inbounds` 能在真实控制平面下监听本节点 Tailnet TCP 端口、将流量转发到字面回环目标，且宿主侧不产生任何广域监听。
+
+**本节未覆盖**：Android 真机侧（`AT09`/`AT10`/`AT33`/`AT35` 的 FlClash 实机行为）、`inbounds` 目标为非回环地址时的运行期拒绝（该路径已由 3.4 的 20 例拒绝矩阵在构造阶段覆盖）。
+
 ---
 
 ## 4. 准入结论与遗留风险
 
-- **结论**：`IN_PROGRESS`（解析、生命周期、并发竞态、裁剪编译、**真实控制平面入网**及 `T81` 入站转发补丁单元测试与叠加兼容性均已验证；剩余风险为 `Observer Server` 上报端到端联调、重载泄漏真网验证，以及真实 Tailnet 对端反向接入 `AT35` 实测，暂不得标为 `PASS`）
+- **结论**：`IN_PROGRESS`（解析、生命周期、并发竞态、裁剪编译、**真实控制平面入网**、`T81` 入站转发补丁单元测试与叠加兼容性、以及**真实 Tailnet 反向入站（`AT35` 非 Android 侧）**均已验证；剩余风险为 `Observer Server` 上报端到端联调、重载泄漏真网验证与 Android 真机侧验收，暂不得标为 `PASS`）
 - **已验证项**：
   1. `adapter.ParseProxy` YAML 透传、互斥凭据与 FakeIP/非 Tailnet 地址拒止、配置及 Underlay `ErrSummary` 秘钥正则脱敏、`NewTailscale` 惰性不唤醒、异步非阻塞 `startServer`/`bootstrapAndRun` 启动、10 轮热重载 `runtime.NumGoroutine()` 归回基线（0 泄漏）、同 `StateDir`/节点去重与主所有者 `Close()` 故障切换接管（`promoteToPrimary`）及只读 Underlay 证据包装。
   2. **真实 Tailnet 控制平面入网**：`DialContext` 经 `ensureStarted` 触发真实 `tsnet.Server.Start()`，2.102 s 完成握手并对三个真实对端建立 TCP 连接，`Close()` 正常返回（见 3.3）。
   3. **`proxies[].observer` 确被解析**：以冲突凭据与 FakeIP `server_tailnet_ip` 做负向对照，均返回带 `observer:` 前缀的校验错误，证明字段未被 `ParseProxy` 静默丢弃（见 3.3）。
   4. **`proxies[].inbounds`（`T81` / `0002`）离线全量契约**：`ParseProxy` YAML 解析、20 项拒绝矩阵（`Funnel`/`allow-lan`/域名/LAN/CGNAT/FakeIP/未指定地址/重复端口/越界参数）、空 `inbounds` 保持 `T32` 惰性、并发上限拦截、空闲超时断开、3 轮重载零 Goroutine 泄漏及 `observer.enabled: false` 完全解耦均在 `-race` 下通过。
+  5. **`AT35` 非 Android 侧真实反向入站**：在真实 Tailnet 中，同网另一节点经本节点 `tsnet` 监听端口反向访问，两次运行分别取得 HTTP `200`（7.741 ms / 6.899 ms），正文为被测回环服务的固定响应；运行期宿主 `ss -lntp` 仅见回环服务自身的 `127.0.0.1:18080`，**不存在 `0.0.0.0:18080`**，证明监听仅存在于 `tsnet` 用户态（见 3.6）。
 - **未验证项与剩余风险**：
   1. **完整 `Observer Server` 上报端到端联调未执行**：`tailscaleObserverRuntime` 当前仅覆盖本地采集订阅与快照循环，具体 HTTP/HTTPS/TLS/gRPC 上报通道需在接入 `pkg/sdk` 后与 `Observer Server` 联合实测。
-  2. **真实 Tailnet 对端反向入站接入（`AT35`）尚未实测**：3.4 的双向转发、并发上限与空闲超时使用本地监听桩（`fakeTailscaleListenerProvider`）；尚需在真实 Tailnet 双节点环境验证对端经由 `tsnet.Server.Listen` 反向访问本机环回服务的连通性及 ACL/防火墙边界。
+  2. **`AT35` 仅剩 Android 真机侧**：真实 Tailnet 的反向入站已由 3.6 验证（Mihomo 侧）；仍需在未 root Android 设备上验证 FlClash 实机行为，包括订阅导入后入站可用、`VpnService.protect` 防回环、Doze 保活与换订阅后的凭据隔离（`AT09`/`AT10`/`AT33`/`AT35`）。
   3. **重载零泄漏仅在单元测试层面验证**：3.1 与 3.4 的热重载基于局部测试桩，真实 `tsnet` 实例多轮重载资源收敛需在 Phase 1 复测。
   4. **多出站同 `StateDir` 去重未在真实控制平面下复现**：`promoteToPrimary` 接管路径仍需在真实 `tsnet` 实例上验证，当前证据来自单测。
   5. **`HomeDir` / `SAFE_PATHS` 部署约束需写入文档**：`state-dir` 必须位于 Mihomo `C.Path.HomeDir()`（或其相对路径）之下，或显式列入 `SAFE_PATHS`，否则 `IsSafePath` 直接拒绝（见 3.3）。

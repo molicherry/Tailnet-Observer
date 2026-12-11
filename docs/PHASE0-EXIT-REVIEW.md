@@ -23,7 +23,7 @@
 | Gate | 结论 | 离线可复现证据 | 真实环境证据 | 阻塞资源 |
 |---|---|---|---|---|
 | `G01` | `IN_PROGRESS` | 双上游补丁、单测、`0 allocs/op` 基准、全包回归 | 真实 Tailnet 跨节点归因；`tcpdump` 字节零误差（`AT02`） | Peer Relay 拓扑、WAN 劣化构造 |
-| `G02` | `IN_PROGRESS` | 解析/脱敏/惰性/重载去重、`0002` 入站 20 项拒绝矩阵 | 真实控制平面入网（2.1 s）、三对端连通、`observer` 负向对照 | `Observer Server` 上报端到端（依赖 Phase 1）；真实 Tailnet 双节点反向入站（`AT35` 桌面/Mihomo 侧，可复用 `G02` §3.3 实网环境补测） |
+| `G02` | `IN_PROGRESS` | 解析/脱敏/惰性/重载去重、`0002` 入站 20 项拒绝矩阵 | 真实控制平面入网（2.1 s）、三对端连通、`observer` 负向对照、**真实 Tailnet 反向入站（`AT35` 非 Android 侧，HTTP 200）** | `Observer Server` 上报端到端（依赖 Phase 1）；Android 真机侧（`AT09`/`AT10`/`AT33`） |
 | `G03` | `IN_PROGRESS` | 源码链路核查、`0001`+`0002` 应用、`gomobile bind` 产出 45 MB `core.aar` | 无 | Android 真机（`AT09`/`AT10`/`AT33`/`AT35`）；Flutter SDK |
 | `G04` | `IN_PROGRESS` | 交叉编译、`wintun 0.14.1` 锁定与验签、SHA-256 清单脚本 | 无 | Windows 实机（`AT11`） |
 | `G05` | `IN_PROGRESS` | HuJSON/ETag/412/OAuth 原型全绿 | 无 | OAuth Client 凭据 |
@@ -37,7 +37,7 @@
 
 ### 3.1 已充分完成，无外部依赖
 
-- `G01` 的观测补丁与路径归因、`G02` 的出站实网入网与 `0002` 入站离线护栏、`G03` 的 Android 内核交付、`G04` 的 Windows 构建与 SHA-256 校验脚本；`G05`–`G08` 的全部离线原型。
+- `G01` 的观测补丁与路径归因、`G02` 的出站实网入网、`0002` 入站离线护栏与**真实 Tailnet 反向入站（`AT35` 非 Android 侧）**、`G03` 的 Android 内核交付、`G04` 的 Windows 构建与 SHA-256 校验脚本；`G05`–`G08` 的全部离线原型。
 
 ### 3.2 缺 OAuth Client（阻塞 `G05`）
 
@@ -95,7 +95,7 @@ Phase 1（`pkg/protocol` + `pkg/sdk`）不依赖第 3 节列出的任何外部�
 
 | 资源到位 | 立即执行 |
 |---|---|
-| 双节点真实 Tailnet（已有环境可复测） | `G02`：真实 Tailnet 对端经 `proxies[].inbounds` 反向访问本机环回服务，补齐 `AT35` 非 Android 侧实测 |
+
 | OAuth Client | `G05`：换取 token → `GET /acl` 取 `ETag` → `If-Match` 写入 → 过期 `ETag` 触发 `412` → 回滚 → HuJSON 注释比对 |
 | Android 真机 | `G03`：侧载 APK → 订阅导入 → `tsnet` 上报 → `AT10` 方案 A/C → `AT35` 反向入站 → Doze 保活 → 换订阅隔离 |
 | Windows 实机 | `G04`：安装 → 服务注册 → GUI/能力表比对 → TUN/RDP → 卸载残留 → SmartScreen 指引核对 |
