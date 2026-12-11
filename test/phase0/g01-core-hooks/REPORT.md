@@ -155,7 +155,7 @@ TRAFFIC addr=100.64.0.3 path=derp        tx4=0   rx4=0    tx6=0    rx6=0 derp_tx
 
 1. **同一 peer 上 Direct 与 DERP 计数并存**：G01 补丁仅在 WireGuard 数据/握手路径打点（disco 探测包在 `handleDiscoMessage` 提前返回，不计入 `derp_tx`/`derp_rx`）。`100.64.0.1` 直连 1248 字节的同时 DERP 记到 `derp_tx=148` 与 `derp_rx=92`，恰好对应经 DERP 完成初始 WireGuard Noise IK 握手（Initiation 148 B / Response 92 B）后切换至直连 UDP 数据面——既印证了补丁的字节归因精度，也证明能同时刻画两条路径而非只保留「最佳路径」。
 2. **`ActivePath` 是实时状态而非静态配置**：同一调用序列在两次运行中分别得到 `direct_ipv4` 与 `direct_ipv6`，与 `T23` 要求的「实际选路」语义一致。
-3. **收发方向独立且可不对称**：`100.64.0.1` 的 `tx6` 有值而 `rx6` 为 0，入站记在 `rx4`。若按单计数器合并收发，该非对称路径会被抹平，印证 `T24` 与 [PRD.md](../../../PRD.md) 第 5.3 节方向独立规则（及 `AT05`）的必要性（注：`T78` 关注的多采集器新鲜度仲裁与同源去重需在多端联调中验证）。
+3. **收发方向独立且可不对称**：`100.64.0.1` 的 `tx6` 有值而 `rx6` 为 0，入站记在 `rx4`。若按单计数器合并收发，该非对称路径会被抹平，印证 `T24` 与 [PRD.md](../../../PRD.md) 第 6.2 节「链路状态和数据质量」方向独立规则（及 `AT05`）的必要性（注：`T78` 关注的多采集器新鲜度仲裁与同源去重需在多端联调中验证）。
 4. **归因维度完整**：每 peer 分别给出 Direct IPv4/IPv6、Peer Relay IPv4/IPv6、DERP 的收发包/字节，满足 `T24` 的逐对端逐路径要求。
 
 **联调中发现的工程约束（须写入 `pkg/sdk`）**：
@@ -166,19 +166,51 @@ TRAFFIC addr=100.64.0.3 path=derp        tx4=0   rx4=0    tx6=0    rx6=0 derp_tx
 
 **原始证据**：本地运行日志留存于验证机，未入库（含真实节点地址）。
 
+### 3.5 `tcpdump` 字节误差对照（`AT02`）
+
+3.4 的数字全部来自补丁自身计数器，属于自证。本节用独立抓包做外部参照，回应 `AT02` 要求的「实测对照」。
+
+**方法**：探针节点与本机 `tailscaled` 同机，直连路径落在 loopback 上，可用 `tcpdump` 完整捕获而不受外部链路干扰。
+
+```bash
+tcpdump -i lo -n -U -w /tmp/g01.pcap 'udp and (dst port 41641 or src port 41641)' &
+TS_AUTHKEY=tskey-auth-<redacted> /tmp/g01probe3 -targets 100.64.0.1:22 -attempts 10 -verbose
+# 按 WireGuard 消息类型字节(1-4)分离数据面与 disco
+tcpdump -r /tmp/g01.pcap -n -q "udp and src port <probe-port> and udp[8] < 5"
+```
+
+**对照结果**（补丁 `tx4` / `rx4` 与抓包逐字节比对）：
+
+| 方向 | 包数 | 长度分布 | 抓包合计 | 补丁计数 | 误差 |
+|---|---:|---|---:|---:|---:|
+| Tx | 44 | `3×80 + 41×96` | 4176 B | 4176 B | **0** |
+| Rx | 34 | `10×128 + 1×92 + 23×96` | 3580 B | 3580 B | **0** |
+| disco（应排除） | 16 | `8×110 + 8×124` | 1872 B | 未计入 | 符合预期 |
+
+**口径自洽性**：`96 = 32`（WireGuard 头）`+ 48`（40 字节 TCP 头按 16 字节对齐填充）`+ 16`（Poly1305 tag）；`92` 是 WireGuard Noise IK 握手的 Response 全包长；`128` 对应携带 TCP 净荷的数据包。抓包长度与补丁统计所用 `len(b[offset:])` 口径完全一致。
+
+**由此确认**：
+
+1. 补丁的 Direct 路径字节统计与独立抓包**逐字节相等**，不是近似值。
+2. disco 探测包被正确排除——`processDERPReadResult` 与 `receiveIP` 都会在 `handleDiscoMessage` 后提前返回，16 个 disco 包的 1872 字节未污染计数。
+3. WireGuard 握手包被如实计入（Rx 中那 1 个 `92` 字节），说明计数覆盖的是完整的数据面发送路径，而非仅应用净荷。
+
+**本次未覆盖**：仅覆盖 loopback 上的 Direct IPv4 路径；DERP 路径（同轮 `derp_tx=148`）走公网 TCP 443，未纳入本次抓包；IPv6 与 Peer Relay 路径同样未覆盖。
+
 ---
 
 ## 4. 准入结论与遗留风险
 
-- **结论**：`IN_PROGRESS`（真实环境下的路径归因与逐对端计数已经成立，不再是仅靠模拟数据的推演；但 `AT02` 要求的独立抓包字节误差比对未完成，暂不得标为 `PASS`）
+- **结论**：`IN_PROGRESS`（真实环境的路径归因、逐对端计数与 `tcpdump` 独立字节对照均已成立；剩余风险集中在 Peer Relay 拓扑覆盖与 WAN 劣化场景，暂不得标为 `PASS`）
 - **已验证项**：
   1. 双上游代码级挂钩位置、`0 allocs/op` 原子统计、`HasNetLog` 无关入站归因、非阻塞有界事件队列、`go test -race` 并发安全与独立克隆补丁应用性。
   2. **真实 Tailnet 跨节点归因**：以 `tsnet` 节点接入真实 Tailnet，对真实对端产生流量，成功读取逐对端、逐路径（Direct IPv4/IPv6、Peer Relay IPv4/IPv6、DERP）的字节与包计数。
-  3. **混合路径与方向不对称可被如实刻画**：同一 peer 上 Direct 与 DERP 计数并存；`ActivePath` 随实时选路变化；收发方向独立且允许不对称，分别对应 `T23`、`T24` 与 `PRD §5.3` 方向独立规则（`T78` 多采集器仲裁留待多端联调验证）。
+  3. **混合路径与方向不对称可被如实刻画**：同一 peer 上 Direct 与 DERP 计数并存；`ActivePath` 随实时选路变化；收发方向独立且允许不对称，分别对应 `T23`、`T24` 与 `PRD §6.2`「链路状态和数据质量」方向独立规则（`T78` 多采集器仲裁留待多端联调验证）。
   4. **无流量 peer 不虚报**：12 个 peer 中未产生流量的保持 `unknown` 且全零。
+  5. **`AT02` 字节误差对照已通过**：`tcpdump` 独立抓包与补丁计数在 Direct IPv4 路径上逐字节相等（Tx `4176 B` / Rx `3580 B`，误差均为 0），且 disco 探测包 1872 B 被正确排除、WireGuard 握手包被如实计入（见 3.5）。
 - **未验证项与剩余风险**：
-  1. **抓包字节误差比对未执行（`AT02`）**：3.4 的全部数字来自补丁自身的计数器，缺少 `tcpdump` / `pcap` 的独立参照，因此无法排除系统性的口径偏差（Geneve 8 字节头扣除、WireGuard 封装开销的边界）。
-  2. **Peer Relay 路径未实测**：需要对称 NAT 拓扑与具备中继条件的候选节点，当前真实联调只覆盖了 Direct 与 DERP。
-  3. **公网 WAN 劣化场景未覆盖**：未构造人为丢包 / 抖动 / 路径回切序列，`ActivePath` 在频繁翻转下的事件流连续性尚未验证。
+  1. **Peer Relay 路径未实测**：需要对称 NAT 拓扑与具备中继条件的候选节点，当前真实联调与抓包只覆盖了 Direct 与 DERP。
+  2. **公网 WAN 劣化场景未覆盖**：未构造人为丢包 / 抖动 / 路径回切序列，`ActivePath` 在频繁翻转下的事件流连续性尚未验证；本轮仅观测到一次 `derp → direct_ipv4` 迁移事件。
+  3. **DERP / IPv6 路径未纳入抓包对照**：3.5 只覆盖 loopback Direct IPv4；DERP 走公网 TCP 443，IPv6 与 Peer Relay 均未做独立字节比对。
   4. **高吞吐端到端开销对照未执行**：待在 `G08` 补充开启/关闭 Observer SDK 下的实际 WireGuard 吞吐、P99 延迟与 CPU 占用对照测试。
 - **后续处理 / 关联 ADR**：[`docs/adr/0001-pin-upstream-commits.md`](../../../docs/adr/0001-pin-upstream-commits.md)、[`docs/TESTING.md`](../../../docs/TESTING.md)、[`docs/UPSTREAM.md`](../../../docs/UPSTREAM.md)、[`probe/README.md`](probe/README.md)

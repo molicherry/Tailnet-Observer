@@ -3,7 +3,7 @@
 - **Gate ID**：`G02`
 - **日期**：2026-12-10
 - **执行人**：Phase 0 Track 1（Core Hooks / Mihomo Lifecycle / FlClash Diff）
-- **状态**：`IN_PROGRESS`（`proxies[].observer` 解析、互斥凭据校验与脱敏、惰性启动保护、10 次连续重载零 Goroutine 泄漏、多出站同 `StateDir` 身份去重、只读 Underlay 证据记录、`go vet`、`no_tailscale` 裁剪编译与干净补丁应用测试均已通过；待补真实 Tailnet 账号入网、`tsnet` 实际拨号与真实对端通信集成验证）
+- **状态**：`IN_PROGRESS`（`proxies[].observer` 解析、互斥凭据校验与脱敏、惰性启动保护、10 次连续重载零 Goroutine 泄漏、多出站同 `StateDir` 身份去重、只读 Underlay 证据记录、`go vet`、`no_tailscale` 裁剪编译与干净补丁应用测试均已通过；**真实 Tailnet 控制平面入网与真实对端拨号已补齐（见 3.3）**；仍待 `Observer Server` 上报端到端联调）
 - **关联 PRD ID**：`D07`, `T32`, `T34`, `T35`, `T38`, `T40`, `AT08`, `G02`
 
 ---
@@ -14,7 +14,7 @@
 |---|---|---|---|
 | `mihomo` | `https://github.com/MetaCubeX/mihomo.git` | `v1.19.34` (`0455d0d28c4526937380505153e65a843d8612e8`) | `go.mod` 声明 `go 1.20`；补丁 [`0001-tailscale-observer-lifecycle.patch`](../../../upstream/mihomo/0001-tailscale-observer-lifecycle.patch)（`4 files changed, 1607 insertions(+), 31 deletions(-)`，零 `go.mod`/`go.sum` 修改） |
 | `metacubex-tailscale` | `https://github.com/metacubex/tailscale.git` | `ff0ecd81818198276db45f60d6912b4ef518fac4` | 挂载 G01 补丁 [`0001-magicsock-observer-hooks.patch`](../../../upstream/metacubex-tailscale/0001-magicsock-observer-hooks.patch) 提供 `MagicSock` 计数与订阅接口 |
-| 测试硬件 / OS / 工具链 | Linux `linux/amd64`，Intel Xeon @ 2.30GHz（2 vCPU） | `go version go1.24.3 linux/amd64` | 仅测试时临时在隔离目录使用 `replace` 指向本地 `metacubex-tailscale`，导出补丁严格限定 `adapter/` |
+| 测试硬件 / OS / 工具链 | Linux `linux/amd64`，Intel Xeon @ 2.30GHz（2 vCPU）；真实联调为 Debian 12 / AMD EPYC 7K83 | 单测 `go1.24.3`；真实联调 `go1.27.5` | 仅测试时临时使用 `replace` 指向本地 `metacubex-tailscale`，导出补丁严格限定 `adapter/`；真实联调已接入真实 Tailnet 控制平面（见 3.3） |
 
 ### 1.1 补丁结构与生命周期契约
 
@@ -91,13 +91,69 @@ ok  	github.com/metacubex/mihomo/adapter/outbound	1.178s
 - 独立克隆 `0455d0d2` `git apply --check`：退出码 `0`。
 - 全仓库补丁扫描 `rg -n "InsecureSkipVerify" upstream/`：无匹配。
 
+### 3.3 真实 Tailnet 入网实测（2026-12-11）
+
+3.1 的全部结论都建立在 `startWithBinding` 的本地桩 `stubMagicSock` 上。本节把桩换成真实控制平面。
+
+**环境与接入**：Debian 12 / `linux/amd64` / `go1.27.5`；`mihomo v1.19.34` 已应用 G02 补丁并 `replace` 至挂载 G01 补丁的 `metacubex-tailscale`；节点以 `tsnet` 用户态方式加入真实 Tailnet（单 Tailnet，符合 `D09`）。节点地址按 `docs/TESTING.md` 第 5.2 节第 4 条以 `100.64.0.0/10` 占位。
+
+**驱动方式**：不直接调用 `tsnet`，而是走 `adapter.ParseProxy` 的完整配置解析链路，让 `proxies[].observer` 嵌套字段与 `auth-key` 一起进入被测代码：
+
+```go
+cfg := map[string]any{
+    "name": "ts-g02", "type": "tailscale",
+    "hostname": "mihomo-g02", "auth-key": os.Getenv("TS_AUTHKEY"),
+    "state-dir": "/tmp/phase0-g02-state", "ephemeral": true, "udp": true,
+    "observer": map[string]any{
+        "enabled": true, "server": "http://100.64.0.1:8080",
+        "token": "obs_<redacted>",
+    },
+}
+p, _ := adapter.ParseProxy(cfg)
+conn, err := p.DialContext(ctx, &C.Metadata{NetWork: C.TCP, Host: "100.64.0.1", DstPort: 22})
+```
+
+**实测输出**：
+
+```text
+RESULT parse=OK name=ts-g02 type=Tailscale
+RESULT dial target=100.64.0.1:22 OK elapsed=2.102s
+RESULT dial target=100.64.0.2:22 OK elapsed=5.153s
+RESULT dial target=100.64.0.3:22 OK elapsed=31ms
+RESULT close=OK
+```
+
+首次 `DialContext` 触发 `ensureStarted` → `server.Start()`，2.102 秒完成控制平面握手并建立到真实对端的连接；后续调用复用已建立的 `netStack`，第三个目标降至 31 ms。`Close()` 正常返回。
+
+**`observer` 字段确被解析的负向对照**（若字段被静默忽略，以下两例都不会报错）：
+
+```text
+CASE conflicting-token REJECTED: observer: token, bootstrap_token, and token_ref are mutually exclusive
+CASE fakeip-tailnet-ip REJECTED: observer: server_tailnet_ip must not be a FakeIP address
+CASE valid            ACCEPTED name=ts-neg
+```
+
+错误信息中的 `observer:` 前缀证明 `proxies[].observer` 经 `adapter.ParseProxy` 抵达了 `TailscaleObserverOption.Validate()`。FakeIP 拒止这一条同时为 `T40` 与 `G03` 的 `server_tailnet_ip` 约束提供了运行时证据。
+
+**联调中发现的工程约束**：
+
+1. **`state-dir` 受 `constant/path.IsSafePath` 约束**：路径必须是 `$HOME` 的子路径，或位于 `SAFE_PATHS` 环境变量（`filepath.SplitList` 分隔）。直接指向 `/tmp/...` 会被拒绝并返回 `path is not subpath of home directory or SAFE_PATHS`。这是安全特性而非缺陷，但部署文档需要明确说明。
+2. **首次拨号包含入网开销**：`ensureStarted` 的耗时（本机 2.1 s）会计入第一次 `DialContext`，不应被误判为拨号性能劣化。
+
+**原始证据**：本地运行日志留存于验证机，未入库（含真实节点地址）。
+
 ---
 
 ## 4. 准入结论与遗留风险
 
-- **结论**：`IN_PROGRESS`（已通过解析、生命周期、并发竞态与裁剪编译验证；尚缺真实 control plane 注册入网实测，暂不得标为 `PASS`）
-- **已验证项**：`adapter.ParseProxy` YAML 透传、互斥凭据与 FakeIP/非 Tailnet 地址拒止、配置及 Underlay `ErrSummary` 秘钥正则脱敏、`NewTailscale` 惰性不唤醒、异步非阻塞 `startServer`/`bootstrapAndRun` 启动、10 轮热重载 `runtime.NumGoroutine()` 归回基线（0 泄漏）、同 `StateDir`/节点去重与主所有者 `Close()` 故障切换接管（`promoteToPrimary`）及只读 Underlay 证据包装。
+- **结论**：`IN_PROGRESS`（解析、生命周期、并发竞态、裁剪编译与**真实控制平面入网**均已验证；剩余风险为 `Observer Server` 上报端到端联调，以及重载泄漏仅在单元测试层面覆盖，暂不得标为 `PASS`）
+- **已验证项**：
+  1. `adapter.ParseProxy` YAML 透传、互斥凭据与 FakeIP/非 Tailnet 地址拒止、配置及 Underlay `ErrSummary` 秘钥正则脱敏、`NewTailscale` 惰性不唤醒、异步非阻塞 `startServer`/`bootstrapAndRun` 启动、10 轮热重载 `runtime.NumGoroutine()` 归回基线（0 泄漏）、同 `StateDir`/节点去重与主所有者 `Close()` 故障切换接管（`promoteToPrimary`）及只读 Underlay 证据包装。
+  2. **真实 Tailnet 控制平面入网**：`DialContext` 经 `ensureStarted` 触发真实 `tsnet.Server.Start()`，2.102 s 完成握手并对三个真实对端建立 TCP 连接，`Close()` 正常返回（见 3.3）。
+  3. **`proxies[].observer` 确被解析**：以冲突凭据与 FakeIP `server_tailnet_ip` 做负向对照，均返回带 `observer:` 前缀的校验错误，证明字段未被 `ParseProxy` 静默丢弃（见 3.3）。
 - **未验证项与剩余风险**：
-  1. **真实 `tsnet.Server.Start()` 与 Tailscale 控制面入网实测未执行**：当前离线沙箱无 Tailscale/Headscale 真实账号及协调服务器，`startWithBinding` 使用本地测试桩 `stubMagicSock`，尚未触发真实 `tsnet` 登录、`LocalClient().StatusWithoutPeers()` 与真实 `tsnet` Dialer 上报（`AT08`）。
-  2. **完整 `Observer Server` 上报端到端联调未执行**：`tailscaleObserverRuntime` 当前仅覆盖本地采集订阅与快照循环，具体 HTTP/HTTPS/TLS/gRPC 上报通道需在接入 `pkg/sdk` 后与 `Observer Server` 联合实测。
+  1. **完整 `Observer Server` 上报端到端联调未执行**：`tailscaleObserverRuntime` 当前仅覆盖本地采集订阅与快照循环，具体 HTTP/HTTPS/TLS/gRPC 上报通道需在接入 `pkg/sdk` 后与 `Observer Server` 联合实测。
+  2. **重载零泄漏仅在单元测试层面验证**：3.1 的 10 轮热重载基于 `stubMagicSock`，尚未以真实 `tsnet` 实例重复该循环；真实场景下 `server.Start()` 的成本与 Goroutine 收敛情况需在 Phase 1 接入 `pkg/sdk` 后复测。
+  3. **多出站同 `StateDir` 去重未在真实控制平面下复现**：`promoteToPrimary` 接管路径仍需在真实 `tsnet` 实例上验证，当前证据来自单测。
+  4. **`SAFE_PATHS` 部署约束需写入文档**：`state-dir` 必须位于 `$HOME` 之下或显式列入 `SAFE_PATHS`，否则 `IsSafePath` 直接拒绝（见 3.3）。
 - **后续处理 / 关联 ADR**：[`docs/adr/0001-pin-upstream-commits.md`](../../../docs/adr/0001-pin-upstream-commits.md)、[`docs/PROTOCOL.md`](../../../docs/PROTOCOL.md)、[`docs/ARCHITECTURE.md`](../../../docs/ARCHITECTURE.md)
