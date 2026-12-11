@@ -88,13 +88,46 @@ FLCLASH_ANDROID_ARM64_NO_TAILSCALE_OK
 - `CGO_ENABLED=0 GOOS=android GOARCH=arm64 GOTOOLCHAIN=auto go build -tags with_gvisor ./adapter ./adapter/outbound`（联合挂载 G01 补丁后的 `metacubex-tailscale`）：退出码 `0`，确认 `GOOS=android`、`GOARCH=arm64`、`with_gvisor` 全量编译通过。
 - `CGO_ENABLED=0 GOOS=android GOARCH=arm64 GOTOOLCHAIN=auto go build -tags "with_gvisor,no_tailscale" ./adapter ./adapter/outbound`：退出码 `0`，确认关闭 Tailscale 特性编译时不破坏裁剪构建。
 
+### 3.3 `gomobile bind` 实测：Android ARM64 原生库产出（2026-12-11）
+
+3.2 只证明了 Go 源码能在 `GOOS=android` 下编译（`CGO_ENABLED=0`，纯 Go 链接）。本节进一步执行 FlClash 实际使用的 `gomobile bind` 链路，产出可被 Android 工程消费的 `.aar`。
+
+**环境**：Android NDK `28.2.13676358`（r28c）、`gomobile v0.0.0-20260908204917`、`Clash.Meta @ fea29264`（已依次叠加 `0001` 与 `0002`）、`core/go.mod` 以 `replace` 指向挂载 G01 补丁的 `metacubex-tailscale`。
+
+**命令**（等价于 `android/core/build.gradle.kts` 中 `bind` 任务的参数，该任务源码注明 gomobile 固定把库名定为 `gojni`）：
+
+```bash
+go build -o /tmp/gomobile-bin/ golang.org/x/mobile/cmd/gomobile golang.org/x/mobile/cmd/gobind
+cd core
+ANDROID_HOME=/opt/android-sdk ANDROID_NDK_HOME=/opt/android-sdk/ndk/28.2.13676358 \
+  gomobile bind -trimpath -target=android/arm64 -androidapi=24 \
+  -javapkg=com.follow.clash.core -tags=with_gvisor -o core.aar ./mobile
+```
+
+**产出**：
+
+```text
+core.aar                                    45 MB
+  AndroidManifest.xml
+  classes.jar                               12389 B
+  jni/arm64-v8a/libgojni.so              101907160 B
+
+jni/arm64-v8a/libgojni.so: ELF 64-bit LSB shared object, ARM aarch64, version 1 (SYSV),
+                           dynamically linked, with debug_info, not stripped
+SHA-256(core.aar) = c228f5c5fcc4133bbad8fa60f60f924eab25dd041162f3d2618a3b1fbf90e526
+```
+
+**由此确认**：含 `observer` 与 `inbounds` 两份补丁的 Go 内核，能在 NDK r28c 下成功编译为 `arm64-v8a` 原生共享库并通过 gomobile 打包成 `.aar`。`AT09` / `AT35` 依赖的「内核可交付到 Android」这一前提成立。
+
+**本节未覆盖**：完整 `FlClash-Observer-arm64.apk` 仍未产出——打包 Flutter 层需要 Flutter SDK（`3.50.0`）与 Gradle，当前环境不存在 `flutter` 可执行文件；独立 Release Keystore 签名与 APK 组装均未执行。
+
 ---
 
 ## 4. 准入结论与遗留风险
 
-- **结论**：`IN_PROGRESS`（内核兼容性、订阅直配、方案 A `proxies[].inbounds` 叠加编译与 Android ARM64 Go 编译均已验证；缺完整 NDK `gomobile bind` APK 封装与未 root Android 真机实测含 `AT35`，暂不得标为 `PASS`）
-- **已验证项**：`Clash.Meta @ fea29264` 与 `mihomo v1.19.34` 关键入口零分叉、`0001` 与 `0002` 补丁依次可直接应用、`android/arm64` `-tags with_gvisor` 与 `-tags "with_gvisor,no_tailscale"` 双标签编译通过、FlClash `mergeProfileBase` 原样透传（`proxies[].observer` 与 `proxies[].inbounds`）及 Zero-UI 约束、Android `socketProtection` 接口链、入站直连环回绕过 TUN 以及 Release Keystore 签名构建入口（`android/app/build.gradle.kts` `keystore.jks`）核查。
+- **结论**：`IN_PROGRESS`（内核兼容性、订阅直配、方案 A `proxies[].inbounds` 叠加编译、Android ARM64 Go 编译与 **NDK r28c 下 `gomobile bind` 产出 `.aar`** 均已验证；缺 Flutter 层完整 APK 组装与未 root Android 真机实测含 `AT35`，暂不得标为 `PASS`）
+- **已验证项**：`Clash.Meta @ fea29264` 与 `mihomo v1.19.34` 关键入口零分叉、`0001` 与 `0002` 补丁依次可直接应用、`android/arm64` `-tags with_gvisor` 与 `-tags "with_gvisor,no_tailscale"` 双标签编译通过、**`gomobile bind -target=android/arm64 -androidapi=24` 成功产出 45 MB `core.aar`（内含 `jni/arm64-v8a/libgojni.so`，ELF ARM aarch64）**、FlClash `mergeProfileBase` 原样透传（`proxies[].observer` 与 `proxies[].inbounds`）及 Zero-UI 约束、Android `socketProtection` 接口链、入站直连环回绕过 TUN 以及 Release Keystore 签名构建入口（`android/app/build.gradle.kts` `keystore.jks`）核查。
 - **未验证项与剩余风险**：
-  1. **完整 Android APK（`gomobile` + NDK `r28c` + Gradle）编包未执行**：容器环境缺少 Android NDK（`28.2.13676358`）及 Go `1.27.0+` 完整 `core/mobile` 打包链路，尚未生成带独立 Release Keystore 签名的 `FlClash-Observer-arm64.apk`（`T39`）。
+  1. **完整 `FlClash-Observer-arm64.apk` 未组装**：Go 内核侧（`.aar`）已打通，但组装 APK 需要 Flutter SDK 与 Gradle——当前环境不存在 `flutter` 可执行文件，因此 Flutter 层编译、APK 打包与独立 Release Keystore 签名均未执行（`T39`）。
   2. **未 root Android 真机实网与 `AT35` 反向入站验收未执行**：容器无连接物理 Android 设备，尚未实机验证订阅自动导入后 `tsnet` 上报、方案 A/C（含 `server_tailnet_ip` 绕过 FakeIP/DNS Rebinding）、公网备用经 `VpnService.protect` 防回环、同 Tailnet 节点经 `proxies[].inbounds` 反向访问手机本机回环服务且绕过 TUN、息屏/Doze 保活功耗与断连降级行为、以及切换订阅目标后的凭据/队列彻底隔离（`AT09`, `AT10`, `AT33`, `AT35`）。
 - **后续处理 / 关联 ADR**：[`docs/adr/0001-pin-upstream-commits.md`](../../../docs/adr/0001-pin-upstream-commits.md)、[`docs/adr/0002-tailscale-inbound-forwarding.md`](../../../docs/adr/0002-tailscale-inbound-forwarding.md)、[`docs/UPSTREAM.md`](../../../docs/UPSTREAM.md)、[`docs/TESTING.md`](../../../docs/TESTING.md)
