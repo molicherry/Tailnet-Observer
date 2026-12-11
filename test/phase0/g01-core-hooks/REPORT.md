@@ -4,7 +4,7 @@
 - **日期**：2026-12-10
 - **执行人**：Phase 0 Track 1（Core Hooks / Mihomo Lifecycle / FlClash Diff）
 - **状态**：`IN_PROGRESS`（双上游 `wgengine/magicsock` 最小补丁、零分配无锁原子计数、`HasNetLog` 无关入站采集、有界事件订阅及 `-race` / `-tags ts_omit_netlog` 单测与微基准已通过；**真实 Tailnet 跨节点联调已补齐并取得 Direct / DERP 混合路径的逐对端字节计数（见 3.4）**；仍待补 `tcpdump` 字节误差比对、Peer Relay 实测与 WAN / NAT 拓扑验证）
-- **关联 PRD ID**：`D04`, `T23`, `T24`, `T26`, `T45`, `AT02`, `AT03`, `G01`
+- **关联 PRD ID**：`D04`, `D09`, `T23`, `T24`, `T26`, `T45`, `AT02`, `AT03`, `G01`
 
 ---
 
@@ -112,13 +112,13 @@ go test -vet=off -v ./wgengine/magicsock -run "TestObserver|TestConn_receiveIP|T
 
 本节补齐 3.1 遗留的「真实跨节点」缺口。验证工具见 [`probe/`](probe/README.md)。
 
-**环境**：Debian 12 / `linux/amd64` / `go1.27.5`，探针以 `tsnet` 用户态节点加入真实 Tailnet（单 Tailnet，符合 `D09`），对端分布于不同网络出口。按 `docs/TESTING.md` 第 4 条，节点地址一律以 `100.64.0.0/10` 占位，真实地址不写入仓库。
+**环境**：Debian 12 / `linux/amd64` / `go1.27.5`，探针以 `tsnet` 用户态节点加入真实 Tailnet（单 Tailnet，符合 `D09`），对端分布于不同网络出口。按 [docs/TESTING.md](../../../docs/TESTING.md) 第 5.2 节第 4 条，节点地址一律以 `100.64.0.0/10` 占位，真实地址不写入仓库。
 
 | 组件 | 版本 / 取值 |
 |---|---|
 | 探针依赖 | `tailscale.com v1.106.4`（`replace` 指向已应用 G01 补丁的本地源码） |
 | 接入方式 | `tsnet.Server` + `Reusable` auth key + `Ephemeral` 节点 |
-| 观测入口 | `tsd.System.MagicSock.Get()` → `(*magicsock.Conn).SnapshotObserverPeerTraffic()` |
+| 观测入口 | `(*tsnet.Server).Sys().MagicSock.Get()` → `(*magicsock.Conn).SnapshotObserverPeerTraffic()`（探针另已接入 `SubscribeObserverPathEvents()` 供后续实网采集迁移事件） |
 
 **复现命令**：
 
@@ -153,16 +153,16 @@ TRAFFIC addr=100.64.0.3 path=derp        tx4=0   rx4=0    tx6=0    rx6=0 derp_tx
 
 **结论性观察**：
 
-1. **同一 peer 上 Direct 与 DERP 计数并存**：`100.64.0.1` 直连 1248 字节的同时 DERP 记到 148 字节，对应 disco 探测与数据面分流并行，证明补丁能同时刻画两条路径，而非只保留「最佳路径」。
-2. **`ActivePath` 是实时状态而非静态配置**：同一调用序列在两次运行中分别得到 `direct_ipv4` 与 `direct_ipv6`，与 `T24` 要求的「实际选路」语义一致。
-3. **收发方向独立且可不对称**：`100.64.0.1` 的 `tx6` 有值而 `rx6` 为 0，入站记在 `rx4`。若按单计数器合并收发，该非对称路径会被抹平，印证 `T78` 方向独立设计的必要性。
-4. **归因维度完整**：每 peer 分别给出 Direct IPv4/IPv6、Peer Relay IPv4/IPv6、DERP 的收发包/字节，满足 `T23` 的逐对端逐路径要求。
+1. **同一 peer 上 Direct 与 DERP 计数并存**：G01 补丁仅在 WireGuard 数据/握手路径打点（disco 探测包在 `handleDiscoMessage` 提前返回，不计入 `derp_tx`/`derp_rx`）。`100.64.0.1` 直连 1248 字节的同时 DERP 记到 `derp_tx=148` 与 `derp_rx=92`，恰好对应经 DERP 完成初始 WireGuard Noise IK 握手（Initiation 148 B / Response 92 B）后切换至直连 UDP 数据面——既印证了补丁的字节归因精度，也证明能同时刻画两条路径而非只保留「最佳路径」。
+2. **`ActivePath` 是实时状态而非静态配置**：同一调用序列在两次运行中分别得到 `direct_ipv4` 与 `direct_ipv6`，与 `T23` 要求的「实际选路」语义一致。
+3. **收发方向独立且可不对称**：`100.64.0.1` 的 `tx6` 有值而 `rx6` 为 0，入站记在 `rx4`。若按单计数器合并收发，该非对称路径会被抹平，印证 `T24` 与 [PRD.md](../../../PRD.md) 第 5.3 节方向独立规则（及 `AT05`）的必要性（注：`T78` 关注的多采集器新鲜度仲裁与同源去重需在多端联调中验证）。
+4. **归因维度完整**：每 peer 分别给出 Direct IPv4/IPv6、Peer Relay IPv4/IPv6、DERP 的收发包/字节，满足 `T24` 的逐对端逐路径要求。
 
 **联调中发现的工程约束（须写入 `pkg/sdk`）**：
 
 1. **必须显式设置 `tsnet.Server.SystemDial`**。未设置时 tsnet 构造 `netns` dialer 并绑定具体网卡，绕过 TUN 策略路由；在 FakeIP 环境（DNS 返回 `198.18.0.0/15`）下表现为长时间停留在 `NeedsLogin` 直至超时，且不输出任何控制平面错误，仅凭日志难以定位。显式注入 `net.Dialer.DialContext` 后 2 秒内入网成功。该现象与 `G03` 的 FakeIP / DNS Rebinding 约束、以及 `server_tailnet_ip` 专用拨号器的设计动机同源。
-2. **`tsnet` 不暴露 `LocalBackend`**。验证工具以反射读取未导出字段 `lb` 换取 `MagicSock`；此手段仅为验证权宜，产品代码不得沿用。`pkg/sdk` 必须具备正式的 Conn 注入点，否则上游字段重命名会在运行时静默失效。
-3. **一次性 auth key 会静默失败**。`Reusable` 未勾选时，首次成功注册后再次运行报 `invalid key: API key <nodeid> not valid`；自动化复现须使用 `Reusable` key 或经 OAuth `auth_keys` scope 动态签发。
+2. **`(*tsnet.Server).Sys()` 属于非稳定内部 API**。`tailscale v1.106.4`（及同源 `metacubex-tailscale`）已直接导出 `(*tsnet.Server).Sys()`，探针可直接调用 `s.Sys().MagicSock.Get()` 而无需 `unsafe`/反射；但上游在 `Sys()` 注释中明确标注 `This is not a stable API, nor are the APIs of the returned subsystems`。`pkg/sdk` 必须定义正式的 `MagicSock` / Conn 注入接口，避免直接耦合上游内部子系统布局。
+3. **一次性 auth key 会静默失败**。`Reusable` 未勾选时，首次成功注册后再次运行报 `invalid key: API key <nodeid> not valid`；自动化复现须使用 `Reusable` key，或仅面向**独立测试自动化**通过专属 OAuth Client 的 `auth_keys` scope 动态签发（严禁赋予 `DERP Manager` 策略写 OAuth Client 该权限，遵守 [PRD.md](../../../PRD.md) 第 9.5 节最小权限隔离红线）。
 
 **原始证据**：本地运行日志留存于验证机，未入库（含真实节点地址）。
 
@@ -174,7 +174,7 @@ TRAFFIC addr=100.64.0.3 path=derp        tx4=0   rx4=0    tx6=0    rx6=0 derp_tx
 - **已验证项**：
   1. 双上游代码级挂钩位置、`0 allocs/op` 原子统计、`HasNetLog` 无关入站归因、非阻塞有界事件队列、`go test -race` 并发安全与独立克隆补丁应用性。
   2. **真实 Tailnet 跨节点归因**：以 `tsnet` 节点接入真实 Tailnet，对真实对端产生流量，成功读取逐对端、逐路径（Direct IPv4/IPv6、Peer Relay IPv4/IPv6、DERP）的字节与包计数。
-  3. **混合路径与方向不对称可被如实刻画**：同一 peer 上 Direct 与 DERP 计数并存；`ActivePath` 随实时选路变化；收发方向独立且允许不对称。三点分别对应 `T23` / `T24` / `T78`。
+  3. **混合路径与方向不对称可被如实刻画**：同一 peer 上 Direct 与 DERP 计数并存；`ActivePath` 随实时选路变化；收发方向独立且允许不对称，分别对应 `T23`、`T24` 与 `PRD §5.3` 方向独立规则（`T78` 多采集器仲裁留待多端联调验证）。
   4. **无流量 peer 不虚报**：12 个 peer 中未产生流量的保持 `unknown` 且全零。
 - **未验证项与剩余风险**：
   1. **抓包字节误差比对未执行（`AT02`）**：3.4 的全部数字来自补丁自身的计数器，缺少 `tcpdump` / `pcap` 的独立参照，因此无法排除系统性的口径偏差（Geneve 8 字节头扣除、WireGuard 封装开销的边界）。

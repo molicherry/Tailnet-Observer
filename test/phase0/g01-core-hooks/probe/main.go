@@ -1,36 +1,44 @@
 // Command g01probe is a Phase 0 verification harness for gate G01.
 //
-// It joins a real Tailnet with tsnet, reaches the patched magicsock.Conn that
-// backs that tsnet instance, drives real peer traffic, and reports the
-// per-peer / per-path byte deltas that the G01 patch records.
+// It joins a real Tailnet with tsnet, obtains the patched magicsock.Conn via
+// (*tsnet.Server).Sys().MagicSock.Get(), subscribes to path-change events,
+// drives real peer traffic, and reports per-peer / per-path byte deltas.
 //
-// This is a verification tool, not product code. It deliberately reaches an
-// unexported tsnet field via unsafe because tsnet exposes no accessor for its
-// LocalBackend. The future pkg/sdk must NOT copy this trick: it needs a first
-// class Conn injection point, which is recorded as a design constraint in the
-// associated REPORT.md.
+// This is a verification tool, not product code. Upstream marks Server.Sys()
+// explicitly as an unstable internal API ("This is not a stable API, nor are
+// the APIs of the returned subsystems"). The future pkg/sdk must NOT rely on
+// tsnet internals; it needs a formal injected Conn / observer interface, as
+// recorded in REPORT.md.
 package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
 	"net"
 	"os"
-	"reflect"
+	"path/filepath"
+	"sort"
 	"strings"
+	"sync"
 	"time"
-	"unsafe"
 
-	"tailscale.com/ipn/ipnlocal"
 	"tailscale.com/tsnet"
+	"tailscale.com/types/key"
 	"tailscale.com/wgengine/magicsock"
 )
 
 func main() {
+	if err := run(); err != nil {
+		os.Exit(1)
+	}
+}
+
+func run() error {
 	hostname := flag.String("hostname", "g01-probe", "tsnet hostname to register")
-	stateDir := flag.String("state-dir", "", "tsnet state directory (default: <tmp>/g01-probe-state)")
+	stateDir := flag.String("state-dir", "", "tsnet state directory (default: temporary directory removed on exit)")
 	targetsFlag := flag.String("targets", "", "comma separated host:port peers to dial after join")
 	attempts := flag.Int("attempts", 3, "dial attempts per target")
 	settle := flag.Duration("settle", 700*time.Millisecond, "wait after traffic before snapshot")
@@ -38,18 +46,31 @@ func main() {
 	timeout := flag.Duration("timeout", 90*time.Second, "overall join timeout")
 	flag.Parse()
 
-	key := os.Getenv("TS_AUTHKEY")
-	if key == "" {
-		log.Fatal("TS_AUTHKEY is not set")
-	}
-
-	dir := *stateDir
-	if dir == "" {
-		dir = os.TempDir() + "/g01-probe-state"
+	keyStr := os.Getenv("TS_AUTHKEY")
+	if keyStr == "" {
+		fmt.Fprintln(os.Stderr, "TS_AUTHKEY is not set")
+		return errors.New("TS_AUTHKEY is not set")
 	}
 
 	if *verbose {
 		log.SetFlags(log.Ltime | log.Lmicroseconds)
+	}
+
+	var dir string
+	if *stateDir == "" {
+		tmpDir, err := os.MkdirTemp("", "g01-probe-*")
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "create temp state dir: %v\n", err)
+			return err
+		}
+		dir = tmpDir
+		defer func() {
+			if err := os.RemoveAll(dir); err != nil && *verbose {
+				log.Printf("cleanup temp state dir %s: %v", dir, err)
+			}
+		}()
+	} else {
+		dir = filepath.Clean(*stateDir)
 	}
 
 	// Host dials must use the system resolver and routing table. Left unset,
@@ -61,7 +82,7 @@ func main() {
 	s := &tsnet.Server{
 		Hostname:   *hostname,
 		Dir:        dir,
-		AuthKey:    key,
+		AuthKey:    keyStr,
 		Ephemeral:  true,
 		SystemDial: dialer.DialContext,
 	}
@@ -70,7 +91,11 @@ func main() {
 	} else {
 		s.Logf = func(string, ...any) {}
 	}
-	defer s.Close()
+	defer func() {
+		if err := s.Close(); err != nil && *verbose {
+			log.Printf("tsnet close: %v", err)
+		}
+	}()
 
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
 	defer cancel()
@@ -79,29 +104,51 @@ func main() {
 	st, err := s.Up(ctx)
 	if err != nil {
 		fmt.Printf("RESULT up=FAIL err=%v elapsed=%s\n", err, time.Since(t0).Round(time.Millisecond))
-		os.Exit(1)
+		return err
 	}
 	fmt.Printf("RESULT up=OK elapsed=%s backend=%v peers=%d\n",
 		time.Since(t0).Round(time.Millisecond), st.BackendState, len(st.Peer))
 
-	lb := localBackendOf(s)
-	if lb == nil {
-		fmt.Printf("RESULT magicsock=FAIL reason=localbackend-unreachable\n")
-		os.Exit(1)
-	}
-	sys := lb.Sys()
+	sys := s.Sys()
 	if sys == nil {
 		fmt.Printf("RESULT magicsock=FAIL reason=tsd-system-nil\n")
-		os.Exit(1)
+		return errors.New("tsd system is nil")
 	}
 	conn := sys.MagicSock.Get()
 	if conn == nil {
 		fmt.Printf("RESULT magicsock=FAIL reason=conn-nil\n")
-		os.Exit(1)
+		return errors.New("magicsock conn is nil")
 	}
 	fmt.Printf("RESULT magicsock=OK\n")
 
-	before := snapshotByAddr(conn.SnapshotObserverPeerTraffic())
+	sub, err := conn.SubscribeObserverPathEvents(64)
+	if err != nil {
+		fmt.Printf("RESULT events=FAIL err=%v\n", err)
+		return err
+	}
+	var (
+		evMu     sync.Mutex
+		events   []magicsock.ObserverPathEvent
+		evDone   = make(chan struct{})
+		evClosed sync.Once
+	)
+	closeSub := func() {
+		evClosed.Do(func() {
+			sub.Close()
+			<-evDone
+		})
+	}
+	go func() {
+		defer close(evDone)
+		for ev := range sub.Events() {
+			evMu.Lock()
+			events = append(events, ev)
+			evMu.Unlock()
+		}
+	}()
+	defer closeSub()
+
+	before := snapshotByKey(conn.SnapshotObserverPeerTraffic())
 	fmt.Printf("SNAPSHOT phase=before peers=%d\n", len(before))
 
 	if *targetsFlag != "" {
@@ -110,7 +157,7 @@ func main() {
 			if tgt == "" {
 				continue
 			}
-			ok := 0
+			okCount := 0
 			for i := 0; i < *attempts; i++ {
 				cctx, ccancel := context.WithTimeout(ctx, 8*time.Second)
 				// Named differently from the magicsock conn above on purpose:
@@ -121,51 +168,71 @@ func main() {
 					fmt.Printf("DIAL target=%s attempt=%d result=FAIL err=%v\n", tgt, i+1, derr)
 					continue
 				}
-				tconn.Close()
-				ok++
+				if cerr := tconn.Close(); cerr != nil && *verbose {
+					log.Printf("close target %s: %v", tgt, cerr)
+				}
+				okCount++
 			}
-			fmt.Printf("DIAL target=%s ok=%d/%d\n", tgt, ok, *attempts)
+			fmt.Printf("DIAL target=%s ok=%d/%d\n", tgt, okCount, *attempts)
 		}
 	}
 
 	time.Sleep(*settle)
 
-	after := snapshotByAddr(conn.SnapshotObserverPeerTraffic())
-	fmt.Printf("SNAPSHOT phase=after peers=%d\n", len(after))
+	afterSnap := conn.SnapshotObserverPeerTraffic()
+	closeSub()
+	fmt.Printf("SNAPSHOT phase=after peers=%d\n", len(afterSnap))
 
-	for addr, a := range after {
-		b := before[addr]
+	evMu.Lock()
+	evCopy := make([]magicsock.ObserverPathEvent, len(events))
+	copy(evCopy, events)
+	evMu.Unlock()
+
+	fmt.Printf("EVENTS count=%d dropped=%d\n", len(evCopy), sub.Dropped())
+	for _, ev := range evCopy {
+		fmt.Printf("PATH_EVENT addr=%s prev=%s next=%s prev_vni=%d next_vni=%d\n",
+			ev.NodeAddr, ev.PreviousKind, ev.CurrentKind, ev.PreviousVNI, ev.CurrentVNI)
+	}
+
+	sort.Slice(afterSnap, func(i, j int) bool {
+		ai, aj := afterSnap[i].NodeAddr.String(), afterSnap[j].NodeAddr.String()
+		if ai != aj {
+			return ai < aj
+		}
+		return afterSnap[i].NodeKey.String() < afterSnap[j].NodeKey.String()
+	})
+
+	for _, a := range afterSnap {
+		b := before[a.NodeKey]
 		fmt.Printf("TRAFFIC addr=%s path=%s tx4=%d rx4=%d tx6=%d rx6=%d prtx4=%d prrx4=%d prtx6=%d prrx6=%d derp_tx=%d derp_rx=%d derp_region=%d\n",
-			addr, a.ActivePath,
-			a.TxBytesDirectIPv4-b.TxBytesDirectIPv4,
-			a.RxBytesDirectIPv4-b.RxBytesDirectIPv4,
-			a.TxBytesDirectIPv6-b.TxBytesDirectIPv6,
-			a.RxBytesDirectIPv6-b.RxBytesDirectIPv6,
-			a.TxBytesPeerRelayIPv4-b.TxBytesPeerRelayIPv4,
-			a.RxBytesPeerRelayIPv4-b.RxBytesPeerRelayIPv4,
-			a.TxBytesPeerRelayIPv6-b.TxBytesPeerRelayIPv6,
-			a.RxBytesPeerRelayIPv6-b.RxBytesPeerRelayIPv6,
-			a.TxBytesDERP-b.TxBytesDERP,
-			a.RxBytesDERP-b.RxBytesDERP,
+			a.NodeAddr, a.ActivePath,
+			subDelta(a.TxBytesDirectIPv4, b.TxBytesDirectIPv4),
+			subDelta(a.RxBytesDirectIPv4, b.RxBytesDirectIPv4),
+			subDelta(a.TxBytesDirectIPv6, b.TxBytesDirectIPv6),
+			subDelta(a.RxBytesDirectIPv6, b.RxBytesDirectIPv6),
+			subDelta(a.TxBytesPeerRelayIPv4, b.TxBytesPeerRelayIPv4),
+			subDelta(a.RxBytesPeerRelayIPv4, b.RxBytesPeerRelayIPv4),
+			subDelta(a.TxBytesPeerRelayIPv6, b.TxBytesPeerRelayIPv6),
+			subDelta(a.RxBytesPeerRelayIPv6, b.RxBytesPeerRelayIPv6),
+			subDelta(a.TxBytesDERP, b.TxBytesDERP),
+			subDelta(a.RxBytesDERP, b.RxBytesDERP),
 			a.LastDERPRegion,
 		)
 	}
+	return nil
 }
 
-// localBackendOf reaches tsnet.Server.lb. The field is unexported; UnsafeAddr
-// keeps the read valid without needing reflection to make it Interface()-able.
-func localBackendOf(s *tsnet.Server) *ipnlocal.LocalBackend {
-	f := reflect.ValueOf(s).Elem().FieldByName("lb")
-	if !f.IsValid() || !f.CanAddr() {
-		return nil
-	}
-	return *(**ipnlocal.LocalBackend)(unsafe.Pointer(f.UnsafeAddr()))
-}
-
-func snapshotByAddr(snap []magicsock.ObserverPeerTraffic) map[string]magicsock.ObserverPeerTraffic {
-	m := make(map[string]magicsock.ObserverPeerTraffic, len(snap))
+func snapshotByKey(snap []magicsock.ObserverPeerTraffic) map[key.NodePublic]magicsock.ObserverPeerTraffic {
+	m := make(map[key.NodePublic]magicsock.ObserverPeerTraffic, len(snap))
 	for _, p := range snap {
-		m[p.NodeAddr.String()] = p
+		m[p.NodeKey] = p
 	}
 	return m
+}
+
+func subDelta(after, before uint64) uint64 {
+	if after < before {
+		return 0
+	}
+	return after - before
 }
