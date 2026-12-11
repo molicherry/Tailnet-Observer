@@ -23,11 +23,11 @@
 | Gate | 结论 | 离线可复现证据 | 真实环境证据 | 阻塞资源 |
 |---|---|---|---|---|
 | `G01` | `IN_PROGRESS` | 双上游补丁、单测、`0 allocs/op` 基准、全包回归 | 真实 Tailnet 跨节点归因；`tcpdump` 字节零误差（`AT02`） | Peer Relay 拓扑、WAN 劣化构造 |
-| `G02` | `IN_PROGRESS` | 解析/脱敏/惰性/重载去重、`0002` 入站 20 项拒绝矩阵 | 真实控制平面入网（2.1 s）、三对端连通、`observer` 负向对照、**真实 Tailnet 反向入站（`AT35` 非 Android 侧，HTTP 200）** | `Observer Server` 上报端到端（依赖 Phase 1）；Android 真机侧（`AT09`/`AT10`/`AT33`） |
+| `G02` | `IN_PROGRESS` | 解析/脱敏/惰性/重载去重、`0002` 入站 20 项拒绝矩阵 | 真实控制平面入网（2.1 s）、三对端连通、`observer` 负向对照、**真实 Tailnet 反向入站（`AT35` 非 Android 侧，HTTP 200）** | `Observer Server` 上报端到端（依赖 Phase 1）；Android 真机侧（`AT09`/`AT10`/`AT33`/`AT35`） |
 | `G03` | `IN_PROGRESS` | 源码链路核查、`0001`+`0002` 应用、`gomobile bind` 产出 45 MB `core.aar` | 无 | Android 真机（`AT09`/`AT10`/`AT33`/`AT35`）；Flutter SDK |
 | `G04` | `IN_PROGRESS` | 交叉编译、`wintun 0.14.1` 锁定与验签、SHA-256 清单脚本 | 无 | Windows 实机（`AT11`） |
-| `G05` | `IN_PROGRESS` | HuJSON/ETag/412/OAuth 原型全绿 | 无 | OAuth Client 凭据 |
-| `G06` | `IN_PROGRESS` | 状态机、崩溃恢复、9 动作白名单、`T80` 回退 | 无 | VPS + DNS-01 域名 |
+| `G05` | `IN_PROGRESS` | HuJSON/ETag/412/OAuth 原型全绿（含 HTTP/1.1 锁定与空体拦截） | 真实 `api.tailscale.com`：最小三 scope、GET ETag、`If-Match` 写入、`412` 冲突中止、HuJSON 注释保留与回滚逐字节一致 | 方案 A/C 服务端实测（依赖 Phase 2 `observer-server`，不再缺凭据） |
+| `G06` | `IN_PROGRESS` | 状态机、崩溃恢复、9 动作白名单、`T80` 回退、同号 TCP/UDP 端口对齐 | 真实 Debian 13 公网主机：`derper` TCP/UDP `28454` + Let's Encrypt 异地 TLS 握手与 STUN 可达（实测后已停机） | Runner 自身 `--verify-clients`、ACME DNS-01 签发/热加载、九动作编排与 `T80` 回退（Phase 4 实现） |
 | `G07` | `IN_PROGRESS` | 信任边界、Origin 隔离、时钟估计、队列 | 无 | 域名 + `cloudflared` 容器 |
 | `G08` | `IN_PROGRESS` | SQLite WAL/`VACUUM INTO` 基线 | 无 | 三模式实机资源对照（依赖 G01–G03 集成） |
 
@@ -37,11 +37,11 @@
 
 ### 3.1 已充分完成，无外部依赖
 
-- `G01` 的观测补丁与路径归因、`G02` 的出站实网入网、`0002` 入站离线护栏与**真实 Tailnet 反向入站（`AT35` 非 Android 侧）**、`G03` 的 Android 内核交付、`G04` 的 Windows 构建与 SHA-256 校验脚本；`G05`–`G08` 的全部离线原型。
+- `G01` 的观测补丁与路径归因、`G02` 的出站实网入网、`0002` 入站离线护栏与**真实 Tailnet 反向入站（`AT35` 非 Android 侧）**、`G03` 的 Android 内核交付、`G04` 的 Windows 构建与 SHA-256 校验脚本、`G05` 的真实控制平面 OAuth/ETag/`412`/HuJSON 条件写入与回滚实测、`G06` 的真实公网 Debian 13 `derper` 端口/TLS/STUN 可达性实测（临时验证进程已停机）；`G07`、`G08` 的全部离线原型。
 
-### 3.2 缺 OAuth Client（阻塞 `G05`）
+### 3.2 已解除：OAuth Client 与真实控制平面 API（`G05` §3.3 已实测通过）
 
-需要独立测试 Tailnet 中拥有 `policy_file`、`devices:posture_attributes`、`devices:core:read` 的 OAuth Client `client_id` / `client_secret`。缺失导致无法验证：`GET /acl` 的 `ETag` 获取、`If-Match` 条件写入、过期 `ETag` 触发 `412` 并中止、HuJSON 注释保留、最小 scope 实测确认（`AT01`/`AT20`/`AT21`）。
+真实 `api.tailscale.com` 实测已确认：仅授予 `policy_file`、`devices:core:read`、`devices:posture_attributes` 三项最小 scope 即可获取 `ETag`、`If-Match` 写入、触发 `412` 冲突中止、保留 HuJSON 首行注释与自定义 `derpMap`/`tagOwners` 并逐字节回滚。`G05` 不再缺控制平面凭据；剩余阻塞仅为方案 A / 方案 C 的端到端服务端验证（依赖 Phase 2 `observer-server`）。
 
 ### 3.3 缺 Android 真机（阻塞 `G03` 与 `AT35`）
 
@@ -51,10 +51,10 @@
 
 需要 Windows 10/11 x64。缺失导致无法验证：安装器与服务注册、GUI 与 Shell 集成、系统级 TUN/VPN 与 RDP 双向连通、`wintun.dll` 运行时加载、未签名应用的 SmartScreen 指引、能力表一致性。
 
-### 3.5 缺 VPS 与域名（阻塞 `G06`、`G07`）
+### 3.5 已解除 `G06` 节点宿主，仍缺 `G07` 域名联调与 Phase 4 Runner 能力
 
-- `G06`：一台可部署 `derper --verify-clients` 的 Linux VPS，用于同 revision `tailscaled` 校验、自定义端口、DNS-01 签发与 `T80` 超时回退（`AT16`–`AT18`、`AT31`、`AT32`）。
-- `G07`：一个可承担 Cloudflare Tunnel 的域名，用于 `observer-origin` 隔离网络与 `cloudflared` 的真实联调（`AT06`、`AT23`–`AT25`）。
+- `G06`：已在一台可公网入站可达的 Debian 13 主机上验证 `derper` TCP/UDP `28454` + Let's Encrypt 证书外部可达（测试后已停机）。剩余待办不再是“有无节点主机”，而是 Phase 4 Runner 实现自身：同 revision `tailscaled` + `--verify-clients` 成员校验、Runner 自管 DNS-01 签发/热加载、九动作编排与 `T80` 超时回退（`AT16`–`AT18`、`AT31`、`AT32`）。
+- `G07`：仍缺一个可承担 Cloudflare Tunnel 的域名，用于 `observer-origin` 隔离网络与 `cloudflared` 的真实联调（`AT06`、`AT23`–`AT25`）。
 
 ### 3.6 缺 Flutter SDK（阻塞 `G03` 的 APK 组装）
 
@@ -73,19 +73,21 @@ Go 内核已可通过 `gomobile bind` 产出 `core.aar`，但组装完整 `FlCla
 
 本评审的结论是：**Phase 0 以 `CONDITIONAL_EXIT` 结束**，理由与代价同时记录：
 
-1. 技术上不存在「还没试过」的未知项——每一项阻塞都已定位到具体的外部资源或拓扑条件，见第 3 节。
+1. 技术上不存在「还没试过」的未知项——每一项阻塞都已定位到具体的外部资源、Phase 1–4 工程实现或拓扑条件，见第 3 节。
 2. 但不存在任何一个 gate 可以标记为 `PASS` 或 `CONDITIONAL_PASS`。把 Phase 0 表述为「已完成」会违反 [`AGENTS.md`](../AGENTS.md) 第 1.4 条（禁止把规划目标写成已实现功能）。
 3. 因此 Phase 1 可以开始，但 `G01`–`G08` 的追踪状态保持不变，任何 gate 都不得因 Phase 1 启动而升级为 `PASS`。
 
 ---
 
-## 5. Phase 1 的前置约束
+## 5. Phase 1 及后续实现的前置约束
 
-Phase 1（`pkg/protocol` + `pkg/sdk`）不依赖第 3 节列出的任何外部资源，可在资源到位前持续推进。但设计时必须吸收 Phase 0 已验证出的三条硬约束：
+Phase 1（`pkg/protocol` + `pkg/sdk`）不依赖第 3 节列出的任何外部资源，可在资源到位前持续推进。设计 Phase 1 及后续 `internal/manager` / `internal/runner` 时必须吸收 Phase 0 已验证出的五条硬约束：
 
 1. **`tsnet` 出站拨号必须显式注入 `SystemDial`**。不注入时 `netns` dialer 会绑定具体网卡并绕过 TUN 策略路由，在 FakeIP 环境下表现为停留在 `NeedsLogin` 直至超时且不产生任何控制平面错误（见 [`G01` 报告 3.4](../test/phase0/g01-core-hooks/REPORT.md)）。
 2. **`pkg/sdk` 必须具备正式的 `MagicSock` / Conn 注入点**。`(*tsnet.Server).Sys()` 虽是公开方法，但上游标注为不稳定内部 API；验证工具可以用，产品代码不得耦合该路径。
 3. **协议层需同时承载 `observer` 与 `inbounds` 两类配置语义**，且二者必须解耦：`observer.enabled: false` 不得中断入站转发，未配置 `inbounds` 不得影响采集（见 [`ADR-0002`](adr/0002-tailscale-inbound-forwarding.md) 第 3.5 条）。
+4. **`api.tailscale.com` `POST /api/v2/tailnet/-/acl` 必须强制 HTTP/1.1 并防空体回读**（见 [`G05` 报告 3.3](../test/phase0/g05-controlplane/REPORT.md)）：HTTP/2 下该接口会挂起超时但可能已落盘，必须固定 `--http1.1` / `ForceAttemptHTTP2=false` 并在超时后回读；且服务端对空/`{}` body 返回 `HTTP 200` 并直接覆盖为默认 ACL 模板，发送前须校验非空 HuJSON 对象、写后须回读比对关键字段（不能仅凭 `200` 判成功）。
+5. **DERP 公网部署必须前置外部可达/STUN/公共 CA 三项探测，且生产严禁省略 `-verify-clients`**（见 [`G06` 报告 3.3](../test/phase0/g06-derp-runner/REPORT.md)）：仅出站 NAT 机器会无报错静默不可达；仅放 TCP 会使 STUN 全败；Cloudflare Origin 证书不被灰云直连 `tailscaled` 信任，必须使用公共 CA；TCP DERP 与 UDP STUN 可共享同一自定义端口号并配合 `-http-port=-1 -stun`，但任何持久节点必须挂载 `-verify-clients`。
 
 同时，Phase 0 暴露的重复实现必须在 Phase 1 收敛，否则会被复制进 `internal/server` / `internal/manager` / `internal/runner`：三套脱敏（`g05` 两处 `RedactedSummary`、`g06` `RenderSanitizedSummary`、`g07` `RedactSecrets`）、两套假时钟、两处 FakeIP 校验。
 
@@ -93,22 +95,21 @@ Phase 1（`pkg/protocol` + `pkg/sdk`）不依赖第 3 节列出的任何外部�
 
 ## 6. 资源到位后的触发清单
 
-| 资源到位 | 立即执行 |
+| 资源 / 条件到位 | 立即执行 |
 |---|---|
-
-| OAuth Client | `G05`：换取 token → `GET /acl` 取 `ETag` → `If-Match` 写入 → 过期 `ETag` 触发 `412` → 回滚 → HuJSON 注释比对 |
 | Android 真机 | `G03`：侧载 APK → 订阅导入 → `tsnet` 上报 → `AT10` 方案 A/C → `AT35` 反向入站 → Doze 保活 → 换订阅隔离 |
 | Windows 实机 | `G04`：安装 → 服务注册 → GUI/能力表比对 → TUN/RDP → 卸载残留 → SmartScreen 指引核对 |
-| VPS | `G06`：`derper --verify-clients` → 自定义端口 → DNS-01 → `T80` 5 分钟超时回退 |
+| VPS（Phase 4 Runner 就绪） | `G06`：`derper --verify-clients` 同 revision 成员校验 → Runner 自管 DNS-01 签发/热加载 → 九动作编排 → `T80` 5 分钟超时回退 |
 | 域名 | `G07`：`cloudflared` 接入 `observer-origin` → 路由过滤 → 越权与降级测试 |
 | 对称 NAT 拓扑 | `G01`：Peer Relay 路径归因与字节比对 |
+| `observer-server`（Phase 2 就绪） | `G05` / `G02`：关闭官方 HTTPS/MagicDNS 下方案 A 与自有域名公共 CA 方案 C 端到端上报及 `ETag`/`412` 联调 |
 
 ---
 
 ## 7. 结论
 
-Phase 0 的价值在于把「技术上能不能做」问清楚了：核心观测钩子在真实链路上零误差、Mihomo 出站已完成真实控制平面入网连通、`0002` 入站转发与安全护栏已通过竞态单测与独立复核（真实 Tailnet 双节点反向入站 `AT35` 待实测）、Android 内核可交付、Windows 构建与驱动校验脚本可验证。这些不再是文档里的判断，而是可复现的测量或有据可查的计划。
+Phase 0 的价值在于把「技术上能不能做」问清楚了：核心观测钩子在真实链路上零误差、Mihomo 出站与非 Android 侧 `AT35` 反向入站均已在真实 Tailnet 跑通（`0002` 安全护栏通过竞态单测与独立复核）、真实 `api.tailscale.com` 条件写入/HuJSON 注释保留/回滚与两条 API 红线已实测坐实、公网 `derper` TCP/UDP 自定义端口与公共 CA TLS 可达性已实测确认（临时节点已停机）、Android 内核可交付、Windows 构建与驱动校验脚本可验证。这些不再是文档里的判断，而是可复现的测量或有据可查的计划。
 
 Phase 0 没有交付任何产品代码——`cmd/`、`pkg/`、`internal/` 至今仍是脚手架。这与 `ROADMAP` 对 Phase 0「高风险原型与 ADR 冻结」的定位一致，但也意味着 Phase 1 是第一段真正写产品的路。
 
-因此本评审建议：**以 `CONDITIONAL_EXIT` 结束 Phase 0，立即进入 Phase 1**，并保留第 3、6 节作为资源到位后的执行清单。
+因此本评审建议：**以 `CONDITIONAL_EXIT` 结束 Phase 0，立即进入 Phase 1**，并保留第 3、5、6 节作为设计与资源到位后的执行清单。

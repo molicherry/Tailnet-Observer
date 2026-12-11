@@ -1148,13 +1148,38 @@ func TestNewTailscalePolicyClientWithOAuth_AndRedirectBlock(t *testing.T) {
 		t.Fatalf("expected non-empty newETag")
 	}
 
-	// Verify invalid HuJSON is rejected client-side before sending POST.
+	// Verify invalid, empty, whitespace-only, non-object, or empty {} HuJSON is rejected client-side before sending POST.
 	beforePosts := mock.postCount.Load()
-	if _, err := client.PutPolicyHuJSONIfMatch(context.Background(), []byte(`{bad hujson`), newETag); err == nil {
-		t.Fatalf("expected error for invalid HuJSON payload")
+	for _, badBody := range [][]byte{
+		[]byte(`{bad hujson`),
+		nil,
+		[]byte(""),
+		[]byte("   \n\t "),
+		[]byte("{}"),
+		[]byte("{\n  // comment only\n}"),
+		[]byte(`[]`),
+	} {
+		if _, err := client.PutPolicyHuJSONIfMatch(context.Background(), badBody, newETag); err == nil {
+			t.Fatalf("expected error for empty/invalid HuJSON payload %q", string(badBody))
+		}
 	}
 	if mock.postCount.Load() != beforePosts {
-		t.Fatalf("invalid HuJSON triggered unexpected POST")
+		t.Fatalf("invalid/empty HuJSON triggered unexpected POST (before=%d after=%d)", beforePosts, mock.postCount.Load())
+	}
+
+	// Verify HTTP/1.1 is pinned without mutating caller's original transport (G05 §3.3).
+	if tr, ok := client.httpClient.Transport.(*http.Transport); !ok || tr.ForceAttemptHTTP2 || tr.TLSNextProto == nil {
+		t.Fatalf("expected cloned HTTP/1.1-pinned *http.Transport, got %#v", client.httpClient.Transport)
+	}
+	origTransport := &http.Transport{ForceAttemptHTTP2: true}
+	origClient := &http.Client{Transport: origTransport}
+	pinnedClient := prepareHTTPClient(origClient)
+	pinnedTr, ok := pinnedClient.Transport.(*http.Transport)
+	if !ok || pinnedTr == origTransport || pinnedTr.ForceAttemptHTTP2 || pinnedTr.TLSNextProto == nil || len(pinnedTr.TLSNextProto) != 0 {
+		t.Fatalf("expected cloned HTTP/1.1 transport on prepareHTTPClient, got %#v", pinnedClient.Transport)
+	}
+	if !origTransport.ForceAttemptHTTP2 {
+		t.Fatalf("prepareHTTPClient mutated caller's original *http.Transport")
 	}
 
 	// Verify HTTP redirects are blocked to avoid credential forwarding (PRD 8.1.2).

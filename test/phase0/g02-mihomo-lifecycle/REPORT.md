@@ -1,9 +1,9 @@
 # Phase 0 技术准入验证报告（G02：Mihomo `tailscale` 出站拨号与生命周期）
 
 - **Gate ID**：`G02`
-- **日期**：2026-12-10（2026-12-11 增补真实入网与 `T81` 入站补丁）
+- **日期**：2026-12-10（2026-12-11 增补真实入网、`T81` 入站补丁及非 Android 侧 `AT35` 反向入站实测）
 - **执行人**：Phase 0 Track 1（Core Hooks / Mihomo Lifecycle / FlClash Diff）
-- **状态**：`IN_PROGRESS`（`proxies[].observer` 解析、互斥凭据校验与脱敏、惰性启动保护、10 次连续重载零 Goroutine 泄漏、多出站同 `StateDir` 身份去重、只读 Underlay 证据记录、`proxies[].inbounds`（`T81` / 方案 A）叠加补丁 [`0002-tailscale-inbound-forwarding.patch`](../../../upstream/mihomo/0002-tailscale-inbound-forwarding.patch) 的环回校验/并发与空闲超时控制/优雅关闭零泄漏/与 `observer.enabled: false` 解耦及 `ParseProxy` 端到端测试、`go vet`、`no_tailscale` 裁剪编译与干净叠加补丁应用测试均已通过；**真实 Tailnet 控制平面入网与真实对端出站拨号已补齐（见 3.3）**；仍待 `Observer Server` 上报联调及真实 Tailnet 反向入站实测 `AT35`）
+- **状态**：`IN_PROGRESS`（`proxies[].observer` 解析、互斥凭据校验与脱敏、惰性启动保护、10 次连续重载零 Goroutine 泄漏、多出站同 `StateDir` 身份去重、只读 Underlay 证据记录、`proxies[].inbounds`（`T81` / 方案 A）叠加补丁 [`0002-tailscale-inbound-forwarding.patch`](../../../upstream/mihomo/0002-tailscale-inbound-forwarding.patch) 的环回校验/并发与空闲超时控制/优雅关闭零泄漏/与 `observer.enabled: false` 解耦及 `ParseProxy` 端到端测试、`go vet`、`no_tailscale` 裁剪编译、干净叠加补丁应用测试、**真实 Tailnet 控制平面入网与对端出站拨号（3.3）**，以及**真实 Tailnet 反向入站 `AT35` 非 Android 侧实测（3.6）**均已通过；仍待 `Observer Server` 上报联调及未 root Android 真机实测 `AT09`/`AT10`/`AT33`/`AT35`）
 - **关联 PRD ID**：`D07`, `D09`, `T32`, `T34`, `T35`, `T38`, `T39`, `T40`, `T73`, `T81`, `AT08`, `AT35`, `G02`
 
 ---
@@ -251,7 +251,7 @@ ok  	github.com/metacubex/mihomo/adapter/outbound	1.514s
 | 空 `inbounds` 保持 `T32` 惰性 | `TestTailscaleInbound_LazyStartPreservedWhenEmpty` | `PASS` |
 | 与 `observer.enabled` 解耦 | `TestTailscaleInbound_DecoupledFromObserverDisabled` | `PASS` |
 
-**结论**：独立复核与 3.4 一致，`0002` 的实现与 `ADR-0002` 护栏逐条对齐，未发现越界实现；`AT35` 的真实 Tailnet 反向入站与 Android 真机验证仍未执行。
+**结论**：独立复核与 3.4 一致，`0002` 的实现与 `ADR-0002` 护栏逐条对齐，未发现越界实现（截至 3.5 的离线复核尚未执行真实 Tailnet 反向入站；非 Android 侧真实 Tailnet 反向入站已于下文 3.6 补测，Android 真机侧仍待执行）。
 
 ### 3.6 `AT35` 非 Android 侧实测：真实 Tailnet 反向入站（2026-12-11）
 

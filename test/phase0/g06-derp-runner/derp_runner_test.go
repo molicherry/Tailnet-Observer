@@ -1760,14 +1760,6 @@ func TestDERPDeploymentSpecMatrixAndSameRevision(t *testing.T) {
 			wantErr: ErrInvalidPort,
 		},
 		{
-			name: "reject DERP and STUN port collision",
-			mutate: func(s *DERPDeploymentSpec) {
-				s.DERPPort = 8443
-				s.STUNPort = 8443
-			},
-			wantErr: ErrPortCollision,
-		},
-		{
 			name: "reject mismatched tailscaled git revision",
 			mutate: func(s *DERPDeploymentSpec) {
 				s.LocalTailscaledRevision = "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
@@ -1814,6 +1806,47 @@ func TestDERPDeploymentSpecMatrixAndSameRevision(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("allow shared TCP DERP and UDP STUN port number and render flags", func(t *testing.T) {
+		spec := validTestSpec()
+		spec.DERPPort = 28454
+		spec.STUNPort = 28454
+		spec.CertMode = CertModeManual
+
+		if err := ValidateDERPDeploymentSpec(spec); err != nil {
+			t.Fatalf("ValidateDERPDeploymentSpec() rejected shared TCP/UDP port 28454: %v", err)
+		}
+		args, err := spec.RenderDerperArgs()
+		if err != nil {
+			t.Fatalf("RenderDerperArgs() failed: %v", err)
+		}
+		joined := strings.Join(args, " ")
+		for _, wantFlag := range []string{
+			"-a=:28454",
+			"-http-port=-1",
+			"-stun ",
+			"-stun-port=28454",
+			"-certmode=manual",
+			"-verify-clients",
+		} {
+			if !strings.Contains(joined+" ", wantFlag) {
+				t.Fatalf("RenderDerperArgs() = %q missing %q", joined, wantFlag)
+			}
+		}
+
+		// Standard port 443 must include -stun without -http-port=-1.
+		stdSpec := validTestSpec()
+		stdSpec.DERPPort = DefaultDERPPort
+		stdSpec.STUNPort = 3478
+		stdArgs, err := stdSpec.RenderDerperArgs()
+		if err != nil {
+			t.Fatalf("RenderDerperArgs(443) failed: %v", err)
+		}
+		stdJoined := strings.Join(stdArgs, " ")
+		if !strings.Contains(stdJoined, "-stun") || strings.Contains(stdJoined, "-http-port=-1") {
+			t.Fatalf("unexpected 443 RenderDerperArgs() = %q", stdJoined)
+		}
+	})
 }
 
 func TestZeroSecretLeakageInSummaryErrorsAndDisk(t *testing.T) {

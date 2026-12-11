@@ -4,8 +4,8 @@
 > 权威基线：[PRD.md](../../../PRD.md)（第 7.6、8.1.2、9.5、9.7、13.1 节；`D02`、`D06`、`D10`、`T47`、`T49`、`T54`、`T58`、`T72`、`T80`、`AT01`、`AT20`、`AT21`、`AT32`）
 
 - **Gate ID**：`G05`
-- **日期**：2026-12-10
-- **状态**：`IN_PROGRESS`（local HuJSON/ETag/412/OAuth prototype verified; live Tailscale Tailnet login, Scheme A/C with MagicDNS/HTTPS off, and live OAuth scope confirmation pending live Tailnet credentials）
+- **日期**：2026-12-10（2026-12-11 增补真实 `api.tailscale.com` 条件写入与回滚实测）
+- **状态**：`IN_PROGRESS`（HuJSON/ETag/412/OAuth 离线原型与真实 `api.tailscale.com` 最小三 scope/ETag/`If-Match`/`412`/注释保留/回滚实测均已通过，见 3.3；`oauth_client.go` 已同步加固强制 HTTP/1.1 与非空 HuJSON 对象预检；待 Phase 2 `observer-server` 就绪后联调 Scheme A/C 端到端链路）
 - **关联 PRD ID**：`D02`, `D06`, `D10`, `T40`, `T47`, `T49`, `T54`, `T58`, `T72`, `T80`, `AT01`, `AT20`, `AT21`, `AT32`
 
 ---
@@ -14,10 +14,10 @@
 
 | 仓库 / 组件 | 仓库 URL / 来源 | 固定 Commit / 版本 | 校验和 / 备注 |
 |---|---|---|---|
-| `tailscale` | `https://github.com/tailscale/tailscale.git` | `v1.106.4`（参考 `client/tailscale/acl.go`、`tailcfg/derpmap.go`） | 本阶段基于固定版本协议契约构建离线本地 Mock 与 `httptest` 验证；未连接真实 Tailnet |
+| `tailscale` | `https://github.com/tailscale/tailscale.git` | `v1.106.4`（参考 `client/tailscale/acl.go`、`tailcfg/derpmap.go`） | 3.1/3.2 基于固定版本协议契约构建离线本地 Mock 与 `httptest` 验证；3.3 已对真实 `api.tailscale.com` 执行条件写入实测 |
 | `github.com/tailscale/hujson` | `go.mod` 锁定依赖 | `v0.0.0-20261208193648-91791f591629` | 直接用于 HuJSON AST 解析、RFC 6902 `Value.Patch` 局部修改与 `Standardize` 语义校验 |
 | 本地原型源码 | `test/phase0/g05-controlplane/` | [hujson_derp.go](hujson_derp.go)、[oauth_client.go](oauth_client.go)、[controlplane_test.go](controlplane_test.go) | 包名 `g05controlplane`；接口骨架对齐 [ARCHITECTURE.md](../../../docs/ARCHITECTURE.md) §5 与 [DERP.md](../../../docs/DERP.md) §3 |
-| 测试硬件 / OS / Go 环境 | Linux `amd64` 远程开发容器 | Go `go1.26.1 linux/amd64` | 全程离线执行，零 `InsecureSkipVerify`，所有测试数据使用 RFC 5737 / `.example.com` / 合成脱敏凭据 |
+| 测试硬件 / OS / Go 环境 | Linux `amd64` 远程开发容器 | Go `go1.26.1 linux/amd64` | 单元测试全离线执行，零 `InsecureSkipVerify`，测试数据使用 RFC 5737 / `.example.com` / 合成脱敏凭据；3.3 真实控制平面实测见正文脱敏记录 |
 
 ---
 
@@ -136,18 +136,18 @@ ok  	github.com/molicherry/Tailnet-Observer/test/phase0/g05-controlplane	1.435s
 | 用例 | 请求 | 结果 |
 |---|---|---|
 | token 交换 | `POST /api/v2/oauth/token` | `200`，`expires_in=3600`，scope 精确匹配三项 |
-| 读取 ACL 与 ETag | `GET /tailnet/-/acl` | `200`，`content-type: application/hujson`，`etag` 响应头可得 |
-| 过期 ETag 写入 | `POST /acl` + `If-Match: <stale>` | **`412`**，`{"message":"precondition failed, invalid old hash"}`，ACL 零改动（ETag 与字节数均不变） |
-| 正确 ETag 写入 | `POST /acl` + `If-Match: <current>` | `200`，ETag 轮转 |
+| 读取 ACL 与 ETag | `GET /api/v2/tailnet/-/acl` | `200`，`content-type: application/hujson`，`etag` 响应头可得 |
+| 过期 ETag 写入 | `POST /api/v2/tailnet/-/acl` + `If-Match: <stale>` | **`412`**，`{"message":"precondition failed, invalid old hash"}`，ACL 零改动（ETag 与字节数均不变） |
+| 正确 ETag 写入 | `POST /api/v2/tailnet/-/acl` + `If-Match: <current>` | `200`，ETag 轮转 |
 | HuJSON 注释保留 | 首行插入 `// g05-huJSON-comment-preservation-test` 后写入 | 回读 `1118 B`（原 `1078` + 注释 `39` + 换行 `1`），注释、自定义 `derpMap` 与 `tagOwners` 全部保留 |
-| 回滚 | `POST /acl` + `If-Match: <新 ETag>`，body 为写入前备份 | `200`，ETag 回到写入前取值，`cmp` 与备份逐字节一致 |
+| 回滚 | `POST /api/v2/tailnet/-/acl` + `If-Match: <新 ETag>`，body 为写入前备份 | `200`，ETag 回到写入前取值，`cmp` 与备份逐字节一致 |
 
 **由此确认**：`ETag` 获取、`If-Match` 条件写入、`412` 冲突中止、HuJSON 注释保留与格式守恒四项均已在真实 API 上成立，`T49` / `T72` 的「禁止无条件覆盖」前提具备可执行证据。
 
 **两条必须写入实现规范的工程发现**：
 
-1. **`POST /acl` 在 HTTP/2 下会挂起**。同一请求在 curl 默认的 HTTP/2 上反复超时：TCP 与 TLS 均正常建立、请求已发出，但等不到响应；改为 `--http1.1` 后单次通过。危险之处在于「超时」并不等于「未生效」，若不强制 HTTP/1.1，调用方会在重试中反复写入。`internal/manager` 的 `PutPolicyHuJSONIfMatch` 实现必须显式固定 HTTP/1.1，并对超时后的状态做回读确认，不能假定失败。
-2. **服务端对空或无效 body 不报错，而是套用默认 ACL 模板**。一次 payload 文件未成功生成的情况下，`--data-binary @file` 仍发出请求，服务端返回 `200` 并把整个 tailnet ACL 替换为官方示例模板，自定义 `derpMap` 与 `tagOwners` 随之丢失。这意味着「返回 200」不能作为写入成功的判据，必须在写入后回读比对关键字段；写入前亦须校验 payload 存在且字节数符合预期。
+1. **`POST /api/v2/tailnet/-/acl` 在 HTTP/2 下会挂起**。同一请求在 curl 默认的 HTTP/2 上反复超时：TCP 与 TLS 均正常建立、请求已发出，但等不到响应；改为 `--http1.1` 后单次通过。危险之处在于「超时」并不等于「未生效」，若不强制 HTTP/1.1，调用方会在重试中反复写入。`internal/manager` 的 `PutPolicyHuJSONIfMatch` 实现必须显式固定 HTTP/1.1（`g05controlplane` 原型已通过克隆传输层强制 HTTP/1.1），并对超时后的状态做回读确认，不能假定失败。
+2. **服务端对空或无效 body 不报错，而是套用默认 ACL 模板**。一次 payload 文件未成功生成的情况下，`--data-binary @file` 仍发出请求，服务端返回 `200` 并把整个 tailnet ACL 替换为官方示例模板，自定义 `derpMap` 与 `tagOwners` 随之丢失。这意味着「返回 200」不能作为写入成功的判据，必须在写入后回读比对关键字段；写入前亦须校验 payload 存在且为非空 HuJSON 对象（`g05controlplane` 原型已加客户端预检拦截空体与 `{}`）。
 
 **事故与恢复记录**：上述第二条在一次实测中真实发生，影响窗口约 6 分钟（自定义 `derpMap` 与 `tagOwners` 短暂丢失，客户端可能回退至官方 DERP）。恢复依赖写入前留存的完整备份加 `If-Match` 条件写入，恢复后 ETag 与字节数均回到事故前取值。该事件已作为生产操作红线记入本节，后续任何 ACL 写入流程都必须先落盘 payload、校验字节数、再提交，且预先准备恢复命令。
 
@@ -156,10 +156,10 @@ ok  	github.com/molicherry/Tailnet-Observer/test/phase0/g05-controlplane	1.435s
 - **结论**：`IN_PROGRESS` — 真实控制平面的 OAuth scope、`ETag` 获取、`If-Match` 条件写入、`412` 冲突中止与 HuJSON 注释保留已全部实测通过（见 3.3）；剩余阻塞为方案 A / C 的实网服务端验证，该部分依赖 Phase 2 的 `observer-server`，与凭据无关。
 - **已完成验证（真实控制平面 API，2026-12-11）**：
   - OAuth client 实测 scope 恰为 `policy_file` + `devices:core:read` + `devices:posture_attributes`，无多余授权；
-  - `GET /tailnet/-/acl` 返回 `application/hujson` 与可用 `etag`；
+  - `GET /api/v2/tailnet/-/acl` 返回 `application/hujson` 与可用 `etag`；
   - 过期 `ETag` 写入返回 `412 precondition failed` 且 ACL 零改动；正确 `ETag` 写入返回 `200` 并轮转 `ETag`；
   - 首行注入注释后写入，回读注释与自定义 `derpMap` / `tagOwners` 全部保留；回滚后与备份逐字节一致；
-  - 两条工程红线已记录：`POST /acl` 在 HTTP/2 下挂起须强制 HTTP/1.1；服务端对空 body 返回 `200` 并套用默认 ACL 模板。
+  - 两条工程红线已记录并同步加固至 [oauth_client.go](oauth_client.go)：`POST /api/v2/tailnet/-/acl` 在 HTTP/2 下挂起须强制 HTTP/1.1；服务端对空/`{}` body 返回 `200` 并套用默认 ACL 模板，须预检拦截并写后回读。
 - **已完成验证（本地离线原型）**：
   - `hujson.Value.Patch` 局部维护受管 Region `900–999` 且保持全策略其余键值、尾随逗号及 `//`/`/* */` 注释完整；
   - `ETag` / `If-Match` 强制校验、`HTTP 412` 冲突无重试中止、条件回滚与只读 Patch 导出；

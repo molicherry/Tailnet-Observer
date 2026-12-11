@@ -81,8 +81,8 @@ var (
 	// ErrInvalidPort indicates a port outside 1..65535.
 	ErrInvalidPort = errors.New("port must be between 1 and 65535")
 
-	// ErrPortCollision indicates DERP TCP port and STUN UDP port are identical.
-	ErrPortCollision = errors.New("DERP TCP port and STUN UDP port must not collide")
+	// ErrPortCollision is reserved for same-transport port collisions (TCP DERP and UDP STUN may share a port number).
+	ErrPortCollision = errors.New("ports on the same transport must not collide")
 
 	// ErrInsecureCertMode indicates an invalid, HTTP fallback, or disabled TLS certificate mode.
 	ErrInsecureCertMode = errors.New("insecure or unsupported TLS certificate mode")
@@ -513,9 +513,8 @@ func ValidateDERPDeploymentSpec(spec DERPDeploymentSpec) error {
 	if spec.STUNPort < 1 || spec.STUNPort > 65535 {
 		return fmt.Errorf("%w: stun_port=%d", ErrInvalidPort, spec.STUNPort)
 	}
-	if spec.DERPPort == spec.STUNPort {
-		return fmt.Errorf("%w: %d", ErrPortCollision, spec.DERPPort)
-	}
+	// DERP serves TLS/TCP while STUN serves UDP, so sharing the same port number
+	// (e.g. TCP+UDP 28454 verified in G06 §3.3) is valid and does not collide.
 
 	managedRoot, err := validateManagedRoot(spec.ManagedRoot)
 	if err != nil {
@@ -703,9 +702,15 @@ func (s DERPDeploymentSpec) RenderDerperArgs() ([]string, error) {
 	args := []string{
 		"-hostname=" + s.Hostname,
 		fmt.Sprintf("-a=:%d", s.DERPPort),
-		fmt.Sprintf("-stun-port=%d", s.STUNPort),
-		"-certmode=" + string(s.CertMode),
 	}
+	if s.DERPPort != DefaultDERPPort {
+		args = append(args, "-http-port=-1")
+	}
+	args = append(args,
+		"-stun",
+		fmt.Sprintf("-stun-port=%d", s.STUNPort),
+		"-certmode="+string(s.CertMode),
+	)
 	if s.CertMode == CertModeManual {
 		args = append(args, "-certdir="+filepath.Clean(s.CertDir))
 	}

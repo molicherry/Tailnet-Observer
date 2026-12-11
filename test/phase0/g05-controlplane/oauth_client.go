@@ -3,6 +3,7 @@ package g05controlplane
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -558,8 +559,16 @@ func (c *TailscalePolicyClient) PutPolicyHuJSONIfMatch(ctx context.Context, raw 
 	if trimmedETag == "" {
 		return "", ErrMissingETag
 	}
-	if _, parseErr := hujson.Parse(raw); parseErr != nil {
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return "", errors.New("refusing to upload empty HuJSON policy (control plane replaces ACL with default template)")
+	}
+	doc, parseErr := hujson.Parse(raw)
+	if parseErr != nil {
 		return "", c.sanitizeErr(fmt.Errorf("refusing to upload invalid HuJSON policy: %w", parseErr))
+	}
+	rootObj, isObj := doc.Value.(*hujson.Object)
+	if !isObj || len(rootObj.Members) == 0 {
+		return "", errors.New("refusing to upload non-object or empty `{}` HuJSON policy (control plane replaces ACL with default template)")
 	}
 
 	endpoint := fmt.Sprintf("%s/api/v2/tailnet/%s/acl", c.baseURL, url.PathEscape(c.tailnet))
@@ -739,7 +748,8 @@ func (c *TailscalePolicyClient) sanitizeErr(err error) error {
 func prepareHTTPClient(base *http.Client) *http.Client {
 	if base == nil {
 		return &http.Client{
-			Timeout: 30 * time.Second,
+			Timeout:   30 * time.Second,
+			Transport: pinHTTP11Transport(nil),
 			CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
 				return ErrRedirectBlocked
 			},
@@ -749,12 +759,32 @@ func prepareHTTPClient(base *http.Client) *http.Client {
 	if clone.Timeout == 0 {
 		clone.Timeout = 30 * time.Second
 	}
+	clone.Transport = pinHTTP11Transport(clone.Transport)
 	if clone.CheckRedirect == nil {
 		clone.CheckRedirect = func(_ *http.Request, _ []*http.Request) error {
 			return ErrRedirectBlocked
 		}
 	}
 	return &clone
+}
+
+func pinHTTP11Transport(rt http.RoundTripper) http.RoundTripper {
+	if rt == nil {
+		if dt, ok := http.DefaultTransport.(*http.Transport); ok {
+			tr := dt.Clone()
+			tr.ForceAttemptHTTP2 = false
+			tr.TLSNextProto = make(map[string]func(string, *tls.Conn) http.RoundTripper)
+			return tr
+		}
+		return nil
+	}
+	if tr, ok := rt.(*http.Transport); ok {
+		cloned := tr.Clone()
+		cloned.ForceAttemptHTTP2 = false
+		cloned.TLSNextProto = make(map[string]func(string, *tls.Conn) http.RoundTripper)
+		return cloned
+	}
+	return rt
 }
 
 func validateControlPlaneURL(rawURL string) (*url.URL, error) {
