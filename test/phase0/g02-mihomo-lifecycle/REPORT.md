@@ -4,7 +4,7 @@
 - **日期**：2026-12-10
 - **执行人**：Phase 0 Track 1（Core Hooks / Mihomo Lifecycle / FlClash Diff）
 - **状态**：`IN_PROGRESS`（`proxies[].observer` 解析、互斥凭据校验与脱敏、惰性启动保护、10 次连续重载零 Goroutine 泄漏、多出站同 `StateDir` 身份去重、只读 Underlay 证据记录、`go vet`、`no_tailscale` 裁剪编译与干净补丁应用测试均已通过；**真实 Tailnet 控制平面入网与真实对端拨号已补齐（见 3.3）**；仍待 `Observer Server` 上报端到端联调）
-- **关联 PRD ID**：`D07`, `T32`, `T34`, `T35`, `T38`, `T40`, `AT08`, `G02`
+- **关联 PRD ID**：`D07`, `D09`, `T32`, `T34`, `T35`, `T38`, `T39`, `T40`, `AT08`, `G02`
 
 ---
 
@@ -103,7 +103,8 @@ ok  	github.com/metacubex/mihomo/adapter/outbound	1.178s
 cfg := map[string]any{
     "name": "ts-g02", "type": "tailscale",
     "hostname": "mihomo-g02", "auth-key": os.Getenv("TS_AUTHKEY"),
-    "state-dir": "/tmp/phase0-g02-state", "ephemeral": true, "udp": true,
+    "state-dir": "/tmp/phase0-g02-state", // 需将 /tmp 加入 SAFE_PATHS，或改用相对路径 / HomeDir 子目录
+    "ephemeral": true, "udp": true,
     "observer": map[string]any{
         "enabled": true, "server": "http://100.64.0.1:8080",
         "token": "obs_<redacted>",
@@ -133,11 +134,11 @@ CASE fakeip-tailnet-ip REJECTED: observer: server_tailnet_ip must not be a FakeI
 CASE valid            ACCEPTED name=ts-neg
 ```
 
-错误信息中的 `observer:` 前缀证明 `proxies[].observer` 经 `adapter.ParseProxy` 抵达了 `TailscaleObserverOption.Validate()`。FakeIP 拒止这一条同时为 `T40` 与 `G03` 的 `server_tailnet_ip` 约束提供了运行时证据。
+错误信息中的 `observer:` 前缀证明 `proxies[].observer` 经 `adapter.ParseProxy` 抵达了 `TailscaleObserverOption.Validate()`。FakeIP 拒止这一条同时为 `T39`（以及 `D06`/`T54`/`AT23`）与 `G03` 的 `server_tailnet_ip` 约束提供了运行时证据。
 
 **联调中发现的工程约束**：
 
-1. **`state-dir` 受 `constant/path.IsSafePath` 约束**：路径必须是 `$HOME` 的子路径，或位于 `SAFE_PATHS` 环境变量（`filepath.SplitList` 分隔）。直接指向 `/tmp/...` 会被拒绝并返回 `path is not subpath of home directory or SAFE_PATHS`。这是安全特性而非缺陷，但部署文档需要明确说明。
+1. **`state-dir` 受 `constant/path.IsSafePath` 约束**：路径必须是 **Mihomo 配置目录 `C.Path.HomeDir()`**（Linux 默认为 `$HOME/.config/mihomo` 或 `$XDG_CONFIG_HOME/mihomo`，也可由 `-d` 指定，而非系统用户 `$HOME` 根目录）的子路径，或位于 `SAFE_PATHS` 环境变量（`filepath.SplitList` 分隔）；传入相对路径时会自动解析至 `HomeDir()` 内。直接传入未加入 `SAFE_PATHS` 的 `/tmp/...` 绝对路径会被拒绝并返回 `path is not subpath of home directory or SAFE_PATHS`。这是安全特性而非缺陷，部署文档需明确说明。
 2. **首次拨号包含入网开销**：`ensureStarted` 的耗时（本机 2.1 s）会计入第一次 `DialContext`，不应被误判为拨号性能劣化。
 
 **原始证据**：本地运行日志留存于验证机，未入库（含真实节点地址）。
@@ -155,5 +156,5 @@ CASE valid            ACCEPTED name=ts-neg
   1. **完整 `Observer Server` 上报端到端联调未执行**：`tailscaleObserverRuntime` 当前仅覆盖本地采集订阅与快照循环，具体 HTTP/HTTPS/TLS/gRPC 上报通道需在接入 `pkg/sdk` 后与 `Observer Server` 联合实测。
   2. **重载零泄漏仅在单元测试层面验证**：3.1 的 10 轮热重载基于 `stubMagicSock`，尚未以真实 `tsnet` 实例重复该循环；真实场景下 `server.Start()` 的成本与 Goroutine 收敛情况需在 Phase 1 接入 `pkg/sdk` 后复测。
   3. **多出站同 `StateDir` 去重未在真实控制平面下复现**：`promoteToPrimary` 接管路径仍需在真实 `tsnet` 实例上验证，当前证据来自单测。
-  4. **`SAFE_PATHS` 部署约束需写入文档**：`state-dir` 必须位于 `$HOME` 之下或显式列入 `SAFE_PATHS`，否则 `IsSafePath` 直接拒绝（见 3.3）。
+  4. **`HomeDir` / `SAFE_PATHS` 部署约束需写入文档**：`state-dir` 必须位于 Mihomo `C.Path.HomeDir()`（或其相对路径）之下，或显式列入 `SAFE_PATHS`，否则 `IsSafePath` 直接拒绝（见 3.3）。
 - **后续处理 / 关联 ADR**：[`docs/adr/0001-pin-upstream-commits.md`](../../../docs/adr/0001-pin-upstream-commits.md)、[`docs/PROTOCOL.md`](../../../docs/PROTOCOL.md)、[`docs/ARCHITECTURE.md`](../../../docs/ARCHITECTURE.md)

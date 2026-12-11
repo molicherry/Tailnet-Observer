@@ -174,7 +174,7 @@ TRAFFIC addr=100.64.0.3 path=derp        tx4=0   rx4=0    tx6=0    rx6=0 derp_tx
 
 ```bash
 tcpdump -i lo -n -U -w /tmp/g01.pcap 'udp and (dst port 41641 or src port 41641)' &
-TS_AUTHKEY=tskey-auth-<redacted> /tmp/g01probe3 -targets 100.64.0.1:22 -attempts 10 -verbose
+TS_AUTHKEY=tskey-auth-<redacted> go run . -targets 100.64.0.1:22 -attempts 10 -verbose
 # 按 WireGuard 消息类型字节(1-4)分离数据面与 disco
 tcpdump -r /tmp/g01.pcap -n -q "udp and src port <probe-port> and udp[8] < 5"
 ```
@@ -187,7 +187,7 @@ tcpdump -r /tmp/g01.pcap -n -q "udp and src port <probe-port> and udp[8] < 5"
 | Rx | 34 | `10×128 + 1×92 + 23×96` | 3580 B | 3580 B | **0** |
 | disco（应排除） | 16 | `8×110 + 8×124` | 1872 B | 未计入 | 符合预期 |
 
-**口径自洽性**：`96 = 32`（WireGuard 头）`+ 48`（40 字节 TCP 头按 16 字节对齐填充）`+ 16`（Poly1305 tag）；`92` 是 WireGuard Noise IK 握手的 Response 全包长；`128` 对应携带 TCP 净荷的数据包。抓包长度与补丁统计所用 `len(b[offset:])` 口径完全一致。
+**口径自洽性**：WireGuard Type 4 Transport Data 的固定封装开销为 32 字节（16 字节 WireGuard 帧头 + 16 字节 Poly1305 tag），故 `80 = 16 + 48`（40 字节无选项 IPv4+TCP 头部按 16 字节对齐填充）`+ 16`；`96 = 16 + 64`（含 TCP Options/Timestamps 的 52–60 字节 IPv4+TCP 头部按 16 字节对齐填充）`+ 16`；`92` 是 WireGuard Noise IK 握手的 Response 全包长；`128 = 16 + 96 + 16` 对应携带应用净荷的数据包。抓包长度与补丁统计所用 `len(b[offset:])` 口径完全一致。
 
 **由此确认**：
 
@@ -207,7 +207,7 @@ tcpdump -r /tmp/g01.pcap -n -q "udp and src port <probe-port> and udp[8] < 5"
   2. **真实 Tailnet 跨节点归因**：以 `tsnet` 节点接入真实 Tailnet，对真实对端产生流量，成功读取逐对端、逐路径（Direct IPv4/IPv6、Peer Relay IPv4/IPv6、DERP）的字节与包计数。
   3. **混合路径与方向不对称可被如实刻画**：同一 peer 上 Direct 与 DERP 计数并存；`ActivePath` 随实时选路变化；收发方向独立且允许不对称，分别对应 `T23`、`T24` 与 `PRD §6.2`「链路状态和数据质量」方向独立规则（`T78` 多采集器仲裁留待多端联调验证）。
   4. **无流量 peer 不虚报**：12 个 peer 中未产生流量的保持 `unknown` 且全零。
-  5. **`AT02` 字节误差对照已通过**：`tcpdump` 独立抓包与补丁计数在 Direct IPv4 路径上逐字节相等（Tx `4176 B` / Rx `3580 B`，误差均为 0），且 disco 探测包 1872 B 被正确排除、WireGuard 握手包被如实计入（见 3.5）。
+  5. **`AT02` Direct IPv4 字节误差对照已通过**：`tcpdump` 独立抓包与补丁计数在 Direct IPv4 路径上逐字节相等（Tx `4176 B` / Rx `3580 B`，误差均为 0），且 disco 探测包 1872 B 被正确排除、WireGuard 握手包被如实计入（见 3.5）。
 - **未验证项与剩余风险**：
   1. **Peer Relay 路径未实测**：需要对称 NAT 拓扑与具备中继条件的候选节点，当前真实联调与抓包只覆盖了 Direct 与 DERP。
   2. **公网 WAN 劣化场景未覆盖**：未构造人为丢包 / 抖动 / 路径回切序列，`ActivePath` 在频繁翻转下的事件流连续性尚未验证；本轮仅观测到一次 `derp → direct_ipv4` 迁移事件。
