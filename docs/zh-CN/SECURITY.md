@@ -14,7 +14,7 @@
 | **Tunnel Origin（可选）** | 仅在用户显式启用公网 Web 或公网备用遥测时开启；通过隔离网络 `observer-origin` 仅供 `cloudflared` 访问 | 与 `tsnet` Listener 分离路由与鉴权；公网备用仅限已注册 Agent 提交有界遥测，禁止初始注册、凭据签发、策略拉取或诊断命令下发；不信任伪造代理头（`T76`） |
 | **DERP Manager** | 独立进程/容器、独立数据库、独立 Tailnet 身份 | **严禁暴露公网或接入 Tunnel Origin**；高风险审批仅允许独立 Tailnet 自有域名公共 CA HTTPS 页面或主机本机 CLI，不接受 Server 会话或转发授权（`D10`, `T70`） |
 | **DERP Runner** | 受管 DERP VPS 上的受限执行器；优先从 Manager 拉取任务 | **严禁公网管理端口**；仅执行白名单动作，绑定资源 ID、版本、摘要与截止期；内置 `T80` 限时确认超时自动回退（`T48`, `T71`, `T80`） |
-| **Agent Embedded（Mihomo/FlClash）** | 复用宿主要求的现有 `tsnet` 实例；用户主动选择的私有订阅/配置直接提供 `observer` 参数 | **订阅信任边界（`D07`/`T73`）**：由用户信任的私有订阅提供独立 Agent Token，不承诺隔离恶意订阅源；**强隔离红线**：已绑定凭据与历史队列按目标 Server/Tailnet/节点隔离，变更目标绝不自动转发旧凭据或旧数据 |
+| **Agent Embedded（Mihomo/FlClash）** | 复用宿主要求的现有 `tsnet` 实例；用户主动选择的私有订阅/配置直接提供 `observer` 与可选 `inbounds` 参数 | **订阅信任边界（`D07`/`T73`/`T81`）**：由用户信任的私有订阅提供独立 Agent Token 与可选 TCP 回环入站规则，不承诺隔离恶意订阅源；**强隔离红线**：已绑定凭据与历史队列按目标 Server/Tailnet/节点隔离，变更目标绝不自动转发旧凭据或旧数据；`inbounds` 强制限定字面回环地址（`127.0.0.0/8`/`::1`），严禁域名/私网/`allow-lan`/Tailscale Funnel，回环拨号绕过代理组与 TUN（`T81`, `AT35`） |
 
 ---
 

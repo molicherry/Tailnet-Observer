@@ -35,15 +35,16 @@
 
 ---
 
-## 3. FlClash / Mihomo 订阅直配流程（`D07` / `T73`）
+## 3. FlClash / Mihomo 订阅直配流程（`D07` / `T73` / `T81`）
 
-在用户自己维护或信任的私有订阅/普通 Mihomo 配置的 `tailscale` 出站节点下直接添加 `observer` 配置段（**不修改 FlClash Flutter UI，不需要独立本地 Override 或 root**）：
+在用户自己维护或信任的私有订阅/普通 Mihomo 配置的 `tailscale` 出站节点下直接添加 `observer` 与可选 `inbounds` 配置段（**不修改 FlClash Flutter UI，不需要独立本地 Override 或 root**）：
 
 ```yaml
 proxies:
   - name: Tailscale
     type: tailscale
     hostname: mihomo-1
+    state-dir: "tailscale"            # 必须位于 Mihomo C.Path.HomeDir() 内或显式列入 SAFE_PATHS
     auth-key: "<tailscale-auth-key>"
     udp: true
     observer:
@@ -57,9 +58,19 @@ proxies:
       public_fallback_enabled: false
       public_fallback_url: ""
       mobile_battery_adaptive: true
+    inbounds:                         # 可选（T81）：默认空（关闭）；仅复用同实例转发至字面回环地址
+      - name: local-http
+        network: tcp                  # v1.0 仅支持 tcp
+        listen: ":8080"               # 仅在 tsnet 内监听，禁用 funnel / allow-lan
+        target: "127.0.0.1:8080"      # 强限制为 127.0.0.0/8 或 ::1 字面 IP，拒绝域名与私网
+        max-connections: 64
+        idle-timeout: 300
 ```
 
-> **信任风险提示**：`token` 以明文随用户所选订阅分发，订阅托管方与分发链路均可读取该凭据；请务必仅在自行控制或可信的私有订阅中使用，为每个节点签发独立可撤销 Token，切勿将含有效凭据的订阅公开分享。
+> **信任与安全边界提示**：
+> - `observer.token` 以明文随用户所选订阅分发，订阅托管方与分发链路均可读取该凭据；请务必仅在自行控制或可信的私有订阅中使用，为每个节点签发独立可撤销 Token，切勿将含有效凭据的订阅公开分享；
+> - 若在订阅中启用 `inbounds`（`T81`），订阅提供方可决定哪些**本机回环端口**对同 Tailnet 获准设备暴露：仅使用受控私有订阅并配合 Tailscale ACL 限制源对端；配置非空 `inbounds` 时该 `tailscale` 出站会在加载后异步启动 `tsnet.Server`，Android 熄屏/Doze 保活受系统省电策略限制，不替代常驻服务器。
+> - 非 Android 桌面环境下，`state-dir` 受 Mihomo `constant/path.IsSafePath` 约束，必须使用相对路径（解析至 `C.Path.HomeDir()`，Linux 默认 `$HOME/.config/mihomo`）、`HomeDir()` 子目录，或在 `SAFE_PATHS` 中显式放行。
 
 ---
 

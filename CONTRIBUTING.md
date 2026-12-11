@@ -17,7 +17,7 @@ Thank you for contributing to Tailnet Observer. Every contribution MUST respect 
   - `chore/<topic>` — tooling, CI, or dependency pinning
 - **Commit messages**: Follow **Conventional Commits**:
   - `feat:`, `fix:`, `docs:`, `test:`, `refactor:`, `chore:` (with optional scope, e.g., `feat(sdk): ...`, `docs(derp): ...`).
-  - Reference PRD IDs (`D01–D10`, `T1–T80`, `AT01–AT34`, `G01–G08`) in PR descriptions and ADRs.
+  - Reference PRD IDs (`D01–D10`, `T1–T81`, `AT01–AT35`, `G01–G08`) in PR descriptions and ADRs.
 
 ---
 

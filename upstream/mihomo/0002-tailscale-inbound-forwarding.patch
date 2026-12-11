@@ -1,0 +1,1377 @@
+diff --git a/adapter/outbound/tailscale.go b/adapter/outbound/tailscale.go
+index 2b4ba9b..1624cfc 100644
+--- a/adapter/outbound/tailscale.go
++++ b/adapter/outbound/tailscale.go
+@@ -50,6 +50,7 @@ type Tailscale struct {
+ 
+ 	unregisterDNSResolver func()
+ 	observer              *tailscaleObserverRuntime
++	inbounds              *tailscaleInboundRuntime
+ }
+ 
+ type TailscaleOption struct {
+@@ -62,6 +63,7 @@ type TailscaleOption struct {
+ 	Ephemeral  bool                     `proxy:"ephemeral,omitempty"`
+ 	UDP        bool                     `proxy:"udp,omitempty"`
+ 	Observer   *TailscaleObserverOption `proxy:"observer,omitempty"`
++	Inbounds   []TailscaleInboundOption `proxy:"inbounds,omitempty"`
+ 
+ 	AcceptRoutes           *bool  `proxy:"accept-routes,omitempty"`
+ 	ExitNode               string `proxy:"exit-node,omitempty"`
+@@ -120,6 +122,9 @@ func NewTailscale(option TailscaleOption) (*Tailscale, error) {
+ 	if err := option.Observer.Validate(); err != nil {
+ 		return nil, err
+ 	}
++	if err := validateTailscaleInbounds(option.Inbounds); err != nil {
++		return nil, err
++	}
+ 	if option.StateDir == "" {
+ 		option.StateDir = "tailscale"
+ 	}
+@@ -149,6 +154,7 @@ func NewTailscale(option TailscaleOption) (*Tailscale, error) {
+ 		cancel:        cancel,
+ 		backendInitCh: make(chan struct{}),
+ 		observer:      newTailscaleObserverRuntime(option),
++		inbounds:      newTailscaleInboundRuntime(option.Name, option.Inbounds),
+ 	}
+ 	outbound.dialer = option.NewDialer(outbound.DialOptions())
+ 	systemDialer := func(ctx context.Context, network, address string) (net.Conn, error) {
+@@ -189,6 +195,9 @@ func NewTailscale(option TailscaleOption) (*Tailscale, error) {
+ 	dnsTransport := tailscaleDNSTransport{tailscale: outbound}
+ 	outbound.dnsResolver = dns.NewResolverFromClient(dnsTransport)
+ 	outbound.unregisterDNSResolver = dns.RegisterTailscaleDnsClient(option.Name, dnsTransport)
++	if outbound.inbounds != nil {
++		outbound.inbounds.startAsync(outbound.ctx, outbound.ensureStarted, outbound.server)
++	}
+ 	return outbound, nil
+ }
+ 
+@@ -484,6 +493,9 @@ func (t *Tailscale) Close() error {
+ 	t.startOnce.Do(func() {
+ 		t.startErr = errors.New("tailscale outbound closed")
+ 	})
++	if t.inbounds != nil {
++		t.inbounds.stop()
++	}
+ 	if t.observer != nil {
+ 		t.observer.stop()
+ 	}
+diff --git a/adapter/outbound/tailscale_inbound.go b/adapter/outbound/tailscale_inbound.go
+new file mode 100644
+index 0000000..3409bdd
+--- /dev/null
++++ b/adapter/outbound/tailscale_inbound.go
+@@ -0,0 +1,541 @@
++//go:build with_gvisor && !no_tailscale
++
++package outbound
++
++import (
++	"context"
++	"errors"
++	"fmt"
++	"io"
++	"net"
++	"net/netip"
++	"strconv"
++	"strings"
++	"sync"
++	"sync/atomic"
++	"time"
++
++	"github.com/metacubex/mihomo/log"
++)
++
++const (
++	maxTailscaleInboundRules              = 16
++	defaultTailscaleInboundMaxConns       = 64
++	maxTailscaleInboundMaxConns           = 512
++	defaultTailscaleInboundIdleTimeoutSec = 300
++	maxTailscaleInboundIdleTimeoutSec     = 3600
++	tailscaleInboundDialTimeout           = 5 * time.Second
++)
++
++// TailscaleInboundOption configures an opt-in loopback-only TCP port forward
++// hosted on the parent Tailscale outbound's tsnet.Server (`PRD D07`, `T81`, `ADR-0002`).
++type TailscaleInboundOption struct {
++	Name           string `proxy:"name,omitempty"`
++	Network        string `proxy:"network,omitempty"`
++	Listen         string `proxy:"listen"`
++	Target         string `proxy:"target"`
++	MaxConnections int    `proxy:"max-connections,omitempty"`
++	IdleTimeout    int    `proxy:"idle-timeout,omitempty"`
++	Funnel         bool   `proxy:"funnel,omitempty"`
++	AllowLAN       bool   `proxy:"allow-lan,omitempty"`
++}
++
++type normalizedTailscaleInbound struct {
++	name           string
++	network        string
++	listenPort     uint16
++	listenAddr     string
++	targetAddr     string
++	maxConnections int
++	idleTimeout    time.Duration
++}
++
++type inboundRuleState struct {
++	spec          normalizedTailscaleInbound
++	sem           chan struct{}
++	acceptedConns atomic.Uint64
++	activeConns   atomic.Int64
++	rejectedConns atomic.Uint64
++	dialErrors    atomic.Uint64
++	bytesIn       atomic.Uint64
++	bytesOut      atomic.Uint64
++}
++
++// TailscaleInboundRuleStats captures secret-free counters for a configured inbound forwarding rule.
++type TailscaleInboundRuleStats struct {
++	Name          string
++	Network       string
++	Listen        string
++	Target        string
++	MaxConns      int
++	AcceptedConns uint64
++	ActiveConns   int64
++	RejectedConns uint64
++	DialErrors    uint64
++	BytesIn       uint64
++	BytesOut      uint64
++}
++
++func validateAndNormalizeTailscaleInbounds(rules []TailscaleInboundOption) ([]normalizedTailscaleInbound, error) {
++	if len(rules) == 0 {
++		return nil, nil
++	}
++	if len(rules) > maxTailscaleInboundRules {
++		return nil, fmt.Errorf("tailscale inbound: too many rules (%d > %d)", len(rules), maxTailscaleInboundRules)
++	}
++
++	seenPorts := make(map[string]struct{}, len(rules))
++	out := make([]normalizedTailscaleInbound, 0, len(rules))
++	for i, rule := range rules {
++		norm, err := validateSingleTailscaleInbound(rule)
++		if err != nil {
++			return nil, fmt.Errorf("tailscale inbound[%d]: %w", i, err)
++		}
++		key := norm.network + ":" + strconv.Itoa(int(norm.listenPort))
++		if _, exists := seenPorts[key]; exists {
++			return nil, fmt.Errorf("tailscale inbound[%d]: duplicate listen port %s", i, key)
++		}
++		seenPorts[key] = struct{}{}
++		out = append(out, norm)
++	}
++	return out, nil
++}
++
++func validateTailscaleInbounds(rules []TailscaleInboundOption) error {
++	_, err := validateAndNormalizeTailscaleInbounds(rules)
++	return err
++}
++
++func validateSingleTailscaleInbound(rule TailscaleInboundOption) (normalizedTailscaleInbound, error) {
++	if rule.Funnel {
++		return normalizedTailscaleInbound{}, errors.New("tailscale inbound: Tailscale Funnel public exposure is forbidden")
++	}
++	if rule.AllowLAN {
++		return normalizedTailscaleInbound{}, errors.New("tailscale inbound: non-loopback LAN forwarding is forbidden")
++	}
++
++	network := strings.ToLower(strings.TrimSpace(rule.Network))
++	if network == "" {
++		network = "tcp"
++	}
++	if network != "tcp" {
++		return normalizedTailscaleInbound{}, fmt.Errorf("tailscale inbound: unsupported network %q (v1.0 supports tcp only)", rule.Network)
++	}
++
++	listenHost, listenPortStr, err := net.SplitHostPort(strings.TrimSpace(rule.Listen))
++	if err != nil {
++		return normalizedTailscaleInbound{}, errors.New("tailscale inbound: listen must use \":<port>\" format")
++	}
++	if strings.TrimSpace(listenHost) != "" {
++		return normalizedTailscaleInbound{}, errors.New("tailscale inbound: listen must omit host and use \":<port>\" on tsnet only")
++	}
++	listenPort, err := parseStrictPort(listenPortStr)
++	if err != nil {
++		return normalizedTailscaleInbound{}, fmt.Errorf("tailscale inbound: invalid listen port %w", err)
++	}
++
++	targetHost, targetPortStr, err := net.SplitHostPort(strings.TrimSpace(rule.Target))
++	if err != nil {
++		return normalizedTailscaleInbound{}, errors.New("tailscale inbound: target must be \"<loopback-ip>:<port>\"")
++	}
++	targetPort, err := parseStrictPort(targetPortStr)
++	if err != nil {
++		return normalizedTailscaleInbound{}, fmt.Errorf("tailscale inbound: invalid target port %w", err)
++	}
++	targetAddr, err := netip.ParseAddr(strings.TrimSpace(targetHost))
++	if err != nil || !targetAddr.IsValid() {
++		return normalizedTailscaleInbound{}, errors.New("tailscale inbound: target host must be a literal loopback IP address (hostnames rejected)")
++	}
++	targetAddr = targetAddr.Unmap()
++	if !targetAddr.IsLoopback() {
++		return normalizedTailscaleInbound{}, fmt.Errorf("tailscale inbound: target %s is not a literal loopback IP (LAN/WAN/CGNAT/FakeIP forbidden)", targetAddr.String())
++	}
++
++	maxConns := rule.MaxConnections
++	if maxConns < 0 || maxConns > maxTailscaleInboundMaxConns {
++		return normalizedTailscaleInbound{}, fmt.Errorf("tailscale inbound: max-connections must be between 1 and %d", maxTailscaleInboundMaxConns)
++	}
++	if maxConns == 0 {
++		maxConns = defaultTailscaleInboundMaxConns
++	}
++
++	idleSec := rule.IdleTimeout
++	if idleSec < 0 || idleSec > maxTailscaleInboundIdleTimeoutSec {
++		return normalizedTailscaleInbound{}, fmt.Errorf("tailscale inbound: idle-timeout must be between 1 and %d seconds", maxTailscaleInboundIdleTimeoutSec)
++	}
++	if idleSec == 0 {
++		idleSec = defaultTailscaleInboundIdleTimeoutSec
++	}
++
++	name := strings.TrimSpace(rule.Name)
++	listenCanon := net.JoinHostPort("", strconv.Itoa(int(listenPort)))
++	targetCanon := net.JoinHostPort(targetAddr.String(), strconv.Itoa(int(targetPort)))
++	if name == "" {
++		name = network + listenCanon
++	}
++
++	return normalizedTailscaleInbound{
++		name:           name,
++		network:        network,
++		listenPort:     listenPort,
++		listenAddr:     listenCanon,
++		targetAddr:     targetCanon,
++		maxConnections: maxConns,
++		idleTimeout:    time.Duration(idleSec) * time.Second,
++	}, nil
++}
++
++func parseStrictPort(s string) (uint16, error) {
++	if s == "" {
++		return 0, errors.New("empty")
++	}
++	p, err := strconv.Atoi(s)
++	if err != nil || p < 1 || p > 65535 {
++		return 0, errors.New("out of range (1..65535)")
++	}
++	return uint16(p), nil
++}
++
++type tailscaleInboundListenerProvider interface {
++	Listen(network, addr string) (net.Listener, error)
++}
++
++type tailscaleInboundRuntime struct {
++	outboundName string
++	rules        []*inboundRuleState
++	dialLocalFn  func(ctx context.Context, network, address string) (net.Conn, error)
++
++	mu          sync.Mutex
++	started     bool
++	closed      bool
++	cancel      context.CancelFunc
++	listeners   []net.Listener
++	activeConns map[net.Conn]struct{}
++	wg          sync.WaitGroup
++}
++
++func newTailscaleInboundRuntime(outboundName string, raw []TailscaleInboundOption) *tailscaleInboundRuntime {
++	norms, err := validateAndNormalizeTailscaleInbounds(raw)
++	if err != nil || len(norms) == 0 {
++		return nil
++	}
++	states := make([]*inboundRuleState, 0, len(norms))
++	for _, spec := range norms {
++		states = append(states, &inboundRuleState{
++			spec: spec,
++			sem:  make(chan struct{}, spec.maxConnections),
++		})
++	}
++	directDialer := &net.Dialer{Timeout: tailscaleInboundDialTimeout}
++	return &tailscaleInboundRuntime{
++		outboundName: outboundName,
++		rules:        states,
++		dialLocalFn:  directDialer.DialContext,
++		activeConns:  make(map[net.Conn]struct{}),
++	}
++}
++
++// RedactedSummary returns a secret-free summary of configured inbound rules (`T40`, `T81`).
++func (r *tailscaleInboundRuntime) RedactedSummary() string {
++	if r == nil || len(r.rules) == 0 {
++		return "enabled=false rules=0"
++	}
++	var b strings.Builder
++	fmt.Fprintf(&b, "enabled=true outbound=%s rules=[", r.outboundName)
++	for i, rs := range r.rules {
++		if i > 0 {
++			b.WriteByte(',')
++		}
++		fmt.Fprintf(&b, "%s:%s%s->%s(max=%d)",
++			rs.spec.name, rs.spec.network, rs.spec.listenAddr, rs.spec.targetAddr, rs.spec.maxConnections)
++	}
++	b.WriteByte(']')
++	return b.String()
++}
++
++// Stats returns a point-in-time snapshot of per-rule inbound counters.
++func (r *tailscaleInboundRuntime) Stats() []TailscaleInboundRuleStats {
++	if r == nil || len(r.rules) == 0 {
++		return nil
++	}
++	out := make([]TailscaleInboundRuleStats, 0, len(r.rules))
++	for _, rs := range r.rules {
++		out = append(out, TailscaleInboundRuleStats{
++			Name:          rs.spec.name,
++			Network:       rs.spec.network,
++			Listen:        rs.spec.listenAddr,
++			Target:        rs.spec.targetAddr,
++			MaxConns:      rs.spec.maxConnections,
++			AcceptedConns: rs.acceptedConns.Load(),
++			ActiveConns:   rs.activeConns.Load(),
++			RejectedConns: rs.rejectedConns.Load(),
++			DialErrors:    rs.dialErrors.Load(),
++			BytesIn:       rs.bytesIn.Load(),
++			BytesOut:      rs.bytesOut.Load(),
++		})
++	}
++	return out
++}
++
++func (r *tailscaleInboundRuntime) startAsync(parentCtx context.Context, ensureStarted func(context.Context) error, provider tailscaleInboundListenerProvider) {
++	if r == nil || len(r.rules) == 0 || provider == nil {
++		return
++	}
++	if parentCtx == nil {
++		parentCtx = context.Background()
++	}
++
++	r.mu.Lock()
++	if r.closed || r.started {
++		r.mu.Unlock()
++		return
++	}
++	ctx, cancel := context.WithCancel(parentCtx)
++	r.started = true
++	r.cancel = cancel
++	r.wg.Add(1)
++	r.mu.Unlock()
++
++	go func() {
++		defer r.wg.Done()
++		if ensureStarted != nil {
++			if err := ensureStarted(ctx); err != nil {
++				if ctx.Err() == nil {
++					log.Warnln("[Tailscale](%s) inbound start failed: %v", r.outboundName, err)
++				}
++				return
++			}
++		}
++		if ctx.Err() != nil {
++			return
++		}
++		if err := r.bindAndServe(ctx, provider); err != nil && ctx.Err() == nil {
++			log.Warnln("[Tailscale](%s) inbound listen failed: %v", r.outboundName, err)
++		}
++	}()
++}
++
++func (r *tailscaleInboundRuntime) startWithProvider(parentCtx context.Context, provider tailscaleInboundListenerProvider) error {
++	if r == nil || len(r.rules) == 0 || provider == nil {
++		return nil
++	}
++	if parentCtx == nil {
++		parentCtx = context.Background()
++	}
++
++	r.mu.Lock()
++	if r.closed || r.started {
++		r.mu.Unlock()
++		return nil
++	}
++	ctx, cancel := context.WithCancel(parentCtx)
++	r.started = true
++	r.cancel = cancel
++	r.mu.Unlock()
++
++	if err := r.bindAndServe(ctx, provider); err != nil {
++		r.stop()
++		return err
++	}
++	return nil
++}
++
++func (r *tailscaleInboundRuntime) bindAndServe(ctx context.Context, provider tailscaleInboundListenerProvider) error {
++	for _, rs := range r.rules {
++		r.mu.Lock()
++		closed := r.closed
++		r.mu.Unlock()
++		if closed || ctx.Err() != nil {
++			return ctx.Err()
++		}
++
++		ln, err := provider.Listen(rs.spec.network, rs.spec.listenAddr)
++		if err != nil {
++			return fmt.Errorf("tailscale inbound %s listen %s: %w", rs.spec.name, rs.spec.listenAddr, err)
++		}
++
++		r.mu.Lock()
++		if r.closed || ctx.Err() != nil {
++			r.mu.Unlock()
++			_ = ln.Close()
++			return errors.New("tailscale inbound closed during listen")
++		}
++		r.listeners = append(r.listeners, ln)
++		r.wg.Add(1)
++		r.mu.Unlock()
++
++		go r.acceptLoop(ctx, rs, ln)
++	}
++	return nil
++}
++
++func (r *tailscaleInboundRuntime) acceptLoop(ctx context.Context, rs *inboundRuleState, ln net.Listener) {
++	defer r.wg.Done()
++	for {
++		srcConn, err := ln.Accept()
++		if err != nil {
++			return
++		}
++
++		select {
++		case rs.sem <- struct{}{}:
++		default:
++			rs.rejectedConns.Add(1)
++			_ = srcConn.Close()
++			continue
++		}
++
++		r.mu.Lock()
++		if r.closed || ctx.Err() != nil {
++			r.mu.Unlock()
++			<-rs.sem
++			_ = srcConn.Close()
++			return
++		}
++		r.activeConns[srcConn] = struct{}{}
++		r.wg.Add(1)
++		r.mu.Unlock()
++
++		rs.acceptedConns.Add(1)
++		rs.activeConns.Add(1)
++		go r.handleConn(ctx, rs, srcConn)
++	}
++}
++
++func (r *tailscaleInboundRuntime) handleConn(ctx context.Context, rs *inboundRuleState, srcConn net.Conn) {
++	defer func() {
++		r.untrackConn(srcConn)
++		_ = srcConn.Close()
++		rs.activeConns.Add(-1)
++		<-rs.sem
++		r.wg.Done()
++	}()
++
++	dialCtx, dialCancel := context.WithTimeout(ctx, tailscaleInboundDialTimeout)
++	dstConn, err := r.dialLocalFn(dialCtx, rs.spec.network, rs.spec.targetAddr)
++	dialCancel()
++	if err != nil {
++		rs.dialErrors.Add(1)
++		return
++	}
++
++	r.mu.Lock()
++	if r.closed || ctx.Err() != nil {
++		r.mu.Unlock()
++		_ = dstConn.Close()
++		return
++	}
++	r.activeConns[dstConn] = struct{}{}
++	r.mu.Unlock()
++
++	defer func() {
++		r.untrackConn(dstConn)
++		_ = dstConn.Close()
++	}()
++
++	relayLoopbackBidirectional(srcConn, dstConn, rs.spec.idleTimeout, &rs.bytesIn, &rs.bytesOut)
++}
++
++func (r *tailscaleInboundRuntime) untrackConn(c net.Conn) {
++	if c == nil {
++		return
++	}
++	r.mu.Lock()
++	delete(r.activeConns, c)
++	r.mu.Unlock()
++}
++
++func (r *tailscaleInboundRuntime) stop() {
++	if r == nil {
++		return
++	}
++
++	r.mu.Lock()
++	r.closed = true
++	cancel := r.cancel
++	r.cancel = nil
++	listeners := r.listeners
++	r.listeners = nil
++	conns := make([]net.Conn, 0, len(r.activeConns))
++	for c := range r.activeConns {
++		conns = append(conns, c)
++		delete(r.activeConns, c)
++	}
++	r.mu.Unlock()
++
++	if cancel != nil {
++		cancel()
++	}
++	for _, ln := range listeners {
++		_ = ln.Close()
++	}
++	for _, c := range conns {
++		_ = c.Close()
++	}
++	r.wg.Wait()
++}
++
++type idleTimeoutConn struct {
++	net.Conn
++	timeout time.Duration
++}
++
++func (c *idleTimeoutConn) Read(p []byte) (int, error) {
++	if c.timeout > 0 {
++		_ = c.Conn.SetReadDeadline(time.Now().Add(c.timeout))
++	}
++	return c.Conn.Read(p)
++}
++
++func (c *idleTimeoutConn) Write(p []byte) (int, error) {
++	if c.timeout > 0 {
++		_ = c.Conn.SetWriteDeadline(time.Now().Add(c.timeout))
++	}
++	return c.Conn.Write(p)
++}
++
++type closeWriter interface {
++	CloseWrite() error
++}
++
++func relayLoopbackBidirectional(srcConn, dstConn net.Conn, idleTimeout time.Duration, bytesIn, bytesOut *atomic.Uint64) {
++	srcWrapped := &idleTimeoutConn{Conn: srcConn, timeout: idleTimeout}
++	dstWrapped := &idleTimeoutConn{Conn: dstConn, timeout: idleTimeout}
++
++	var wg sync.WaitGroup
++	wg.Add(2)
++
++	copySide := func(dst io.Writer, src io.Reader, rawDst net.Conn, counter *atomic.Uint64) {
++		defer wg.Done()
++		buf := make([]byte, 32*1024)
++		for {
++			n, rerr := src.Read(buf)
++			if n > 0 {
++				written := 0
++				for written < n {
++					wn, werr := dst.Write(buf[written:n])
++					if wn > 0 {
++						written += wn
++						counter.Add(uint64(wn))
++					}
++					if werr != nil {
++						_ = rawDst.Close()
++						return
++					}
++				}
++			}
++			if rerr != nil {
++				if cw, ok := rawDst.(closeWriter); ok {
++					_ = cw.CloseWrite()
++				} else {
++					_ = rawDst.Close()
++				}
++				return
++			}
++		}
++	}
++
++	go copySide(dstWrapped, srcWrapped, dstConn, bytesIn)
++	go copySide(srcWrapped, dstWrapped, srcConn, bytesOut)
++	wg.Wait()
++}
+diff --git a/adapter/outbound/tailscale_inbound_test.go b/adapter/outbound/tailscale_inbound_test.go
+new file mode 100644
+index 0000000..ead4b8d
+--- /dev/null
++++ b/adapter/outbound/tailscale_inbound_test.go
+@@ -0,0 +1,632 @@
++//go:build with_gvisor && !no_tailscale
++
++package outbound
++
++import (
++	"bytes"
++	"context"
++	"errors"
++	"fmt"
++	"io"
++	"net"
++	"runtime"
++	"strings"
++	"sync"
++	"testing"
++	"time"
++
++	C "github.com/metacubex/mihomo/constant"
++)
++
++type fakeTailscaleListenerProvider struct {
++	mu           sync.Mutex
++	listenCalls  []string
++	listenerByEp map[string]net.Listener
++}
++
++func (f *fakeTailscaleListenerProvider) Listen(network, addr string) (net.Listener, error) {
++	f.mu.Lock()
++	defer f.mu.Unlock()
++	key := network + ":" + addr
++	f.listenCalls = append(f.listenCalls, key)
++	if ln, ok := f.listenerByEp[key]; ok {
++		return ln, nil
++	}
++	return nil, fmt.Errorf("unexpected listen %s", key)
++}
++
++func TestTailscaleInbound_ValidationMatrix(t *testing.T) {
++	validCases := []struct {
++		name  string
++		rules []TailscaleInboundOption
++	}{
++		{
++			name:  "empty_rules",
++			rules: nil,
++		},
++		{
++			name: "ipv4_and_ipv6_loopback_literals",
++			rules: []TailscaleInboundOption{
++				{Name: "web", Listen: ":8080", Target: "127.0.0.1:8080"},
++				{Name: "alt-v4", Network: "TCP", Listen: ":8081", Target: "127.0.0.2:9000", MaxConnections: 16, IdleTimeout: 60},
++				{Name: "v6-loop", Network: "tcp", Listen: ":8443", Target: "[::1]:8443", MaxConnections: 512, IdleTimeout: 3600},
++			},
++		},
++	}
++
++	for _, tc := range validCases {
++		t.Run("valid/"+tc.name, func(t *testing.T) {
++			if err := validateTailscaleInbounds(tc.rules); err != nil {
++				t.Fatalf("expected valid rules, got error: %v", err)
++			}
++		})
++	}
++
++	invalidCases := []struct {
++		name    string
++		rules   []TailscaleInboundOption
++		wantErr string
++	}{
++		{
++			name: "funnel_forbidden",
++			rules: []TailscaleInboundOption{
++				{Listen: ":443", Target: "127.0.0.1:8080", Funnel: true},
++			},
++			wantErr: "Funnel",
++		},
++		{
++			name: "allow_lan_forbidden",
++			rules: []TailscaleInboundOption{
++				{Listen: ":8080", Target: "127.0.0.1:8080", AllowLAN: true},
++			},
++			wantErr: "non-loopback LAN forwarding is forbidden",
++		},
++		{
++			name: "udp_unsupported_v1",
++			rules: []TailscaleInboundOption{
++				{Network: "udp", Listen: ":9000", Target: "127.0.0.1:9000"},
++			},
++			wantErr: "unsupported network",
++		},
++		{
++			name: "listen_with_loopback_host",
++			rules: []TailscaleInboundOption{
++				{Listen: "127.0.0.1:8080", Target: "127.0.0.1:8080"},
++			},
++			wantErr: "omit host",
++		},
++		{
++			name: "listen_with_tailnet_host",
++			rules: []TailscaleInboundOption{
++				{Listen: "100.64.0.1:8080", Target: "127.0.0.1:8080"},
++			},
++			wantErr: "omit host",
++		},
++		{
++			name: "listen_port_zero",
++			rules: []TailscaleInboundOption{
++				{Listen: ":0", Target: "127.0.0.1:8080"},
++			},
++			wantErr: "invalid listen port",
++		},
++		{
++			name: "listen_port_too_large",
++			rules: []TailscaleInboundOption{
++				{Listen: ":65536", Target: "127.0.0.1:8080"},
++			},
++			wantErr: "invalid listen port",
++		},
++		{
++			name: "hostname_localhost_rejected",
++			rules: []TailscaleInboundOption{
++				{Listen: ":8080", Target: "localhost:8080"},
++			},
++			wantErr: "literal loopback IP",
++		},
++		{
++			name: "hostname_domain_rejected",
++			rules: []TailscaleInboundOption{
++				{Listen: ":8080", Target: "internal.corp:8080"},
++			},
++			wantErr: "literal loopback IP",
++		},
++		{
++			name: "lan_192_168_rejected",
++			rules: []TailscaleInboundOption{
++				{Listen: ":8080", Target: "192.168.1.10:80"},
++			},
++			wantErr: "not a literal loopback IP",
++		},
++		{
++			name: "lan_10_rejected",
++			rules: []TailscaleInboundOption{
++				{Listen: ":8080", Target: "10.0.0.5:80"},
++			},
++			wantErr: "not a literal loopback IP",
++		},
++		{
++			name: "lan_172_16_rejected",
++			rules: []TailscaleInboundOption{
++				{Listen: ":8080", Target: "172.16.0.10:80"},
++			},
++			wantErr: "not a literal loopback IP",
++		},
++		{
++			name: "cgnat_tailnet_rejected",
++			rules: []TailscaleInboundOption{
++				{Listen: ":8080", Target: "100.64.0.2:80"},
++			},
++			wantErr: "not a literal loopback IP",
++		},
++		{
++			name: "fakeip_rejected",
++			rules: []TailscaleInboundOption{
++				{Listen: ":8080", Target: "198.18.0.10:80"},
++			},
++			wantErr: "not a literal loopback IP",
++		},
++		{
++			name: "unspecified_v4_rejected",
++			rules: []TailscaleInboundOption{
++				{Listen: ":8080", Target: "0.0.0.0:80"},
++			},
++			wantErr: "not a literal loopback IP",
++		},
++		{
++			name: "unspecified_v6_rejected",
++			rules: []TailscaleInboundOption{
++				{Listen: ":8080", Target: "[::]:80"},
++			},
++			wantErr: "not a literal loopback IP",
++		},
++		{
++			name: "duplicate_listen_port",
++			rules: []TailscaleInboundOption{
++				{Name: "r1", Listen: ":8080", Target: "127.0.0.1:8080"},
++				{Name: "r2", Network: "tcp", Listen: ":8080", Target: "127.0.0.1:8081"},
++			},
++			wantErr: "duplicate listen port",
++		},
++		{
++			name: "max_connections_out_of_range",
++			rules: []TailscaleInboundOption{
++				{Listen: ":8080", Target: "127.0.0.1:8080", MaxConnections: maxTailscaleInboundMaxConns + 1},
++			},
++			wantErr: "max-connections",
++		},
++		{
++			name: "idle_timeout_out_of_range",
++			rules: []TailscaleInboundOption{
++				{Listen: ":8080", Target: "127.0.0.1:8080", IdleTimeout: maxTailscaleInboundIdleTimeoutSec + 1},
++			},
++			wantErr: "idle-timeout",
++		},
++		{
++			name: "too_many_rules",
++			rules: func() []TailscaleInboundOption {
++				out := make([]TailscaleInboundOption, maxTailscaleInboundRules+1)
++				for i := 0; i < len(out); i++ {
++					out[i] = TailscaleInboundOption{
++						Listen: fmt.Sprintf(":%d", 20000+i),
++						Target: "127.0.0.1:8080",
++					}
++				}
++				return out
++			}(),
++			wantErr: "too many rules",
++		},
++	}
++
++	for _, tc := range invalidCases {
++		t.Run("invalid/"+tc.name, func(t *testing.T) {
++			err := validateTailscaleInbounds(tc.rules)
++			if err == nil {
++				t.Fatalf("expected error containing %q, got nil", tc.wantErr)
++			}
++			if !strings.Contains(err.Error(), tc.wantErr) {
++				t.Fatalf("expected error containing %q, got: %v", tc.wantErr, err)
++			}
++		})
++	}
++}
++
++func TestTailscaleInbound_LazyStartPreservedWhenEmpty(t *testing.T) {
++	origHome := C.Path.HomeDir()
++	C.SetHomeDir(t.TempDir())
++	t.Cleanup(func() {
++		C.SetHomeDir(origHome)
++	})
++
++	ts, err := NewTailscale(TailscaleOption{
++		Name:       "ts-lazy",
++		StateDir:   "ts-lazy-state",
++		ControlURL: "http://127.0.0.1:1",
++	})
++	if err != nil {
++		t.Fatalf("NewTailscale failed: %v", err)
++	}
++	defer func() {
++		if cerr := ts.Close(); cerr != nil {
++			t.Fatalf("Close failed: %v", cerr)
++		}
++	}()
++
++	if ts.inbounds != nil {
++		t.Fatalf("expected nil inbounds runtime when no rules configured")
++	}
++
++	time.Sleep(50 * time.Millisecond)
++
++	if ts.serverStarted {
++		t.Fatalf("expected tsnet server to remain lazy/unstarted when inbounds is empty")
++	}
++	select {
++	case <-ts.backendInitCh:
++		t.Fatalf("expected backendInitCh not to initialize when inbounds is empty")
++	default:
++	}
++}
++
++func startLoopbackEchoServer(t *testing.T) (string, func()) {
++	t.Helper()
++	ln, err := net.Listen("tcp", "127.0.0.1:0")
++	if err != nil {
++		t.Fatalf("listen echo server: %v", err)
++	}
++	var wg sync.WaitGroup
++	wg.Add(1)
++	go func() {
++		defer wg.Done()
++		for {
++			c, err := ln.Accept()
++			if err != nil {
++				return
++			}
++			wg.Add(1)
++			go func(conn net.Conn) {
++				defer wg.Done()
++				defer conn.Close()
++				_, _ = io.Copy(conn, conn)
++			}(c)
++		}
++	}()
++	return ln.Addr().String(), func() {
++		_ = ln.Close()
++		wg.Wait()
++	}
++}
++
++func waitUntilGoroutinesReturn(t *testing.T, baseline int, tolerance int) {
++	t.Helper()
++	deadline := time.Now().Add(3 * time.Second)
++	for time.Now().Before(deadline) {
++		if runtime.NumGoroutine() <= baseline+tolerance {
++			return
++		}
++		time.Sleep(25 * time.Millisecond)
++	}
++	cur := runtime.NumGoroutine()
++	if cur > baseline+tolerance {
++		t.Fatalf("potential goroutine leak: baseline=%d current=%d (tolerance=%d)", baseline, cur, tolerance)
++	}
++}
++
++func TestTailscaleInbound_ForwardingConcurrencyCapAndZeroLeak(t *testing.T) {
++	echoAddr, stopEcho := startLoopbackEchoServer(t)
++	defer stopEcho()
++
++	holdLn, err := net.Listen("tcp", "127.0.0.1:0")
++	if err != nil {
++		t.Fatalf("listen hold server: %v", err)
++	}
++	defer holdLn.Close()
++
++	holdAccepted := make(chan net.Conn, 8)
++	var holdWg sync.WaitGroup
++	holdWg.Add(1)
++	go func() {
++		defer holdWg.Done()
++		for {
++			c, err := holdLn.Accept()
++			if err != nil {
++				return
++			}
++			holdAccepted <- c
++		}
++	}()
++	defer func() {
++		_ = holdLn.Close()
++		holdWg.Wait()
++		for {
++			select {
++			case c := <-holdAccepted:
++				_ = c.Close()
++			default:
++				return
++			}
++		}
++	}()
++
++	// Warm up baseline goroutines before measuring leak across reload cycles.
++	runtime.GC()
++	time.Sleep(30 * time.Millisecond)
++	baselineGoroutines := runtime.NumGoroutine()
++
++	for cycle := 0; cycle < 3; cycle++ {
++		echoTsLn, err := net.Listen("tcp", "127.0.0.1:0")
++		if err != nil {
++			t.Fatalf("listen fake tsnet echo: %v", err)
++		}
++		holdTsLn, err := net.Listen("tcp", "127.0.0.1:0")
++		if err != nil {
++			_ = echoTsLn.Close()
++			t.Fatalf("listen fake tsnet hold: %v", err)
++		}
++
++		rules := []TailscaleInboundOption{
++			{
++				Name:           "echo-rule",
++				Network:        "tcp",
++				Listen:         ":18080",
++				Target:         echoAddr,
++				MaxConnections: 4,
++				IdleTimeout:    2,
++			},
++			{
++				Name:           "hold-rule",
++				Network:        "tcp",
++				Listen:         ":18081",
++				Target:         holdLn.Addr().String(),
++				MaxConnections: 2,
++				IdleTimeout:    1,
++			},
++		}
++		rt := newTailscaleInboundRuntime("ts-outbound", rules)
++		if rt == nil {
++			t.Fatalf("expected non-nil runtime")
++		}
++
++		summary := rt.RedactedSummary()
++		if !strings.Contains(summary, "enabled=true") || !strings.Contains(summary, "echo-rule") || strings.Contains(summary, "tskey-") {
++			t.Fatalf("unexpected redacted summary: %q", summary)
++		}
++
++		provider := &fakeTailscaleListenerProvider{
++			listenerByEp: map[string]net.Listener{
++				"tcp::18080": echoTsLn,
++				"tcp::18081": holdTsLn,
++			},
++		}
++		if err := rt.startWithProvider(context.Background(), provider); err != nil {
++			t.Fatalf("cycle %d startWithProvider failed: %v", cycle, err)
++		}
++
++		// 1. Verify bidirectional echo forwarding + counters on cycle 0 (and every cycle).
++		c1, err := net.DialTimeout("tcp", echoTsLn.Addr().String(), 2*time.Second)
++		if err != nil {
++			t.Fatalf("dial echo rule failed: %v", err)
++		}
++		payload := []byte("tailscale-inbound-hello")
++		if _, err := c1.Write(payload); err != nil {
++			_ = c1.Close()
++			t.Fatalf("write echo payload failed: %v", err)
++		}
++		buf := make([]byte, len(payload))
++		_ = c1.SetReadDeadline(time.Now().Add(2 * time.Second))
++		if _, err := io.ReadFull(c1, buf); err != nil {
++			_ = c1.Close()
++			t.Fatalf("read echoed payload failed: %v", err)
++		}
++		if !bytes.Equal(buf, payload) {
++			_ = c1.Close()
++			t.Fatalf("echo mismatch: got %q want %q", buf, payload)
++		}
++		_ = c1.Close()
++
++		// 2. Verify concurrency cap on hold-rule (MaxConnections=2).
++		heldConns := make([]net.Conn, 0, 2)
++		for i := 0; i < 2; i++ {
++			hc, err := net.DialTimeout("tcp", holdTsLn.Addr().String(), 2*time.Second)
++			if err != nil {
++				t.Fatalf("dial hold conn %d failed: %v", i, err)
++			}
++			heldConns = append(heldConns, hc)
++			select {
++			case <-holdAccepted:
++			case <-time.After(2 * time.Second):
++				t.Fatalf("timed out waiting for hold server accept %d", i)
++			}
++		}
++
++		// Wait briefly until both connections reach active state.
++		deadline := time.Now().Add(2 * time.Second)
++		for time.Now().Before(deadline) {
++			stats := rt.Stats()
++			if stats[1].ActiveConns == 2 {
++				break
++			}
++			time.Sleep(10 * time.Millisecond)
++		}
++
++		// Third connection exceeds MaxConnections=2 and must be rejected/closed promptly.
++		extraConn, err := net.DialTimeout("tcp", holdTsLn.Addr().String(), 2*time.Second)
++		if err == nil {
++			_ = extraConn.SetReadDeadline(time.Now().Add(2 * time.Second))
++			oneByte := make([]byte, 1)
++			_, readErr := extraConn.Read(oneByte)
++			_ = extraConn.Close()
++			if readErr == nil {
++				t.Fatalf("expected extra connection exceeding MaxConnections=2 to be closed")
++			}
++		}
++
++		// Poll briefly until rejectedConns increments and verify bytes/counters.
++		deadline = time.Now().Add(2 * time.Second)
++		var holdRejected uint64
++		for time.Now().Before(deadline) {
++			stats := rt.Stats()
++			if stats[1].RejectedConns >= 1 {
++				holdRejected = stats[1].RejectedConns
++				break
++			}
++			time.Sleep(10 * time.Millisecond)
++		}
++		if holdRejected < 1 {
++			t.Fatalf("expected RejectedConns >= 1 for saturated rule, stats=%+v", rt.Stats())
++		}
++
++		for _, hc := range heldConns {
++			_ = hc.Close()
++		}
++		rt.stop()
++
++		statsAfterStop := rt.Stats()
++		if statsAfterStop[0].BytesIn < uint64(len(payload)) || statsAfterStop[0].BytesOut < uint64(len(payload)) {
++			t.Fatalf("expected echo bytes recorded, got %+v", statsAfterStop[0])
++		}
++		if statsAfterStop[0].ActiveConns != 0 || statsAfterStop[1].ActiveConns != 0 {
++			t.Fatalf("expected 0 active conns after stop, got %+v", statsAfterStop)
++		}
++	}
++
++	waitUntilGoroutinesReturn(t, baselineGoroutines, 1)
++
++	// Verify idle timeout closes stalled connection without leak.
++	idleLn, err := net.Listen("tcp", "127.0.0.1:0")
++	if err != nil {
++		t.Fatalf("listen idle backend: %v", err)
++	}
++	var idleMu sync.Mutex
++	var idleBackendConns []net.Conn
++	var idleWg sync.WaitGroup
++	idleWg.Add(1)
++	go func() {
++		defer idleWg.Done()
++		for {
++			c, err := idleLn.Accept()
++			if err != nil {
++				return
++			}
++			idleMu.Lock()
++			idleBackendConns = append(idleBackendConns, c)
++			idleMu.Unlock()
++		}
++	}()
++	closeIdleBackend := func() {
++		_ = idleLn.Close()
++		idleMu.Lock()
++		conns := append([]net.Conn(nil), idleBackendConns...)
++		idleBackendConns = nil
++		idleMu.Unlock()
++		for _, c := range conns {
++			_ = c.Close()
++		}
++		idleWg.Wait()
++	}
++	defer closeIdleBackend()
++
++	tsLn, err := net.Listen("tcp", "127.0.0.1:0")
++	if err != nil {
++		t.Fatalf("listen fake tsnet idle: %v", err)
++	}
++	rtIdle := newTailscaleInboundRuntime("ts-idle", []TailscaleInboundOption{
++		{Listen: ":18082", Target: idleLn.Addr().String(), IdleTimeout: 1},
++	})
++	// Force short idle timeout (<1s) for fast deterministic test without waiting a full second if desired,
++	// while still validating runtime behavior at 150ms.
++	rtIdle.rules[0].spec.idleTimeout = 150 * time.Millisecond
++	if err := rtIdle.startWithProvider(context.Background(), &fakeTailscaleListenerProvider{
++		listenerByEp: map[string]net.Listener{"tcp::18082": tsLn},
++	}); err != nil {
++		t.Fatalf("start idle runtime: %v", err)
++	}
++	stalled, err := net.DialTimeout("tcp", tsLn.Addr().String(), 2*time.Second)
++	if err != nil {
++		t.Fatalf("dial idle rule: %v", err)
++	}
++	_ = stalled.SetReadDeadline(time.Now().Add(2 * time.Second))
++	_, readErr := stalled.Read(make([]byte, 1))
++	_ = stalled.Close()
++	if readErr == nil || !errors.Is(readErr, io.EOF) && !strings.Contains(readErr.Error(), "closed") && !strings.Contains(readErr.Error(), "reset") {
++		t.Fatalf("expected idle connection to be closed by timeout, got readErr=%v", readErr)
++	}
++	rtIdle.stop()
++	closeIdleBackend()
++	waitUntilGoroutinesReturn(t, baselineGoroutines, 1)
++}
++
++func TestTailscaleInbound_DecoupledFromObserverDisabled(t *testing.T) {
++	origHome := C.Path.HomeDir()
++	C.SetHomeDir(t.TempDir())
++	t.Cleanup(func() {
++		C.SetHomeDir(origHome)
++	})
++
++	echoAddr, stopEcho := startLoopbackEchoServer(t)
++	defer stopEcho()
++
++	// Disable observer completely while enabling inbound forwarding.
++	ts, err := NewTailscale(TailscaleOption{
++		Name:       "ts-decoupled",
++		StateDir:   "ts-decoupled-state",
++		ControlURL: "http://127.0.0.1:1",
++		Observer: &TailscaleObserverOption{
++			Enabled: false,
++		},
++		Inbounds: []TailscaleInboundOption{
++			{
++				Name:   "local-api",
++				Listen: ":19090",
++				Target: echoAddr,
++			},
++		},
++	})
++	if err != nil {
++		t.Fatalf("NewTailscale with observer disabled failed: %v", err)
++	}
++	defer func() {
++		if cerr := ts.Close(); cerr != nil {
++			t.Fatalf("Close failed: %v", cerr)
++		}
++	}()
++
++	if ts.observer != nil && ts.observer.enabled {
++		t.Fatalf("expected observer to stay disabled")
++	}
++	if ts.inbounds == nil {
++		t.Fatalf("expected non-nil inbounds runtime even when observer is disabled")
++	}
++
++	// Drive standalone inbound runtime on separate instance to verify forwarding succeeds independently of observer.
++	fakeTsLn, err := net.Listen("tcp", "127.0.0.1:0")
++	if err != nil {
++		t.Fatalf("listen fake tsnet: %v", err)
++	}
++	rt := newTailscaleInboundRuntime("ts-decoupled-rt", ts.option.Inbounds)
++	if err := rt.startWithProvider(context.Background(), &fakeTailscaleListenerProvider{
++		listenerByEp: map[string]net.Listener{"tcp::19090": fakeTsLn},
++	}); err != nil {
++		t.Fatalf("startWithProvider failed: %v", err)
++	}
++	defer rt.stop()
++
++	conn, err := net.DialTimeout("tcp", fakeTsLn.Addr().String(), 2*time.Second)
++	if err != nil {
++		t.Fatalf("dial decoupled inbound failed: %v", err)
++	}
++	msg := []byte("observer-off-inbound-on")
++	if _, err := conn.Write(msg); err != nil {
++		_ = conn.Close()
++		t.Fatalf("write failed: %v", err)
++	}
++	got := make([]byte, len(msg))
++	_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
++	if _, err := io.ReadFull(conn, got); err != nil {
++		_ = conn.Close()
++		t.Fatalf("read echo failed: %v", err)
++	}
++	_ = conn.Close()
++	if !bytes.Equal(got, msg) {
++		t.Fatalf("echo mismatch: got %q want %q", got, msg)
++	}
++}
+diff --git a/adapter/tailscale_observer_test.go b/adapter/tailscale_observer_test.go
+index 4e0c778..21b0479 100644
+--- a/adapter/tailscale_observer_test.go
++++ b/adapter/tailscale_observer_test.go
+@@ -92,3 +92,129 @@ proxies:
+ 		t.Fatalf("adapter.ParseProxy error leaked secrets: %v", err)
+ 	}
+ }
++
++func TestTailscaleInbound_ParseProxyEndToEnd(t *testing.T) {
++	prev := C.Path.HomeDir()
++	C.SetHomeDir(t.TempDir())
++	defer C.SetHomeDir(prev)
++
++	t.Run("valid_loopback_with_observer_disabled", func(t *testing.T) {
++		cfgYAML := `
++proxies:
++  - name: ts-inbound-e2e
++    type: tailscale
++    state-dir: ts-inbound-e2e-state
++    control-url: http://127.0.0.1:1
++    observer:
++      enabled: false
++    inbounds:
++      - name: local-web
++        network: tcp
++        listen: ":18080"
++        target: "127.0.0.1:8080"
++        max-connections: 32
++        idle-timeout: 120
++`
++		var raw struct {
++			Proxies []map[string]any `yaml:"proxies"`
++		}
++		if err := yaml.Unmarshal([]byte(cfgYAML), &raw); err != nil {
++			t.Fatalf("yaml.Unmarshal failed: %v", err)
++		}
++		if len(raw.Proxies) != 1 {
++			t.Fatalf("expected 1 proxy, got %d", len(raw.Proxies))
++		}
++		proxy, err := adapter.ParseProxy(raw.Proxies[0])
++		if err != nil {
++			t.Fatalf("expected valid ParseProxy with inbounds + disabled observer, got error: %v", err)
++		}
++		if proxy == nil {
++			t.Fatalf("expected non-nil proxy")
++		}
++		if proxy.Type() != C.Tailscale {
++			_ = proxy.Close()
++			t.Fatalf("proxy type = %v, want %v", proxy.Type(), C.Tailscale)
++		}
++		if cerr := proxy.Close(); cerr != nil {
++			t.Fatalf("proxy.Close() failed: %v", cerr)
++		}
++	})
++
++	rejectCases := []struct {
++		name    string
++		inbound map[string]any
++		wantErr string
++	}{
++		{
++			name: "reject_funnel",
++			inbound: map[string]any{
++				"listen": ":443",
++				"target": "127.0.0.1:8080",
++				"funnel": true,
++			},
++			wantErr: "Funnel",
++		},
++		{
++			name: "reject_lan_target",
++			inbound: map[string]any{
++				"listen": ":8080",
++				"target": "192.168.1.10:80",
++			},
++			wantErr: "not a literal loopback IP",
++		},
++		{
++			name: "reject_allow_lan",
++			inbound: map[string]any{
++				"listen":    ":8080",
++				"target":    "127.0.0.1:8080",
++				"allow-lan": true,
++			},
++			wantErr: "non-loopback LAN forwarding is forbidden",
++		},
++		{
++			name: "reject_hostname_localhost",
++			inbound: map[string]any{
++				"listen": ":8080",
++				"target": "localhost:8080",
++			},
++			wantErr: "literal loopback IP",
++		},
++		{
++			name: "reject_cgnat_target",
++			inbound: map[string]any{
++				"listen": ":8080",
++				"target": "100.64.0.5:80",
++			},
++			wantErr: "not a literal loopback IP",
++		},
++		{
++			name: "reject_fakeip_target",
++			inbound: map[string]any{
++				"listen": ":8080",
++				"target": "198.18.0.10:80",
++			},
++			wantErr: "not a literal loopback IP",
++		},
++	}
++
++	for _, tc := range rejectCases {
++		t.Run(tc.name, func(t *testing.T) {
++			mapping := map[string]any{
++				"name":      "ts-inbound-reject-" + tc.name,
++				"type":      "tailscale",
++				"state-dir": "ts-inbound-reject-state",
++				"inbounds":  []any{tc.inbound},
++			}
++			proxy, err := adapter.ParseProxy(mapping)
++			if err == nil {
++				if proxy != nil {
++					_ = proxy.Close()
++				}
++				t.Fatalf("expected ParseProxy rejection containing %q, got nil error", tc.wantErr)
++			}
++			if !strings.Contains(err.Error(), tc.wantErr) {
++				t.Fatalf("expected error containing %q, got: %v", tc.wantErr, err)
++			}
++		})
++	}
++}

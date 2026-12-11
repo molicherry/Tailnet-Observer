@@ -1,15 +1,15 @@
 # TESTING.md — 测试策略、性能基准与发布准入规范
 
 > 状态：Phase 0 测试体系规划  
-> 权威依据：[PRD.md](../PRD.md)（第 12、13 节；`G01–G08`、`AT01–AT34`）
+> 权威依据：[PRD.md](../PRD.md)（第 12、13 节；`G01–G08`、`AT01–AT35`）
 
 ---
 
 ## 1. 测试分层与真实性红线
 
-- **核心原则**：严禁使用 UI 模拟数据替代系统级真实集成测试；所有 `AT01–AT34` 验收必须保留环境、版本、输入、步骤、实际输出与失败证据。
+- **核心原则**：严禁使用 UI 模拟数据替代系统级真实集成测试；所有 `AT01–AT35` 验收必须保留环境、版本、输入、步骤、实际输出与失败证据。
 - **测试分层**：
-  1. **单元测试**：协议编解码、4 时间戳时钟估计（`T77`）、多采集器仲裁与同源计数器去重（`T78`）、HuJSON 局部保留与 ETag 冲突检测、状态机转换（`T80`）、敏感字段白名单（`T40`）。
+  1. **单元测试**：协议编解码、4 时间戳时钟估计（`T77`）、多采集器仲裁与同源计数器去重（`T78`）、HuJSON 局部保留与 ETag 冲突检测、状态机转换（`T80`）、敏感字段白名单（`T40`）、Tailscale 回环入站边界（`T81`）。
   2. **故障注入测试**：队列满载溢出、磁盘缓慢/满载、Server/Manager 失联、Tunnel Origin 越权请求、伪造代理头、TLS 降级拦截、HTTP 412 并发编辑冲突、`T80` 确认超时与进程重启恢复。
   3. **多端联调与真机实测**：Linux/Docker/Windows x64 完整客户端、未 root Android 实机增强版 FlClash APK、真实官方 Tailscale 控制平面与 VPS `derper` + 同机 `tailscaled` 验证。
 
@@ -20,8 +20,8 @@
 | Gate | 验证聚焦 | 归档路径 |
 |---|---|---|
 | `G01` | 官方核心与 MetaCubeX 分支实测选路归因与逐对端逐路径计数 | `test/phase0/g01-core-hooks/` |
-| `G02` | Mihomo 代理拨号、UDP、多出站、懒启动与重载生命周期 | `test/phase0/g02-mihomo-lifecycle/` |
-| `G03` | 未 root Android 实机无 UI 订阅直配、tsnet 上报、防回环、省电、A/C 验证 | `test/phase0/g03-android-flclash/` |
+| `G02` | Mihomo 代理拨号、UDP、多出站、懒启动、重载生命周期与 `T81` 回环入站转发 | `test/phase0/g02-mihomo-lifecycle/` |
+| `G03` | 未 root Android 实机无 UI 订阅直配、tsnet 上报、防回环、`T81` 反向访问、省电、A/C 验证 | `test/phase0/g03-android-flclash/` |
 | `G04` | Windows x64 服务、官方签名 `wintun.dll`、RDP、无人值守、卸载与签名清单 | `test/phase0/g04-windows-full/` |
 | `G05` | 官方 Tailscale 控制平面登录、A/C（关闭官方 HTTPS/MagicDNS）、OAuth scope、HuJSON/ETag | `test/phase0/g05-controlplane/` |
 | `G06` | Runner 最小权限、同 revision `tailscaled`、DNS-01/自定义端口、`T80` 自动回退 | `test/phase0/g06-derp-runner/` |
@@ -43,7 +43,7 @@
 
 ---
 
-## 4. `AT01–AT34` 系统验收追踪矩阵
+## 4. `AT01–AT35` 系统验收追踪矩阵
 
 | 验收 ID | 级别 | 核心验证层级 | 归属测试域 / 目录 | 关键失败判定证据 |
 |---|---|---|---|---|
@@ -81,6 +81,7 @@
 | `AT32` | P0 | 状态机 / 故障注入 | `internal/runner`、`internal/manager` | 首次无旧版伪造回退、人工 Patch 误触发回滚 |
 | `AT33` | P0 | 真机 E2E（未 root Android） | `test/phase0/g03-android-flclash/` | 原 UI 改动、订阅直配失效、未隔离目标凭据 |
 | `AT34` | P0 / P1 | 安全审计 / 集成 | `internal/manager`、`internal/server` | 复用审批会话、明文审批、P1 Webhook SSRF 未拦截 |
+| `AT35` | P0 | 单元 / 真机 E2E（Mihomo/FlClash） | `upstream/mihomo/`、`test/phase0/g02-mihomo-lifecycle/`、`test/phase0/g03-android-flclash/` | 新建第二节点、放行非回环/域名/`allow-lan`/Funnel、TUN 递归回环、关闭 `observer` 中断转发、重载句柄泄漏 |
 
 ---
 

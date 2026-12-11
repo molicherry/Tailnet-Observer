@@ -17,7 +17,7 @@
   - `chore/<topic>` — 构建脚本、CI 或上游依赖锁定
 - **Commit 规范**：采用 **Conventional Commits**：
   - 前缀使用 `feat:`、`fix:`、`docs:`、`test:`、`refactor:`、`chore:`（可附作用域如 `feat(sdk): ...`、`docs(derp): ...`）。
-  - 在 PR 说明与 ADR 中明确标注关联的 PRD 编号（`D01–D10`、`T1–T80`、`AT01–AT34`、`G01–G08`）。
+  - 在 PR 说明与 ADR 中明确标注关联的 PRD 编号（`D01–D10`、`T1–T81`、`AT01–AT35`、`G01–G08`）。
 
 ---
 

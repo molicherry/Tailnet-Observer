@@ -1,4 +1,4 @@
-﻿$ErrorActionPreference = 'Stop'
+$ErrorActionPreference = 'Stop'
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $failed = $false
@@ -107,8 +107,8 @@ foreach ($doc in $bilingualDocs) {
 $prdLines = Get-Content -Path (Join-Path $repoRoot 'PRD.md') -Encoding UTF8
 $missingIds = @()
 for ($i = 1; $i -le 10; $i++) { $id = ('D{0:D2}' -f $i); if (-not ($prdLines -match "\|\s*$id\s*\|")) { $missingIds += $id } }
-for ($i = 1; $i -le 80; $i++) { $id = "T$i"; if (-not ($prdLines -match "\|\s*$id\s*\|")) { $missingIds += $id } }
-for ($i = 1; $i -le 34; $i++) { $id = ('AT{0:D2}' -f $i); if (-not ($prdLines -match "\|\s*$id\s*\|")) { $missingIds += $id } }
+for ($i = 1; $i -le 81; $i++) { $id = "T$i"; if (-not ($prdLines -match "\|\s*$id\s*\|")) { $missingIds += $id } }
+for ($i = 1; $i -le 35; $i++) { $id = ('AT{0:D2}' -f $i); if (-not ($prdLines -match "\|\s*$id\s*\|")) { $missingIds += $id } }
 for ($i = 1; $i -le 8; $i++) { $id = ('G{0:D2}' -f $i); if (-not ($prdLines -match "\|\s*$id\s+")) { $missingIds += $id } }
 for ($i = 1; $i -le 14; $i++) { $id = ('A{0:D2}' -f $i); if (-not ($prdLines -match "\|\s*$id\s*\|")) { $missingIds += $id } }
 

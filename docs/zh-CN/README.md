@@ -28,7 +28,7 @@ Tailnet Observer 是一个面向公众发布的开源、自托管、Tailnet 原�
 
 | 文档 | 说明 |
 |---|---|
-| [PRD.md](../../PRD.md) | **唯一权威产品需求规格说明书**（`v1.3.1`；编号 `D01–D10`、`T1–T80`、`AT01–AT34`、`G01–G08`、`A01–A14`） |
+| [PRD.md](../../PRD.md) | **唯一权威产品需求规格说明书**（`v1.4`；编号 `D01–D10`、`T1–T81`、`AT01–AT35`、`G01–G08`、`A01–A14`） |
 | [AGENTS.md](../../AGENTS.md) | AI 编码代理与贡献者强制开发红线 |
 | [CONTRIBUTING.md](CONTRIBUTING.md)（[English](../../CONTRIBUTING.md)） | 分支模型、Commit 规范、PR 审查与文档同步清单 |
 | [SECURITY.md](SECURITY.md)（[English](../../SECURITY.md)） | 安全信任边界、A/C 与 Origin 隔离、订阅信任边界及 24h/7d SLA |
@@ -40,7 +40,7 @@ Tailnet Observer 是一个面向公众发布的开源、自托管、Tailnet 原�
 | [docs/DERP.md](../DERP.md) | Manager/Runner 隔离、HuJSON/ETag 发布、`T80` 超时自动回退 |
 | [docs/DEPLOYMENT.md](../DEPLOYMENT.md) | 部署组合、方案 A/C 配置与 FlClash 私有订阅直配流程 |
 | [docs/UPSTREAM.md](../UPSTREAM.md) | 四条独立上游补丁链与开源许可合规矩阵 |
-| [docs/TESTING.md](../TESTING.md) | `G01–G08`、`AT01–AT34` 验收追踪、测试编写与覆盖率规范 |
+| [docs/TESTING.md](../TESTING.md) | `G01–G08`、`AT01–AT35` 验收追踪、测试编写与覆盖率规范 |
 | [docs/ROADMAP.md](../ROADMAP.md) | Phase 0–6 路线图与 Phase 0 优先执行计划 |
 | [docs/adr/README.md](../adr/README.md) | 架构决策记录（ADR）索引 |
 
@@ -50,7 +50,7 @@ Tailnet Observer 是一个面向公众发布的开源、自托管、Tailnet 原�
 
 ```text
 .
-├── PRD.md                    # 唯一权威产品需求规格说明书（v1.3.1）
+├── PRD.md                    # 唯一权威产品需求规格说明书（v1.4）
 ├── AGENTS.md                 # AI 编码代理与贡献者强制开发约束
 ├── CONTRIBUTING.md           # 贡献指南与 PR 规范（英文主入口）
 ├── SECURITY.md               # 安全边界与漏洞响应 SLA（英文主入口）

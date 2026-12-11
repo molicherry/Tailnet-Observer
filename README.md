@@ -28,7 +28,7 @@ Start with **1× `observer-server`**, then follow the Server Web UI (**Agents �
 
 | Document | Purpose |
 |---|---|
-| [PRD.md](PRD.md) | **Sole authoritative requirements baseline** (`v1.3.1`, Chinese; IDs `D01–D10`, `T1–T80`, `AT01–AT34`, `G01–G08`, `A01–A14`) |
+| [PRD.md](PRD.md) | **Sole authoritative requirements baseline** (`v1.4`, Chinese; IDs `D01–D10`, `T1–T81`, `AT01–AT35`, `G01–G08`, `A01–A14`) |
 | [AGENTS.md](AGENTS.md) | Mandatory rules for AI coding agents & contributors |
 | [CONTRIBUTING.md](CONTRIBUTING.md) ([中文](docs/zh-CN/CONTRIBUTING.md)) | Branching, commits, PR review, and doc-sync checklist |
 | [SECURITY.md](SECURITY.md) ([中文](docs/zh-CN/SECURITY.md)) | Trust boundaries, A/C & Origin isolation, subscription trust, 24h/7d SLA |
@@ -40,7 +40,7 @@ Start with **1× `observer-server`**, then follow the Server Web UI (**Agents �
 | [docs/DERP.md](docs/DERP.md) | Manager/Runner isolation, HuJSON/ETag publishing, `T80` Dead Man's Switch |
 | [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | Deployment profiles, Scheme A vs. Scheme C, FlClash subscription config |
 | [docs/UPSTREAM.md](docs/UPSTREAM.md) | Four isolated upstream patch tracks & license compliance matrix |
-| [docs/TESTING.md](docs/TESTING.md) | `G01–G08`, `AT01–AT34` traceability, test-authoring & coverage rules |
+| [docs/TESTING.md](docs/TESTING.md) | `G01–G08`, `AT01–AT35` traceability, test-authoring & coverage rules |
 | [docs/ROADMAP.md](docs/ROADMAP.md) | Phase 0–6 roadmap and prioritized Phase 0 execution plan |
 | [docs/adr/README.md](docs/adr/README.md) | Architecture Decision Records (ADRs) |
 
@@ -50,7 +50,7 @@ Start with **1× `observer-server`**, then follow the Server Web UI (**Agents �
 
 ```text
 .
-├── PRD.md                    # Sole authoritative PRD (v1.3.1)
+├── PRD.md                    # Sole authoritative PRD (v1.4)
 ├── AGENTS.md                 # Mandatory engineering & safety red lines
 ├── CONTRIBUTING.md           # Contribution & PR workflow (English)
 ├── SECURITY.md               # Security boundaries & vulnerability SLA (English)

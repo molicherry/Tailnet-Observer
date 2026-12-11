@@ -6,8 +6,8 @@
 
 ## 1. 唯一权威基线原则
 
-1. 仓库根目录的 [PRD.md](PRD.md)（v1.3.1）是**唯一权威产品需求基线**。任何历史草稿或外部笔记不作为开发依据。
-2. 工程设计文档（`docs/`）必须引用 `PRD.md` 中的稳定编号（`D01–D10`、`T1–T80`、`AT01–AT34`、`G01–G08`、`A01–A14`），不得自行变更产品边界或优先级。
+1. 仓库根目录的 [PRD.md](PRD.md)（v1.4）是**唯一权威产品需求基线**。任何历史草稿或外部笔记不作为开发依据。
+2. 工程设计文档（`docs/`）必须引用 `PRD.md` 中的稳定编号（`D01–D10`、`T1–T81`、`AT01–AT35`、`G01–G08`、`A01–A14`），不得自行变更产品边界或优先级。
 3. 如发现实现障碍或需求冲突，必须提交项目负责人并通过 [docs/adr/](docs/adr/README.md) 记录 ADR 决策；禁止静默降级或绕过验收条款。
 4. 禁止把「规划目标」写成「已实现功能」，禁止伪造测试数据或通过放宽/跳过断言来满足验收标准。
 
@@ -18,6 +18,7 @@
 | 约束域 | 绝对禁止行为 | 对应需求 |
 |---|---|---|
 | **FlClash UI 与订阅直配** | 不得新增、修改或删除 FlClash 的任何 Flutter UI（无设置页、无按钮、无扫码入口）；不得擅自恢复已取消的「订阅来源隔离」或强制新增独立本地 Override | `D07`, `T33`, `T44`, `T73` |
+| **Tailscale 入站转发边界** | 仅允许经显式 `inbounds` 复用原出站 `tsnet.Server` 进行有界 TCP 回环转发；严禁新建第二个 `tsnet` 实例、放开非回环（LAN/公网/CGNAT/FakeIP）或域名目标、启用 `allow-lan`/`ListenFunnel`、经代理组/TUN 拨号回环，或将转发可用性耦合至 `observer.enabled` | `D07`, `T44`, `T81`, `AT35` |
 | **证书与 MagicDNS** | 不得恢复对 Tailscale 官方 HTTPS Certificates 或 MagicDNS 的强制依赖；不得新增 Observer 私有 CA 管理或要求修改 Android 系统 CA | `D06`, `T54`, `T75` |
 | **默认 HTTP 与 TLS 策略** | 禁止在未经验证的非 Tailnet 通路使用方案 A（HTTP）；禁止将方案 C（HTTPS）或公网入口自动降级为 HTTP（`InsecureSkipVerify` 绝对禁止） | `D06`, `T54`, `8.1.2` |
 | **公网暴露与 Origin 隔离** | 不得擅自开启未授权公网回退；严禁将 `DERP Manager`、`DERP Runner` 或初始化/注册接口暴露到公网或接入 Tunnel `observer-origin` 网络 | `D06`, `D10`, `T53`, `T76` |

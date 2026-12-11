@@ -5,10 +5,11 @@
 ## 使用原则
 
 - 任何涉及 `PRD.md` 中工程待定项的冻结（如上游固定 commit、量化性能阈值、协议 schema 细节、数据库选型调整）或边界调整，均须新增一份编号递增的 ADR（如 `0001-pin-upstream-commits.md`）。
-- 每份 ADR 必须明确引用所关联的 PRD 稳定编号（`D01–D10`、`T1–T80`、`G01–G08`、`A01–A14`），并记录背景、备选方案、最终决策与安全/兼容影响。
+- 每份 ADR 必须明确引用所关联的 PRD 稳定编号（`D01–D10`、`T1–T81`、`G01–G08`、`A01–A14`），并记录背景、备选方案、最终决策与安全/兼容影响。
 - ADR 不得擅自推翻 [AGENTS.md](../../AGENTS.md) 与 [PRD.md](../../PRD.md) 中的用户已确认红线；若确实需要变更产品边界，必须先由项目负责人批准并修订 `PRD.md`。
 
 ## 目录
 
 - [0000-template.md](0000-template.md) — ADR 标准模板
 - [0001-pin-upstream-commits.md](0001-pin-upstream-commits.md) — 锁定 Phase 0 上游源码版本与 G01–G03 最小补丁方案
+- [0002-tailscale-inbound-forwarding.md](0002-tailscale-inbound-forwarding.md) — Embedded Tailscale 入站端口转发（`T81` / 方案 A）纳入 v1.0 基线与安全护栏

@@ -1,8 +1,8 @@
 # Tailnet Observer — 产品需求规格说明书（PRD）
 
-> 版本：v1.3.1 · 最终产品需求基线  
-> 日期：2026-12-09  
-> 状态：产品方向、通信及订阅接入方案已确认；技术准入项待验证；工程默认值待 Phase 0 固化  
+> 版本：v1.4 · 最终产品需求基线  
+> 日期：2026-12-11  
+> 状态：产品方向、通信、订阅接入及 Tailscale 入站转发边界已确认；技术准入项验证中；工程默认值待 Phase 0 固化  
 > 项目名称：Tailnet Observer（暂定）  
 > 面向读者：项目负责人、架构师、开发人员、测试人员、AI 编码代理、开源贡献者
 
@@ -13,6 +13,8 @@
 **v1.3 变更记录：** 在完整 v1.2 基线上落实最终通信决策：P0 默认方案 A（Tailnet HTTP），P0 可选方案 C（自有域名 + 公共 CA HTTPS）。移除 Observer 对 Tailscale 官方 HTTPS 证书、MagicDNS 的强制依赖与 Observer 私有 CA 功能规划；不修改 Android 系统 CA 或 FlClash UI。C 是用户显式选择的部署模式，不是 A 的自动故障备用；独立可选 Cloudflare Tunnel 公网 Web、已注册 Agent 公网备用遥测与 P1 Webhook 保留，公网客户端入口必须 HTTPS。DERP Manager 高风险审批仅允许独立 Tailnet HTTPS 或本机 CLI；默认 A 可使用 CLI 而不需要域名。其余产品范围、T1–T80、AT01–AT34 和 G01–G08 保留，相关条目及验收同步修订。本版本不是已实现软件；未执行编译、部署或实机测试。
 
 **v1.3.1 变更记录：** 根据负责人最新决定，D07/T73 改为允许用户选择并信任的 Mihomo/FlClash 订阅直接配置 Observer（包括独立 Agent Token、启停、目标身份及可选公网备用参数）；不再要求独立本地 Override、配置来源隔离、来源标记或额外 UI。一次性引导仍为可选注册方式，不强制使用；已绑定的机器凭据与历史队列不能跨目标自动复用。接受其余评审意见：C 的可选 `server_tailnet_ip`（IPv4/IPv6、保留 SNI/Host 与证书验证）、DNS Rebinding/FakeIP 自检、统一配置示例、HTTP Web 复制与下载降级、Markdown/Mermaid 格式和唯一权威 PRD 管理。同步修订需求、协议、安全、部署、验收与 G03；不新增功能编号。订阅信任模型是负责人明确接受的取舍，并非对恶意订阅的隔离保证。此前与此相冲突的订阅隔离条款不再生效。
+
+**v1.4 变更记录：** 根据负责人确认的架构决策（见 [ADR-0002](docs/adr/0002-tailscale-inbound-forwarding.md)），将 Embedded Tailscale 入站 TCP 端口转发（方案 A：复用 `proxies[].type=tailscale` 现有 `tsnet.Server`，新增 `inbounds` 配置段）以 P0 **`T81`** 与 **`AT35`** 正式纳入 v1.0 范围（UDP 入站留作 P1）。同步修订 `D07`、`T32`、`T73`、第 7.5 节、`G02`/`G03` 与基线维护范围：保持 FlClash 原 Flutter UI 零修改与单一逻辑节点不变；强制限定字面回环 IP 目标（`127.0.0.0/8` / `::1`），明确禁止域名、非回环私网/CGNAT/FakeIP/公网 IP、`allow-lan` 与 Tailscale Funnel，本地回环拨号严禁经过代理链或 Android TUN；仅在显式配置非空 `inbounds` 时豁免 `T32` 惰性启动并保持与 `observer.enabled` 完全解耦；同步披露受信订阅携带 `inbounds` 的回环端口暴露边界与 Android Doze 保活限制。
 
 ## 目录
 
@@ -88,7 +90,7 @@
 | D04 | 集中管理仅监控与诊断 | 不远程修改客户端 VPN、路由、DNS、Exit Node 或代理配置 |
 | D05 | 默认被动，异常时主动探测 | 默认 Adaptive；Passive 可完全禁止主动探测；Survey 须显式授权；禁止默认全网持续互 Ping，重点链路周期探测默认关闭 |
 | D06 | 默认仅 Tailnet；A 默认 HTTP、C 可选自有域名 HTTPS；独立可选公网功能 | A/C 均为 P0，显式选择，不依赖 MagicDNS 或官方 HTTPS Certificates；HTTP 只允许已验证的 Tailnet 通道，HTTPS 不自动降级；公网 Web（P0）、已注册 Agent 公网备用遥测（P0）、公网告警 Webhook（P1）独立授权、默认关闭、仅 HTTPS；Manager/Runner 禁止公网暴露；网络不可达才可触发经授权的公网备用 |
-| D07 | Mihomo 最小修改，FlClash UI 完全不改，订阅直接配置 | 复用原有 tsnet 实例；用户信任的现有订阅或普通配置可直接提供 Observer 参数与独立 Agent Token；默认关闭，无需独立本地 Override 或来源标记；仅内核与必要非 UI 构建集成；不新增 Flutter UI，不改变分流、DNS、TUN、协议或网络决策逻辑 |
+| D07 | Mihomo 最小修改，FlClash UI 完全不改，订阅直接配置，支持受限 Tailscale 入站转发 | 复用原有 tsnet 实例；用户信任的现有订阅或普通配置可直接提供 Observer 参数与独立 Agent Token；可选显式启用有界 TCP 回环入站转发（`T81`，复用同一 `tsnet` 实例，仅字面回环目标，禁用 `allow-lan`/Funnel，直连拨号绕过代理/TUN，与 `observer.enabled` 解耦）；默认均关闭，无需独立本地 Override 或来源标记；仅内核与必要非 UI 构建集成；不新增 Flutter UI，不改变分流、DNS、TUN、代理协议或网络决策逻辑 |
 | D08 | DERP 自动部署与管理 | 独立受授权基础设施管理域；不是客户端远程控制权限 |
 | D09 | 首版单 Tailnet | 数据模型与协议预留 `tailnet_id`，首版不允许跨 Tailnet 混用 |
 | D10 | Server 与 DERP Manager 独立运行 | 同主仓库；默认同一 Compose 可选启用；独立进程/容器、身份、凭据、存储；统一 Web 入口，支持分机部署 |
@@ -266,7 +268,7 @@ flowchart TB
 | ID | 优先级 | 需求 | 验收标准 |
 |---|:---:|---|---|
 | T31 | P0 | 公共 Observer SDK | Lite/Full/Embedded 复用模型、队列、认证和上报；无重复服务端协议 |
-| T32 | P0 | Mihomo 内嵌采集 | 复用原 Tailscale 出站/tsnet，监控启用前后逻辑节点数不因采集增加 |
+| T32 | P0 | Mihomo 内嵌采集与同核入站复用 | 复用原 Tailscale 出站/tsnet，监控启用前后及开启受限入站（T81）时逻辑节点数均不增加；未配置 inbounds 时维持惰性启动不因采集额外唤醒 |
 | T33 | P0 | 增强 FlClash Android | 独立签名 APK 可安装；不新增/修改任何 FlClash UI；通过原有订阅或普通配置直接启停监控及注册；不要求本地 Override、来源隔离或 root；原分流、TUN、配置重载及 Tailscale 出站通过测试 |
 | T34 | P0 | Underlay/Overlay 分层诊断 | 分开记录代理路径、Tailscale 路径及业务指标；实际未知不按配置填充 |
 | T35 | P0 | 设备、实例、逻辑节点分离与仲裁 | 多出站分别记录，实际共享 tsnet 身份不重复建节点；按身份、数据新鲜度、统计窗口、证据质量及冲突状态仲裁；计数器不重复累计（T78） |
@@ -319,11 +321,11 @@ flowchart TB
 | T70 | P0 | 独立高风险审批 | 由 Manager 可信入口确认，Server 机器身份不能批准；拒绝过期、重放和计划变更后的旧授权 |
 | T71 | P0 | DERP 接管与冲突控制 | 只修改受管资源；检测已有服务/端口/配置冲突；不擅自覆盖，不提供开放中继 |
 | T72 | P0 | DERP 失联安全恢复与自动回退 | 未提交的已有服务升级/配置切换：关键检查失败立即恢复，超时未收到绑定有效确认默认回退，不因本机检查正常跳过；首次部署无旧版本及 Map 已发布时采用 T80 定义的安全待处理/补偿规则 |
-| T73 | P0 | Observer 订阅直配及凭据边界 | 用户信任的现有订阅/普通配置可直接启用、更新目标和独立 Agent Token，或选用一次性引导；默认关闭；不要求配置来源隔离或新增 UI。已绑定凭据与队列按目标和节点隔离，目标变更不得自动转发旧凭据/历史；配置删除/禁用立即停止对应 SDK；凭据不进入遥测或诊断导出；披露订阅提供方信任风险并支持撤销 |
+| T73 | P0 | Observer 订阅直配及凭据边界 | 用户信任的现有订阅/普通配置可直接启用、更新目标和独立 Agent Token，或选用一次性引导；默认关闭；不要求配置来源隔离或新增 UI。已绑定凭据与队列按目标和节点隔离，目标变更不得自动转发旧凭据/历史；配置删除/禁用立即停止对应 SDK；凭据不进入遥测或诊断导出；披露订阅提供方信任风险（含可选 `inbounds` 回环端口暴露边界）并支持撤销 |
 | T74 | P0 | 被动采集的明确含义 | 观测钩子不主动发探测；遥测通信及上游自身发现流量另计；异常探测可关闭 |
 | T75 | P0 | 可操作性自检 | doctor/安装向导识别 LocalAPI 权限、实际 Tailnet 路由/对端身份、A/C、域名/证书有效期、DNS Rebinding（含 RFC6598）、FakeIP、显式拨号 IP 与目标身份不符、DNS 冲突、MTU、控制平面、可达性和端口冲突；A 不以 MagicDNS/官方 HTTPS 未启用为错误；区分 SDK 与浏览器 DNS 问题并给出域名级修复提示 |
 
-### 5.6 补充正式需求（T76–T80）
+### 5.6 补充正式需求（T76–T81）
 
 | ID | 优先级 | 需求 | 验收标准 |
 |---|:---:|---|---|
@@ -332,13 +334,14 @@ flowchart TB
 | T78 | P0 | 多采集器新鲜度仲裁与计数器去重 | 身份/会话、有效期、指标语义与窗口优先于采集器类型；陈旧 Full 不覆盖新鲜 Lite；冲突标记及证据可追溯；共享实际核心计数器不重复累加，迁移/重启/乱序可复现验证 |
 | T79 | P0 | DERP 候选区域专项测量及探测预算 | 用户授权 Survey，限定候选目标、时间窗、探测类型、频率、并发与总预算，可取消；无双端/同口径数据不生成完整实测结论；可选低频重点链路采样独立授权、默认关闭；Passive 不主动探测 |
 | T80 | P0 | DERP 限时确认、提交及故障回滚状态机 | 区分首次部署、已有服务升级、控制面 Map 发布/人工 Patch；本机关键故障立即恢复，未提交升级确认超时即回退；审批与确认绑定任务版本、摘要、目标、期限并防重放；已发布 Map 时按补偿顺序保持可用中继，无法远程恢复标记 RollbackPending；测试 Manager 失联但本机健康仍回退的场景 |
+| T81 | P0 | Embedded Tailscale 入站端口转发 | 仅经用户配置在现有 `proxies[].type=tailscale` 下显式启用（`inbounds`），复用同一 `tsnet.Server` 且不增节点、不改 FlClash UI；首版仅支持 TCP 与 `tsnet` 内监听（`:<port>`），目标强制限定字面回环 IP（`127.0.0.0/8` / `::1`），显式拒绝域名、LAN/公网/CGNAT/FakeIP、`allow-lan` 及 Funnel；独立直连拨号防代理/TUN 回环；默认关闭保持 `T32` 惰性，启用时异步启动且重载零泄漏；与 `observer.enabled` 彻底解耦（`T44`）；单出站规则数与连接数有界；明确披露订阅端口暴露与 Android Doze 限制 |
 
 ### 5.7 发布范围矩阵（规范性）
 
 | 功能域 | v1.0 / P0 | P1 或 P2 |
 |---|---|---|
 | 控制平面 | 官方 Tailscale，单 Tailnet；Provider 抽象 | P1 Headscale（复用 A/C）；P2 多 Tailnet |
-| 客户端 | Lite、Full Linux/Docker/Windows x64、Embedded Android arm64-v8a；FlClash 原 UI 不变 | 其他架构按实测；独立 Android VPN P2 |
+| 客户端 | Lite、Full Linux/Docker/Windows x64、Embedded Android arm64-v8a（含可选 TCP 回环入站 `T81`）；FlClash 原 UI 不变 | P1 Embedded UDP 入站转发；其他架构按实测；独立 Android VPN P2 |
 | 网络观测 | 被动/异常诊断、授权 Survey、可选重点链路低频测量、MTU/DNS 证据及覆盖率 | P1 通用 TCP/HTTP 业务探测、底层详细环境增强 |
 | 通信 | A：Tailnet HTTP 默认；C：自有域名公共 CA HTTPS 可选；独立可选公网 Web 与已注册 Agent 备用遥测（HTTPS）；高风险审批 HTTPS 或本机 CLI | P1 公网告警 Webhook；官方 Tailnet HTTPS 证书集成、Observer 私有 CA 不在范围 |
 | DERP | 分析、可选 Manager/Runner、官方 Map 自动条件发布或 Patch 导出、自定义端口、证书、站内健康及配额阈值告警、回滚 | P1 Headscale 管理适配；Peer Relay 仅建议 |
@@ -539,15 +542,15 @@ Docker 场景必须检测 Socket 对应的实际网络实例和 Tailnet 路由�
 
 Mihomo 可能使用独立的 Tailscale 分支和自定义底层拨号器。Full 继续跟随官方上游，Embedded 跟随 Mihomo 已固定依赖；分别维护最小观测补丁，共用 Observer SDK 和版本化协议。不得为了统一依赖而强行替换 Mihomo 的网络适配逻辑。
 
-允许修改范围：Tailscale 出站 Adapter、观测钩子、订阅/普通配置解析、必要的生命周期连接与构建脚本。禁止改变原代理协议、DNS、分流规则、TUN、NAT 穿透或 DERP 选择算法；若发现上游网络缺陷，优先跟随上游修复，另以 ADR 审核必要补丁。
+允许修改范围：Tailscale 出站 Adapter、观测钩子、经 [ADR-0002](docs/adr/0002-tailscale-inbound-forwarding.md) 授权的 Tailscale TCP 回环入站转发（`T81`）、订阅/普通配置解析、必要的生命周期连接与构建脚本。禁止改变原代理协议、DNS、分流规则、TUN、NAT 穿透或 DERP 选择算法；若发现上游网络缺陷，优先跟随上游修复，另以 ADR 审核必要补丁。
 
 上报必须优先使用被观测出站自身的 `tsnet` Dial（或经验证的等价内部通道），不能交给任意代理组。默认不落到公网；仅在 Server 和已注册 Agent 双方显式启用备用遥测，并在有效客户端配置中指定经绑定验证的认证公网地址时，允许因 Tailnet 网络不可达按 8.1.1 回退；TLS/认证/授权失败不回退。不得额外启用或延长本来未启动的出站来满足遥测；若用户授权启动实例，明确这是有网络副作用的操作。正常运行中上报会产生 Tailnet 流量，需记录影响。 SDK 应共用同一 HTTP Client/上报协议，通过有效配置中 Server URL 的 `http` / `https` scheme 选择 A/C；拨号与 TLS 分离，HTTP 也必须使用经过验证的原出站 tsnet 通道，不得使用普通系统默认网络或代理组回退。
 
-Observer 配置（拟议概念字段；允许直接写入用户信任的 Mihomo 订阅或普通配置，只由内核解析，不新增 FlClash UI）：
+Observer 与可选 Tailscale 入站配置（拟议概念字段；允许直接写入用户信任的 Mihomo 订阅或普通配置，只由内核解析，不新增 FlClash UI）：
 
 ```yaml
-# 未来增强内核的示例，不是原版 Mihomo 已支持的 observer 字段。
-# 每个需要监控的 tailscale 出站配置对应的 Observer 参数。
+# 未来增强内核的示例，不是原版 Mihomo 已支持的字段。
+# 每个需要监控或反连的 tailscale 出站配置对应的 Observer 与可选 Inbounds 参数。
 proxies:
   - name: Tailscale
     type: tailscale
@@ -565,15 +568,24 @@ proxies:
       public_fallback_enabled: false
       public_fallback_url: ""       # 可选独立 HTTPS 遥测入口，须与 Server 授权绑定
       mobile_battery_adaptive: true
+    inbounds:                      # 可选（T81）：默认空（关闭）；启用时复用同一 tsnet.Server
+      - name: local-http
+        network: tcp               # v1.0 仅支持 tcp
+        listen: ":8080"            # 仅在 tsnet 接口监听，不占用宿主物理端口；严禁 funnel/allow-lan
+        target: "127.0.0.1:8080"   # 强制限定为字面回环 IP（127.0.0.0/8 或 ::1）
+        max-connections: 64        # 可选上限 512
+        idle-timeout: 300          # 可选空闲超时（秒），上限 3600
 ```
 
 方案 C 使用同一结构，将 `server` 改为 `https://observer.example.com`，可选 `server_tailnet_ip: 100.100.10.20` 或实际 Tailnet IPv6 地址。保持 `transport: tailnet`，SDK 通过当前出站的专用 Dialer 连接经验证的节点；保留原 URL 的 HTTP Host、TLS SNI、证书域名校验及端口。A 的 IP URL 与显式 IP 如同时配置必须一致；C 不自动降级 A。示例字段、路径和占位符均为拟议接口，最终以 PROTOCOL/ARCHITECTURE 中的 schema 为准；多出站应分别配置身份与凭据，共享实际 tsnet 实例时去重观测，不额外入网。
 
+**Tailscale 入站端口转发边界（D07/T81，ADR-0002）：** 若在 `proxies[].type=tailscale` 下配置非空 `inbounds`，仅复用同一出站持有的 `tsnet.Server`（调用 `Listen("tcp", ":<port>")`），严禁新建第二个 VPN/节点；目标强制限定为 `<literal-loopback-ip>:<port>`（`127.0.0.0/8` 或 `::1`），明确拒绝任何域名（含 `localhost`，防 DNS Rebinding / FakeIP）、LAN 私网、CGNAT、FakeIP 与公网 IP，且显式拒绝 `allow-lan: true` 与 `funnel: true`（严禁 Tailscale Funnel 公网暴露）。转发到本机回环时必须使用独立直连 `net.Dialer`，禁止走代理组或 Android TUN，避免递归回环；配置加载阶段当 `inbounds` 非空时以异步不阻塞方式启动 `tsnet.Server`（未配置时保持 `T32` 惰性不唤醒），并与 `observer.enabled` 彻底解耦（关闭监控绝不中断既有入站转发，`T44`）。同时明确披露：信任订阅携带 `inbounds` 时即可暴露声明的本机回环端口，严禁使用不可信/公开订阅并应配合 Tailscale ACL 限制访问源；Android 熄屏/Doze 保活受系统省电策略约束，不承诺替代常驻服务器。
+
 **直接接入为默认推荐流程：** 用户在 Server 生成针对具体 Agent/Node/Instance 的独立可撤销 `token`，把 Server URL、预期 `server_node_id` 与 token 写入自己维护的私有订阅（或普通配置），使用现有 FlClash 订阅更新/导入机制即可。初始节点绑定仍仅经已验证 Tailnet 完成（8.2）；不能将 Tailscale Auth Key 作为 Observer Token，不能把同一 Agent Token 用于不同节点/实例冒用身份。可选采用 `bootstrap_token`（替代 `token`）进行短效一次性引导，注册后内核将长期机器凭据持久化于应用自己的私有安全目录。可选 `token_ref` 仅用于已有安全凭据引用的场景，不要求用户手动写入 Android 私有目录。三种凭据输入必须语义互斥，缺失或配置冲突给出脱敏诊断；已消费的引导 Token 不再发起注册。不得因初次注册或监控启用而新增 UI、第二 VPN 或额外 Tailnet 节点。
 
-**订阅信任边界（D07/T73）：** 用户接受并使用的订阅即配置输入，允许携带完整 `observer` 字段，允许更新其启用状态、地址、节点 ID、认证参数和可选备用上报配置。不再要求远程订阅与本地 Override 物理隔离，也不要求 Dart/FFI 传递来源标签或 Go 判断字段来源。普通本地配置同样支持。必须在部署文档明确：订阅提供方、订阅存储端及其分发链路可接触其中的明文密钥；恶意或被篡改的订阅可以改变监控行为，不能宣称内核能防止所有此类攻击。推荐使用自行控制的私有订阅、受信 HTTPS 分发、按实例签发最小权限 Token，禁止将含有效凭据的订阅公开分享。使用公开/陌生订阅时不应放入真实凭据。默认无 Observer 配置时关闭监控；合法订阅显式启用视为配置授权，不另设本地许可步骤。
+**订阅信任边界（D07/T73）：** 用户接受并使用的订阅即配置输入，允许携带完整 `observer` 字段与可选受限回环 `inbounds` 规则，允许更新其启用状态、地址、节点 ID、认证参数、可选备用上报及回环端口映射配置。不再要求远程订阅与本地 Override 物理隔离，也不要求 Dart/FFI 传递来源标签或 Go 判断字段来源。普通本地配置同样支持。必须在部署文档明确：订阅提供方、订阅存储端及其分发链路可接触其中的明文密钥并控制所声明的入站回环映射；恶意或被篡改的订阅可以改变监控或暴露本机回环端口行为，不能宣称内核能防止所有此类攻击。推荐使用自行控制的私有订阅、受信 HTTPS 分发、按实例签发最小权限 Token 并结合 Tailscale ACL 限制入站访问，禁止将含有效凭据的订阅公开分享。使用公开/陌生订阅时不应放入真实凭据或 `inbounds`。默认无配置时监控与入站均关闭；合法订阅显式启用视为配置授权，不另设本地许可步骤。
 
-**凭据与重载保护：** 配置参数可随订阅更新，移除 `observer` 或 `enabled: false` 时停止该采集器。变更目标 URL/预期节点身份/Tailnet/实例或公网备用目的时须停止旧连接、重新验证、按目标绑定隔离凭据与队列；已缓存机器凭据或旧 Server 的遥测不得自动发送到新 Server。新目标需使用新目标签发且匹配的凭据或重新注册；同一已验证 Server 的 A/C 切换按明确配置和身份验证处理，禁止静默降级。公网备用 URL 必须由首次 Tailnet 绑定时的 Server 授权验证，不因仅有订阅开关或换 URL 就取得公网权限；已注册、双方授权和 8.1.1 的回退条件不变。内核不能保证保护用户主动在恶意订阅中写入并共享的密钥；但必须避免自身泄漏、日志打印、无关诊断导出、跨目标自动复用和未经验证的凭据传输。一次性引导消费与长期凭据保存之间的崩溃窗口需可安全恢复或要求重新授权；已失效引导 Token 即使残留在原订阅/历史备份也不得重放。建议用户移除已消费 Token，不强行回写或篡改远程订阅源。
+**凭据与重载保护：** 配置参数可随订阅更新，移除 `observer` 或 `enabled: false` 时停止该采集器（但不得中断同出站仍启用的 `inbounds` 转发）；移除 `inbounds` 时同步关闭所有入站 `net.Listener` 与活跃转发连接。变更目标 URL/预期节点身份/Tailnet/实例或公网备用目的时须停止旧连接、重新验证、按目标绑定隔离凭据与队列；已缓存机器凭据或旧 Server 的遥测不得自动发送到新 Server。新目标需使用新目标签发且匹配的凭据或重新注册；同一已验证 Server 的 A/C 切换按明确配置和身份验证处理，禁止静默降级。公网备用 URL 必须由首次 Tailnet 绑定时的 Server 授权验证，不因仅有订阅开关或换 URL 就取得公网权限；已注册、双方授权和 8.1.1 的回退条件不变。内核不能保证保护用户主动在恶意订阅中写入并共享的密钥；但必须避免自身泄漏、日志打印、无关诊断导出、跨目标自动复用和未经验证的凭据传输。一次性引导消费与长期凭据保存之间的崩溃窗口需可安全恢复或要求重新授权；已失效引导 Token 即使残留在原订阅/历史备份也不得重放。建议用户移除已消费 Token，不强行回写或篡改远程订阅源。
 
 FlClash 的 Flutter UI 保持原样；仅允许内核解析、最小非 UI 配置传递/构建适配及使用应用自身私有目录保存必要状态。普通用户不需要 root、手动访问私有目录或安装新 CA。G03 必须在固定上游版本与未 root Android 实机验证订阅字段能进入内核、直接 Token 与可选引导注册、配置更新启停/换目标、凭据脱敏和生命周期；若原订阅解析会丢弃字段，先做最小非 UI 适配，不得擅自新增设置页。部署文档提供订阅配置、关闭、更新/撤销 Token 及查询状态（现有脱敏日志/Server/可用自检）的操作方式。
 
@@ -1107,7 +1119,7 @@ Server/Manager/Runner 均需支持持久化状态、异常重启、安全停止�
 
 ## 13. 验收测试与发布准入
 
-T1–T80 的逐项验收见第 5 节；以下是发布前必须覆盖的系统级测试集合。每项保留环境、输入、版本、步骤、实际结果和失败证据，不以 UI 模拟数据通过验收。
+T1–T81 的逐项验收见第 5 节；以下是发布前必须覆盖的系统级测试集合。每项保留环境、输入、版本、步骤、实际结果和失败证据，不以 UI 模拟数据通过验收。
 
 | 测试 ID | 场景 | 验收结果 | 需求追踪 |
 |---|---|---|---|
@@ -1145,6 +1157,7 @@ T1–T80 的逐项验收见第 5 节；以下是发布前必须覆盖的系统�
 | AT32 | DERP 首次部署、独立回退及人工 Patch | 模拟本机健康但 Manager 不确认、过期确认、重启、首次无旧版、Map 已发布 API 失联、人工 Patch 未发布；按 T80 补偿策略保留可用中继 | T49,T72,T80 |
 | AT33 | FlClash 无 UI 订阅接入及可选引导 | 未 root Android 通过现有订阅更新/导入直接提供 Observer 配置与独立 Token，A/C 上报成功；可选一次性引导消费、失效重放拒绝、持久化崩溃安全恢复或重新授权；订阅更新/重启/重载/关闭行为正确，跨目标凭据隔离；原 Flutter UI 无新增或修改、不要求独立 Override 或来源标记 | T33,T39,T44,T66,T73 |
 | AT34 | 凭据生命周期、独立审批及第三方隐私 | 注册绑定、轮换撤销、迁移与公网备用限权；独立 HTTPS Web 或本机 CLI 审批防共享会话/重放，默认 A 无明文审批接口；自有域名 CT 与 Tunnel 数据处理披露；P1 Webhook 单独进行 SSRF/重绑定验证 | T52,T54,T58,T66,T70,T76 |
+| AT35 | Embedded Tailscale TCP 入站端口转发（Option A） | 在 Mihomo 与 Android 未 root 实机（FlClash 原 UI 不改）验证：`proxies[].type=tailscale` 下 `inbounds` 复用同一 `tsnet.Server` 监听本节点 Tailnet TCP 端口并直连环回目标；仅允许 `127.0.0.0/8` 与 `::1` 字面量目标；配置 `allow-lan`、Funnel、非环回/域名目标或端口冲突时构造阶段明确报错；`inbounds` 启停与 `observer.enabled` 解耦；连接数上限、空闲超时与优雅关闭无泄漏且日志不暴露敏感凭据 | T32,T73,T81 |
 
 AT19 的 Headscale 部分及 AT34 的外部 Webhook 部分为 P1 验收；其余 P0 要求必须满足。未交付 P1 能力不得用 P0 测试结果宣称支持。
 
@@ -1153,8 +1166,8 @@ AT19 的 Headscale 部分及 AT34 的外部 Webhook 部分为 P1 验收；其余
 | Gate | 需要得到的证据 | 不通过时的处理 |
 |---|---|---|
 | G01 核心路径归因 | 官方核心与 MetaCubeX 分支均能观测实际选路及逐对端逐路径计数；明确收发归因和混合路径 | 调整最小补丁与数据模型；不能用猜测满足 T23/T24 |
-| G02 Mihomo 拨号及生命周期 | 获取真实代理/UDP 证据；多出站、懒启动、重载、共享实例无冲突 | 固定可用上游版本或跟进修复；不可擅改分流算法 |
-| G03 Android 无 UI 订阅配置及上报 | 未 root 实机：原 FlClash UI 不改，现有订阅/普通配置透传 `observer`，独立 Agent Token 直接启停注册、可选引导及崩溃恢复、凭据脱敏、换目标隔离；复用 tsnet、DNS Rebinding/FakeIP 下显式 IPv4/IPv6 拨号和节点验证、A/C 通信、C 公共 CA 严格校验、防降级、独立公网备用防回环、省电、独立签名 APK；不要求官方 HTTPS/MagicDNS/系统 CA/独立本地 Override 或来源标记 | 若订阅字段被丢弃，先验证最小非 UI 适配；无法安全绑定目标/验证路由或泄漏凭据则阻塞正式支持；禁止擅自加 UI 或绕过 TLS/身份校验 |
+| G02 Mihomo 拨号及生命周期 | 获取真实代理/UDP 证据；多出站、懒启动、重载、共享实例无冲突；`proxies[].inbounds`（`T81`）复用同一 `tsnet.Server` 启动、并发/空闲控制、优雅关闭与构造期校验无泄漏 | 固定可用上游版本或跟进修复；不可擅改分流算法 |
+| G03 Android 无 UI 订阅配置及上报 | 未 root 实机：原 FlClash UI 不改，现有订阅/普通配置透传 `observer` 与 `proxies[].inbounds`（`T81`），独立 Agent Token 直接启停注册、可选引导及崩溃恢复、凭据脱敏、换目标隔离；复用 tsnet、DNS Rebinding/FakeIP 下显式 IPv4/IPv6 拨号和节点验证、A/C 通信、C 公共 CA 严格校验、防降级、独立公网备用防回环、入站直连环回绕过代理/TUN、省电、独立签名 APK；不要求官方 HTTPS/MagicDNS/系统 CA/独立本地 Override 或来源标记 | 若订阅字段被丢弃，先验证最小非 UI 适配；无法安全绑定目标/验证路由或泄漏凭据则阻塞正式支持；禁止擅自加 UI 或绕过 TLS/身份校验 |
 | G04 Windows 完整替代 | 独立服务、合规上游签名驱动、RDP、无人值守、卸载；应用层可未签名但签名清单/校验与兼容验证通过 | 不能仅发布 Lite 并声称 Full 完成 |
 | G05 官方控制平面（预留 Headscale） | 实际登录、关闭官方 HTTPS/MagicDNS 的 A，C 自有域名及公共 CA、CT 提示、路由、OAuth 依赖 scope、HuJSON + ETag/If-Match 及 412 冲突测试 | 关键功能失败不得标记正式兼容；禁止无条件覆盖 |
 | G06 DERP 管理 | Runner 最小权限、同 revision 验证 tailscaled、DNS-01/自定义端口、条件发布/人工 Patch、T80 自动回退与 Map 补偿 | 修正 Provider/Runner；不以手工部署冒充 P0 自动化 |
@@ -1173,7 +1186,7 @@ G01–G08 均是尚未完成的技术验证任务。文档确认产品目标不�
 | Phase 1 SDK 与协议 | 公共模型、Adapter 接口、事件、队列、认证、幂等、能力与单 Tailnet 绑定 | 统一 SDK 测试、协议兼容和安全测试通过 |
 | Phase 2 Server + Lite | tsnet 私有 A/C 服务、注册、存储、节点/链路矩阵、历史、基础诊断、Web、CLI | 无官方 HTTPS/MagicDNS 的 A 与自有域名 C 均通过；Server-only 可用；Tunnel 按独立授权验证 |
 | Phase 3A Full Linux/Docker | 上游核心补丁、完整 VPN、迁移、包与性能验证 | 系统级联网和深度观测通过 |
-| Phase 3B Mihomo / FlClash | Embedded、代理分层、无 UI 订阅直配、APK 与生命周期 | 未 root Android 实机、原 UI 无修改及核心对照测试通过 |
+| Phase 3B Mihomo / FlClash | Embedded、代理分层、无 UI 订阅直配、`proxies[].inbounds`（`T81`）、APK 与生命周期 | 未 root Android 实机、原 UI 无修改及核心对照测试通过（含 `AT35`） |
 | Phase 3C Windows Full | 完整 GUI/服务/安装器、驱动、无人值守、迁移 | Windows x64 发布门槛通过；与 3A/3B 并行 |
 | Phase 4 DERP | Survey、Manager/Runner、同机验证 tailscaled、官方 HuJSON 条件发布与 Patch 导出、T80 自动回退 | AT15–AT22（AT19 为 P1）及相关 AT31/AT32 通过 |
 | Phase 5 深化诊断与长期运行 | 诊断关联、性能、资源、留存、收益评估；P1 按范围交付 | P0 功能完整、诊断与历史可用 |
@@ -1189,7 +1202,7 @@ G01–G08 均是尚未完成的技术验证任务。文档确认产品目标不�
 
 ### 15.1 产品方向是否仍不明确？
 
-项目负责人已确认 v1.2 评审修订、D06 的 A 默认/C 可选，以及 v1.3.1 的 D07 订阅直配且原 UI 完全不改；D01–D10、T1–T80 为本版最终需求基线。以下工程默认值仍需 Phase 0 或相应架构文档验证、定量和细化；未获批准不得更改产品边界。
+项目负责人已确认 v1.2 评审修订、D06 的 A 默认/C 可选、v1.3.1 的 D07 订阅直配且原 UI 完全不改，以及 v1.4（ADR-0002）的 `T81` Embedded Tailscale 入站端口转发；D01–D10、T1–T81 为本版最终需求基线。以下工程默认值仍需 Phase 0 或相应架构文档验证、定量和细化；未获批准不得更改产品边界。
 
 | ID | 补充默认决策 | 原因/影响 |
 |---|---|---|
@@ -1204,7 +1217,7 @@ G01–G08 均是尚未完成的技术验证任务。文档确认产品目标不�
 | A09 | Headscale 兼容（T47）、细粒度用户角色、告警（含公网 Webhook）、中英双语、导出及 IPv6-only 完整覆盖可在 P1 交付 | 保留需求与抽象，集中资源保障 v1.0 官方 Tailscale 闭环 |
 | A10 | 主仓库名称、Go/Web/SQLite/Wails 等为默认建议；许可最终由负责人确认 | 不将技术框架偏好误写成用户已确认决策 |
 | A11 | Server 公网 Web 与已注册 Agent 备用遥测分别授权；P1 Webhook 独立；独立 Origin 网络 | 保护私有管理域；第三方处理及回退边界明确 |
-| A12 | 不修改 FlClash UI；用户信任的订阅直接配置启停和独立 Agent Token，可选一次性引导 | 不强制来源隔离、独立 Override 或 root；未 root 实机验证字段透传、身份绑定、凭据及目标隔离；无可行安全路径阻塞正式支持，不擅自加 UI |
+| A12 | 不修改 FlClash UI；用户信任的订阅直接配置启停、独立 Agent Token 与仅限环回的 `proxies[].inbounds`（`T81`），可选一次性引导 | 不强制来源隔离、独立 Override 或 root；未 root 实机验证字段透传、身份绑定、凭据/目标隔离及 `T81` 入站安全限制；无可行安全路径阻塞正式支持，不擅自加 UI |
 | A13 | ETag 条件更新、限时确认与分步骤 DERP 补偿 | 本机健康不能替代确认；人工 Patch、首次部署与 Map 回滚独立处理 |
 | A14 | 计数源去重、时钟双向估计、迟到聚合回算 | 避免错归因和重复统计；协议参数在架构阶段冻结 |
 
@@ -1231,7 +1244,7 @@ G01–G08 均是尚未完成的技术验证任务。文档确认产品目标不�
 
 ### 15.3 基线变更管理
 
-D01–D10、T1–T80 使用稳定编号。仓库根目录唯一权威 `PRD.md` 为本版本；历史文件不作为开发依据。新增、修改、删除均记录原因、影响、安全、兼容性与验收；冲突须提交负责人/ADR，不得擅自选用历史基线。不得擅自恢复 D07 已取消的订阅来源隔离要求或强制新增本地 Override；订阅直配不豁免 Tailnet 对端验证、TLS、独立授权及凭据最小权限。AI 不得擅自开启公网回退或公开 Manager/Runner、给 Server 控制面写权、修改客户端网络、增加或改变 FlClash UI、降低 Windows/Headscale 已定范围、伪造指标、跳过 TLS/成员验证、无条件覆盖 Policy 或绕开许可证。禁止擅自恢复官方 HTTPS 证书依赖、强制 MagicDNS 或新增私有 CA 功能；禁止在未经验证的非 Tailnet 通路使用 A、将 C 自动降级为 A、或通过明文 HTTP Web 提交 Manager 高风险审批。
+D01–D10、T1–T81 使用稳定编号。仓库根目录唯一权威 `PRD.md` 为本版本；历史文件不作为开发依据。新增、修改、删除均记录原因、影响、安全、兼容性与验收；冲突须提交负责人/ADR，不得擅自选用历史基线。不得擅自恢复 D07 已取消的订阅来源隔离要求或强制新增本地 Override；订阅直配不豁免 Tailnet 对端验证、TLS、独立授权及凭据最小权限。AI 不得擅自开启公网回退或公开 Manager/Runner、给 Server 控制面写权、修改客户端网络、增加或改变 FlClash UI、降低 Windows/Headscale 已定范围、伪造指标、跳过 TLS/成员验证、无条件覆盖 Policy 或绕开许可证。禁止擅自恢复官方 HTTPS 证书依赖、强制 MagicDNS 或新增私有 CA 功能；禁止在未经验证的非 Tailnet 通路使用 A、将 C 自动降级为 A、或通过明文 HTTP Web 提交 Manager 高风险审批；禁止允许 `T81` 入站转发开启 `allow-lan`、Funnel 或任何非字面量环回/域名目标，禁止将 `inbounds` 启停与 `observer.enabled` 绑定或经由代理链/TUN 回传本地目标。
 
 ---
 
@@ -1263,4 +1276,4 @@ D01–D10、T1–T80 使用稳定编号。仓库根目录唯一权威 `PRD.md` �
 
 ---
 
-**基线结论：** Tailnet Observer v1.0 为单 Tailnet 自托管监控与诊断平台，官方 Tailscale 首版正式支持、Headscale P1；Lite/Full/Embedded 与 Windows 完整客户端；FlClash 原 UI 完全不改，仅内核订阅/普通配置解析与必要非 UI 构建集成，允许用户信任的订阅直接配置独立 Agent Token，无需来源隔离或独立 Override；披露订阅风险并实施凭据/队列目标绑定。独立可选 Manager/Runner 自动管理授权 DERP，支持条件更新、专项测量、自定义 TLS 端口、外部 DNS-01、限时确认和分步骤回滚。默认 Adaptive、仅 Tailnet；A（Tailnet HTTP）默认、C（自有域名公共 CA HTTPS）可选，均为 P0，不依赖官方 HTTPS Certificates 或 MagicDNS，不新增私有 CA 功能或修改 Android CA；HTTPS 不自动降级。Manager 高风险 Web 审批仅独立 Tailnet HTTPS，无证书时本机 CLI。公网 Web 和已注册 Agent 备用遥测独立可选、必须 HTTPS，P1 Webhook 另行授权。T1–T80、AT01–AT34、G01–G08 为最终需求和验收基线，Phase 0 原型与发布准入仍未完成；不得以文档确认代替实测。
+**基线结论：** Tailnet Observer v1.0 为单 Tailnet 自托管监控与诊断平台，官方 Tailscale 首版正式支持、Headscale P1；Lite/Full/Embedded 与 Windows 完整客户端；FlClash 原 UI 完全不改，仅内核订阅/普通配置解析与必要非 UI 构建集成，允许用户信任的订阅直接配置独立 Agent Token 与仅限字面量环回目标的 `proxies[].inbounds`（`T81`），无需来源隔离或独立 Override；披露订阅风险并实施凭据/队列目标绑定。独立可选 Manager/Runner 自动管理授权 DERP，支持条件更新、专项测量、自定义 TLS 端口、外部 DNS-01、限时确认和分步骤回滚。默认 Adaptive、仅 Tailnet；A（Tailnet HTTP）默认、C（自有域名公共 CA HTTPS）可选，均为 P0，不依赖官方 HTTPS Certificates 或 MagicDNS，不新增私有 CA 功能或修改 Android CA；HTTPS 不自动降级。Manager 高风险 Web 审批仅独立 Tailnet HTTPS，无证书时本机 CLI。公网 Web 和已注册 Agent 备用遥测独立可选、必须 HTTPS，P1 Webhook 另行授权。T1–T81、AT01–AT35、G01–G08 为最终需求和验收基线，Phase 0 原型与发布准入仍未完成；不得以文档确认代替实测。
