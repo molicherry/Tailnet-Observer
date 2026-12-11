@@ -3,7 +3,7 @@
 - **Gate ID**：`G03`
 - **日期**：2026-12-10（2026-12-11 增补 `T81` 入站端口转发叠加补丁验证）
 - **执行人**：Phase 0 Track 1（Core Hooks / Mihomo Lifecycle / FlClash Diff）
-- **状态**：`IN_PROGRESS`（`FlClash v0.9.5` 订阅透传源码链路核查、`core/Clash.Meta @ fea29264` 与 `mihomo v1.19.34` 关键文件零差异验证、[`0001-tailscale-observer-lifecycle.patch`](../../../upstream/mihomo/0001-tailscale-observer-lifecycle.patch) 与 [`0002-tailscale-inbound-forwarding.patch`](../../../upstream/mihomo/0002-tailscale-inbound-forwarding.patch) 叠加 `git apply --check`、`CGO_ENABLED=0 GOOS=android GOARCH=arm64 go build -tags with_gvisor` 与 `-tags "with_gvisor,no_tailscale"` `./adapter ./adapter/outbound` 交叉编译、以及 Go 工具链版本对齐核查已通过；因容器缺少 `ANDROID_NDK_HOME` 与真实未 root Android 设备，完整 `gomobile bind` APK 封装及真机实测含 `AT35` 入站仍待执行）
+- **状态**：`IN_PROGRESS`（`FlClash v0.9.5` 订阅透传源码链路核查、`core/Clash.Meta @ fea29264` 与 `mihomo v1.19.34` 关键文件零差异验证、[`0001-tailscale-observer-lifecycle.patch`](../../../upstream/mihomo/0001-tailscale-observer-lifecycle.patch) 与 [`0002-tailscale-inbound-forwarding.patch`](../../../upstream/mihomo/0002-tailscale-inbound-forwarding.patch) 叠加 `git apply --check`、`CGO_ENABLED=0 GOOS=android GOARCH=arm64 go build -tags with_gvisor` 与 `-tags "with_gvisor,no_tailscale"` `./adapter ./adapter/outbound` 交叉编译、**NDK r28c 下 `gomobile bind` 成功产出 45 MB `core.aar`（`jni/arm64-v8a/libgojni.so`）**以及 Go 工具链版本对齐核查已通过；因 NDK 验证机缺少 Flutter SDK 且无连接真实未 root Android 设备，完整 Flutter 层 APK 封装、Release Keystore 签名及真机实测含 `AT35` 入站仍待执行）
 - **关联 PRD ID**：`D07`, `T33`, `T38`, `T39`, `T44`, `T73`, `T81`, `AT09`, `AT10`, `AT33`, `AT35`, `G03`
 
 ---
@@ -16,7 +16,8 @@
 | `FlClash` 内嵌 `core/Clash.Meta` | `https://github.com/chen08209/Clash.Meta.git` | `fea29264f541cba170bb8b7dda84697aa1dbcc3b` | `go.mod` 声明 `go 1.20`；关键文件与 `mihomo v1.19.34` 零字节差异，支持 `0001` 与 `0002` 无修改顺序应用 |
 | `mihomo`（基线对照） | `https://github.com/MetaCubeX/mihomo.git` | `v1.19.34` (`0455d0d28c4526937380505153e65a843d8612e8`) | 补丁 [`0001-tailscale-observer-lifecycle.patch`](../../../upstream/mihomo/0001-tailscale-observer-lifecycle.patch) + [`0002-tailscale-inbound-forwarding.patch`](../../../upstream/mihomo/0002-tailscale-inbound-forwarding.patch) 均严格限定 `adapter/` |
 | `metacubex-tailscale` | `https://github.com/metacubex/tailscale.git` | `ff0ecd81818198276db45f60d6912b4ef518fac4` | `FlClash` `core/go.mod` 直接固定相同版本 `v0.0.0-20260821153257-ff0ecd818181`，兼容 G01 [`0001-magicsock-observer-hooks.patch`](../../../upstream/metacubex-tailscale/0001-magicsock-observer-hooks.patch) |
-| 测试硬件 / OS / 工具链 | Linux `linux/amd64` | `go1.24.3`（`GOTOOLCHAIN=auto` 下验证 `go1.27.4`）、Flutter `3.50.0` / Dart `3.14.0` | 存在 `/opt/android-sdk` 与 `adb`，缺失 `/opt/android-ndk`（`FlClash` CI 使用 NDK `r28c` / `28.2.13676358`）且无连接 Android 真机 |
+| 验证环境 A（3.1–3.2 源码核查与交叉编译） | Linux `linux/amd64` | `go1.24.3`（`GOTOOLCHAIN=auto` 下验证 `go1.27.4`）、Flutter `3.50.0` / Dart `3.14.0` | 存在 `/opt/android-sdk` 与 `adb`，无 `/opt/android-ndk`、无连接 Android 真机 |
+| 验证环境 B（3.3 `gomobile bind` 验证） | Debian 12 / `linux/amd64` | `go1.27.5`、Android NDK `28.2.13676358`（`r28c`）、`gomobile v0.0.0-20260908204917` | 成功产出 45 MB `core.aar`；环境无 Flutter SDK、无连接 Android 真机 |
 
 ### 1.1 Go 工具链与 `build_config.yaml` 对齐核查
 
@@ -24,7 +25,7 @@
 |---|---|---|
 | `Tailnet-Observer` 主仓（`go.mod`） | `go 1.26.1` | 仓库根模块基线（G05/G06/G07 与边界守卫测试） |
 | `mihomo v1.19.34` / `Clash.Meta @ fea29264` / `metacubex-tailscale @ ff0ecd81` | `go 1.20` | G01/G02/`0002` 补丁代码仅使用 Go 1.20 兼容标准库特性（`sync/atomic`、`net/netip`、`context`），在 `go 1.20` 模块约束下顺利完成 `linux/amd64` 与 `android/arm64` 编译 |
-| `FlClash v0.9.5` `core/go.mod` 与 `.github/workflows/build.yaml` | `go 1.27.0`（CI `GO_VERSION: '1.27.1'`） | `core/go.mod` 通过 `replace github.com/metacubex/mihomo => ./Clash.Meta` 引用内嵌内核；`build_config.yaml` 声明 `tags: with_gvisor`、`core_version: v1.19.34`、`go_ldflags: "-w -s"`，确保 `//go:build with_gvisor && !no_tailscale` 路径默认启用；`android/core/build.gradle.kts` 通过 `gomobile bind -tags=with_gvisor -androidapi=24` 输出 `libFlClashCore.so` |
+| `FlClash v0.9.5` `core/go.mod` 与 `.github/workflows/build.yaml` | `go 1.27.0`（CI `GO_VERSION: '1.27.1'`） | `core/go.mod` 通过 `replace github.com/metacubex/mihomo => ./Clash.Meta` 引用内嵌内核；`build_config.yaml` 声明 `tags: with_gvisor`、`core_version: v1.19.34`、`go_ldflags: "-w -s"`，确保 `//go:build with_gvisor && !no_tailscale` 路径默认启用；`android/core/build.gradle.kts` 通过 `gomobile bind -tags=with_gvisor -androidapi=24` 产出 `core.aar`（`gomobile` 固定打包共享库 `jni/arm64-v8a/libgojni.so`，区别于桌面/FFI 侧 `libFlClashCore.so` 命名） |
 | `tailscale v1.106.4`（对照） | `go 1.27.4` | 本机可通过 `GOTOOLCHAIN=auto` 自动拉取 `go1.27.4` 工具链（已实测）；未来执行完整 `FlClash` APK `gomobile` 构建需同时提供 Go `>= 1.27.0` 与 NDK `28.2.13676358`（`r28c`） |
 
 ### 1.2 订阅零 UI 直配与防回环源码核查链路

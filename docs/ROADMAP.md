@@ -1,6 +1,6 @@
 # ROADMAP.md — 开发阶段与 Phase 0 执行计划
 
-> 状态：准备进入 Phase 0  
+> 状态：Phase 0 有条件退出（`CONDITIONAL_EXIT`），准备进入 Phase 1（详见 [`PHASE0-EXIT-REVIEW.md`](PHASE0-EXIT-REVIEW.md)）  
 > 权威依据：[PRD.md](../PRD.md)（第 13.1、14 节）
 
 ---

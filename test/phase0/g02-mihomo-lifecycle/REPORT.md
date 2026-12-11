@@ -231,7 +231,7 @@ ok  	github.com/metacubex/mihomo/adapter/outbound	1.514s
 
 **独立复现**（在已应用 `0001` 的 `mihomo @ 0455d0d2` 工作树上叠加，Debian 12 / `go1.27.5`）：
 
-- `git apply --check` 与 `git apply` 均退出 `0`，落地后为 `3 modified + 2 new`（`tailscale.go`、`tailscale_inbound.go`、`tailscale_inbound_test.go`、两个 `*_observer_test.go`）。
+- `git apply --check` 与 `git apply` 均退出 `0`，`0002` 补丁共触及 `2 modified + 2 new`（修改 `adapter/outbound/tailscale.go`、`adapter/tailscale_observer_test.go`；新增 `adapter/outbound/tailscale_inbound.go`、`adapter/outbound/tailscale_inbound_test.go`；叠加在已应用 `0001` 的工作树上）。
 - `go test -tags with_gvisor -race -run TestTailscaleInbound ./adapter ./adapter/outbound`：`ok 1.148s` / `ok 1.417s`，5 个测试全部 `PASS`。
 - 与既有 `TestTailscale*` 合并运行：`ok 1.170s` / `ok 1.479s`，`0001` 的 observer 行为无回归。
 - `go vet -tags with_gvisor` 与 `gofmt -l adapter/` 均无输出。
@@ -243,7 +243,7 @@ ok  	github.com/metacubex/mihomo/adapter/outbound	1.514s
 | 严禁调用 `ListenFunnel` | 全补丁检索 | `0` 次出现 |
 | `funnel: true` 必须拒绝 | `validateSingleTailscaleInbound` | 返回 `Tailscale Funnel public exposure is forbidden` |
 | `allow-lan: true` 必须拒绝 | 同上 | 返回 `non-loopback LAN forwarding is forbidden` |
-| 目标仅限字面回环 | `targetAddr.Unmap()` + `!IsLoopback()` | 域名 / LAN / CGNAT / FakeIP / 未指定地址全部拒止，19 个矩阵用例覆盖 |
+| 目标仅限字面回环 | `targetAddr.Unmap()` + `!IsLoopback()` | 域名 / LAN / CGNAT / FakeIP / 未指定地址全部拒止，20 个拒绝矩阵用例覆盖（其中 9 个专项覆盖非环回与域名拒止；另有 2 个合法用例，合计 22 项） |
 | 独立直连回环拨号，严禁经代理或 TUN | 拨号实现 | `&net.Dialer{Timeout: tailscaleInboundDialTimeout}` 直接拨回环，无 proxy dialer 参与 |
 | 有界并发与超时 | 连接准入 | `make(chan struct{}, spec.maxConnections)` 信号量；`rejectedConns` 计数拒绝 |
 | 上限常量与 ADR 一致 | 常量定义 | `64 / 512 / 300s / 3600s`，与 ADR 第 3.1 条逐一对应 |

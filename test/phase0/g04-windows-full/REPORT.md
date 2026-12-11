@@ -3,7 +3,7 @@
 - **Gate ID**：`G04`
 - **日期**：2026-12-11
 - **执行人**：Phase 0 Track 2（Windows Full / 发布物流）
-- **状态**：`IN_PROGRESS`（**离线可验证部分已完成**：Windows `amd64`/`arm64` 交叉编译链路、`wintun` 版本与上游锁定值核对、`wintun.dll` 数字签名独立验证、签名发布清单生成流程；**`AT11` 全部实机项未执行**，且 `cmd/observer-agent-full` 当前仍为 12 行占位，尚未包含服务、GUI 与 TUN 能力）
+- **状态**：`IN_PROGRESS`（**离线可验证部分已完成**：Windows `amd64`/`arm64` 交叉编译链路、`wintun` 版本与上游锁定值核对、`wintun.dll` 数字签名独立验证、SHA-256 发布清单生成脚本（未签名 JSON，正式发布前需按 `A05` 叠加独立分离签名）；**`AT11` 全部实机项未执行**，且 `cmd/observer-agent-full` 当前仍为 12 行占位，尚未包含服务、GUI 与 TUN 能力）
 - **关联 PRD ID**：`D03`, `T18`, `T19`, `T28`, `T55`, `T56`, `AT11`, `G04`
 
 > 本报告的作用是把 `G04` 从「没有任何记录」变为「有可复现证据 + 明确的实机验证计划」。它不宣称 Windows 客户端已可用。
@@ -89,9 +89,9 @@ Succeeded
 
 签名主体为 **WireGuard LLC**（`serialNumber=4227913`，EV 代码签名证书），签发链为 DigiCert EV Code Signing CA (SHA2)，并带 RFC3161 时间戳。这为 `T56` / `AT11` 的「复用合法上游签名 Wintun」提供了可独立复核的上游证据：本项目不对该 DLL 做任何重签或修改。
 
-### 3.4 签名发布清单生成
+### 3.4 SHA-256 发布清单生成脚本（未签名 JSON，需叠加 `A05` 分离签名）
 
-新增 [`scripts/gen-release-manifest.ps1`](../../../scripts/gen-release-manifest.ps1)，对产物目录逐个计算 SHA-256 并记录构建溯源（Go 版本、`git` commit、工作树是否 dirty）：
+新增 [`scripts/gen-release-manifest.ps1`](../../../scripts/gen-release-manifest.ps1)，对产物目录逐个计算 SHA-256 并记录构建溯源（Go 版本、`git` commit、工作树是否 dirty）；以下为 2026-12-11 实测采集样本：
 
 ```json
 {
@@ -114,7 +114,7 @@ Succeeded
 }
 ```
 
-脚本对空目录、目录不存在均直接报错退出，不做静默产出。`git_dirty: true` 是因为生成时工作树尚含未提交改动；正式发布必须为 `false`。
+脚本对空目录、目录不存在均直接报错退出，不做静默产出。`git_dirty: true` 是因为生成时工作树尚含未提交改动；正式发布必须为 `false`。随后已按评审意见加固 [`scripts/gen-release-manifest.ps1`](../../../scripts/gen-release-manifest.ps1)：当 `-OutFile` 位于 `-ArtifactDir` 内时自动排除输出文件自身避免重跑自包含哈希、改用无 BOM UTF-8 写入并校验外部命令 `$LASTEXITCODE`、移除不存在的 `verify-release-manifest.ps1` 注释引用，同时将 `signing.application_layer` 修正为明确声明该 JSON 仅提供 SHA-256 完整性校验、正式发布须按 `PRD` `A05` 另附独立分离签名。
 
 > 清单只声明「应用层可以未签名」，不构成发布者认证——`PRD` `A05` 明确区分「SHA-256 校验和」与「发布者签名」，本清单属于前者。
 
@@ -127,7 +127,7 @@ Succeeded
   1. Windows `amd64` / `arm64` 交叉编译从 Linux 宿主产出 PE32+ 的完整链路。
   2. `wintun 0.14.1` 发行包 SHA-256 与 `tailscale` 上游 `tsconst/wintun` 锁定值一致；各架构 DLL 单独哈希已记录。
   3. `wintun.dll` 数字签名由 `osslsigncode` 独立验证通过（WireGuard LLC + DigiCert EV + RFC3161 时间戳）。
-  4. 签名发布清单生成流程可执行并产出机器可验证的 JSON。
+  4. SHA-256 发布清单生成脚本可执行并产出机器可验证的 JSON（未签名基线，正式发布前须按 `A05` 补充独立分离签名）。
 - **未验证项与剩余风险（`AT11` 差距清单）**：
   1. **安装器与服务安装**：无 `MSI`/`EXE` 安装器；未验证 x64 安装、服务注册、开机自启与卸载残留（`T28`）。
   2. **GUI 与 Shell 集成**：`desktop/` 仅有 `README.md`，无 Wails 工程，无托盘/登录/RDP 入口（`T28`）。
