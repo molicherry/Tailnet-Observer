@@ -3,7 +3,7 @@
 - **Gate ID**：`G01`
 - **日期**：2026-12-10
 - **执行人**：Phase 0 Track 1（Core Hooks / Mihomo Lifecycle / FlClash Diff）
-- **状态**：`IN_PROGRESS`（双上游 `wgengine/magicsock` 最小补丁、零分配无锁原子计数、`HasNetLog` 无关入站采集、有界事件订阅及 `-race` / `-tags ts_omit_netlog` 单测与微基准已通过；待补真实跨节点 WAN / NAT / Peer Relay / DERP 实网测试与抓包比对）
+- **状态**：`IN_PROGRESS`（双上游 `wgengine/magicsock` 最小补丁、零分配无锁原子计数、`HasNetLog` 无关入站采集、有界事件订阅及 `-race` / `-tags ts_omit_netlog` 单测与微基准已通过；**真实 Tailnet 跨节点联调已补齐并取得 Direct / DERP 混合路径的逐对端字节计数（见 3.4）**；仍待补 `tcpdump` 字节误差比对、Peer Relay 实测与 WAN / NAT 拓扑验证）
 - **关联 PRD ID**：`D04`, `T23`, `T24`, `T26`, `T45`, `AT02`, `AT03`, `G01`
 
 ---
@@ -14,7 +14,7 @@
 |---|---|---|---|
 | `tailscale` | `https://github.com/tailscale/tailscale.git` | `v1.106.4` (`495fc46e0376ace00c2c941cafd9d43a7be01e73`) | `go.mod` 声明 `go 1.27.4`；通过 `GOTOOLCHAIN=auto` 验证；补丁 [`0001-magicsock-observer-hooks.patch`](../../../upstream/tailscale/0001-magicsock-observer-hooks.patch)（`5 files changed, 1002 insertions(+), 4 deletions(-)`） |
 | `metacubex-tailscale` | `https://github.com/metacubex/tailscale.git` | `ff0ecd81818198276db45f60d6912b4ef518fac4` | `go.mod` 声明 `go 1.20`；补丁 [`0001-magicsock-observer-hooks.patch`](../../../upstream/metacubex-tailscale/0001-magicsock-observer-hooks.patch)（`5 files changed, 991 insertions(+), 4 deletions(-)`） |
-| 测试硬件 / OS / 工具链 | Linux `linux/amd64`，Intel Xeon @ 2.30GHz（2 vCPU） | `go version go1.24.3 linux/amd64` + `GOTOOLCHAIN=auto`（`go 1.27.4`） | 本地浅克隆独立编译测试；无真实 WAN / 公网 DERP / NAT 真机链路 |
+| 测试硬件 / OS / 工具链 | Linux `linux/amd64`，Intel Xeon @ 2.30GHz（2 vCPU）；真实联调为 Debian 12 / AMD EPYC 7K83 | 单测 `go1.24.3` + `GOTOOLCHAIN=auto`（`go 1.27.4`）；真实联调 `go1.27.5` | 单测阶段为本地浅克隆独立编译；真实联调阶段已接入真实 Tailnet 多节点拓扑（见 3.4），Peer Relay 与对称 NAT 拓扑仍缺 |
 
 ### 1.1 补丁文件与钩子位置（非阻塞、零决策修改）
 
@@ -108,13 +108,77 @@ go test -vet=off -v ./wgengine/magicsock -run "TestObserver|TestConn_receiveIP|T
 - [`upstream/tailscale/0001-magicsock-observer-hooks.patch`](../../../upstream/tailscale/0001-magicsock-observer-hooks.patch)：在独立克隆 `495fc46e` 上 `git apply --check` 通过。
 - [`upstream/metacubex-tailscale/0001-magicsock-observer-hooks.patch`](../../../upstream/metacubex-tailscale/0001-magicsock-observer-hooks.patch)：在独立克隆 `ff0ecd81` 上 `git apply --check` 通过。
 
+### 3.4 真实 Tailnet 联调（2026-12-11）
+
+本节补齐 3.1 遗留的「真实跨节点」缺口。验证工具见 [`probe/`](probe/README.md)。
+
+**环境**：Debian 12 / `linux/amd64` / `go1.27.5`，探针以 `tsnet` 用户态节点加入真实 Tailnet（单 Tailnet，符合 `D09`），对端分布于不同网络出口。按 `docs/TESTING.md` 第 4 条，节点地址一律以 `100.64.0.0/10` 占位，真实地址不写入仓库。
+
+| 组件 | 版本 / 取值 |
+|---|---|
+| 探针依赖 | `tailscale.com v1.106.4`（`replace` 指向已应用 G01 补丁的本地源码） |
+| 接入方式 | `tsnet.Server` + `Reusable` auth key + `Ephemeral` 节点 |
+| 观测入口 | `tsd.System.MagicSock.Get()` → `(*magicsock.Conn).SnapshotObserverPeerTraffic()` |
+
+**复现命令**：
+
+```bash
+# 前置：按 probe/README.md 准备已打补丁的上游并 replace
+cd test/phase0/g01-core-hooks/probe
+go mod edit -replace=tailscale.com=/path/to/tailscale-with-g01-patch
+go mod tidy
+
+export TS_AUTHKEY=tskey-auth-<redacted>   # 必须 Reusable
+go run . -targets 100.64.0.1:22,100.64.0.2:22,100.64.0.3:22 -verbose
+```
+
+**实测输出（取差值，已脱敏）**：
+
+```text
+RESULT up=OK elapsed=1.868s backend=Running peers=12
+RESULT magicsock=OK
+SNAPSHOT phase=before peers=12
+DIAL target=100.64.0.1:22 ok=3/3
+DIAL target=100.64.0.2:22 ok=3/3
+DIAL target=100.64.0.3:22 ok=3/3
+SNAPSHOT phase=after peers=12
+TRAFFIC addr=100.64.0.1 path=direct_ipv6 tx4=0   rx4=960  tx6=1248 rx6=0 derp_tx=148  derp_rx=92   derp_region=901
+TRAFFIC addr=100.64.0.2 path=derp        tx4=0   rx4=1200 tx6=0    rx6=0 derp_tx=1636 derp_rx=92   derp_region=901
+TRAFFIC addr=100.64.0.3 path=derp        tx4=0   rx4=0    tx6=0    rx6=0 derp_tx=1396 derp_rx=1292 derp_region=901
+```
+
+> 为可读性，上表省略了全部为 0 的 `prtx4` / `prrx4` / `prtx6` / `prrx6`（Peer Relay）字段；探针原始输出包含它们。
+
+未产生任何流量的 peer 全部保持 `path=unknown` 且计数为 0，未出现虚报。
+
+**结论性观察**：
+
+1. **同一 peer 上 Direct 与 DERP 计数并存**：`100.64.0.1` 直连 1248 字节的同时 DERP 记到 148 字节，对应 disco 探测与数据面分流并行，证明补丁能同时刻画两条路径，而非只保留「最佳路径」。
+2. **`ActivePath` 是实时状态而非静态配置**：同一调用序列在两次运行中分别得到 `direct_ipv4` 与 `direct_ipv6`，与 `T24` 要求的「实际选路」语义一致。
+3. **收发方向独立且可不对称**：`100.64.0.1` 的 `tx6` 有值而 `rx6` 为 0，入站记在 `rx4`。若按单计数器合并收发，该非对称路径会被抹平，印证 `T78` 方向独立设计的必要性。
+4. **归因维度完整**：每 peer 分别给出 Direct IPv4/IPv6、Peer Relay IPv4/IPv6、DERP 的收发包/字节，满足 `T23` 的逐对端逐路径要求。
+
+**联调中发现的工程约束（须写入 `pkg/sdk`）**：
+
+1. **必须显式设置 `tsnet.Server.SystemDial`**。未设置时 tsnet 构造 `netns` dialer 并绑定具体网卡，绕过 TUN 策略路由；在 FakeIP 环境（DNS 返回 `198.18.0.0/15`）下表现为长时间停留在 `NeedsLogin` 直至超时，且不输出任何控制平面错误，仅凭日志难以定位。显式注入 `net.Dialer.DialContext` 后 2 秒内入网成功。该现象与 `G03` 的 FakeIP / DNS Rebinding 约束、以及 `server_tailnet_ip` 专用拨号器的设计动机同源。
+2. **`tsnet` 不暴露 `LocalBackend`**。验证工具以反射读取未导出字段 `lb` 换取 `MagicSock`；此手段仅为验证权宜，产品代码不得沿用。`pkg/sdk` 必须具备正式的 Conn 注入点，否则上游字段重命名会在运行时静默失效。
+3. **一次性 auth key 会静默失败**。`Reusable` 未勾选时，首次成功注册后再次运行报 `invalid key: API key <nodeid> not valid`；自动化复现须使用 `Reusable` key 或经 OAuth `auth_keys` scope 动态签发。
+
+**原始证据**：本地运行日志留存于验证机，未入库（含真实节点地址）。
+
 ---
 
 ## 4. 准入结论与遗留风险
 
-- **结论**：`IN_PROGRESS`（可作为 Phase 0 补丁原型进入后续实网联调；暂不得标为 `PASS`）
-- **已验证项**：双上游代码级挂钩位置、`0 allocs/op` 原子统计、`HasNetLog` 无关入站归因、非阻塞有界事件队列、`go test -race` 并发安全与独立克隆补丁应用性。
+- **结论**：`IN_PROGRESS`（真实环境下的路径归因与逐对端计数已经成立，不再是仅靠模拟数据的推演；但 `AT02` 要求的独立抓包字节误差比对未完成，暂不得标为 `PASS`）
+- **已验证项**：
+  1. 双上游代码级挂钩位置、`0 allocs/op` 原子统计、`HasNetLog` 无关入站归因、非阻塞有界事件队列、`go test -race` 并发安全与独立克隆补丁应用性。
+  2. **真实 Tailnet 跨节点归因**：以 `tsnet` 节点接入真实 Tailnet，对真实对端产生流量，成功读取逐对端、逐路径（Direct IPv4/IPv6、Peer Relay IPv4/IPv6、DERP）的字节与包计数。
+  3. **混合路径与方向不对称可被如实刻画**：同一 peer 上 Direct 与 DERP 计数并存；`ActivePath` 随实时选路变化；收发方向独立且允许不对称。三点分别对应 `T23` / `T24` / `T78`。
+  4. **无流量 peer 不虚报**：12 个 peer 中未产生流量的保持 `unknown` 且全零。
 - **未验证项与剩余风险**：
-  1. **真实跨节点 WAN / NAT / Peer Relay / DERP 实测未执行**：当前测试基于本地模拟 `PacketConn`、`derpWriteCh` 与构造分组，尚未在真实双节点 + 自建 DERP + 对称 NAT Peer Relay 环境下做 `tcpdump` / `pcap` 字节误差比对（`AT02`）。
-  2. **高吞吐端到端开销对照未执行**：待在 `G08` 补充开启/关闭 Observer SDK 下的实际 WireGuard 吞吐、P99 延迟与 CPU 占用对照测试。
-- **后续处理 / 关联 ADR**：[`docs/adr/0001-pin-upstream-commits.md`](../../../docs/adr/0001-pin-upstream-commits.md)、[`docs/TESTING.md`](../../../docs/TESTING.md)、[`docs/UPSTREAM.md`](../../../docs/UPSTREAM.md)
+  1. **抓包字节误差比对未执行（`AT02`）**：3.4 的全部数字来自补丁自身的计数器，缺少 `tcpdump` / `pcap` 的独立参照，因此无法排除系统性的口径偏差（Geneve 8 字节头扣除、WireGuard 封装开销的边界）。
+  2. **Peer Relay 路径未实测**：需要对称 NAT 拓扑与具备中继条件的候选节点，当前真实联调只覆盖了 Direct 与 DERP。
+  3. **公网 WAN 劣化场景未覆盖**：未构造人为丢包 / 抖动 / 路径回切序列，`ActivePath` 在频繁翻转下的事件流连续性尚未验证。
+  4. **高吞吐端到端开销对照未执行**：待在 `G08` 补充开启/关闭 Observer SDK 下的实际 WireGuard 吞吐、P99 延迟与 CPU 占用对照测试。
+- **后续处理 / 关联 ADR**：[`docs/adr/0001-pin-upstream-commits.md`](../../../docs/adr/0001-pin-upstream-commits.md)、[`docs/TESTING.md`](../../../docs/TESTING.md)、[`docs/UPSTREAM.md`](../../../docs/UPSTREAM.md)、[`probe/README.md`](probe/README.md)
