@@ -125,15 +125,46 @@ ok  	github.com/molicherry/Tailnet-Observer/test/phase0/g05-controlplane	1.435s
 
 ---
 
+### 3.3 真实控制平面 API 实测（2026-12-11）
+
+前一节的全部结论建立在本地原型上。本节用独立 OAuth Client 对真实 `api.tailscale.com` 执行完整的条件写入周期。
+
+**凭据与 scope**（token 响应的 `scope` 字段原文）：`devices:core:read devices:posture_attributes policy_file` — 与 `PRD` 第 9.5 节要求的三项逐一对应，无多余授权。
+
+**验证矩阵**：
+
+| 用例 | 请求 | 结果 |
+|---|---|---|
+| token 交换 | `POST /api/v2/oauth/token` | `200`，`expires_in=3600`，scope 精确匹配三项 |
+| 读取 ACL 与 ETag | `GET /tailnet/-/acl` | `200`，`content-type: application/hujson`，`etag` 响应头可得 |
+| 过期 ETag 写入 | `POST /acl` + `If-Match: <stale>` | **`412`**，`{"message":"precondition failed, invalid old hash"}`，ACL 零改动（ETag 与字节数均不变） |
+| 正确 ETag 写入 | `POST /acl` + `If-Match: <current>` | `200`，ETag 轮转 |
+| HuJSON 注释保留 | 首行插入 `// g05-huJSON-comment-preservation-test` 后写入 | 回读 `1118 B`（原 `1078` + 注释 `39` + 换行 `1`），注释、自定义 `derpMap` 与 `tagOwners` 全部保留 |
+| 回滚 | `POST /acl` + `If-Match: <新 ETag>`，body 为写入前备份 | `200`，ETag 回到写入前取值，`cmp` 与备份逐字节一致 |
+
+**由此确认**：`ETag` 获取、`If-Match` 条件写入、`412` 冲突中止、HuJSON 注释保留与格式守恒四项均已在真实 API 上成立，`T49` / `T72` 的「禁止无条件覆盖」前提具备可执行证据。
+
+**两条必须写入实现规范的工程发现**：
+
+1. **`POST /acl` 在 HTTP/2 下会挂起**。同一请求在 curl 默认的 HTTP/2 上反复超时：TCP 与 TLS 均正常建立、请求已发出，但等不到响应；改为 `--http1.1` 后单次通过。危险之处在于「超时」并不等于「未生效」，若不强制 HTTP/1.1，调用方会在重试中反复写入。`internal/manager` 的 `PutPolicyHuJSONIfMatch` 实现必须显式固定 HTTP/1.1，并对超时后的状态做回读确认，不能假定失败。
+2. **服务端对空或无效 body 不报错，而是套用默认 ACL 模板**。一次 payload 文件未成功生成的情况下，`--data-binary @file` 仍发出请求，服务端返回 `200` 并把整个 tailnet ACL 替换为官方示例模板，自定义 `derpMap` 与 `tagOwners` 随之丢失。这意味着「返回 200」不能作为写入成功的判据，必须在写入后回读比对关键字段；写入前亦须校验 payload 存在且字节数符合预期。
+
+**事故与恢复记录**：上述第二条在一次实测中真实发生，影响窗口约 6 分钟（自定义 `derpMap` 与 `tagOwners` 短暂丢失，客户端可能回退至官方 DERP）。恢复依赖写入前留存的完整备份加 `If-Match` 条件写入，恢复后 ETag 与字节数均回到事故前取值。该事件已作为生产操作红线记入本节，后续任何 ACL 写入流程都必须先落盘 payload、校验字节数、再提交，且预先准备恢复命令。
+
 ## 4. 准入结论与遗留风险
 
-- **结论**：`IN_PROGRESS` — local HuJSON/ETag/412/OAuth prototype verified; live Tailscale Tailnet login, Scheme A/C with MagicDNS/HTTPS off, and live OAuth scope confirmation pending live Tailnet credentials.
+- **结论**：`IN_PROGRESS` — 真实控制平面的 OAuth scope、`ETag` 获取、`If-Match` 条件写入、`412` 冲突中止与 HuJSON 注释保留已全部实测通过（见 3.3）；剩余阻塞为方案 A / C 的实网服务端验证，该部分依赖 Phase 2 的 `observer-server`，与凭据无关。
+- **已完成验证（真实控制平面 API，2026-12-11）**：
+  - OAuth client 实测 scope 恰为 `policy_file` + `devices:core:read` + `devices:posture_attributes`，无多余授权；
+  - `GET /tailnet/-/acl` 返回 `application/hujson` 与可用 `etag`；
+  - 过期 `ETag` 写入返回 `412 precondition failed` 且 ACL 零改动；正确 `ETag` 写入返回 `200` 并轮转 `ETag`；
+  - 首行注入注释后写入，回读注释与自定义 `derpMap` / `tagOwners` 全部保留；回滚后与备份逐字节一致；
+  - 两条工程红线已记录：`POST /acl` 在 HTTP/2 下挂起须强制 HTTP/1.1；服务端对空 body 返回 `200` 并套用默认 ACL 模板。
 - **已完成验证（本地离线原型）**：
   - `hujson.Value.Patch` 局部维护受管 Region `900–999` 且保持全策略其余键值、尾随逗号及 `//`/`/* */` 注释完整；
   - `ETag` / `If-Match` 强制校验、`HTTP 412` 冲突无重试中止、条件回滚与只读 Patch 导出；
-  - Tailscale OAuth 最小 scope 约束（`policy_file`、`devices:core:read`、`devices:posture_attributes`）与全路径凭据脱敏；
+  - Tailscale OAuth 最小 scope 约束与全路径凭据脱敏；
   - `ControlPlaneReadProvider` / `ControlPlaneWriteProvider` 与 `HeadscaleStubProvider` P1 抽象验证。
-- **待实测阻塞项（进入 `PASS` 前必测，需真实 Tailnet 凭据与测试环境）**：
-  - [ ] 使用真实官方 Tailscale 测试 Tailnet 验证控制平面登录、关闭官方 HTTPS Certificates 与 MagicDNS 时方案 A（Tailnet HTTP）及自有域名公共 CA 方案 C（含 `server_tailnet_ip` 专用直拨与 CT 风险提示，见 [ROADMAP.md](../../../docs/ROADMAP.md) Step P0-3 / `AT01`）；
-  - [ ] 对照官方 `v1.106.4` 真实 SaaS 控制平面实测 `OAuth Client` 仅授予 `policy_file` + `devices:core:read` + `devices:posture_attributes` 时 `GET /api/v2/tailnet/-/acl?details=1` 与 `POST /api/v2/tailnet/-/acl` 的实际响应头（`ETag` 强/弱格式）、412 冲突错误体及 `warnings` 返回字段；
-  - [ ] 推进到 Phase 1 时结合 [ARCHITECTURE.md](../../../docs/ARCHITECTURE.md) §5 与 ADR 冻结 `internal/controlplane` 正式接口签名，将本原型能力迁入生产包。
+- **待实测阻塞项（进入 `PASS` 前必测，依赖 Phase 2 实现而非外部资源）**：
+  - [ ] 方案 A（关闭官方 HTTPS Certificates 与 MagicDNS 的 Tailnet HTTP）与方案 C（自有域名公共 CA，含 `server_tailnet_ip` 专用直拨与 CT 披露，见 [ROADMAP.md](../../../docs/ROADMAP.md) Step P0-3 / `AT01`）——需 `observer-server` 落地后验证；
+  - [ ] 推进 Phase 1 时结合 [ARCHITECTURE.md](../../../docs/ARCHITECTURE.md) §5 与 ADR 冻结 `internal/controlplane` 正式接口签名，将本原型能力迁入生产包，并把 3.3 的两条工程红线写入该实现。

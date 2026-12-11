@@ -89,14 +89,69 @@ dns01_api_token=[REDACTED] verifier_tag_auth_key=[REDACTED] private_key_pem=[RED
 
 ---
 
+### 3.3 真实 DERP 节点部署实测（2026-12-11）
+
+3.1 / 3.2 全部基于本地状态机与合成数据。本节在真实公网主机上部署 `derper`，验证「节点可被公网客户端连上」这一 `G06` 的核心前提。
+
+**环境**（真实地址按 `docs/TESTING.md` 第 5.2 节第 4 条脱敏为占位符）：
+
+| 项 | 取值 |
+|---|---|
+| 主机 | Debian 13 (`trixie`) / `linux/amd64`，NAT 后（内网地址 + 公网弹性映射） |
+| 公网入口 | `DERP_HOST`（弹性 IP，入站经 NAT 映射可达） |
+| 域名 | `derp.example.com`，灰云 A 记录，不经过任何七层代理 |
+| 证书 | Let's Encrypt，由现网 Traefik 的 ACME `dns-challenge` resolver 签发（非自签、非 CF Origin） |
+| 端口 | TCP `28454`（DERP 数据面）+ UDP `28454`（STUN） |
+
+**前置条件实测**（部署前必须逐个确认，缺一即不可用）：
+
+1. **公网入站可达性**。同批候选主机中，一台的 NAT 映射**仅支持出站**——本机监听后外部 `TCP connect` 直接失败，且与未开放端口表现完全一致，无法用于 DERP。另一台 `TCP` 与 `UDP` 均能从外部收到回包，方可选为宿主。此结论只能靠外部探测得出，靠 `ip addr` 或安全组配置无法判断。
+2. **STUN 需要 UDP**。仅放行 TCP 时 DERP 数据面可连，但 NAT 穿透探测全部失败，客户端会绕开该中继。
+3. **证书必须由公共 CA 签发**。现网 Traefik 的默认兜底证书是 Cloudflare Origin Certificate，它只被 Cloudflare 代理链路信任，灰云直连的 `tailscaled` 不认，**不能用于 DERP**；必须取得 Let's Encrypt 等公共 CA 的证书。
+
+**部署命令**（证书由 Traefik 的 ACME resolver 签发后提取，`derper` 以 manual 模式加载）：
+
+```bash
+/root/go/bin/derper \
+  -a :28454 -http-port -1 -stun -stun-port 28454 \
+  -hostname derp.example.com \
+  -certmode manual -certdir /root/infra/derp/certs \
+  -c /root/infra/derp/derper.conf
+```
+
+**实测结果**：
+
+```text
+# 监听
+udp   *:28454  derper
+tcp   *:28454  derper
+
+# 启动日志
+STUN server listening on [::]:28454
+No mesh key configured
+derper: serving on :28454 with TLS
+
+# 外部 TLS 握手（从异地主机发起）
+TLS OK  subject=derp.example.com  issuer=Let's Encrypt YR2  notAfter=2027-03-11
+```
+
+**由此确认**：`derper` 可在真实公网主机上以自定义端口 + 公共 CA 证书对外提供 DERP 服务，且 STUN 与 DERP 数据面同时可达。
+
+**一条值得复用的工程结论**：证书可以完全复用现网反向代理的 ACME resolver（Cloudflare DNS-01），无需为 `derper` 单独配置 ACME 客户端；但**域名必须与该 resolver 所属的 DNS 账号一致**——不同 Cloudflare 账号的 zone 使用不同的 NS 对，跨账号时 resolver 的凭据没有目标 zone 的写权限，DNS-01 挑战根本发不出去。
+
+**本节未覆盖**：Runner 九动作的自动化编排、同 revision `tailscaled` 的 `-verify-clients` 成员校验、`T80` 确认超时自动回退、以及由 Runner 自身完成的 DNS-01 签发（本次复用现网 Traefik）。以上均属 Phase 4 实现内容，本节只证明节点侧可行。
+
 ## 4. 准入结论与遗留风险
 
-- **状态 / 结论**：`IN_PROGRESS`（离线单元与故障注入全部 `PASS`，待真实 VPS 端到端验证完成后方可在 Phase 0 评估 `PASS`）
+- **状态 / 结论**：`IN_PROGRESS`（离线单元与故障注入全部 `PASS`，且**真实公网 DERP 节点已部署并验证外部可达**；剩余阻塞为 Runner 自身编排与 `--verify-clients` 成员校验，均属 Phase 4 实现内容）
 - **已完成验证边界**：
   - [state_machine.go](state_machine.go) 完整实现并验证 17 状态迁移、`Manager` 独立 HTTPS/CLI 审批隔离、计划摘要锁定、HMAC-SHA256 提交确认防重放、`T80` 限时自动回退、原子落盘恢复点与崩溃重启补偿、`RollbackPending` 人工补偿清单。
   - [runner_policy.go](runner_policy.go) 完整实现并验证 9 动作白名单、命令/路径/容器/服务越权拦截、`PRD 9.5.1` 端口与 `-certmode=manual` 矩阵、同 git revision `tailscaled` Unix Socket 校验及 `T40` 凭据脱敏。
-- **遗留待实测阻塞项（Pending VPS Environment）**：
-  1. 在真实 Linux VPS（固定 `tailscale v1.106.4` 二进制/容器）上实测 `derper --verify-clients` 连接同机同 revision `tailscaled` Unix Socket 的真实准入（合法 Tag 节点放行、非成员拒绝、验证端失联 fail-closed 行为，覆盖 `AT18`）；
-  2. 在独立测试域名与最小权限 Cloudflare DNS Zone Token 下实测自定义端口（如 TCP `8443`）的外部 DNS-01 ACME 签发、原子证书热加载/重启与续期告警（`T48`, `T50`）；
-  3. 结合 `G05` 控制平面沙盒联动验证官方 Policy HuJSON 保留注释、ETag/`If-Match` 与 `412` 冲突中止及多节点转发传播验证（`AT20`, `AT21`）。
+  - **真实公网部署**：`derper` 在 Debian 13 主机上以 `-certmode=manual` + 自定义 TCP/UDP `28454` 启动，证书为 Let's Encrypt（复用现网 Traefik 的 ACME DNS-01 resolver 签发），从异地主机发起 TLS 握手验证通过；STUN 与 DERP 数据面同时可达（见 3.3）。
+  - **可复用性**：DNS-01 证书签发链路已证明可直接复用现网反向代理的 ACME resolver，无需为 `derper` 单独配置 ACME 客户端；前提是域名与 resolver 所属 DNS 账号一致。
+- **遗留待实测阻塞项**：
+  1. 在目标主机上实测 `derper --verify-clients` 连接同机同 revision `tailscaled` Unix Socket 的真实准入（合法 Tag 节点放行、非成员拒绝、验证端失联 fail-closed 行为，覆盖 `AT18`）；
+  2. 由 **Runner 自身实现**完成 DNS-01 签发（本期证书链路借道 Traefik，Runner 内的 ACME 客户端与原子热加载/续期告警仍未实测，`T48`、`T50`）；
+  3. Runner 九动作端到端编排与 `T80` 超时回退的真机验证；
+  4. 多节点 DERP Map 更新后的客户端传播效果验证（`AT20`、`AT21` 中依赖控制平面写入与传播的部分；其中 ETag/`If-Match`/`412`/HuJSON 保留已由 `G05` 3.3 独立验证）。
 - **后续处理 / 关联文档**：待 VPS 环境就绪后在本目录补充 `//go:build e2e` 实测日志与 `internal/manager`、`internal/runner` 正式包落地；不作为本阶段已完成实机 E2E 的替代证明。
