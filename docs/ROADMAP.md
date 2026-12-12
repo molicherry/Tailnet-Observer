@@ -1,6 +1,6 @@
 # ROADMAP.md — 开发阶段与 Phase 0 执行计划
 
-> 状态：Phase 1 已完成（`pkg/protocol` + `pkg/sdk` + Phase 0 基础件收敛，详见 [`ADR-0003`](adr/0003-phase1-protocol-sdk-freeze.md)），准备进入 Phase 2；外部设备与域名补测清单见 [`PHASE0-EXIT-REVIEW.md`](PHASE0-EXIT-REVIEW.md) 第 6 节  
+> Phase 2 开发中。[本地验证](PHASE2-LOCAL.md)覆盖 Lite 被动快照、SQLite 入库、节点查询与本机 WhoIs 身份比对。[私有 tsnet 服务](../integrations/tsnetserver/README.md)已有原型，真实 A/C 双端联调、Tunnel 和 Web 仍待完成。外部设备与域名补测清单见 [退出评审](PHASE0-EXIT-REVIEW.md) 第 6 节。
 > 权威依据：[PRD.md](../PRD.md)（第 13.1、14 节）
 
 ---

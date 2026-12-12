@@ -1,6 +1,6 @@
 # ARCHITECTURE.md — 系统架构与模块边界规范
 
-> 状态：Phase 1 协议与 SDK 契约已冻结（见 [ADR-0003](adr/0003-phase1-protocol-sdk-freeze.md)；`internal/*` 将于 Phase 2+ 实现）  
+> [Phase 1 协议与 SDK](adr/0003-phase1-protocol-sdk-freeze.md) 已冻结。[Phase 2 首轮实现](adr/0004-phase2-local-ingest.md)含 Lite、私有 HTTP 处理器与 SQLite 存储。[ADR-0005](adr/0005-private-runtime-boundaries.md) 说明独立 tsnet 入口和 Windows 服务宿主的边界。下图描述完整目标架构。
 > 权威依据：[PRD.md](../PRD.md)（第 4、6、7、8 节；`D01–D10`、`T1–T81`）
 
 ---
@@ -40,10 +40,12 @@ flowchart TB
 |---|---|---|---|
 | `pkg/protocol` | 版本化遥测 Envelope、能力声明、事件/错误码、计划摘要模型 | 仅标准库 | 任何 `internal/*`、`pkg/sdk` |
 | `pkg/sdk` | 公共 Adapter 接口、非阻塞有界事件队列、采样/探测调度、上报器 | `pkg/protocol`、标准库 | `internal/server`、`internal/manager`、`internal/runner` |
+| `internal/lite` | 只读采集与已验证通道上的快照上报 | `pkg/sdk`、`pkg/protocol`、`internal/ingest` | 控制平面写操作 |
+| `internal/ingest` | Lite 和 Server 共用的 v1 快照字段白名单 | `pkg/protocol`、标准库 | 存储、网络调用 |
 | `internal/storage` | Server/Manager 各自独立的 SQLite WAL 连接、迁移、在线备份（`VACUUM INTO`）、分批留存清理 | `pkg/protocol`、数据库驱动 | 跨库共享实例或混合密钥 |
 | `internal/diagnostics` | 三层模型聚合、时间质量/偏差估计（`T77`）、多采集器仲裁（`T78`）、`R01–R15` 可解释规则 | `pkg/protocol`、`internal/storage` | `internal/manager`、`internal/runner` |
 | `internal/controlplane` | `ControlPlaneProvider` 抽象（只读能力、v1.0 官方 API / P1 Headscale 预留） | `pkg/protocol` | 直接持有 `Server` Web 会话状态 |
-| `internal/server` | `tsnet` 服务、注册绑定、遥测入库、分析查询、可选隔离 Origin、向 Manager 提交计划 | `pkg/protocol`、`internal/storage`、`internal/diagnostics` | **`internal/manager`、`internal/runner`**、控制平面写凭据 |
+| `internal/server` | `tsnet` 服务、注册绑定、遥测入库、分析查询、可选隔离 Origin、向 Manager 提交计划 | `pkg/protocol`、`internal/ingest`、`internal/storage`、`internal/diagnostics` | **`internal/manager`、`internal/runner`**、控制平面写凭据 |
 | `internal/manager` | 计划校算、独立审批、OAuth/HuJSON/ETag 发布、Patch 导出、Runner 任务编排 | `pkg/protocol`、`internal/storage`、`internal/controlplane` | **`internal/server`**、任何公网/Tunnel Origin 监听 |
 | `internal/runner` | 白名单本机部署动作、同 revision `tailscaled` 校验托管、`T80` 限时确认与超时自动回退 | `pkg/protocol` | `internal/server`、自由 Shell 执行 |
 

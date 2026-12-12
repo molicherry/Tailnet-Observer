@@ -2,14 +2,15 @@
 
 # Tailnet Observer（简体中文简介）
 
-> **当前阶段：Phase 1 已完成 — 协议 v1 与 Observer SDK 已冻结（下一步：Phase 2）**  
-> Phase 0 已达成条件准出（[PHASE0-EXIT-REVIEW.md](../PHASE0-EXIT-REVIEW.md)），Phase 1 已冻结纯标准库 `pkg/protocol` 与非阻塞 `pkg/sdk`（[ADR-0003](../adr/0003-phase1-protocol-sdk-freeze.md)），下一步进入 Phase 2（`observer-server`、`observer-agent-lite`、Web 与 CLI）。编译产物、Web 后台、Windows 桌面客户端与完整发布准入验证均尚未实现或验证（见 [PRD.md](../../PRD.md) 与 [docs/ROADMAP.md](../ROADMAP.md)）。
+> **Phase 2 开发中。** 可按[本地验证指南](../PHASE2-LOCAL.md)采集一份 Lite 被动快照、导入 SQLite 并查询节点。独立的[私有 tsnet 服务原型](../../integrations/tsnetserver/README.md)需要已授权的专用节点。真实 Tailnet 端到端验证、Web 后台及发布包仍待完成。
+>
+> 参见 [Phase 0 有条件准出评审](../PHASE0-EXIT-REVIEW.md)、[Phase 1 协议与 SDK](../adr/0003-phase1-protocol-sdk-freeze.md) 及[路线图](../ROADMAP.md)。
 
 Tailnet Observer 是一个面向公众发布的开源、自托管、Tailnet 原生网络可观测性、故障诊断及 DERP 基础设施管理平台。`v1.0` 首版正式支持**官方 Tailscale**（并预留 `ControlPlaneProvider` 抽象以在 `P1` 兼容 Headscale），提供 **Agent Lite**、**Agent Full**（含 Windows 完整客户端）与 **Agent Embedded**（Mihomo / FlClash 内嵌）三种接入模式，以及可选独立部署的 **DERP Manager / Runner**。
 
 ---
 
-## 我该下载哪个产物？（按场景速查）
+## 计划发布的制品
 
 首次部署只需先启动 **1 台 `observer-server`**，后续其余客户端与 DERP 节点均由 Server Web 后台的「添加设备 / 添加 VPS」向导直接给出精准下载链接与配置（详见 [.github/release-template.md](../../.github/release-template.md) 与 [docs/DEPLOYMENT.md](../DEPLOYMENT.md)）：
 

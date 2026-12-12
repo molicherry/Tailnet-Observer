@@ -1,6 +1,6 @@
 # DEPLOYMENT.md — 部署拓扑、A/C 模式与 FlClash 接入指南
 
-> 状态：Phase 0 部署规范草案  
+> 本文描述目标部署方式。当前 Phase 2 开发版支持[本地快照验证](PHASE2-LOCAL.md)，另有需要专用已授权节点的[私有 tsnet 服务原型](../integrations/tsnetserver/README.md)。尚未提供可直接部署的 Compose 服务。
 > 权威依据：[PRD.md](../PRD.md)（`D06`、`D07`、`D10`；第 7.5、8.1、11 节）
 
 ---

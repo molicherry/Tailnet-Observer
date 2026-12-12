@@ -20,15 +20,17 @@
 
 ## 2. 八个 gate 的状态
 
+2026-12-12 依据[本机复验记录](../test/phase0/LOCAL-2026-12-12.md)更新。新增的本地证据未满足任一 gate 的全部验收条件。
+
 | Gate | 结论 | 离线可复现证据 | 真实环境证据 | 阻塞资源 |
 |---|---|---|---|---|
-| `G01` | `IN_PROGRESS` | 双上游补丁、单测、`0 allocs/op` 基准、全包回归 | 真实 Tailnet 跨节点归因；`tcpdump` 字节零误差（`AT02`） | Peer Relay 拓扑、WAN 劣化构造 |
+| `G01` | `IN_PROGRESS` | 双上游补丁、单测、`0 allocs/op` 基准、历史全包回归、Windows 定向复验 | 真实 Tailnet 跨节点归因，`tcpdump` 在 Direct IPv4 上字节零误差（`AT02`） | Peer Relay 拓扑、WAN 劣化构造 |
 | `G02` | `IN_PROGRESS` | 解析/脱敏/惰性/重载去重、`0002` 入站 20 项拒绝矩阵 | 真实控制平面入网（2.1 s）、三对端连通、`observer` 负向对照、**真实 Tailnet 反向入站（`AT35` 非 Android 侧，HTTP 200）** | `Observer Server` 上报端到端（依赖 Phase 1）；Android 真机侧（`AT09`/`AT10`/`AT33`/`AT35`） |
-| `G03` | `IN_PROGRESS` | 源码链路核查、`0001`+`0002` 应用、`gomobile bind` 产出 45 MB `core.aar` | 无 | Android 真机（`AT09`/`AT10`/`AT33`/`AT35`）；Flutter SDK |
-| `G04` | `IN_PROGRESS` | 交叉编译、`wintun 0.14.1` 锁定与验签、SHA-256 清单脚本 | 无 | Windows 实机（`AT11`） |
+| `G03` | `IN_PROGRESS` | 源码链路核查、`0001`+`0002` 应用、历史 `gomobile bind` 产出 45 MB `core.aar` | ADB 只读核对 Android 10 ARM64 环境 | 未 root 真机、APK 构建签名及 `AT09`/`AT10`/`AT33`/`AT35` |
+| `G04` | `IN_PROGRESS` | 交叉编译、Wintun 锁定与验签、SHA-256 清单脚本、服务宿主竞态测试 | Windows x64 自检未就绪，独立核对已安装客户端的 DLL | Full 后端、GUI、安装器与完整 `AT11` 验收 |
 | `G05` | `IN_PROGRESS` | HuJSON/ETag/412/OAuth 原型全绿（含 HTTP/1.1 锁定与空体拦截） | 真实 `api.tailscale.com`：最小三 scope、GET ETag、`If-Match` 写入、`412` 冲突中止、HuJSON 注释保留与回滚逐字节一致 | 方案 A/C 服务端实测（依赖 Phase 2 `observer-server`，不再缺凭据） |
 | `G06` | `IN_PROGRESS` | 状态机、崩溃恢复、9 动作白名单、`T80` 回退、同号 TCP/UDP 端口对齐 | 真实 Debian 13 公网主机：`derper` TCP/UDP `28454` + Let's Encrypt 异地 TLS 握手与 STUN 可达（实测后已停机） | Runner 自身 `--verify-clients`、ACME DNS-01 签发/热加载、九动作编排与 `T80` 回退（Phase 4 实现） |
-| `G07` | `IN_PROGRESS` | 信任边界、Origin 隔离、时钟估计、队列 | 无 | 域名 + `cloudflared` 容器 |
+| `G07` | `IN_PROGRESS` | 信任边界、Origin 隔离、时钟估计、队列、私有入口原型 | 已安装客户端的 IPv4 与 IPv6 本机 WhoIs 比对，使用模拟端口 | 真实入站身份校验、域名与 `cloudflared` 容器 |
 | `G08` | `IN_PROGRESS` | SQLite WAL/`VACUUM INTO` 基线 | 无 | 三模式实机资源对照（依赖 G01–G03 集成） |
 
 ---
@@ -43,13 +45,13 @@
 
 真实 `api.tailscale.com` 实测已确认：仅授予 `policy_file`、`devices:core:read`、`devices:posture_attributes` 三项最小 scope 即可获取 `ETag`、`If-Match` 写入、触发 `412` 冲突中止、保留 HuJSON 首行注释与自定义 `derpMap`/`tagOwners` 并逐字节回滚。`G05` 不再缺控制平面凭据；剩余阻塞仅为方案 A / 方案 C 的端到端服务端验证（依赖 Phase 2 `observer-server`）。
 
-### 3.3 缺 Android 真机（阻塞 `G03` 与 `AT35`）
+### 3.3 缺已确认未 root 的 Android 验收机（阻塞 `G03` 与 `AT35`）
 
 需要一台未 root 的 Android 设备。缺失导致无法验证：订阅导入后 `tsnet` 真实上报（`AT09`）、方案 A/C 含 `server_tailnet_ip` 绕过 FakeIP/DNS Rebinding（`AT10`）、`proxies[].inbounds` 反向访问手机回环服务且绕过 TUN（`AT35`）、息屏/Doze 保活与断连降级、换订阅后凭据队列隔离（`AT33`）。
 
-### 3.4 缺 Windows 实机（阻塞 `G04` 与 `AT11`）
+### 3.4 Windows x64 宿主可用，缺完整客户端（阻塞 `G04` 与 `AT11`）
 
-需要 Windows 10/11 x64。缺失导致无法验证：安装器与服务注册、GUI 与 Shell 集成、系统级 TUN/VPN 与 RDP 双向连通、`wintun.dll` 运行时加载、未签名应用的 SmartScreen 指引、能力表一致性。
+已在 Windows x64 运行只读自检。还需补齐客户端并验证安装器与服务注册、GUI 与 Shell 集成、系统级 TUN/VPN 与 RDP 双向连通、`wintun.dll` 运行时加载、未签名应用的 SmartScreen 指引、能力表一致性及卸载。
 
 ### 3.5 已解除 `G06` 节点宿主，仍缺 `G07` 域名联调与 Phase 4 Runner 能力
 
@@ -98,7 +100,7 @@ Phase 1（`pkg/protocol` + `pkg/sdk`）不依赖第 3 节列出的任何外部�
 | 资源 / 条件到位 | 立即执行 |
 |---|---|
 | Android 真机 | `G03`：侧载 APK → 订阅导入 → `tsnet` 上报 → `AT10` 方案 A/C → `AT35` 反向入站 → Doze 保活 → 换订阅隔离 |
-| Windows 实机 | `G04`：安装 → 服务注册 → GUI/能力表比对 → TUN/RDP → 卸载残留 → SmartScreen 指引核对 |
+| Windows Full 安装包与验收机 | `G04`：安装 → 服务注册 → GUI/能力表比对 → TUN/RDP → 卸载残留 → SmartScreen 指引核对 |
 | VPS（Phase 4 Runner 就绪） | `G06`：`derper --verify-clients` 同 revision 成员校验 → Runner 自管 DNS-01 签发/热加载 → 九动作编排 → `T80` 5 分钟超时回退 |
 | 域名 | `G07`：`cloudflared` 接入 `observer-origin` → 路由过滤 → 越权与降级测试 |
 | 对称 NAT 拓扑 | `G01`：Peer Relay 路径归因与字节比对 |
@@ -110,6 +112,4 @@ Phase 1（`pkg/protocol` + `pkg/sdk`）不依赖第 3 节列出的任何外部�
 
 Phase 0 的价值在于把「技术上能不能做」问清楚了：核心观测钩子在真实链路上零误差、Mihomo 出站与非 Android 侧 `AT35` 反向入站均已在真实 Tailnet 跑通（`0002` 安全护栏通过竞态单测与独立复核）、真实 `api.tailscale.com` 条件写入/HuJSON 注释保留/回滚与两条 API 红线已实测坐实、公网 `derper` TCP/UDP 自定义端口与公共 CA TLS 可达性已实测确认（临时节点已停机）、Android 内核可交付、Windows 构建与驱动校验脚本可验证。这些不再是文档里的判断，而是可复现的测量或有据可查的计划。
 
-Phase 0 没有交付任何产品代码——`cmd/`、`pkg/`、`internal/` 至今仍是脚手架。这与 `ROADMAP` 对 Phase 0「高风险原型与 ADR 冻结」的定位一致，但也意味着 Phase 1 是第一段真正写产品的路。
-
-因此本评审建议：**以 `CONDITIONAL_EXIT` 结束 Phase 0，立即进入 Phase 1**，并保留第 3、5、6 节作为设计与资源到位后的执行清单。
+原评审以 **`CONDITIONAL_EXIT`** 结束 Phase 0，允许进入 Phase 1。此后协议与 SDK 已冻结，[Phase 2 本地验证](PHASE2-LOCAL.md)正在进行。第 3、5、6 节继续跟踪未完成的验收与设计约束。

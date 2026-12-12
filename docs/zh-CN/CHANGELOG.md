@@ -10,6 +10,9 @@
 ## [Unreleased]
 
 ### 新增（Added）
+- 新增[私有 tsnet 服务原型](../../integrations/tsnetserver/README.md)、显式启用的本机 WhoIs 验证与 [Windows 服务宿主和自检](../../test/phase0/g04-windows-full/LOCAL-SERVICE.md)。Windows VPN 后端与 A/C 实网验收尚待完成。
+- 启动 Phase 2，支持 [Lite 被动快照、本地 SQLite 导入与节点查询](../PHASE2-LOCAL.md)，并用模拟对端验证私有 HTTP 接口。新增 [Android 与 Windows 构建条件只读清点](../../test/phase0/LOCAL-CHECK.md)。
+- Windows SDK 缓存文件创建时设置仅当前用户可访问的 ACL，写入前读回核验。Unix 保留 `0600`。
 - 将 Phase 0 重复基础件（`T40` 敏感凭据脱敏、`T77` 单调/双向估计时钟、Tailnet IP / FakeIP 校验）收敛至纯标准库 `pkg/protocol`，并记录 [ADR-0003](../adr/0003-phase1-protocol-sdk-freeze.md)。
 - 在 `pkg/protocol` 中冻结协议 v1 数据模型、幂等批次帧格式、单 Tailnet 绑定契约，以及 `observer` 与 `proxies[].inbounds`（`T81`）解耦配置模型。
 - 实现只读非阻塞 `pkg/sdk`（`CoreObserverAdapter`、`SystemDial` 包装器、持锁零 I/O 的有界内存/磁盘缓冲队列、Fail-Closed 方案 A/C 校验拨号器、`HTTPUploader`、`ProbeGovernance` `T79`、`TargetIsolatedClient` `T73`），并扩展 [test/arch/boundary_test.go](../../test/arch/boundary_test.go) 禁止 `pkg/sdk` 非测试代码耦合 `(*tsnet.Server).Sys()`。

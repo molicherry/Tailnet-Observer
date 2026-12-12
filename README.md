@@ -2,14 +2,15 @@
 
 # Tailnet Observer
 
-> **Current Stage: Phase 1 Complete — Protocol v1 & Observer SDK Frozen (Next: Phase 2)**  
-> Phase 0 reached conditional exit ([docs/PHASE0-EXIT-REVIEW.md](docs/PHASE0-EXIT-REVIEW.md)), and Phase 1 has frozen pure-stdlib `pkg/protocol` and non-blocking `pkg/sdk` ([ADR-0003](docs/adr/0003-phase1-protocol-sdk-freeze.md)). Phase 2 (`observer-server`, `observer-agent-lite`, Web UI, and CLI) is next; compiled binaries, Web UI, the Windows desktop client, and full release gates are not yet implemented or verified (see [PRD.md](PRD.md) and [docs/ROADMAP.md](docs/ROADMAP.md)).
+> **Phase 2 is in progress.** The [local walkthrough](docs/PHASE2-LOCAL.md) covers a passive Lite snapshot, SQLite import and querying saved nodes. A separate [private tsnet server prototype](integrations/tsnetserver/README.md) requires a dedicated, previously enrolled identity. End-to-end tests over a live Tailnet, the dashboard and release packages are pending.
+>
+> See the [Phase 0 conditional exit](docs/PHASE0-EXIT-REVIEW.md), [Phase 1 protocol and SDK](docs/adr/0003-phase1-protocol-sdk-freeze.md) and [roadmap](docs/ROADMAP.md).
 
 Tailnet Observer is an open-source, self-hosted, Tailnet-native network observability, fault diagnostics, and DERP infrastructure management platform. Version `v1.0` targets **official Tailscale** (with `ControlPlaneProvider` abstraction reserved for Headscale in `P1`), delivering three agent modes (**Agent Lite**, **Agent Full** including a Windows desktop client, and **Agent Embedded** for Mihomo / FlClash) alongside an optional standalone **DERP Manager / Runner**.
 
 ---
 
-## Quick Artifact Selection (Which Download Do I Need?)
+## Planned release artifacts
 
 Start with **1× `observer-server`**, then follow the Server Web UI (**Agents → Add Device** or **DERP → Add VPS**) for guided downloads and scoped tokens (full template in [.github/release-template.md](.github/release-template.md) and [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)):
 

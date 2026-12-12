@@ -3,7 +3,7 @@
 - **Gate ID**：`G01`
 - **日期**：2026-12-10
 - **执行人**：Phase 0 Track 1（Core Hooks / Mihomo Lifecycle / FlClash Diff）
-- **状态**：`IN_PROGRESS`（双上游 `wgengine/magicsock` 最小补丁、零分配无锁原子计数、`HasNetLog` 无关入站采集、有界事件订阅及 `-race` / `-tags ts_omit_netlog` 单测与微基准已通过；**真实 Tailnet 跨节点联调已补齐并取得 Direct / DERP 混合路径的逐对端字节计数（见 3.4）**；仍待补 `tcpdump` 字节误差比对、Peer Relay 实测与 WAN / NAT 拓扑验证）
+- **状态**：`IN_PROGRESS`。双上游钩子已有竞态测试与微基准，实网覆盖 Direct / DERP 混合路径（§3.4）。独立抓包的零误差结论限于 Direct IPv4（§3.5）。仍缺 Peer Relay 实测与 WAN / NAT 拓扑验证。另见 [Windows 离线复验](../LOCAL-2026-12-12.md)。
 - **关联 PRD ID**：`D04`, `D09`, `T23`, `T24`, `T26`, `T45`, `AT02`, `AT03`, `G01`
 
 ---

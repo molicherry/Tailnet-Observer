@@ -10,6 +10,9 @@ Format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- Added a [private tsnet server prototype](integrations/tsnetserver/README.md), an opt-in local WhoIs check and a [Windows service host and readiness check](test/phase0/g04-windows-full/LOCAL-SERVICE.md). The Windows VPN backend and live A/C acceptance are pending.
+- Started Phase 2 with [passive Lite snapshots and local SQLite import](docs/PHASE2-LOCAL.md), node queries and private HTTP tests with simulated peer identity. Added a [read-only Android and Windows build inventory](test/phase0/LOCAL-CHECK.md).
+- Added owner-only Windows ACLs for SDK spool files and verification before writes. Unix uses mode `0600`.
 - Converged Phase 0 duplicated helpers (`T40` secret redaction, `T77` monotonic/two-way clock estimation, Tailnet IP / FakeIP validation) into pure-stdlib `pkg/protocol` and recorded [ADR-0003](docs/adr/0003-phase1-protocol-sdk-freeze.md).
 - Froze Protocol v1 data models, idempotent batch framing, single-Tailnet binding, and decoupled `observer` vs. `proxies[].inbounds` (`T81`) configuration in `pkg/protocol`.
 - Implemented non-blocking read-only `pkg/sdk` (`CoreObserverAdapter`, `SystemDial` wrapper, bounded zero-I/O-under-lock memory/disk spool queue, fail-closed Scheme A/C verified dialer, `HTTPUploader`, `ProbeGovernance` `T79`, `TargetIsolatedClient` `T73`), and extended [test/arch/boundary_test.go](test/arch/boundary_test.go) to forbid `(*tsnet.Server).Sys()` coupling in `pkg/sdk`.

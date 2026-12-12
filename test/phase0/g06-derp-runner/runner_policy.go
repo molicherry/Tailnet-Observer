@@ -11,7 +11,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
-	"path/filepath"
+	"path"
 	"regexp"
 	"strconv"
 	"strings"
@@ -309,7 +309,7 @@ func ValidateRunnerCommand(req RunnerActionRequest) error {
 			return fmt.Errorf("%w in mount_paths[%d]", ErrPathTraversal, i)
 		}
 		src := strings.SplitN(m, ":", 2)[0]
-		if !filepath.IsAbs(src) || !isWithinRoot(managedRoot, src) {
+		if !path.IsAbs(src) || !isWithinRoot(managedRoot, src) {
 			return fmt.Errorf("%w: mount source %q must reside within managed root %q", ErrArbitraryContainerForbidden, src, managedRoot)
 		}
 	}
@@ -374,10 +374,10 @@ func validateManagedRoot(raw string) (string, error) {
 	if hasPathTraversal(raw) {
 		return "", fmt.Errorf("%w in managed_root", ErrPathTraversal)
 	}
-	if !filepath.IsAbs(raw) {
+	if !path.IsAbs(raw) {
 		return "", fmt.Errorf("%w: managed_root must be absolute", ErrPathOutsideManagedRoot)
 	}
-	clean := filepath.Clean(raw)
+	clean := path.Clean(raw)
 	// Never permit system root or top-level OS directories as managed root.
 	disallowedRoots := map[string]struct{}{
 		"/": {}, "/etc": {}, "/usr": {}, "/bin": {}, "/sbin": {},
@@ -393,7 +393,7 @@ func validateManagedPath(managedRoot, field, raw string) error {
 	if hasPathTraversal(raw) {
 		return fmt.Errorf("%w in %s", ErrPathTraversal, field)
 	}
-	if !filepath.IsAbs(raw) {
+	if !path.IsAbs(raw) {
 		return fmt.Errorf("%w: %s must be an absolute path inside %s", ErrPathOutsideManagedRoot, field, managedRoot)
 	}
 	if !isWithinRoot(managedRoot, raw) {
@@ -414,7 +414,7 @@ func validateRunnerArg(managedRoot string, idx int, arg string) error {
 	}
 
 	lower := strings.ToLower(arg)
-	base := strings.ToLower(filepath.Base(arg))
+	base := strings.ToLower(path.Base(arg))
 	if _, forbidden := forbiddenShellExecutables[lower]; forbidden {
 		return fmt.Errorf("%w: shell/container executable %q forbidden in args", ErrShellExecutionForbidden, arg)
 	}
@@ -436,7 +436,7 @@ func validateRunnerArg(managedRoot string, idx int, arg string) error {
 		checkVal = arg[eq+1:]
 	}
 	if strings.HasPrefix(checkVal, "/") || strings.Contains(checkVal, `\`) {
-		if !filepath.IsAbs(checkVal) || !isWithinRoot(managedRoot, checkVal) {
+		if !path.IsAbs(checkVal) || !isWithinRoot(managedRoot, checkVal) {
 			return fmt.Errorf("%w: argument path %q is outside managed root %s", ErrPathOutsideManagedRoot, checkVal, managedRoot)
 		}
 	}
@@ -470,19 +470,14 @@ func hasPathTraversal(p string) bool {
 	return strings.Contains(p, "..")
 }
 
+// Deployment paths refer to the Linux runner, including when a plan is
+// prepared on Windows. Host-local recovery files still use filepath.
 func isWithinRoot(cleanRoot, rawTarget string) bool {
-	if !filepath.IsAbs(rawTarget) {
+	if !path.IsAbs(rawTarget) || hasPathTraversal(rawTarget) {
 		return false
 	}
-	cleanTarget := filepath.Clean(rawTarget)
-	rel, err := filepath.Rel(cleanRoot, cleanTarget)
-	if err != nil {
-		return false
-	}
-	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return false
-	}
-	return true
+	cleanTarget := path.Clean(rawTarget)
+	return cleanTarget == cleanRoot || strings.HasPrefix(cleanTarget, cleanRoot+"/")
 }
 
 // ValidateDERPDeploymentSpec enforces PRD 9.3, 9.5, 9.5.1, 9.6 and AT18 constraints:
@@ -664,20 +659,20 @@ func (s DERPDeploymentSpec) ComputePlanDigest() string {
 	buf = appendLenField(buf, strconv.Itoa(s.DERPPort))
 	buf = appendLenField(buf, strconv.Itoa(s.STUNPort))
 	buf = appendLenField(buf, string(s.CertMode))
-	buf = appendLenField(buf, filepath.Clean(s.CertDir))
+	buf = appendLenField(buf, path.Clean(s.CertDir))
 	buf = appendLenField(buf, s.ACMEProvider)
 	root := s.ManagedRoot
 	if root == "" {
 		root = DefaultManagedRoot
 	}
-	buf = appendLenField(buf, filepath.Clean(root))
+	buf = appendLenField(buf, path.Clean(root))
 	buf = appendLenField(buf, strconv.FormatBool(s.BehindCloudflareTunnel))
 	buf = appendLenField(buf, strconv.FormatBool(s.BehindHTTPProxy))
 	buf = appendLenField(buf, strconv.FormatBool(s.OmitDefaultRegions))
 	buf = appendLenField(buf, strconv.FormatBool(s.VerifyClients))
 	buf = appendLenField(buf, s.DerperRevision)
 	buf = appendLenField(buf, s.LocalTailscaledRevision)
-	buf = appendLenField(buf, filepath.Clean(s.TailscaledSocketPath))
+	buf = appendLenField(buf, path.Clean(s.TailscaledSocketPath))
 	buf = appendLenField(buf, s.TargetVersion)
 	sum := sha256.Sum256(buf)
 	return hex.EncodeToString(sum[:])
@@ -709,7 +704,7 @@ func (s DERPDeploymentSpec) RenderDerperArgs() ([]string, error) {
 		"-certmode="+string(s.CertMode),
 	)
 	if s.CertMode == CertModeManual {
-		args = append(args, "-certdir="+filepath.Clean(s.CertDir))
+		args = append(args, "-certdir="+path.Clean(s.CertDir))
 	}
 	if s.VerifyClients {
 		args = append(args, "-verify-clients")

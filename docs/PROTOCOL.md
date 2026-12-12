@@ -123,6 +123,8 @@
 
 ## 7. API 功能面索引（`PRD 8.6`）
 
+下表为目标功能面。当前 [Phase 2 本地验证](PHASE2-LOCAL.md)仅覆盖注册、快照上报与节点查询三个私有 HTTP 处理器。根模块命令不监听网络。[独立服务原型](../integrations/tsnetserver/README.md)仅使用已授权的专用 tsnet 监听，逐请求按真实连接地址查询 WhoIs。
+
 | 端点 | 用途 | 暴露域 |
 |---|---|---|
 | `POST /api/v1/agents/register` | 首次注册与节点/实例能力绑定 | **仅 Tailnet 私有 Listener** |
@@ -136,3 +138,13 @@
 | `GET /api/v1/stream` | SSE 实时增量推送（含事件游标） | Tailnet / 授权公网 Web |
 | `GET /metrics` | 授权 Prometheus 聚合指标（P1） | 仅授权监控通道 |
 | Manager 独立 API | 高风险审批、Runner 注册/拉取任务、条件发布与回滚 | **仅 Manager 独立 Tailnet Listener / 本机 CLI** |
+
+## 8. Phase 2 首轮私有接口
+
+本轮只接受预授权的单个 Lite 实例和独立查询身份。宿主必须提供可信对端查询函数，按连接地址验证节点。请求须符合绑定的 Host、A/C 模式和独立 Bearer 凭据。来源转发头不能用于身份判定。
+
+- 注册接受至多 8 KiB 的 JSON [Registration](../pkg/protocol/registration.go)，字段为 `schema_version`、`agent_id`、`instance_id`、`target_namespace_key`、`binding`。绑定一致的重复注册幂等返回 204。凭据摘要由宿主提供，数据库不写入凭据。
+- 批次仅接受 v1 被动 Lite 快照，事件数组须为空，身份、实例及目标命名空间须匹配注册授权。线上报文上限 1 MiB，支持 gzip，解压上限 4 MiB。每次上报至少消耗一个配额。事务提交后返回 200 和 `BatchAck`。同一键重复投递不刷新接收时间，内容冲突返回 409。
+- 节点接口返回当前 Tailnet 的记录数组，包含 `agent_id`、`instance_id`、`node_id`、`snapshot` 和 `received_at`。注册后尚无可用快照时后两项为 null。Agent 凭据不能用于查询。
+
+本地标准输入导入使用独立数据库，不能作为真实对端注册、远程上报或 A/C 验收的证据。

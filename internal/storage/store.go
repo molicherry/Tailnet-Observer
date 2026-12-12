@@ -1,0 +1,212 @@
+package storage
+
+import (
+	"context"
+	"database/sql"
+	_ "embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/molicherry/Tailnet-Observer/pkg/protocol"
+	_ "modernc.org/sqlite"
+)
+
+//go:embed server_v1.sql
+var serverV1 string
+
+var (
+	ErrConflict     = errors.New("conflicting registration or telemetry")
+	ErrUnregistered = errors.New("agent is not registered")
+	ErrInvalid      = errors.New("invalid registration or telemetry")
+)
+
+// Store owns the SQLite database of one Observer Server (PRD D09).
+type Store struct{ db *sql.DB }
+
+// Node describes one registered collector. Both pointers are nil until the
+// first usable snapshot. An absent collector is not evidence of a VPN outage.
+type Node struct {
+	AgentID    string                 `json:"agent_id"`
+	InstanceID string                 `json:"instance_id"`
+	NodeID     string                 `json:"node_id"`
+	Snapshot   *protocol.NodeSnapshot `json:"snapshot"`
+	ReceivedAt *time.Time             `json:"received_at"`
+}
+
+// Open creates or reopens a disk-backed Server database. The parent directory
+// must be application-private. Never interpret a configured path as a DSN.
+func Open(ctx context.Context, path string) (*Store, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(path) == "" || path == ":memory:" || strings.HasPrefix(path, "file:") {
+		return nil, ErrInvalid
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return nil, fmt.Errorf("resolve server database: %w", err)
+	}
+	if err := os.MkdirAll(filepath.Dir(abs), 0700); err != nil {
+		return nil, fmt.Errorf("create server directory: %w", err)
+	}
+	file, err := os.OpenFile(abs, os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return nil, fmt.Errorf("open server file: %w", err)
+	}
+	if err := file.Close(); err != nil {
+		return nil, fmt.Errorf("close server file: %w", err)
+	}
+
+	// Use an escaped file URI, including the leading slash on Windows.
+	uri := url.URL{Scheme: "file", Path: filepath.ToSlash(abs)}
+	if !strings.HasPrefix(uri.Path, "/") {
+		uri.Path = "/" + uri.Path
+	}
+	uri.RawQuery = "_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=synchronous(FULL)&_txlock=immediate"
+	db, err := sql.Open("sqlite", uri.String())
+	if err != nil {
+		return nil, fmt.Errorf("open server database: %w", err)
+	}
+	// Transactions are short. Keep writes ordered even if multiple HTTP
+	// clients register or retry the same batch concurrently.
+	db.SetMaxOpenConns(1)
+	if err := initialize(ctx, db); err != nil {
+		return nil, errors.Join(fmt.Errorf("initialize server database: %w", err), db.Close())
+	}
+	return &Store{db: db}, nil
+}
+
+func initialize(ctx context.Context, db *sql.DB) error {
+	var version, appID int
+	if err := db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
+		return err
+	}
+	if version > 1 {
+		return fmt.Errorf("server schema %d is newer than version 1; upgrade the server or restore a compatible backup", version)
+	}
+	if err := db.QueryRowContext(ctx, "PRAGMA application_id").Scan(&appID); err != nil {
+		return err
+	}
+	if version == 0 && appID == 0 {
+		var objects int
+		if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM sqlite_schema").Scan(&objects); err != nil {
+			return err
+		}
+		if objects != 0 {
+			return errors.New("refusing to initialize a nonempty, unversioned database")
+		}
+		if _, err := db.ExecContext(ctx, "PRAGMA auto_vacuum=INCREMENTAL"); err != nil {
+			return err
+		}
+	} else if version != 1 || appID != 0x544F5356 {
+		return errors.New("not an Observer Server database")
+	}
+	var journal string
+	if err := db.QueryRowContext(ctx, "PRAGMA journal_mode=WAL").Scan(&journal); err != nil {
+		return err
+	}
+	if journal != "wal" {
+		return errors.New("server database requires SQLite WAL")
+	}
+	if version == 0 {
+		return transact(ctx, db, func(tx *sql.Tx) error {
+			_, err := tx.ExecContext(ctx, serverV1)
+			return err
+		})
+	}
+	return nil
+}
+
+func (s *Store) Close() error { return s.db.Close() }
+
+func transact(ctx context.Context, db *sql.DB, fn func(*sql.Tx) error) (err error) {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin transaction: %w", err)
+	}
+	defer func() {
+		if e := tx.Rollback(); e != nil && !errors.Is(e, sql.ErrTxDone) {
+			err = errors.Join(err, fmt.Errorf("rollback transaction: %w", e))
+		}
+	}()
+	if err = fn(tx); err != nil {
+		return err
+	}
+	if err = tx.Commit(); err != nil {
+		return fmt.Errorf("commit transaction: %w", err)
+	}
+	return nil
+}
+
+// Register binds an authenticated identity. Retries cannot change a binding
+// or erase a previous snapshot. No agent credential is stored.
+func (s *Store) Register(ctx context.Context, agentID, instanceID string, binding protocol.TailnetBinding) error {
+	if strings.TrimSpace(agentID) == "" || strings.TrimSpace(instanceID) == "" || binding.Validate() != nil {
+		return ErrInvalid
+	}
+	return transact(ctx, s.db, func(tx *sql.Tx) error {
+		now := time.Now().UnixNano()
+		if _, err := tx.ExecContext(ctx, `INSERT INTO server_tailnet(id,control_url,tailnet_id,bound_ns)
+			VALUES(1,?,?,?) ON CONFLICT(id) DO NOTHING`, binding.ControlURL, binding.TailnetID, now); err != nil {
+			return fmt.Errorf("bind tailnet: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO agents(agent_id,instance_id,node_id,registered_ns)
+			VALUES(?,?,?,?) ON CONFLICT(agent_id) DO NOTHING`, agentID, instanceID, binding.NodeID, now); err != nil {
+			return fmt.Errorf("register agent: %w", err)
+		}
+		return verifyBinding(ctx, tx, agentID, instanceID, binding)
+	})
+}
+
+func verifyBinding(ctx context.Context, tx *sql.Tx, agentID, instanceID string, b protocol.TailnetBinding) error {
+	var matches bool
+	err := tx.QueryRowContext(ctx, `SELECT instance_id=? AND node_id=? AND control_url=? AND tailnet_id=?
+		FROM agents CROSS JOIN server_tailnet WHERE agent_id=?`, instanceID, b.NodeID, b.ControlURL, b.TailnetID, agentID).Scan(&matches)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrUnregistered
+	}
+	if err != nil {
+		return fmt.Errorf("read agent binding: %w", err)
+	}
+	if !matches {
+		return ErrConflict
+	}
+	return nil
+}
+
+// Nodes returns the last usable snapshot per registered agent, in stable order.
+func (s *Store) Nodes(ctx context.Context, tailnetID string) ([]Node, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT agent_id, instance_id, node_id, snapshot, received_ns
+		FROM agents CROSS JOIN server_tailnet WHERE tailnet_id=? ORDER BY node_id,agent_id`, tailnetID)
+	if err != nil {
+		return nil, fmt.Errorf("query nodes: %w", err)
+	}
+	defer rows.Close()
+	nodes := make([]Node, 0)
+	for rows.Next() {
+		var n Node
+		var data []byte
+		var ns sql.NullInt64
+		if err := rows.Scan(&n.AgentID, &n.InstanceID, &n.NodeID, &data, &ns); err != nil {
+			return nil, fmt.Errorf("read node: %w", err)
+		}
+		if ns.Valid {
+			received := time.Unix(0, ns.Int64).UTC()
+			n.ReceivedAt = &received
+			if err := json.Unmarshal(data, &n.Snapshot); err != nil {
+				return nil, fmt.Errorf("decode stored snapshot: %w", err)
+			}
+		}
+		nodes = append(nodes, n)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate nodes: %w", err)
+	}
+	return nodes, nil
+}
