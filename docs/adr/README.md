@@ -13,3 +13,4 @@
 - [0000-template.md](0000-template.md) — ADR 标准模板
 - [0001-pin-upstream-commits.md](0001-pin-upstream-commits.md) — 锁定 Phase 0 上游源码版本与 G01–G03 最小补丁方案
 - [0002-tailscale-inbound-forwarding.md](0002-tailscale-inbound-forwarding.md) — Embedded Tailscale 入站端口转发（`T81` / 方案 A）纳入 v1.0 基线与安全护栏
+- [0003-phase1-protocol-sdk-freeze.md](0003-phase1-protocol-sdk-freeze.md) — Phase 1 `pkg/protocol` 与 `pkg/sdk` 接口冻结及 Phase 0 基础件收敛

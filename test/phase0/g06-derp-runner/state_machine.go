@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/molicherry/Tailnet-Observer/pkg/protocol"
 )
 
 const (
@@ -87,15 +89,10 @@ var (
 )
 
 // Clock provides injectable time for deterministic T80 timer and recovery testing.
-type Clock interface {
-	Now() time.Time
-}
+type Clock = protocol.Clock
 
 // RealClock returns wall-clock time.
-type RealClock struct{}
-
-// Now implements Clock using time.Now().
-func (RealClock) Now() time.Time { return time.Now() }
+type RealClock = protocol.RealClock
 
 // JobState represents the 17 DERP deployment lifecycle states defined in docs/DERP.md §5.1.
 type JobState string

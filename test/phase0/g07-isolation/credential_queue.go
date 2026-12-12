@@ -7,10 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/molicherry/Tailnet-Observer/pkg/protocol"
 )
 
 // TargetNamespace scopes credentials and offline telemetry queues strictly to one target binding (T73).
@@ -665,27 +666,8 @@ func (f *FallbackController) RecordTailnetRecovered() {
 	f.activeChannel = ChannelVerifiedTailnet
 }
 
-var (
-	rePEMPrivateKey = regexp.MustCompile(`(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----`)
-	reTSKey         = regexp.MustCompile(`tskey-[A-Za-z0-9_-]+`)
-	reBearerToken   = regexp.MustCompile(`(?i)\bBearer\s+[A-Za-z0-9._~+/=-]+`)
-	reObsToken      = regexp.MustCompile(`\bobs_(?:tok|boot|agent|mgr)_[A-Za-z0-9._~+/=-]+`)
-	reURLUserinfo   = regexp.MustCompile(`(https?://)([^/\s:@]+):([^/\s@]+)@`)
-	reURLQueryCred  = regexp.MustCompile(`(?i)([?&](?:bootstrap_token|agent_token|access_token|auth_key|api_key|token|auth|secret|password|key)=)([^&#\s"']+)`)
-	reJSONSecretKV  = regexp.MustCompile(`(?i)("(?:bootstrap_token|agent_token|access_token|auth_key|preauth_key|private_key|api_key|client_secret|password|secret|token)"\s*:\s*)"([^"\\]*(?:\\.[^"\\]*)*)"`)
-	reTextSecretKV  = regexp.MustCompile(`(?i)\b(bootstrap_token|agent_token|access_token|auth_key|preauth_key|private_key|api_key|client_secret|password|secret|token)(\s*[:=]\s*)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,"'}\];&#]+)`)
-)
-
 // RedactSecrets strips Tailscale keys, Bearer/Agent tokens, PEM private keys, and URL credentials
 // from logs, telemetry strings, and diagnostic exports (T40, AT24).
 func RedactSecrets(input string) string {
-	out := rePEMPrivateKey.ReplaceAllString(input, "[REDACTED_PRIVATE_KEY]")
-	out = reTSKey.ReplaceAllString(out, "[REDACTED_TSKEY]")
-	out = reObsToken.ReplaceAllString(out, "[REDACTED_TOKEN]")
-	out = reBearerToken.ReplaceAllString(out, "Bearer [REDACTED_TOKEN]")
-	out = reURLUserinfo.ReplaceAllString(out, "${1}[REDACTED_USERINFO]@")
-	out = reURLQueryCred.ReplaceAllString(out, "${1}[REDACTED]")
-	out = reJSONSecretKV.ReplaceAllString(out, `${1}"[REDACTED]"`)
-	out = reTextSecretKV.ReplaceAllString(out, "${1}${2}[REDACTED]")
-	return out
+	return protocol.RedactSecrets(input)
 }

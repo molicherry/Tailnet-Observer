@@ -126,10 +126,19 @@ func TestArchitecturalBoundariesAndTLSSafety(t *testing.T) {
 			}
 
 			if !strings.HasSuffix(d.Name(), "_test.go") {
+				isPkgSDK := strings.HasPrefix(relSlash, "pkg/sdk/")
 				ast.Inspect(fileAst, func(n ast.Node) bool {
 					if ident, ok := n.(*ast.Ident); ok && ident.Name == "InsecureSkipVerify" {
 						pos := fset.Position(ident.Pos())
 						t.Errorf("%s:%d uses forbidden InsecureSkipVerify in production code (PRD D06/T54)", relSlash, pos.Line)
+					}
+					if isPkgSDK {
+						if call, ok := n.(*ast.CallExpr); ok {
+							if sel, ok := call.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "Sys" {
+								pos := fset.Position(call.Pos())
+								t.Errorf("%s:%d calls forbidden .Sys() in pkg/sdk production code (use MagicSockObserver/MagicSockConnInjector; ADR-0001/ADR-0003)", relSlash, pos.Line)
+							}
+						}
 					}
 					return true
 				})

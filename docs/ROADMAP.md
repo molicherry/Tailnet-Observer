@@ -1,6 +1,6 @@
 # ROADMAP.md — 开发阶段与 Phase 0 执行计划
 
-> 状态：Phase 0 有条件退出（`CONDITIONAL_EXIT`），准备进入 Phase 1（详见 [`PHASE0-EXIT-REVIEW.md`](PHASE0-EXIT-REVIEW.md)）  
+> 状态：Phase 1 已完成（`pkg/protocol` + `pkg/sdk` + Phase 0 基础件收敛，详见 [`ADR-0003`](adr/0003-phase1-protocol-sdk-freeze.md)），准备进入 Phase 2；外部设备与域名补测清单见 [`PHASE0-EXIT-REVIEW.md`](PHASE0-EXIT-REVIEW.md) 第 6 节  
 > 权威依据：[PRD.md](../PRD.md)（第 13.1、14 节）
 
 ---
@@ -9,8 +9,8 @@
 
 | 阶段 | 核心交付 | 退出条件 |
 |---|---|---|
-| **Phase 0 技术验证** | 高风险原型与 ADR 冻结 | `G01–G08` 均有可复现证据或明确解决计划 |
-| **Phase 1 SDK 与协议** | `pkg/protocol`、`pkg/sdk`、幂等/时钟/仲裁/凭据隔离 | 统一 SDK 单元与协议安全测试通过 |
+| **Phase 0 技术验证** | 高风险原型与 ADR 冻结 | `G01–G08` 均有可复现证据或明确解决计划（已 `CONDITIONAL_EXIT`） |
+| **Phase 1 SDK 与协议** | `pkg/protocol`、`pkg/sdk`、幂等/时钟/仲裁/凭据隔离 | 统一 SDK 单元、`-race`、覆盖率与 AST 边界全部通过（**已完成，`ADR-0003`**） |
 | **Phase 2 Server + Lite** | `observer-server`、`observer-agent-lite`、Web/CLI、方案 A/C | Server-only 与 A/C 通过验证；Tunnel 隔离通过 |
 | **Phase 3A Full Linux/Docker** | `upstream/tailscale` 补丁、`observer-agent-full`、迁移工具 | Linux/Docker 系统级 VPN 与深度观测通过 |
 | **Phase 3B Mihomo / FlClash** | `upstream/mihomo` & `upstream/flclash`、订阅直配、Tailscale 入站转发（`T81`）、签名 APK | 未 root Android 实机测试、零 UI 变更核查与 `AT35` 通过 |

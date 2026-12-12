@@ -1,6 +1,6 @@
 # ARCHITECTURE.md — 系统架构与模块边界规范
 
-> 状态：Phase 0 架构基线草案  
+> 状态：Phase 1 协议与 SDK 契约已冻结（见 [ADR-0003](adr/0003-phase1-protocol-sdk-freeze.md)；`internal/*` 将于 Phase 2+ 实现）  
 > 权威依据：[PRD.md](../PRD.md)（第 4、6、7、8 节；`D01–D10`、`T1–T81`）
 
 ---
@@ -76,12 +76,12 @@ flowchart TB
 
 ---
 
-## 5. 核心接口契约骨架（Phase 0 接口草案，Phase 1 冻结）
+## 5. 核心接口契约（`pkg/protocol` / `pkg/sdk` Phase 1 已冻结）
 
-以下 Go 接口为模块边界抽象示意，具体方法签名在 Phase 0 (`G01–G05`) 原型验证后通过 ADR 冻结：
+`pkg/protocol` 与 `pkg/sdk` 核心契约已按 [ADR-0003](adr/0003-phase1-protocol-sdk-freeze.md) 冻结并落地实现（除既有 `Adapter`、`Dialer`、`Uploader` 外，新增正式注入接口 `MagicSockObserver`、`MagicSockConnInjector`、`SystemDialFunc`、`UnderlayDialBinding`，以及非阻塞有界双层队列 `BoundedQueue`、防降级 `VerifiedHTTPClient`、`FallbackController`、主动探测治理 `ProbeGovernance` 与目标隔离客户端 `TargetIsolatedClient`）；`test/arch/boundary_test.go` 已通过 AST 守卫禁止 `pkg/sdk` 调用 `*.Sys()` 及全部生产代码出现 `InsecureSkipVerify`。`internal/controlplane` 等 `internal/*` 接口保留为 Phase 2+ 实现骨架：
 
 ```go
-// pkg/sdk：采集适配、专用拨号与异步上报骨架（严禁阻塞数据面或修改 VPN 决策）
+// pkg/sdk：采集适配、专用拨号与异步上报冻结契约（严禁阻塞数据面、调用 .Sys() 或修改 VPN 决策）
 type Adapter interface {
     Capabilities(ctx context.Context) (protocol.Capabilities, error)
     SubscribeEvents(ctx context.Context, out chan<- protocol.Event) error

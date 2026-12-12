@@ -13,12 +13,12 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/molicherry/Tailnet-Observer/pkg/protocol"
 	"github.com/tailscale/hujson"
 )
 
@@ -53,9 +53,6 @@ var (
 		"devices:core:read",
 		"devices:posture_attributes",
 	}
-
-	tskeyPattern  = regexp.MustCompile(`tskey-[A-Za-z0-9_-]+`)
-	bearerPattern = regexp.MustCompile(`(?i)Bearer\s+[A-Za-z0-9._~+/=-]+`)
 )
 
 // ControlPlaneNode is a vendor-neutral representation of a control plane device.
@@ -817,48 +814,11 @@ func isLoopbackHost(host string) bool {
 }
 
 func redactSecrets(text string, secrets ...string) string {
-	out := text
-	for _, s := range secrets {
-		if s != "" {
-			out = strings.ReplaceAll(out, s, "[REDACTED]")
-		}
-	}
-	out = tskeyPattern.ReplaceAllString(out, "[REDACTED]")
-	out = bearerPattern.ReplaceAllString(out, "Bearer [REDACTED]")
-	return out
+	return protocol.RedactSecrets(text, secrets...)
 }
 
 func redactError(err error, secrets ...string) error {
-	if err == nil {
-		return nil
-	}
-	orig := err.Error()
-	redacted := redactSecrets(orig, secrets...)
-	if redacted == orig {
-		return err
-	}
-	// Preserve sentinel matching when possible while replacing any secret text in the message.
-	var matched []error
-	for _, sentinel := range []error{
-		ErrMissingETag,
-		ErrPolicyConflict,
-		ErrInvalidOAuthScope,
-		ErrInsecureTransport,
-		ErrNotImplemented,
-		ErrRedirectBlocked,
-		ErrInvalidRegionID,
-		ErrInvalidDERPConfig,
-		ErrUnmanagedPolicyModified,
-		ErrRegionNotFound,
-	} {
-		if errors.Is(err, sentinel) {
-			matched = append(matched, sentinel)
-		}
-	}
-	if len(matched) == 1 {
-		return fmt.Errorf("%s: %w", redacted, matched[0])
-	}
-	return errors.New(redacted)
+	return protocol.RedactError(err, secrets...)
 }
 
 func closeResponseBody(body io.ReadCloser) {

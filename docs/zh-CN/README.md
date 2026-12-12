@@ -2,8 +2,8 @@
 
 # Tailnet Observer（简体中文简介）
 
-> **当前阶段：Phase 0 准备与架构基线阶段**  
-> 仓库目前仅包含权威需求基线、工程规范与最小代码骨架，尚未完成核心原型、编译产物或发布准入验证（见 [PRD.md](../../PRD.md) 与 [docs/ROADMAP.md](../ROADMAP.md)）。
+> **当前阶段：Phase 1 已完成 — 协议 v1 与 Observer SDK 已冻结（下一步：Phase 2）**  
+> Phase 0 已达成条件准出（[PHASE0-EXIT-REVIEW.md](../PHASE0-EXIT-REVIEW.md)），Phase 1 已冻结纯标准库 `pkg/protocol` 与非阻塞 `pkg/sdk`（[ADR-0003](../adr/0003-phase1-protocol-sdk-freeze.md)），下一步进入 Phase 2（`observer-server`、`observer-agent-lite`、Web 与 CLI）。编译产物、Web 后台、Windows 桌面客户端与完整发布准入验证均尚未实现或验证（见 [PRD.md](../../PRD.md) 与 [docs/ROADMAP.md](../ROADMAP.md)）。
 
 Tailnet Observer 是一个面向公众发布的开源、自托管、Tailnet 原生网络可观测性、故障诊断及 DERP 基础设施管理平台。`v1.0` 首版正式支持**官方 Tailscale**（并预留 `ControlPlaneProvider` 抽象以在 `P1` 兼容 Headscale），提供 **Agent Lite**、**Agent Full**（含 Windows 完整客户端）与 **Agent Embedded**（Mihomo / FlClash 内嵌）三种接入模式，以及可选独立部署的 **DERP Manager / Runner**。
 
@@ -56,7 +56,7 @@ Tailnet Observer 是一个面向公众发布的开源、自托管、Tailnet 原�
 ├── SECURITY.md               # 安全边界与漏洞响应 SLA（英文主入口）
 ├── CHANGELOG.md              # 变更日志（英文主入口）
 ├── .golangci.yml             # golangci-lint v2 代码检查配置
-├── go.mod                    # Go 模块根（Phase 0 零外部依赖骨架）
+├── go.mod                    # Go 模块根（极简外部依赖：仅 hujson；pkg/protocol 与 pkg/sdk 纯标准库实现）
 ├── cmd/                      # 可执行入口骨架（server、lite、full、manager、runner、cli）
 ├── pkg/                      # 公共协议与非阻塞 Observer SDK
 ├── internal/                 # 严格隔离的内部业务域

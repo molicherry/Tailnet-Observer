@@ -1,7 +1,7 @@
 # PROTOCOL.md — 遥测协议、时间质量与仲裁规范
 
-> 状态：Phase 0 协议草案（字段将在 Phase 1 冻结）  
-> 权威依据：[PRD.md](../PRD.md)（`T31`、`T35`、`T40`、`T73`、`T77`、`T78`；第 6、8.5、8.6 节）
+> 状态：Phase 1 v1 协议已冻结（`schema_version: 1`，见 [ADR-0003](adr/0003-phase1-protocol-sdk-freeze.md)）  
+> 权威依据：[PRD.md](../PRD.md)（`T31`、`T35`、`T40`、`T73`、`T77`、`T78`、`T81`；第 6、8.5、8.6 节）
 
 ---
 
@@ -94,15 +94,25 @@
 
 ---
 
-## 6. 双向时钟交换与限额框架（Phase 1 冻结数值）
+## 6. 双向时钟交换与限额框架（Phase 1 已冻结）
 
 ### 6.1 双向时钟估计交换载荷骨架（`T77`）
 
-注册或周期心跳请求可附带 `client_send_time_ns`（`t1`）；Server 响应返回 `server_recv_time_ns`（`t2`）、`server_send_time_ns`（`t3`）；客户端记录接收时刻 `t4` 并据此计算局部时钟偏移与半往返误差参考。
+注册或周期心跳请求可附带 `client_send_time_ns`（`t1`）；Server 响应返回 `server_recv_time_ns`（`t2`）、`server_send_time_ns`（`t3`）；客户端记录接收时刻 `t4` 并据此计算局部时钟偏移与半往返误差参考。对应纯 Go 标准库实现位于 `pkg/protocol/clock.go`（`ClockExchangeWire`、`ClockEstimator`、`ComputeExchange`）。
 
-### 6.2 协议硬限额与 HTTP 响应语义（具体上限待 Phase 0 压测后于 Phase 1 冻结）
+### 6.2 协议硬限额与 HTTP 响应语义（`ADR-0003` 冻结数值）
 
-- **待冻结上限项**：单批最大事件/样本数、压缩请求体最大字节数、解压后最大字节数、单字段最大长度、每 Agent 上报速率配额。
+- **已冻结上限项（`pkg/protocol/model.go`）**：
+  - 协议版本协商窗口：`CurrentSchemaVersion = 1`（允许 `[1, 1]`）；
+  - 单批最大事件数：`MaxBatchEvents = 512`，单节点诊断发现上限：`MaxDiagnosticFindings = 64`；
+  - 压缩上传请求体上限：`MaxCompressedBatchBytes = 1 MiB`（`1 << 20`）；
+  - 解压后 JSON 解码硬上限：`MaxUncompressedBatchBytes = 4 MiB`（`4 << 20`，`DecodeBatchJSON` 通过 `io.LimitReader` 防护 zip-bomb 放大）；
+  - 单字段长度上限：`MaxFieldLength = 4096` 字节（UTF-8 安全截断 + `RedactSecrets` 脱敏）；
+  - 单 Agent 持续上报配额：`MaxAgentEventsPerSec = 100`；
+  - 客户端本地缓冲默认/硬限额：`DefaultMemoryQueueEvents = 1024`（上限 `16384`）、`DefaultDiskSpoolBytes = 64 MiB`、`DefaultDiskSpoolRetention = 24h`。
+- **配置解耦模型（`pkg/protocol/config.go`、`T81` / `AT35`）**：
+  - `EmbeddedTailscaleConfig` 将 `Observer` 与 `Inbounds` 正交隔离：`observer.enabled: false` 不影响入站转发校验与生效；未配置 `inbounds` 不影响观测运行。
+  - `InboundForwardRule` 强制限定 TCP、合法端口、字面量回环目标（`127.0.0.0/8` 或 `[::1]`，拒绝域名及 FakeIP/CGNAT/LAN/公网），禁止 `allow_lan` 与 `listen_funnel`。
 - **HTTP 状态码客户端行为**：
   - `200 / 202`：仅持久化提交后返回 `BatchAck`（含 `acked_through_seq`），客户端才可推进本地队列游标；
   - `401 / 403`：身份或授权拒绝，**严禁触发公网备用回退**，标记认证失败并等待凭据更新；

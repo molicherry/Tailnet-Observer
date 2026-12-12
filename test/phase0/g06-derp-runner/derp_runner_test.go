@@ -9,6 +9,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/molicherry/Tailnet-Observer/pkg/protocol"
 )
 
 const (
@@ -20,25 +22,10 @@ const (
 	testPinnedImage    = "ghcr.io/molicherry/tailnet-observer-derper@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 )
 
-type fakeClock struct {
-	mu  sync.Mutex
-	now time.Time
-}
+type fakeClock = protocol.FakeClock
 
 func newFakeClock(start time.Time) *fakeClock {
-	return &fakeClock{now: start.UTC()}
-}
-
-func (c *fakeClock) Now() time.Time {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.now
-}
-
-func (c *fakeClock) Advance(d time.Duration) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.now = c.now.Add(d)
+	return protocol.NewFakeClock(start.UTC())
 }
 
 func validTestSpec() DERPDeploymentSpec {

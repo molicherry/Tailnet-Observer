@@ -17,6 +17,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/molicherry/Tailnet-Observer/pkg/protocol"
 )
 
 // TransportChannel identifies the underlying network channel used to reach Server.
@@ -76,22 +78,14 @@ type DialPolicyConfig struct {
 	AllowLoopbackOverrideForTests bool
 }
 
-var (
-	tailnetCGNATPrefix = netip.MustParsePrefix("100.64.0.0/10")
-	tailnetULAPrefix   = netip.MustParsePrefix("fd7a:115c:a1e0::/48")
-	fakeIPPrefix       = netip.MustParsePrefix("198.18.0.0/15") // covers 198.18.0.0/16 benchmark/FakeIP range
-)
-
 // IsTailnetIP reports whether addr belongs to Tailscale's CGNAT IPv4 or ULA IPv6 space.
 func IsTailnetIP(addr netip.Addr) bool {
-	addr = addr.Unmap()
-	return tailnetCGNATPrefix.Contains(addr) || tailnetULAPrefix.Contains(addr)
+	return protocol.IsTailnetIP(addr)
 }
 
 // IsFakeIP reports whether addr belongs to the synthetic FakeIP space (198.18.0.0/15).
 func IsFakeIP(addr netip.Addr) bool {
-	addr = addr.Unmap()
-	return fakeIPPrefix.Contains(addr)
+	return protocol.IsFakeIP(addr)
 }
 
 func validateTailnetOverrideIP(ipStr string, allowLoopbackForTest bool) (netip.Addr, error) {

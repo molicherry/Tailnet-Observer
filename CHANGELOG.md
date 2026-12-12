@@ -10,6 +10,9 @@ Format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- Converged Phase 0 duplicated helpers (`T40` secret redaction, `T77` monotonic/two-way clock estimation, Tailnet IP / FakeIP validation) into pure-stdlib `pkg/protocol` and recorded [ADR-0003](docs/adr/0003-phase1-protocol-sdk-freeze.md).
+- Froze Protocol v1 data models, idempotent batch framing, single-Tailnet binding, and decoupled `observer` vs. `proxies[].inbounds` (`T81`) configuration in `pkg/protocol`.
+- Implemented non-blocking read-only `pkg/sdk` (`CoreObserverAdapter`, `SystemDial` wrapper, bounded zero-I/O-under-lock memory/disk spool queue, fail-closed Scheme A/C verified dialer, `HTTPUploader`, `ProbeGovernance` `T79`, `TargetIsolatedClient` `T73`), and extended [test/arch/boundary_test.go](test/arch/boundary_test.go) to forbid `(*tsnet.Server).Sys()` coupling in `pkg/sdk`.
 - Authoritative product baseline [PRD.md](PRD.md) (`v1.4`, IDs `D01–D10`, `T1–T81`, `AT01–AT35`, `G01–G08`, `A01–A14`), including [ADR-0002](docs/adr/0002-tailscale-inbound-forwarding.md) Embedded Tailscale TCP loopback inbound forwarding (`T81`, `AT35`) and archived patch `upstream/mihomo/0002-tailscale-inbound-forwarding.patch`.
 - Mandatory agent and contributor constraints in [AGENTS.md](AGENTS.md) and automated Go AST package boundary & TLS guard in [test/arch/boundary_test.go](test/arch/boundary_test.go).
 - Engineering baseline specs: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/PROTOCOL.md](docs/PROTOCOL.md), [docs/DERP.md](docs/DERP.md), [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md), [docs/UPSTREAM.md](docs/UPSTREAM.md), [docs/TESTING.md](docs/TESTING.md), [docs/ROADMAP.md](docs/ROADMAP.md), [docs/VERSIONING.md](docs/VERSIONING.md), [docs/DOCS.md](docs/DOCS.md), and [docs/adr/](docs/adr/README.md).

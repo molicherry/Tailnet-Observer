@@ -2,8 +2,8 @@
 
 # Tailnet Observer
 
-> **Current Stage: Phase 0 Preparation & Engineering Baseline**  
-> This repository currently contains the authoritative requirements baseline, engineering specifications, and minimal code scaffolds. Core prototypes, compiled binaries, and release gates are not yet implemented or verified (see [PRD.md](PRD.md) and [docs/ROADMAP.md](docs/ROADMAP.md)).
+> **Current Stage: Phase 1 Complete — Protocol v1 & Observer SDK Frozen (Next: Phase 2)**  
+> Phase 0 reached conditional exit ([docs/PHASE0-EXIT-REVIEW.md](docs/PHASE0-EXIT-REVIEW.md)), and Phase 1 has frozen pure-stdlib `pkg/protocol` and non-blocking `pkg/sdk` ([ADR-0003](docs/adr/0003-phase1-protocol-sdk-freeze.md)). Phase 2 (`observer-server`, `observer-agent-lite`, Web UI, and CLI) is next; compiled binaries, Web UI, the Windows desktop client, and full release gates are not yet implemented or verified (see [PRD.md](PRD.md) and [docs/ROADMAP.md](docs/ROADMAP.md)).
 
 Tailnet Observer is an open-source, self-hosted, Tailnet-native network observability, fault diagnostics, and DERP infrastructure management platform. Version `v1.0` targets **official Tailscale** (with `ControlPlaneProvider` abstraction reserved for Headscale in `P1`), delivering three agent modes (**Agent Lite**, **Agent Full** including a Windows desktop client, and **Agent Embedded** for Mihomo / FlClash) alongside an optional standalone **DERP Manager / Runner**.
 
@@ -56,7 +56,7 @@ Start with **1× `observer-server`**, then follow the Server Web UI (**Agents �
 ├── SECURITY.md               # Security boundaries & vulnerability SLA (English)
 ├── CHANGELOG.md              # Changelog (English)
 ├── .golangci.yml             # golangci-lint v2 rules
-├── go.mod                    # Go module root (Phase 0 zero-dependency scaffold)
+├── go.mod                    # Go module root (minimal dependencies: hujson only; stdlib-only pkg/protocol & pkg/sdk)
 ├── cmd/                      # Binary entrypoints (server, lite, full, manager, runner, cli)
 ├── pkg/                      # Shared protocol & non-blocking Observer SDK
 ├── internal/                 # Strictly isolated internal domains

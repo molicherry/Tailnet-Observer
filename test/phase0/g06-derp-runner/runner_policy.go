@@ -13,9 +13,10 @@ import (
 	"net/netip"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/molicherry/Tailnet-Observer/pkg/protocol"
 )
 
 const (
@@ -206,16 +207,12 @@ type DERPDeploymentSpec struct {
 }
 
 var (
-	safeIdentRe      = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$`)
-	safeRevisionRe   = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$`)
-	sha256HexRe      = regexp.MustCompile(`^[0-9a-f]{64}$`)
-	pinnedImageRe    = regexp.MustCompile(`^(ghcr\.io/molicherry/tailnet-observer-derper|ghcr\.io/tailscale/derper)@sha256:[0-9a-f]{64}$`)
-	hostnameLabelRe  = regexp.MustCompile(`^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$`)
-	managedUnitRe    = regexp.MustCompile(`^tailnet-observer-(derp|verifier)-[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}(?:\.service)?$`)
-	tskeySecretRe    = regexp.MustCompile(`tskey-[A-Za-z0-9_-]+`)
-	cfTokenSecretRe  = regexp.MustCompile(`(?i)cf_[A-Za-z0-9_-]{8,}`)
-	pemPrivateKeyRe  = regexp.MustCompile(`-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----`)
-	keyValueSecretRe = regexp.MustCompile(`(?i)(token|secret|password|auth_key|api_key)=([^\s&"']+)`)
+	safeIdentRe     = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$`)
+	safeRevisionRe  = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$`)
+	sha256HexRe     = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	pinnedImageRe   = regexp.MustCompile(`^(ghcr\.io/molicherry/tailnet-observer-derper|ghcr\.io/tailscale/derper)@sha256:[0-9a-f]{64}$`)
+	hostnameLabelRe = regexp.MustCompile(`^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$`)
+	managedUnitRe   = regexp.MustCompile(`^tailnet-observer-(derp|verifier)-[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}(?:\.service)?$`)
 )
 
 var forbiddenShellExecutables = map[string]struct{}{
@@ -757,23 +754,5 @@ func (s DERPDeploymentSpec) RenderSanitizedSummary() string {
 
 // RedactSecrets masks explicit secrets and common credential patterns (T40).
 func RedactSecrets(input string, extraSecrets ...string) string {
-	out := input
-	// Sort longer secrets first so partial prefixes do not leave fragments unredacted.
-	sorted := make([]string, 0, len(extraSecrets))
-	for _, sec := range extraSecrets {
-		if sec != "" {
-			sorted = append(sorted, sec)
-		}
-	}
-	sort.Slice(sorted, func(i, j int) bool {
-		return len(sorted[i]) > len(sorted[j])
-	})
-	for _, sec := range sorted {
-		out = strings.ReplaceAll(out, sec, RedactedPlaceholder)
-	}
-	out = pemPrivateKeyRe.ReplaceAllString(out, RedactedPlaceholder)
-	out = tskeySecretRe.ReplaceAllString(out, RedactedPlaceholder)
-	out = cfTokenSecretRe.ReplaceAllString(out, RedactedPlaceholder)
-	out = keyValueSecretRe.ReplaceAllString(out, "$1="+RedactedPlaceholder)
-	return out
+	return protocol.RedactSecrets(input, extraSecrets...)
 }
