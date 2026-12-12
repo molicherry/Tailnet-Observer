@@ -75,7 +75,12 @@ HTTPS 用例使用测试进程内的临时证书，验证 Host、SNI 与拒绝�
 [Server 测试](../internal/server/private_test.go) 覆盖读写分权、错误身份、超限输入及敏感字段。
 Windows 竞态测试需要启用 cgo 并准备兼容的 C 编译器。
 
-真实 tsnet 入站与 WhoIs 联调、Lite 系统路由校验、用户凭据管理、真实 A/C、Tunnel、
-持续采集、Web 和通用 CLI 仍待实现或联调。未经过上述实测的部分，继续按
+另有显式启动的 [Windows 单机方案 A 实测](../integrations/tsnetserver/README.md)。
+它会在本机打开浏览器申请临时节点，使用现有客户端、专用绑定拨号和独立的 tsnet
+监听验证注册、上报、权限隔离、重放与重连。只读 LocalAPI 测试和该命令分别执行。
+2026-12-12，[方案 A 跨主机测试](SCHEME-A-FIELD-TEST.md)使用 `field-auto` 完成了
+[Windows Lite 到 Linux 临时 tsnet 节点的实测](../test/phase0/SCHEME-A-CROSS-HOST-2026-12-12.md)。
+注册、快照上报与读回、权限隔离、重放、监听与 SQLite 重开及清理检查均通过。
+常驻部署、用户凭据管理、方案 C 实网、Tunnel、持续采集、Web 和通用 CLI 仍待完成。继续按
 [Phase 0 退出评审](PHASE0-EXIT-REVIEW.md) 跟踪。Android 与 Windows 工具条件可用
 [只读清点脚本](../test/phase0/LOCAL-CHECK.md) 检查。

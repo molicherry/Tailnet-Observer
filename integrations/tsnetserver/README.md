@@ -5,6 +5,19 @@
 本模块只提供单个 Lite 实例的注册、快照上报和按 Tailnet 查询节点。
 使用 Go 1.27.4 和官方 Tailscale v1.106.4，需在本目录单独构建。
 
+## Linux 与 Windows 跨主机测试
+
+见[操作和验收清单](../../docs/SCHEME-A-FIELD-TEST.md)。所有实测需要有人值守，批准同一
+Tailnet 下的临时节点。Windows 的 `field-auto` 可通过可选的 Talus Connect 0.4.0
+适配器启动 Linux 的 `field-host`，并验证配对、服务重开和退出回执。协议与信任边界见
+[ADR-0008](../../docs/adr/0008-supervised-field-check.md)。没有该适配器时，按
+[ADR-0007](../../docs/adr/0007-cross-host-scheme-a.md) 使用 `field-send` 和 `field-host` 手动配对。
+
+在已配置 Go 1.27.4 的 PowerShell 7.3+ 中，从仓库根目录运行
+`./scripts/build-field-check.ps1`，可生成 `build/observer-field-kit.zip` 和解压版
+`build/field-kit/`。包内有 Linux amd64、Linux arm64、Windows amd64 程序、各自的
+SHA-256 校验值、`start-field-auto.ps1` 及中文方案。测试包不包含插件、已授权的状态、配置或数据库。
+
 ## 离线验证
 
 ```powershell
@@ -19,7 +32,35 @@ Listener，覆盖共享节点拒绝、节点与地址变更、状态预检、方
 已获授权时，可按[本机 LocalAPI 验证说明](../../docs/PHASE2-LOCAL.md)
 使用 `integration` 标签显式核对本机 WhoIs。该检查不启动 Server。
 
-## 仅在授权测试环境启动
+## Windows 单机方案 A 实测
+
+[ADR-0006](../../docs/adr/0006-ephemeral-scheme-a-check.md) 记录了临时身份的使用范围。
+需要已登录官方 Tailscale 的 Windows 客户端、同一 Tailnet 新增临时节点的权限，
+以及允许本机访问该节点 TCP 8080 的访问策略。登录由操作者在本机默认浏览器完成。
+该命令每次会申请一个新节点，仅在有授权时运行。使用上面构建的程序。
+
+```powershell
+..\..\build\tsnetserver.exe live-check
+```
+
+1. 核对本机官方适配器与当前节点身份，然后启动独立的临时 `observer-server`。
+   在打开的官方 Tailscale 页面选择与当前客户端一致的 Tailnet 并授权。
+   需要管理员批准设备时，请核对这次新增的测试节点。全程最长 12 分钟。
+2. 程序核对双方的稳定 ID 与所属 Tailnet，仅在临时节点的私网 IPv4 上监听。
+   Lite 固定源地址与 Tailscale 接口，校验实际路由和连接对端，再发送一次被动快照。
+   不需要域名、公网端口、证书或持久的 Server 身份。
+3. 注册、确认回执和完整读回通过后，程序验证随机错误令牌和上报令牌均不能读取节点。
+   相同批次重复提交不得改变接收时间。随后关闭监听和 SQLite，保留临时节点身份，
+   重开服务并在重放前验证原快照仍可读，再重放核对。
+4. 成功返回 0。退出时检查临时节点的注销回执与数据库清理提示。若进程被强行终止，
+   应复核本次测试节点及当前用户临时目录内对应的 `observer-session-*` 目录。
+   注销回执不代表管理台中的设备历史记录已删除。
+
+若身份比对失败，请核对登录的 Tailnet、设备审批与节点可见性。路由或拨号失败时，
+检查 Tailscale 适配器、目标路由和 TCP 8080 访问规则。不要关闭 VPN 或改用普通 HTTP
+拨号来绕过校验。本项不覆盖整机断网、跨主机、方案 C 及长期运行。
+
+## 使用已有专用身份启动 serve
 
 1. 在仓库之外准备受信任的本机绝对路径，限制为服务账号独占。Unix 下目录
    用 `0700`，敏感文件用 `0600`。Windows 仅接受盘符绝对路径，拒绝 UNC、

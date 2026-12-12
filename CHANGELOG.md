@@ -10,7 +10,8 @@ Format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
-- Added a [private tsnet server prototype](integrations/tsnetserver/README.md), an opt-in local WhoIs check and a [Windows service host and readiness check](test/phase0/g04-windows-full/LOCAL-SERVICE.md). The Windows VPN backend and live A/C acceptance are pending.
+- Added [`field-auto` for Scheme A testing](docs/SCHEME-A-FIELD-TEST.md) with the optional Talus Connect SSH adapter. The [Windows Lite to Linux test](test/phase0/SCHEME-A-CROSS-HOST-2026-12-12.md) verified registration, snapshot upload and readback, access control, replay and cleanup. The snapshot persisted after the server reopened its listener and SQLite database.
+- Added a [private tsnet server prototype](integrations/tsnetserver/README.md), an opt-in local WhoIs check and a [Windows service host and readiness check](test/phase0/g04-windows-full/LOCAL-SERVICE.md). The Windows `live-check` command uses an ephemeral server node and the existing Lite client to exercise Scheme A. Full VPN support is pending.
 - Started Phase 2 with [passive Lite snapshots and local SQLite import](docs/PHASE2-LOCAL.md), node queries and private HTTP tests with simulated peer identity. Added a [read-only Android and Windows build inventory](test/phase0/LOCAL-CHECK.md).
 - Added owner-only Windows ACLs for SDK spool files and verification before writes. Unix uses mode `0600`.
 - Converged Phase 0 duplicated helpers (`T40` secret redaction, `T77` monotonic/two-way clock estimation, Tailnet IP / FakeIP validation) into pure-stdlib `pkg/protocol` and recorded [ADR-0003](docs/adr/0003-phase1-protocol-sdk-freeze.md).

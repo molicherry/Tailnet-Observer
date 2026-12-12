@@ -1,5 +1,5 @@
-// Command tsnetserver serves the private Lite routes on a dedicated,
-// previously enrolled tsnet instance. It never opens a host TCP listener.
+// Command tsnetserver serves private Lite routes on a dedicated tsnet
+// instance, or runs an explicit ephemeral check. No host TCP listener.
 package main
 
 import (
@@ -32,8 +32,21 @@ func main() {
 }
 
 func run(ctx context.Context, args []string) (err error) {
+	if len(args) != 0 && args[0] == "field-auto" {
+		return autoField(ctx, args[1:])
+	}
+	if len(args) == 1 {
+		switch args[0] {
+		case "live-check":
+			return runLive(ctx)
+		case "field-host":
+			return fieldHost(ctx)
+		case "field-send":
+			return fieldSender(ctx)
+		}
+	}
 	if len(args) != 2 || args[0] != "serve" {
-		return errors.New("usage: tsnetserver serve ABSOLUTE_PRIVATE_DIRECTORY")
+		return errors.New("usage: tsnetserver serve ABSOLUTE_PRIVATE_DIRECTORY | live-check | field-host | field-send | field-auto PLUGIN_DIR SERVER_ID NAME REMOTE_FILE SHA256")
 	}
 	root := args[1]
 	cfg, err := loadConfig(root)

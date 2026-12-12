@@ -1,6 +1,6 @@
 # ROADMAP.md — 开发阶段与 Phase 0 执行计划
 
-> Phase 2 开发中。[本地验证](PHASE2-LOCAL.md)覆盖 Lite 被动快照、SQLite 入库、节点查询与本机 WhoIs 身份比对。[私有 tsnet 服务](../integrations/tsnetserver/README.md)已有原型，真实 A/C 双端联调、Tunnel 和 Web 仍待完成。外部设备与域名补测清单见 [退出评审](PHASE0-EXIT-REVIEW.md) 第 6 节。
+> Phase 2 开发中。[本地验证](PHASE2-LOCAL.md)覆盖 Lite 被动快照、SQLite 入库、节点查询与本机 WhoIs 身份比对。方案 A 已通过 [Windows 同机双节点](../test/phase0/SCHEME-A-2026-12-12.md)及 [Windows Lite 到 Linux 跨主机](../test/phase0/SCHEME-A-CROSS-HOST-2026-12-12.md)实测。关闭官方 HTTPS Certificates 和 MagicDNS 的专门环境验证、方案 C、Tunnel 和 Web 仍待完成。外部设备与域名补测清单见 [退出评审](PHASE0-EXIT-REVIEW.md) 第 6 节。
 > 权威依据：[PRD.md](../PRD.md)（第 13.1、14 节）
 
 ---

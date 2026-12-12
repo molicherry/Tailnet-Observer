@@ -10,7 +10,8 @@
 ## [Unreleased]
 
 ### 新增（Added）
-- 新增[私有 tsnet 服务原型](../../integrations/tsnetserver/README.md)、显式启用的本机 WhoIs 验证与 [Windows 服务宿主和自检](../../test/phase0/g04-windows-full/LOCAL-SERVICE.md)。Windows VPN 后端与 A/C 实网验收尚待完成。
+- 新增[方案 A 测试命令 `field-auto`](../SCHEME-A-FIELD-TEST.md)，使用可选的 Talus Connect SSH 适配器。[Windows Lite 到 Linux 的跨主机实测](../../test/phase0/SCHEME-A-CROSS-HOST-2026-12-12.md)通过注册、快照上报与读回、权限隔离、重放及清理检查。服务端重开监听和 SQLite 数据库后，原快照仍可读。
+- 新增[私有 tsnet 服务原型](../../integrations/tsnetserver/README.md)、显式启用的本机 WhoIs 验证与 [Windows 服务宿主和自检](../../test/phase0/g04-windows-full/LOCAL-SERVICE.md)。Windows 的 `live-check` 命令可用临时 Server 节点和当前 Lite 客户端验证方案 A。Full VPN 后端仍待完成。
 - 启动 Phase 2，支持 [Lite 被动快照、本地 SQLite 导入与节点查询](../PHASE2-LOCAL.md)，并用模拟对端验证私有 HTTP 接口。新增 [Android 与 Windows 构建条件只读清点](../../test/phase0/LOCAL-CHECK.md)。
 - Windows SDK 缓存文件创建时设置仅当前用户可访问的 ACL，写入前读回核验。Unix 保留 `0600`。
 - 将 Phase 0 重复基础件（`T40` 敏感凭据脱敏、`T77` 单调/双向估计时钟、Tailnet IP / FakeIP 校验）收敛至纯标准库 `pkg/protocol`，并记录 [ADR-0003](../adr/0003-phase1-protocol-sdk-freeze.md)。

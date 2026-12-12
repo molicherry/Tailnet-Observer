@@ -2,7 +2,7 @@
 
 # Tailnet Observer
 
-> **Phase 2 is in progress.** The [local walkthrough](docs/PHASE2-LOCAL.md) covers a passive Lite snapshot, SQLite import and querying saved nodes. A separate [private tsnet server prototype](integrations/tsnetserver/README.md) requires a dedicated, previously enrolled identity. End-to-end tests over a live Tailnet, the dashboard and release packages are pending.
+> **Phase 2 is in progress.** The [local walkthrough](docs/PHASE2-LOCAL.md) covers a passive Lite snapshot, SQLite import and querying saved nodes. Windows Lite passed a [cross-host Scheme A test](test/phase0/SCHEME-A-CROSS-HOST-2026-12-12.md) against the [private tsnet server prototype](integrations/tsnetserver/README.md) on an ephemeral Linux node. The persistent server requires a dedicated, previously enrolled identity. Scheme C field testing, the dashboard and release packages are pending.
 >
 > See the [Phase 0 conditional exit](docs/PHASE0-EXIT-REVIEW.md), [Phase 1 protocol and SDK](docs/adr/0003-phase1-protocol-sdk-freeze.md) and [roadmap](docs/ROADMAP.md).
 

@@ -4,8 +4,9 @@
 > 权威基线：[PRD.md](../../../PRD.md)（第 7.6、8.1.2、9.5、9.7、13.1 节；`D02`、`D06`、`D10`、`T47`、`T49`、`T54`、`T58`、`T72`、`T80`、`AT01`、`AT20`、`AT21`、`AT32`）
 
 - **Gate ID**：`G05`
+- **2026-12-12 补充**　Windows Lite 在[同机双节点](../SCHEME-A-2026-12-12.md)和[跨主机连接 Linux 临时节点](../SCHEME-A-CROSS-HOST-2026-12-12.md)两次方案 A 实测中均通过入网、注册、上报、读回与重连检查。
 - **日期**：2026-12-10（2026-12-11 增补真实 `api.tailscale.com` 条件写入与回滚实测）
-- **状态**：`IN_PROGRESS`（HuJSON/ETag/412/OAuth 离线原型与真实 `api.tailscale.com` 最小三 scope/ETag/`If-Match`/`412`/注释保留/回滚实测均已通过，见 3.3；`oauth_client.go` 已同步加固强制 HTTP/1.1 与非空 HuJSON 对象预检；待 Phase 2 `observer-server` 就绪后联调 Scheme A/C 端到端链路）
+- **状态**　`IN_PROGRESS`（HuJSON/ETag/412/OAuth 离线原型与真实 `api.tailscale.com` 最小三 scope/ETag/`If-Match`/`412`/注释保留/回滚实测均已通过，见 3.3。`oauth_client.go` 已同步加固强制 HTTP/1.1 与非空 HuJSON 对象预检。方案 A 专门环境与方案 C 实测仍待完成。）
 - **关联 PRD ID**：`D02`, `D06`, `D10`, `T40`, `T47`, `T49`, `T54`, `T58`, `T72`, `T80`, `AT01`, `AT20`, `AT21`, `AT32`
 
 ---
@@ -153,7 +154,7 @@ ok  	github.com/molicherry/Tailnet-Observer/test/phase0/g05-controlplane	1.435s
 
 ## 4. 准入结论与遗留风险
 
-- **结论**：`IN_PROGRESS` — 真实控制平面的 OAuth scope、`ETag` 获取、`If-Match` 条件写入、`412` 冲突中止与 HuJSON 注释保留已全部实测通过（见 3.3）；剩余阻塞为方案 A / C 的实网服务端验证，该部分依赖 Phase 2 的 `observer-server`，与凭据无关。
+- **结论**　`IN_PROGRESS`。真实控制平面的 OAuth scope、`ETag` 获取、`If-Match` 条件写入、`412` 冲突中止与 HuJSON 注释保留已全部实测通过（见 3.3）。方案 A 仍需在同时关闭官方 HTTPS Certificates 和 MagicDNS 的环境中验证，方案 C 仍需实网验证。
 - **已完成验证（真实控制平面 API，2026-12-11）**：
   - OAuth client 实测 scope 恰为 `policy_file` + `devices:core:read` + `devices:posture_attributes`，无多余授权；
   - `GET /api/v2/tailnet/-/acl` 返回 `application/hujson` 与可用 `etag`；
@@ -165,6 +166,6 @@ ok  	github.com/molicherry/Tailnet-Observer/test/phase0/g05-controlplane	1.435s
   - `ETag` / `If-Match` 强制校验、`HTTP 412` 冲突无重试中止、条件回滚与只读 Patch 导出；
   - Tailscale OAuth 最小 scope 约束与全路径凭据脱敏；
   - `ControlPlaneReadProvider` / `ControlPlaneWriteProvider` 与 `HeadscaleStubProvider` P1 抽象验证。
-- **待实测阻塞项（进入 `PASS` 前必测，依赖 Phase 2 实现而非外部资源）**：
-  - [ ] 方案 A（关闭官方 HTTPS Certificates 与 MagicDNS 的 Tailnet HTTP）与方案 C（自有域名公共 CA，含 `server_tailnet_ip` 专用直拨与 CT 披露，见 [ROADMAP.md](../../../docs/ROADMAP.md) Step P0-3 / `AT01`）——需 `observer-server` 落地后验证；
+- **进入 `PASS` 前的待验证项**
+  - [ ] 在关闭官方 HTTPS Certificates 与 MagicDNS 的 Tailnet 上验证方案 A，并实测方案 C（自有域名公共 CA，含 `server_tailnet_ip` 专用直拨与 CT 披露，见 [ROADMAP.md](../../../docs/ROADMAP.md) Step P0-3 / `AT01`）。
   - [ ] 推进 Phase 1 时结合 [ARCHITECTURE.md](../../../docs/ARCHITECTURE.md) §5 与 ADR 冻结 `internal/controlplane` 正式接口签名，将本原型能力迁入生产包，并把 3.3 的两条工程红线写入该实现。

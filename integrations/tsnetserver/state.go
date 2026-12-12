@@ -19,17 +19,24 @@ var errState = errors.New("dedicated enrolled tsnet state required")
 
 func discardLog(string, ...any) {}
 
-// Validate and reuse the same file store. tsnet otherwise creates empty
-// state and starts an interactive login, even without an explicit auth key.
-func existingServer(dir, nodeID string) (*tsnet.Server, error) {
+func checkEnvironment() error {
 	if buildfeatures.HasLogTail {
-		return nil, errors.New("rebuild with -tags=ts_omit_logtail")
+		return errors.New("rebuild with -tags=ts_omit_logtail")
 	}
 	for _, name := range []string{"TS_AUTHKEY", "TS_AUTH_KEY", "TS_CONTROL_URL", "TS_CLIENT_ID",
 		"TS_CLIENT_SECRET", "TS_ID_TOKEN", "TS_AUDIENCE", "TSNET_FORCE_LOGIN"} {
 		if os.Getenv(name) != "" {
-			return nil, errors.New("remove implicit tsnet authorization and control overrides")
+			return errors.New("remove implicit tsnet authorization and control overrides")
 		}
+	}
+	return nil
+}
+
+// Validate and reuse the same file store. tsnet otherwise creates empty
+// state and starts an interactive login, even without an explicit auth key.
+func existingServer(dir, nodeID string) (*tsnet.Server, error) {
+	if err := checkEnvironment(); err != nil {
+		return nil, err
 	}
 	path := filepath.Join(dir, "tailscaled.state")
 	if !privatePath(dir, true) || !privatePath(path, false) {
