@@ -67,6 +67,20 @@ try {
 }
 ```
 
+在 Windows 上核对方案 C 的 IPv4 和 IPv6 路由时，在同一模块下追加网卡检查。
+测试通过本机 LocalAPI 获取现有活跃直连对端，对两个地址族分别核对预期身份、
+源地址、Windows 选择的路由和官方适配器。检查子项结果，`SKIP` 不算通过。
+
+```powershell
+$env:OBSERVER_CHECK_LOCAL_WHOIS = '1'
+$env:OBSERVER_CHECK_INTERFACE = '1'
+try {
+    go test -count=1 -v -tags 'integration,ts_omit_logtail' -run '^(TestPinnedWindowsRoutes|TestInstalledLocalWhoIs|TestPinnedWindowsInterface)$' .
+} finally {
+    Remove-Item Env:OBSERVER_CHECK_LOCAL_WHOIS,Env:OBSERVER_CHECK_INTERFACE
+}
+```
+
 ## 验证范围
 
 `go test -race ./...` 中的 [Lite 测试](../internal/lite/report_test.go) 用回环 HTTP(S)、
@@ -81,6 +95,10 @@ Windows 竞态测试需要启用 cgo 并准备兼容的 C 编译器。
 2026-12-12，[方案 A 跨主机测试](SCHEME-A-FIELD-TEST.md)使用 `field-auto` 完成了
 [Windows Lite 到 Linux 临时 tsnet 节点的实测](../test/phase0/SCHEME-A-CROSS-HOST-2026-12-12.md)。
 注册、快照上报与读回、权限隔离、重放、监听与 SQLite 重开及清理检查均通过。
+[方案 C 测试工具](SCHEME-C-FIELD-TEST.md)可用同一套命令验证指定 Tailnet IPv4
+或 IPv6 的 HTTPS 通道。离线测试用内存网络和临时证书检查域名、SNI、权限、持久化、
+过期证书、错误签发者和 HTTP 降级。实网测试另需自有域名、公共 CA 证书和 Linux 专用账号。
+
 常驻部署、用户凭据管理、方案 C 实网、Tunnel、持续采集、Web 和通用 CLI 仍待完成。继续按
 [Phase 0 退出评审](PHASE0-EXIT-REVIEW.md) 跟踪。Android 与 Windows 工具条件可用
 [只读清点脚本](../test/phase0/LOCAL-CHECK.md) 检查。

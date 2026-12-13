@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"net"
@@ -46,13 +47,22 @@ func fieldHost(parent context.Context) (err error) {
 	if err != nil || req == "quit" {
 		return err
 	}
-	if err := validateFieldRequest(req); err != nil {
+	hello, err := validateFieldRequest(req)
+	if err != nil {
 		return err
 	}
-	return runFieldHost(ctx, terminal, req)
+	var cfg *tls.Config
+	if hello.domain != "" {
+		// Fail before creating any temporary state or requesting login.
+		cfg, err = fieldCertificate(ctx, hello.domain)
+		if err != nil {
+			return err
+		}
+	}
+	return runFieldHost(ctx, terminal, req, hello.node.ip.Is6(), cfg)
 }
 
-func runFieldHost(ctx context.Context, terminal fieldConsole, req string) (err error) {
+func runFieldHost(ctx context.Context, terminal fieldConsole, req string, ipv6 bool, cfg *tls.Config) (err error) {
 	dir, err := os.MkdirTemp("", "observer-field-")
 	if err != nil {
 		return errors.New("cannot create temporary field host directory")
@@ -105,7 +115,7 @@ func runFieldHost(ctx context.Context, terminal fieldConsole, req string) (err e
 	if err != nil {
 		return errors.New("temporary server failed to reach running state")
 	}
-	dst, err := liveIdentity(st)
+	dst, err := liveIdentity(st, ipv6)
 	if err != nil {
 		return err
 	}
@@ -118,7 +128,7 @@ func runFieldHost(ctx context.Context, terminal fieldConsole, req string) (err e
 		Namespace: p.ns, AgentID: p.agentID, ReaderNodeID: p.src.id, WhoIs: v.whoIs,
 		AgentDigest: sha256.Sum256([]byte(p.writer)), ReaderDigest: sha256.Sum256([]byte(p.reader)),
 	}
-	session := &liveSession{ts: s, path: filepath.Join(dir, "snapshot.sqlite"), ip: dst.ip, grant: grant}
+	session := &liveSession{ts: s, path: filepath.Join(dir, "snapshot.sqlite"), ip: dst.ip, grant: grant, tls: cfg}
 	if err := session.start(ctx); err != nil {
 		return err
 	}

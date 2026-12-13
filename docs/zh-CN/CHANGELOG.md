@@ -10,6 +10,7 @@
 ## [Unreleased]
 
 ### 新增（Added）
+- 新增[方案 C 跨主机测试](../SCHEME-C-FIELD-TEST.md)，支持 Linux 证书预检、显式 HTTPS 配对和指定 Tailnet IPv4 或 IPv6 直拨。公共 CA 实网验证待执行。
 - 新增[方案 A 测试命令 `field-auto`](../SCHEME-A-FIELD-TEST.md)，使用可选的 Talus Connect SSH 适配器。[Windows Lite 到 Linux 的跨主机实测](../../test/phase0/SCHEME-A-CROSS-HOST-2026-12-12.md)通过注册、快照上报与读回、权限隔离、重放及清理检查。服务端重开监听和 SQLite 数据库后，原快照仍可读。
 - 新增[私有 tsnet 服务原型](../../integrations/tsnetserver/README.md)、显式启用的本机 WhoIs 验证与 [Windows 服务宿主和自检](../../test/phase0/g04-windows-full/LOCAL-SERVICE.md)。Windows 的 `live-check` 命令可用临时 Server 节点和当前 Lite 客户端验证方案 A。Full VPN 后端仍待完成。
 - 启动 Phase 2，支持 [Lite 被动快照、本地 SQLite 导入与节点查询](../PHASE2-LOCAL.md)，并用模拟对端验证私有 HTTP 接口。新增 [Android 与 Windows 构建条件只读清点](../../test/phase0/LOCAL-CHECK.md)。

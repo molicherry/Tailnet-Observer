@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"net"
@@ -32,12 +33,12 @@ type liveNode struct {
 	ip          netip.Addr
 }
 
-func liveIdentity(st *ipnstate.Status) (liveNode, error) {
+func liveIdentity(st *ipnstate.Status, ipv6 bool) (liveNode, error) {
 	if st != nil && st.Self != nil && st.CurrentTailnet != nil {
 		n := liveNode{id: string(st.Self.ID), tailnet: string(st.CurrentTailnet.StableID)}
 		for _, address := range st.TailscaleIPs {
-			if ip := address.Unmap(); ip.Is4() && protocol.IsTailnetIP(ip) {
-				n.ip = ip
+			if validFieldIP(address) && address.Is6() == ipv6 {
+				n.ip = address
 				break
 			}
 		}
@@ -48,10 +49,10 @@ func liveIdentity(st *ipnstate.Status) (liveNode, error) {
 			return n, nil
 		}
 	}
-	return liveNode{}, errors.New("running, identifiable Tailscale IPv4 client required")
+	return liveNode{}, errors.New("running Tailscale node with the selected address family required")
 }
 
-func installedNode(ctx context.Context, client *local.Client) (liveNode, error) {
+func installedNode(ctx context.Context, client *local.Client, ipv6 bool) (liveNode, error) {
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
 	prefs, err := client.GetPrefs(ctx)
@@ -62,7 +63,7 @@ func installedNode(ctx context.Context, client *local.Client) (liveNode, error) 
 	if err != nil {
 		return liveNode{}, errors.New("installed LocalAPI unavailable")
 	}
-	n, err := liveIdentity(st)
+	n, err := liveIdentity(st, ipv6)
 	if err != nil {
 		return liveNode{}, err
 	}
@@ -121,7 +122,7 @@ func runLive(parent context.Context) (err error) {
 	ctx, cancel := context.WithTimeout(parent, 12*time.Minute)
 	defer cancel()
 	installed := new(local.Client)
-	src, err := installedNode(ctx, installed)
+	src, err := installedNode(ctx, installed, false)
 	if err != nil {
 		return err
 	}
@@ -168,7 +169,7 @@ func runLive(parent context.Context) (err error) {
 	if err != nil {
 		return errors.New("temporary server failed to reach running state")
 	}
-	dst, err := liveIdentity(st)
+	dst, err := liveIdentity(st, false)
 	if err != nil {
 		return err
 	}
@@ -236,7 +237,10 @@ func clearSession(dir string) error {
 }
 
 type liveSession struct {
-	ts    *tsnet.Server
+	ts interface {
+		Listen(string, string) (net.Listener, error)
+	}
+	tls   *tls.Config
 	db    *storage.Store
 	path  string
 	ip    netip.Addr
@@ -247,6 +251,11 @@ type liveSession struct {
 func (l *liveSession) start(ctx context.Context) error {
 	if l.stop != nil {
 		return errors.New("session already running")
+	}
+	ns := l.grant.Namespace
+	target, err := fieldTarget(ns, l.ip)
+	if err != nil || l.ts == nil || (l.tls != nil) != (ns.Channel == protocol.TransportModeSchemeCPublicDomainHTTPS) {
+		return errors.New("invalid field listener, transport or TLS configuration")
 	}
 	db, err := storage.Open(ctx, l.path)
 	if err != nil {
@@ -262,9 +271,12 @@ func (l *liveSession) start(ctx context.Context) error {
 	if err != nil {
 		return errors.Join(errors.New("invalid session grant"), closeDB())
 	}
-	ln, err := l.ts.Listen("tcp4", netip.AddrPortFrom(l.ip, 8080).String())
+	ln, err := l.ts.Listen(fieldNetwork(l.ip), target.String())
 	if err != nil {
-		return errors.Join(errors.New("cannot listen on private tsnet IPv4 port"), closeDB())
+		return errors.Join(errors.New("cannot listen on private tsnet address"), closeDB())
+	}
+	if l.tls != nil {
+		ln = tls.NewListener(ln, l.tls)
 	}
 	runCtx, cancel := context.WithCancel(ctx)
 	done := make(chan error, 1)

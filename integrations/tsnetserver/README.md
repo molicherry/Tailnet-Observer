@@ -7,11 +7,18 @@
 
 ## Linux 与 Windows 跨主机测试
 
-见[操作和验收清单](../../docs/SCHEME-A-FIELD-TEST.md)。所有实测需要有人值守，批准同一
+见[方案 A 操作清单](../../docs/SCHEME-A-FIELD-TEST.md)与[方案 C 操作清单](../../docs/SCHEME-C-FIELD-TEST.md)。所有实测需要有人值守，批准同一
 Tailnet 下的临时节点。Windows 的 `field-auto` 可通过可选的 Talus Connect 0.4.0
 适配器启动 Linux 的 `field-host`，并验证配对、服务重开和退出回执。协议与信任边界见
 [ADR-0008](../../docs/adr/0008-supervised-field-check.md)。没有该适配器时，按
 [ADR-0007](../../docs/adr/0007-cross-host-scheme-a.md) 使用 `field-send` 和 `field-host` 手动配对。
+
+默认 A 仍用 IPv4。按 [ADR-0009](../../docs/adr/0009-scheme-c-field-check.md)，
+在 `field-auto` 或 `field-send` 参数末尾显式追加 `--https DOMAIN` 选择方案 C，
+再加 `--ipv6` 可验证 IPv6。用 `field-plan` 加相同选项只检查模式和域名。
+Linux 以专用普通账号运行 `field-cert-check DOMAIN`，检查预置证书和权限。
+两端均限定本次配对的地址族和私有 TCP 8080。C 保留原始域名的 Host、SNI 和系统
+证书验证，拒绝重定向与 HTTP 降级。申请证书前请注意域名和 SAN 可能永久公开在 CT 日志中。
 
 在已配置 Go 1.27.4 的 PowerShell 7.3+ 中，从仓库根目录运行
 `./scripts/build-field-check.ps1`，可生成 `build/observer-field-kit.zip` 和解压版

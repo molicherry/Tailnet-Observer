@@ -35,6 +35,7 @@ type listenerConfig struct {
 }
 
 var errConfig = errors.New("invalid private configuration or permissions")
+var errTLS = errors.New("cannot verify scheme C certificate, key or hostname")
 
 func localRoot(path string) bool {
 	if !filepath.IsAbs(path) || filepath.Dir(filepath.Clean(path)) == filepath.Clean(path) {
@@ -123,12 +124,19 @@ func loadTLS(root, host string) (*tls.Config, error) {
 			return nil, errConfig
 		}
 	}
-	errTLS := errors.New("cannot verify scheme C certificate, key or hostname")
 	pair, err := tls.LoadX509KeyPair(cert, key)
-	if err != nil || pair.Leaf == nil {
+	if err != nil {
 		return nil, errTLS
 	}
-	opts := x509.VerifyOptions{DNSName: host, Intermediates: x509.NewCertPool()}
+	return verifiedTLS(host, pair, nil)
+}
+
+// Both service modes use system roots. Only offline tests supply a root pool.
+func verifiedTLS(host string, pair tls.Certificate, roots *x509.CertPool) (*tls.Config, error) {
+	if pair.Leaf == nil {
+		return nil, errTLS
+	}
+	opts := x509.VerifyOptions{DNSName: host, Roots: roots, Intermediates: x509.NewCertPool()}
 	for _, der := range pair.Certificate[1:] {
 		issuer, err := x509.ParseCertificate(der)
 		if err != nil {

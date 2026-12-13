@@ -23,7 +23,7 @@ func senderConsole(out *bytes.Buffer, lines ...string) fieldConsole {
 func TestFieldSenderPairExchange(t *testing.T) {
 	src := liveNode{id: "test-client", tailnet: "tn", ip: netip.MustParseAddr("100.64.0.2")}
 	dst := liveNode{id: "test-server", tailnet: "tn", ip: netip.MustParseAddr("100.64.0.3")}
-	request, finish, err := startFieldPair(src)
+	request, finish, err := startFieldPair(src, "")
 	if err != nil {
 		t.Fatal(err)
 	}

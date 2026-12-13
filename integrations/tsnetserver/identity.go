@@ -20,7 +20,7 @@ type localIdentity interface {
 type verifier struct {
 	client   localIdentity
 	ns       protocol.NamespaceBinding
-	serverIP netip.Addr // Scheme A must use this literal address.
+	serverIP netip.Addr // Pinned for Scheme A and both sides of each field check.
 }
 
 func (v *verifier) validSelf(st *ipnstate.Status) bool {
@@ -30,8 +30,10 @@ func (v *verifier) validSelf(st *ipnstate.Status) bool {
 		st.CurrentTailnet == nil || st.CurrentTailnet.StableID == "" || string(st.CurrentTailnet.StableID) != v.ns.TailnetID {
 		return false
 	}
+	// Only the general Scheme C service can listen on all its Tailnet IPs.
+	anySelfIP := !v.serverIP.IsValid() && v.ns.Channel == protocol.TransportModeSchemeCPublicDomainHTTPS
 	for _, addr := range st.TailscaleIPs {
-		if protocol.IsTailnetIP(addr) && (addr.Unmap() == v.serverIP || v.ns.Channel == protocol.TransportModeSchemeCPublicDomainHTTPS) {
+		if protocol.IsTailnetIP(addr) && (anySelfIP || addr.Unmap() == v.serverIP) {
 			return true
 		}
 	}

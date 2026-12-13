@@ -36,6 +36,9 @@ try {
     $readme = Join-Path $dest 'SCHEME-A-FIELD-TEST.md'
     Copy-Item -LiteralPath $guide -Destination $readme
     $files += $readme
+    $httpsGuide = Join-Path $dest 'SCHEME-C-FIELD-TEST.md'
+    Copy-Item -LiteralPath (Join-Path $repo 'docs/SCHEME-C-FIELD-TEST.md') -Destination $httpsGuide
+    $files += $httpsGuide
     $launcher = Join-Path $dest 'start-field-auto.ps1'
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'start-field-auto.ps1') -Destination $launcher
     $files += $launcher

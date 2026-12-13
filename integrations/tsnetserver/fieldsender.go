@@ -72,7 +72,8 @@ func (t fieldConsole) confirmRestart(ctx context.Context, expected string) error
 	return nil
 }
 
-func fieldSender(parent context.Context) error {
+func fieldSender(parent context.Context, opts fieldOptions) error {
+	fmt.Println(opts.summary())
 	if runtime.GOOS != "windows" {
 		return errors.New("field-send requires the installed Windows Tailscale client")
 	}
@@ -87,11 +88,11 @@ func fieldSender(parent context.Context) error {
 	}
 	t := fieldConsole{in: in, out: os.Stdout}
 	lc := new(local.Client)
-	src, err := installedNode(ctx, lc)
+	src, err := installedNode(ctx, lc, opts.ipv6)
 	if err != nil {
 		return err
 	}
-	request, finish, err := startFieldPair(src)
+	request, finish, err := startFieldPair(src, opts.domain)
 	if err != nil {
 		return errors.New("cannot start test pairing")
 	}
@@ -120,7 +121,7 @@ func runPairedField(ctx context.Context, lc *local.Client, src liveNode, p field
 		return errors.New("cannot establish a dedicated client policy")
 	}
 	recheck := func(c context.Context) error {
-		current, err := installedNode(c, lc)
+		current, err := installedNode(c, lc, src.ip.Is6())
 		if err != nil || current != src {
 			return errors.New("Windows client identity or adapter changed")
 		}

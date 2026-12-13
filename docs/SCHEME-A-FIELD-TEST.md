@@ -16,8 +16,8 @@ Linux 登录授权限时 10 分钟。本轮使用临时节点和临时数据库�
 - 在可信 Windows 设备上安装官方 Tailscale 并登录，准备 Node.js 24 和带有
   `server/field-terminal.mjs` 的可信 Talus Connect 插件目录。插件与其私有配置不随测试包分发。
   在插件本机配置中开启 SSH。需要 `servers:read`、`servers:terminal` 和目标服务器权限。
-  核验 SSH 主机密钥，并确认没有额外终端录制。测试按 [PRD](../PRD.md) D06、T40、T54、
-  AT01、AT23 和 [ADR-0008](adr/0008-supervised-field-check.md) 执行。
+  核验 SSH 主机密钥，并确认没有额外终端录制。测试按仓库 PRD D06、T40、T54、
+  AT01、AT23 和 ADR-0008 执行。验证自有域名 HTTPS 请使用[方案 C 指南](SCHEME-C-FIELD-TEST.md)。
 - 测试包中的 `start-field-auto.ps1` 在本机校验 Windows、Linux 文件及各自的 SHA-256。
   使用下方命令加上 `-CheckOnly` 可离线核对文件并打印远端路径，不会连接服务器。
   Linux 默认为 amd64，arm64 需追加 `-LinuxArch arm64`。

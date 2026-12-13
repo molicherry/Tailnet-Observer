@@ -19,3 +19,4 @@
 - [0006-ephemeral-scheme-a-check.md](0006-ephemeral-scheme-a-check.md) — 临时节点与现有 Windows Lite 的方案 A 单机实测
 - [0007-cross-host-scheme-a.md](0007-cross-host-scheme-a.md) — Linux 临时节点与 Windows Lite 的跨主机测试
 - [0008-supervised-field-check.md](0008-supervised-field-check.md) — 跨主机测试自动配对与收尾
+- [0009-scheme-c-field-check.md](0009-scheme-c-field-check.md) — 跨主机方案 C 的证书与配对

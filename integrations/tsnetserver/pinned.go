@@ -7,7 +7,6 @@ import (
 	"net/netip"
 	"time"
 
-	"github.com/molicherry/Tailnet-Observer/internal/ingest"
 	"github.com/molicherry/Tailnet-Observer/pkg/protocol"
 	"github.com/molicherry/Tailnet-Observer/pkg/sdk"
 	"tailscale.com/client/local"
@@ -23,10 +22,9 @@ type pinnedDialer struct {
 }
 
 func livePolicy(lc *local.Client, ns protocol.NamespaceBinding, src, dst netip.Addr) (sdk.DialPolicyConfig, error) {
-	target := netip.AddrPortFrom(dst, 8080)
-	if lc == nil || ns.Channel != protocol.TransportModeSchemeATailnetHTTP ||
-		!src.Is4() || !dst.Is4() || src == dst || !protocol.IsTailnetIP(src) || !protocol.IsTailnetIP(dst) ||
-		ns.LocalNodeID == ns.ServerNodeID || ns.ServerURL != "http://"+target.String() || ingest.Target(ns) == nil {
+	target, err := fieldTarget(ns, dst)
+	if err != nil || lc == nil || !validFieldIP(src) || src.BitLen() != dst.BitLen() ||
+		src == dst || ns.LocalNodeID == ns.ServerNodeID {
 		return sdk.DialPolicyConfig{}, sdk.ErrInvalidDialPolicy
 	}
 	// The installed daemon represents the Lite sender. The verifier's
@@ -39,9 +37,14 @@ func livePolicy(lc *local.Client, ns protocol.NamespaceBinding, src, dst netip.A
 		target: target, wantID: ns.ServerNodeID, open: openPinned,
 	}
 	return sdk.DialPolicyConfig{
-		TransportMode: ns.Channel, ServerBaseURL: ns.ServerURL, ExpectedServerNodeID: ns.ServerNodeID,
-		ServerTailnetIP: dst.String(), AllowTailnetHTTP: true, Timeout: 20 * time.Second,
-		TailnetDialer: d, VerifyTailnetPeer: d.verify,
+		TransportMode:        ns.Channel,
+		ServerBaseURL:        ns.ServerURL,
+		ExpectedServerNodeID: ns.ServerNodeID,
+		ServerTailnetIP:      dst.String(),
+		AllowTailnetHTTP:     ns.Channel == protocol.TransportModeSchemeATailnetHTTP,
+		Timeout:              20 * time.Second,
+		TailnetDialer:        d,
+		VerifyTailnetPeer:    d.verify,
 	}, nil
 }
 
@@ -57,7 +60,7 @@ func (d *pinnedDialer) verify(ctx context.Context, ip netip.Addr, want string) e
 }
 
 func (d *pinnedDialer) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
-	if (network != "tcp" && network != "tcp4") || addr != d.target.String() {
+	if (network != "tcp" && network != fieldNetwork(d.target.Addr())) || addr != d.target.String() {
 		return nil, sdk.ErrUntrustedTransport
 	}
 	if err := d.verify(ctx, d.target.Addr(), d.wantID); err != nil {

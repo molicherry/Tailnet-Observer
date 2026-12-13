@@ -3,10 +3,12 @@ package main
 import (
 	"context"
 	"crypto/rand"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
+	"net/netip"
 	"reflect"
 	"time"
 
@@ -29,7 +31,18 @@ func checkRoundTrip(ctx context.Context, policy sdk.DialPolicyConfig, ns protoco
 
 func checkSnapshot(ctx context.Context, policy sdk.DialPolicyConfig, ns protocol.NamespaceBinding,
 	agentID, agentToken, readerToken string, restart func(context.Context) error, node protocol.NodeSnapshot) error {
-	if restart == nil || ns.Channel != protocol.TransportModeSchemeATailnetHTTP ||
+	if ns.Channel == protocol.TransportModeSchemeCPublicDomainHTTPS {
+		dst, err := netip.ParseAddr(policy.ServerTailnetIP)
+		if err != nil || policy.AllowTailnetHTTP {
+			return errors.New("scheme C requires a pinned HTTPS connection")
+		}
+		if _, err := fieldTarget(ns, dst); err != nil {
+			return errors.New("invalid scheme C field target")
+		}
+	} else if ns.Channel != protocol.TransportModeSchemeATailnetHTTP {
+		return errors.New("unsupported live check transport")
+	}
+	if restart == nil ||
 		policy.TransportMode != ns.Channel || policy.ExpectedServerNodeID != ns.ServerNodeID ||
 		policy.ServerBaseURL != ns.ServerURL || policy.VerifyTailnetPeer == nil || policy.TailnetDialer == nil ||
 		ns.ServerNodeID == ns.LocalNodeID || node.Binding.NodeID != ns.LocalNodeID || node.Binding.TailnetID != ns.TailnetID ||
@@ -49,7 +62,12 @@ func checkSnapshot(ctx context.Context, policy sdk.DialPolicyConfig, ns protocol
 		// Report validates the batch ID, idempotency key, sequence, schema
 		// and conflicts. A snapshot has no events to contribute to counts.
 		ack, err := lite.Report(ctx, policy, agent, batch)
+		var certErr *tls.CertificateVerificationError
 		switch {
+		case errors.As(err, &certErr):
+			return errors.New(stage + ": TLS certificate verification failed; check chain, hostname and validity")
+		case errors.Is(err, sdk.ErrRedirectBlocked):
+			return errors.New(stage + ": refused redirect from private service")
 		case errors.Is(err, sdk.ErrPeerVerificationFailed):
 			return errors.New(stage + ": server identity verification failed")
 		case errors.Is(err, errPinnedRoute):

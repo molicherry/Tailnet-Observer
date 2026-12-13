@@ -16,8 +16,17 @@ import (
 // Require the route selected by Windows to belong to the same official
 // Wintun adapter whose source address we bind. Never change system routes.
 func pinnedIndex(src, dst netip.Addr) (uint32, error) {
+	if !validFieldIP(src) || !validFieldIP(dst) || src.BitLen() != dst.BitLen() || src == dst {
+		return 0, errPinnedRoute
+	}
+	var sa windows.Sockaddr
+	if dst.Is4() {
+		sa = &windows.SockaddrInet4{Addr: dst.As4()}
+	} else {
+		sa = &windows.SockaddrInet6{Addr: dst.As16()}
+	}
 	var index uint32
-	if err := windows.GetBestInterfaceEx(&windows.SockaddrInet4{Addr: dst.As4()}, &index); err != nil || index == 0 || index >= 1<<24 {
+	if err := windows.GetBestInterfaceEx(sa, &index); err != nil || index == 0 || (dst.Is4() && index >= 1<<24) {
 		return 0, errPinnedRoute
 	}
 	return index, checkAdapter(index, src)
@@ -25,7 +34,7 @@ func pinnedIndex(src, dst netip.Addr) (uint32, error) {
 
 func checkLiveInterface(src netip.Addr) error {
 	ifaces, err := net.Interfaces()
-	if err != nil || !src.Is4() {
+	if err != nil || !validFieldIP(src) {
 		return errPinnedRoute
 	}
 	for _, iface := range ifaces {
@@ -59,30 +68,40 @@ func checkAdapter(index uint32, src netip.Addr) error {
 	return errPinnedRoute
 }
 
+// IP_UNICAST_IF takes an IPv4 index in network order. IPV6_UNICAST_IF
+// takes an IPv6 index in host order. Both have option number 31 on Windows.
+func pinnedSocketOption(src netip.Addr, index uint32) (level, value int) {
+	if src.Is4() {
+		return windows.IPPROTO_IP, int(bits.ReverseBytes32(index))
+	}
+	return windows.IPPROTO_IPV6, int(index)
+}
+
 func openPinned(ctx context.Context, src netip.Addr, dst netip.AddrPort) (net.Conn, error) {
 	index, err := pinnedIndex(src, dst.Addr())
 	if err != nil {
 		return nil, err
 	}
-	// Winsock IP_UNICAST_IF requires the IPv4 index in network byte order.
-	const ipUnicastIF = 31
+	const unicastIF = 31
+	family := fieldNetwork(src)
+	level, value := pinnedSocketOption(src, index)
 	dialer := net.Dialer{
 		Timeout:   10 * time.Second,
 		LocalAddr: net.TCPAddrFromAddrPort(netip.AddrPortFrom(src, 0)),
 		Control: func(network, addr string, raw syscall.RawConn) error {
-			if network != "tcp4" || addr != dst.String() {
+			if network != family || addr != dst.String() {
 				return errPinnedRoute
 			}
 			var bindErr error
 			if err := raw.Control(func(fd uintptr) {
-				bindErr = windows.SetsockoptInt(windows.Handle(fd), windows.IPPROTO_IP, ipUnicastIF, int(bits.ReverseBytes32(index)))
+				bindErr = windows.SetsockoptInt(windows.Handle(fd), level, unicastIF, value)
 			}); err != nil || bindErr != nil {
 				return errPinnedRoute
 			}
 			return nil
 		},
 	}
-	conn, err := dialer.DialContext(ctx, "tcp4", dst.String())
+	conn, err := dialer.DialContext(ctx, family, dst.String())
 	if err != nil {
 		if errors.Is(err, errPinnedRoute) {
 			return nil, errPinnedRoute

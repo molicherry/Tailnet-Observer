@@ -36,8 +36,14 @@ var errFieldPair = errors.New("invalid pairing data; use the two lines from this
 
 // Operators transfer the two public lines via a trusted SSH console.
 // Never encode a bearer token, login URL or private key in these lines.
-func publicLine(prefix string, n liveNode, key *ecdh.PublicKey, request string) string {
-	body := []byte(n.id + "|" + n.tailnet + "|" + n.ip.String() + "|")
+func publicLine(prefix string, n liveNode, key *ecdh.PublicKey, request, domain string) string {
+	// The extension cannot be a v1 node ID. An A-only host rejects it
+	// before enrollment. The unextended A transcript stays byte-compatible.
+	var body []byte
+	if domain != "" {
+		body = []byte("!C1|" + domain + "|")
+	}
+	body = append(body, n.id+"|"+n.tailnet+"|"+n.ip.String()+"|"...)
 	body = append(body, key.Bytes()...)
 	if request != "" {
 		sum := sha256.Sum256([]byte(request))
@@ -46,99 +52,114 @@ func publicLine(prefix string, n liveNode, key *ecdh.PublicKey, request string) 
 	return prefix + base64.RawURLEncoding.EncodeToString(body)
 }
 
-func validFieldNode(n liveNode) bool {
-	return ingest.ValidID(n.id) && ingest.ValidID(n.tailnet) && n.ip.Is4() && protocol.IsTailnetIP(n.ip)
+func validFieldNode(n liveNode, domain string) bool {
+	return ingest.ValidID(n.id) && ingest.ValidID(n.tailnet) && validFieldIP(n.ip) &&
+		((domain == "" && n.ip.Is4()) || validFieldDomain(domain))
 }
 
-func parseFieldLine(line, prefix, request string) (liveNode, *ecdh.PublicKey, error) {
+type fieldHello struct {
+	node   liveNode
+	key    *ecdh.PublicKey
+	domain string
+}
+
+func parseFieldLine(line, prefix, request string) (fieldHello, error) {
 	encoded, ok := strings.CutPrefix(line, prefix)
-	if !ok || len(line) > maxFieldLine {
-		return liveNode{}, nil, errFieldPair
+	if !ok || len(line) >= maxFieldLine {
+		return fieldHello{}, errFieldPair
 	}
 	body, err := base64.RawURLEncoding.Strict().DecodeString(encoded)
 	if err != nil || base64.RawURLEncoding.EncodeToString(body) != encoded {
-		return liveNode{}, nil, errFieldPair
+		return fieldHello{}, errFieldPair
+	}
+	domain := ""
+	if rest, extended := bytes.CutPrefix(body, []byte("!C1|")); extended {
+		raw, payload, found := bytes.Cut(rest, []byte{'|'})
+		if !found || len(raw) == 0 {
+			return fieldHello{}, errFieldPair
+		}
+		domain, body = string(raw), payload
 	}
 	parts := bytes.SplitN(body, []byte{'|'}, 4)
 	if len(parts) != 4 {
-		return liveNode{}, nil, errFieldPair
+		return fieldHello{}, errFieldPair
 	}
 	ip, err := netip.ParseAddr(string(parts[2]))
 	n := liveNode{id: string(parts[0]), tailnet: string(parts[1]), ip: ip}
-	if err != nil || !validFieldNode(n) {
-		return liveNode{}, nil, errFieldPair
+	if err != nil || !validFieldNode(n, domain) {
+		return fieldHello{}, errFieldPair
 	}
 	keyData := parts[3]
 	if request != "" {
 		sum := sha256.Sum256([]byte(request))
 		if len(keyData) != 32+len(sum) || !bytes.Equal(keyData[32:], sum[:]) {
-			return liveNode{}, nil, errFieldPair
+			return fieldHello{}, errFieldPair
 		}
 		keyData = keyData[:32]
 	}
 	key, err := ecdh.X25519().NewPublicKey(keyData)
-	if err != nil || publicLine(prefix, n, key, request) != line {
-		return liveNode{}, nil, errFieldPair
+	if err != nil || publicLine(prefix, n, key, request, domain) != line {
+		return fieldHello{}, errFieldPair
 	}
-	return n, key, nil
+	return fieldHello{n, key, domain}, nil
 }
 
-func validateFieldRequest(s string) error {
-	_, peer, err := parseFieldLine(s, windowsPrefix, "")
+func validateFieldRequest(s string) (fieldHello, error) {
+	hello, err := parseFieldLine(s, windowsPrefix, "")
 	if err != nil {
-		return err
+		return fieldHello{}, err
 	}
 	// X25519 rejects low-order points at ECDH time. Check before
 	// requesting approval for a new server, using a throwaway key.
 	test, err := ecdh.X25519().GenerateKey(rand.Reader)
 	if err != nil {
-		return errFieldPair
+		return fieldHello{}, errFieldPair
 	}
-	check, err := test.ECDH(peer)
+	check, err := test.ECDH(hello.key)
 	clear(check)
 	if err != nil {
-		return errFieldPair
+		return fieldHello{}, errFieldPair
 	}
-	return nil
+	return hello, nil
 }
 
-func startFieldPair(src liveNode) (string, func(string) (fieldPair, error), error) {
-	if !validFieldNode(src) {
+func startFieldPair(src liveNode, domain string) (string, func(string) (fieldPair, error), error) {
+	if !validFieldNode(src, domain) {
 		return "", nil, errFieldPair
 	}
 	priv, err := ecdh.X25519().GenerateKey(rand.Reader)
 	if err != nil {
 		return "", nil, errFieldPair
 	}
-	req := publicLine(windowsPrefix, src, priv.PublicKey(), "")
+	req := publicLine(windowsPrefix, src, priv.PublicKey(), "", domain)
 	return req, func(resp string) (fieldPair, error) {
-		dst, key, err := parseFieldLine(resp, linuxPrefix, req)
-		if err != nil {
-			return fieldPair{}, err
+		reply, err := parseFieldLine(resp, linuxPrefix, req)
+		if err != nil || reply.domain != domain {
+			return fieldPair{}, errFieldPair
 		}
-		return deriveFieldPair(src, dst, req, resp, priv, key)
+		return deriveFieldPair(src, reply.node, req, resp, priv, reply.key, domain)
 	}, nil
 }
 
 func acceptFieldPair(req string, dst liveNode) (string, fieldPair, error) {
-	src, key, err := parseFieldLine(req, windowsPrefix, "")
-	if err != nil || !validFieldNode(dst) {
+	hello, err := parseFieldLine(req, windowsPrefix, "")
+	if err != nil || !validFieldNode(dst, hello.domain) {
 		return "", fieldPair{}, errFieldPair
 	}
 	priv, err := ecdh.X25519().GenerateKey(rand.Reader)
 	if err != nil {
 		return "", fieldPair{}, errFieldPair
 	}
-	resp := publicLine(linuxPrefix, dst, priv.PublicKey(), req)
-	pair, err := deriveFieldPair(src, dst, req, resp, priv, key)
+	resp := publicLine(linuxPrefix, dst, priv.PublicKey(), req, hello.domain)
+	pair, err := deriveFieldPair(hello.node, dst, req, resp, priv, hello.key, hello.domain)
 	if err != nil {
 		return "", fieldPair{}, err
 	}
 	return resp, pair, nil
 }
 
-func deriveFieldPair(src, dst liveNode, req, resp string, priv *ecdh.PrivateKey, remote *ecdh.PublicKey) (fieldPair, error) {
-	if src.tailnet != dst.tailnet || src.id == dst.id || src.ip == dst.ip || priv.PublicKey().Equal(remote) {
+func deriveFieldPair(src, dst liveNode, req, resp string, priv *ecdh.PrivateKey, remote *ecdh.PublicKey, domain string) (fieldPair, error) {
+	if src.tailnet != dst.tailnet || src.id == dst.id || src.ip == dst.ip || src.ip.BitLen() != dst.ip.BitLen() || priv.PublicKey().Equal(remote) {
 		return fieldPair{}, errFieldPair
 	}
 	secret, err := priv.ECDH(remote)
@@ -155,13 +176,22 @@ func deriveFieldPair(src, dst liveNode, req, resp string, priv *ecdh.PrivateKey,
 	}
 	defer clear(key)
 	h := hex.EncodeToString
+	ns := protocol.NamespaceBinding{
+		ServerNodeID: dst.id, TailnetID: src.tailnet, LocalNodeID: src.id, InstanceID: h(key[80:96]),
+	}
+	if domain != "" {
+		ns.Channel = protocol.TransportModeSchemeCPublicDomainHTTPS
+		ns.ServerURL = "https://" + domain + ":8080"
+	} else {
+		ns.Channel = protocol.TransportModeSchemeATailnetHTTP
+		ns.ServerURL = "http://" + netip.AddrPortFrom(dst.ip, fieldPort).String()
+	}
+	if _, err := fieldTarget(ns, dst.ip); err != nil {
+		return fieldPair{}, err
+	}
 	return fieldPair{
-		src: src, dst: dst, writer: h(key[:32]), reader: h(key[32:64]),
+		src: src, dst: dst, ns: ns, writer: h(key[:32]), reader: h(key[32:64]),
 		agentID: h(key[64:80]), fingerprint: h(key[96:100]), restartCode: h(key[100:104]),
-		ns: protocol.NamespaceBinding{
-			ServerNodeID: dst.id, TailnetID: src.tailnet, LocalNodeID: src.id, InstanceID: h(key[80:96]),
-			ServerURL: "http://" + netip.AddrPortFrom(dst.ip, 8080).String(), Channel: protocol.TransportModeSchemeATailnetHTTP,
-		},
 	}, nil
 }
 

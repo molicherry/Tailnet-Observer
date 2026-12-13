@@ -1,6 +1,6 @@
 #Requires -Version 5.1
 <#
-Run the attended Scheme A check against a pre-staged Linux binary.
+Run the attended Scheme A or C check against a pre-staged Linux binary.
 Use only a trusted kit and the verified Talus Connect installation.
 This launcher never reads Talus settings or Tailscale credentials.
 #>
@@ -11,9 +11,21 @@ param(
     [Parameter(Mandatory)][ValidateNotNullOrEmpty()][string]$PluginDir,
     [ValidateSet('amd64','arm64')][string]$LinuxArch = 'amd64',
     [string]$KitDir = '',
+    [ValidateNotNullOrEmpty()][string]$HttpsDomain,
+    [switch]$IPv6,
     [switch]$CheckOnly
 )
 $ErrorActionPreference = 'Stop'
+$options = @()
+if ($PSBoundParameters.ContainsKey('HttpsDomain')) {
+    if ($HttpsDomain -cnotmatch '^[a-z0-9.-]{1,253}$') {
+        throw 'Supply a lowercase DNS name without scheme, port or path'
+    }
+    $options = @('--https', $HttpsDomain)
+    if ($IPv6) { $options += '--ipv6' }
+} elseif ($IPv6) {
+    throw 'IPv6 requires Scheme C with -HttpsDomain'
+}
 if ($ServerName -match '[\x00-\x1f]' -or $ServerName.Length -gt 256) {
     throw 'Invalid server name'
 }
@@ -60,8 +72,10 @@ $null = Get-FieldArtifactHash $client
 $sha = Get-FieldArtifactHash (Join-Path $KitDir $linux)
 $target = "/tmp/$linux-$($sha.Substring(0,12))"
 if ($CheckOnly) {
+    & $client field-plan @options
+    if ($LASTEXITCODE -ne 0) { throw 'Field transport preflight failed' }
     Write-Output "Local checks passed. Expected remote file $target"
     return
 }
-& $client field-auto $adapter $ServerId $ServerName $target $sha
+& $client field-auto $adapter $ServerId $ServerName $target $sha @options
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

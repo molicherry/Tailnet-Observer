@@ -2,7 +2,7 @@
 
 # Tailnet Observer（简体中文简介）
 
-> **Phase 2 开发中。** 可按[本地验证指南](../PHASE2-LOCAL.md)采集一份 Lite 被动快照、导入 SQLite 并查询节点。Windows Lite 与 Linux 临时节点上的[私有 tsnet 服务原型](../../integrations/tsnetserver/README.md)已通过[方案 A 跨主机实测](../../test/phase0/SCHEME-A-CROSS-HOST-2026-12-12.md)。常驻服务需要已授权的专用节点。方案 C 实网验证、Web 后台及发布包仍待完成。
+> **Phase 2 开发中。** 可按[本地验证指南](../PHASE2-LOCAL.md)采集一份 Lite 被动快照、导入 SQLite 并查询节点。Windows Lite 与 Linux 临时节点上的[私有 tsnet 服务原型](../../integrations/tsnetserver/README.md)已通过[方案 A 跨主机实测](../../test/phase0/SCHEME-A-CROSS-HOST-2026-12-12.md)。常驻服务需要已授权的专用节点。[方案 C 测试包](../SCHEME-C-FIELD-TEST.md)支持通过 Tailnet IPv4 和 IPv6 验证 HTTPS。公共 CA 实网验证、Web 后台及发布包仍待完成。
 >
 > 参见 [Phase 0 有条件准出评审](../PHASE0-EXIT-REVIEW.md)、[Phase 1 协议与 SDK](../adr/0003-phase1-protocol-sdk-freeze.md) 及[路线图](../ROADMAP.md)。
 

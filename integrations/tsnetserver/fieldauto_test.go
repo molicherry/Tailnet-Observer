@@ -50,8 +50,12 @@ const bridgeTestURL = "https://login.tailscale.com/a/example-only"
 func TestFieldBridgeExchange(t *testing.T) {
 	src := liveNode{id: "client", tailnet: "tn", ip: netip.MustParseAddr("100.64.0.2")}
 	dst := liveNode{id: "server", tailnet: "tn", ip: netip.MustParseAddr("100.64.0.3")}
-	for _, mode := range []string{"success", "bad fingerprint", "duplicate pair", "wrong restart", "duplicate restart", "missing cleanup"} {
+	for _, mode := range []string{"success", "HTTPS", "bad fingerprint", "duplicate pair", "wrong restart", "duplicate restart", "missing cleanup"} {
 		t.Run(mode, func(t *testing.T) {
+			domain := ""
+			if mode == "HTTPS" {
+				domain = "observer.example.com"
+			}
 			// Add each response only when the preceding command arrives. The
 			// host derives its own fresh keys from the actual client request.
 			events := bytes.NewBufferString("READY\n")
@@ -63,7 +67,7 @@ func TestFieldBridgeExchange(t *testing.T) {
 				switch step {
 				case 1:
 					req, ok := strings.CutSuffix(line, "\n")
-					if !ok || validateFieldRequest(req) != nil {
+					if hello, err := validateFieldRequest(req); !ok || err != nil || hello.domain != domain {
 						t.Fatal("invalid or additional outgoing request")
 					}
 					var err error
@@ -110,7 +114,7 @@ func TestFieldBridgeExchange(t *testing.T) {
 				return nil
 			})
 			b := newFieldBridge(in, events)
-			client, err := b.pair(src, func(link string) error {
+			client, err := b.pair(src, domain, func(link string) error {
 				approvals++
 				if link != bridgeTestURL {
 					t.Fatal("wrong approval destination")
@@ -141,7 +145,7 @@ func TestFieldBridgeExchange(t *testing.T) {
 					}
 				}
 			}
-			if (err == nil) != (mode == "success") {
+			if (err == nil) != (mode == "success" || mode == "HTTPS") {
 				t.Fatal("incorrect bridge outcome")
 			}
 			if err != nil {
@@ -177,7 +181,7 @@ func TestFieldBridgeRejectsUntrustedFrames(t *testing.T) {
 			var out bytes.Buffer
 			b := newFieldBridge(&out, strings.NewReader(tc.frames))
 			calls := 0
-			p, err := b.pair(src, func(link string) error {
+			p, err := b.pair(src, "", func(link string) error {
 				calls++
 				if link != bridgeTestURL {
 					t.Fatal("invalid approval URL reached browser callback")
@@ -199,7 +203,7 @@ func TestFieldBridgeRejectsUntrustedFrames(t *testing.T) {
 				}
 			}
 			if strings.HasPrefix(tc.frames, "READY\n") {
-				if validateFieldRequest(strings.TrimSuffix(out.String(), "\n")) != nil {
+				if _, err := validateFieldRequest(strings.TrimSuffix(out.String(), "\n")); err != nil {
 					t.Fatal("unexpected outgoing frame")
 				}
 			} else if out.Len() != 0 {

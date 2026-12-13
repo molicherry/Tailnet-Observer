@@ -1,6 +1,7 @@
 # Phase 0 技术准入验证报告（G07：信任边界、Origin 隔离、时钟质量与队列隔离）
 
 - **Gate ID**：`G07`
+- **2026-12-13 补充**　[方案 C 预检](../SCHEME-C-LOCAL-2026-12-13.md)覆盖离线 HTTPS 防降级、重开后证书校验及实际 Windows 双栈路由复核。未验证真实 HTTPS 服务或 Tunnel。
 - **2026-12-12 补充**　[本机 LocalAPI 比对](../LOCAL-2026-12-12.md)使用模拟端口。方案 A 的[同机实测](../SCHEME-A-2026-12-12.md)与 [Windows Lite 到 Linux 的跨主机实测](../SCHEME-A-CROSS-HOST-2026-12-12.md)均通过真实 tsnet 入站身份校验、读写隔离、重放和服务重连检查。Tunnel 验收仍待执行。
 - **日期**：2026-12-10
 - **状态**　`IN_PROGRESS`（本地所有信任边界、TLS/SNI 覆盖、直调防降级、Origin 路径归一化防火墙、SessionGuard、Manager 审批隔离、T77 时钟估计、有界队列、目标切换隔离、公网回退策略与脱敏测试已在 `-race` 下全部通过。方案 A 已验证真实 `tsnet` 入站 `WhoIs`，方案 C 与 `cloudflared` 的 Docker `observer-origin` 隔离验证仍待完成。）

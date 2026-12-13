@@ -61,7 +61,7 @@ func (b fieldBridge) next() (string, error) {
 	return line, nil
 }
 
-func (b fieldBridge) pair(src liveNode, approve func(string) error) (fieldPair, error) {
+func (b fieldBridge) pair(src liveNode, domain string, approve func(string) error) (fieldPair, error) {
 	const empty = "unexpected private session response"
 	ready, err := b.next()
 	if err != nil {
@@ -70,7 +70,7 @@ func (b fieldBridge) pair(src liveNode, approve func(string) error) (fieldPair, 
 	if ready != "READY" {
 		return fieldPair{}, errors.New(empty)
 	}
-	request, finish, err := startFieldPair(src)
+	request, finish, err := startFieldPair(src, domain)
 	if err != nil {
 		return fieldPair{}, errors.New("cannot start private pairing")
 	}
@@ -79,6 +79,9 @@ func (b fieldBridge) pair(src liveNode, approve func(string) error) (fieldPair, 
 	}
 	login, err := b.next()
 	if err != nil {
+		if domain != "" {
+			return fieldPair{}, errors.Join(err, errors.New("before approval, verify the Linux account and run field-cert-check locally on Linux"))
+		}
 		return fieldPair{}, err
 	}
 	link, ok := strings.CutPrefix(login, "LOGIN ")
@@ -147,9 +150,14 @@ func validAutoTarget(args []string) bool {
 }
 
 func autoField(parent context.Context, args []string) error {
-	if len(args) != 5 || !validAutoTarget(args[1:]) {
-		return errors.New("usage: field-auto PLUGIN_DIR SERVER_ID NAME /tmp/observer-check-linux-ARCH-SHA_PREFIX SHA256")
+	if len(args) < 5 || !validAutoTarget(args[1:5]) {
+		return errors.New("usage: field-auto PLUGIN_DIR SERVER_ID NAME /tmp/observer-check-linux-ARCH-SHA_PREFIX SHA256 [--https DOMAIN [--ipv6]]")
 	}
+	opts, err := parseFieldOptions(args[5:])
+	if err != nil {
+		return err
+	}
+	fmt.Println(opts.summary())
 	if runtime.GOOS != "windows" || !localRoot(args[0]) {
 		return errors.New("field-auto needs Windows and a trusted absolute local Talus Connect directory")
 	}
@@ -159,7 +167,7 @@ func autoField(parent context.Context, args []string) error {
 	ctx, cancel := context.WithTimeout(parent, 20*time.Minute)
 	defer cancel()
 	client := new(local.Client)
-	src, err := installedNode(ctx, client)
+	src, err := installedNode(ctx, client, opts.ipv6)
 	if err != nil {
 		return err
 	}
@@ -167,7 +175,9 @@ func autoField(parent context.Context, args []string) error {
 	if info, e := os.Lstat(bridge); e != nil || !info.Mode().IsRegular() {
 		return errors.New("Talus Connect field adapter missing; verify the installed plugin directory")
 	}
-	cmd := exec.CommandContext(ctx, "node", append([]string{bridge}, args[1:]...)...)
+	// Domain and address family travel only in the authenticated pairing
+	// transcript. The SSH adapter still receives exactly four arguments.
+	cmd := exec.CommandContext(ctx, "node", append([]string{bridge}, args[1:5]...)...)
 	cmd.WaitDelay = 3 * time.Second
 	cmd.Dir = args[0]
 	in, err := cmd.StdinPipe()
@@ -184,7 +194,7 @@ func autoField(parent context.Context, args []string) error {
 	fmt.Println("Windows client verified. Checking the remote test program and SSH terminal.")
 	b := newFieldBridge(in, out)
 	test := func() error {
-		pair, err := b.pair(src, func(link string) error {
+		pair, err := b.pair(src, opts.domain, func(link string) error {
 			if err := openApproval(link); err != nil {
 				return err
 			}

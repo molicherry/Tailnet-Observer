@@ -10,8 +10,8 @@ import (
 func TestFieldPairRejectsCrossedRunsAndIdentities(t *testing.T) {
 	src := liveNode{id: "client", tailnet: "tn", ip: netip.MustParseAddr("100.64.0.2")}
 	dst := liveNode{id: "server", tailnet: "tn", ip: netip.MustParseAddr("100.64.0.3")}
-	req, finish, err := startFieldPair(src)
-	if err != nil || validateFieldRequest(req) != nil {
+	req, finish, err := startFieldPair(src, "")
+	if _, checkErr := validateFieldRequest(req); err != nil || checkErr != nil {
 		t.Fatal("fresh request rejected")
 	}
 	resp, host, err := acceptFieldPair(req, dst)
@@ -21,7 +21,7 @@ func TestFieldPairRejectsCrossedRunsAndIdentities(t *testing.T) {
 	if len(host.writer) != 64 || len(host.reader) != 64 || host.writer == host.reader || len(host.restartCode) != 8 || len(host.fingerprint) != 8 {
 		t.Fatal("incorrect role separation or confirmation length")
 	}
-	second, finishSecond, err := startFieldPair(src)
+	second, finishSecond, err := startFieldPair(src, "")
 	if err != nil || second == req {
 		t.Fatal("missing fresh initiator key")
 	}
@@ -48,12 +48,12 @@ func TestFieldPairRejectsCrossedRunsAndIdentities(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, bad := range []string{"", resp, req + "=", req + "\n", req[:len(req)-1], strings.Repeat("a", 1025), publicLine(windowsPrefix, src, zero, "")} {
-		if validateFieldRequest(bad) == nil {
+	for _, bad := range []string{"", resp, req + "=", req + "\n", req[:len(req)-1], strings.Repeat("a", 1025), publicLine(windowsPrefix, src, zero, "", "")} {
+		if _, err := validateFieldRequest(bad); err == nil {
 			t.Fatal("accepted invalid request before authorization")
 		}
 	}
-	for _, bad := range []string{"", req, resp + "=", resp[:len(resp)-1], publicLine(linuxPrefix, dst, zero, req)} {
+	for _, bad := range []string{"", req, resp + "=", resp[:len(resp)-1], publicLine(linuxPrefix, dst, zero, req, "")} {
 		if _, err := finish(bad); err == nil {
 			t.Fatal("accepted invalid response")
 		}

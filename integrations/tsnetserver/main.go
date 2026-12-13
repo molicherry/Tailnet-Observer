@@ -35,18 +35,42 @@ func run(ctx context.Context, args []string) (err error) {
 	if len(args) != 0 && args[0] == "field-auto" {
 		return autoField(ctx, args[1:])
 	}
+	if len(args) != 0 && args[0] == "field-plan" {
+		opts, err := parseFieldOptions(args[1:])
+		if err != nil {
+			return err
+		}
+		fmt.Println(opts.summary())
+		if opts.domain != "" {
+			fmt.Println("Verify the Linux certificate separately with field-cert-check.")
+		}
+		return nil
+	}
+	if len(args) != 0 && args[0] == "field-send" {
+		opts, err := parseFieldOptions(args[1:])
+		if err != nil {
+			return err
+		}
+		return fieldSender(ctx, opts)
+	}
+	if len(args) == 2 && args[0] == "field-cert-check" {
+		fmt.Println(fieldCTNotice)
+		if _, err := fieldCertificate(ctx, args[1]); err != nil {
+			return err
+		}
+		fmt.Println("Scheme C certificate, chain, hostname and private key verified locally. No network test performed.")
+		return nil
+	}
 	if len(args) == 1 {
 		switch args[0] {
 		case "live-check":
 			return runLive(ctx)
 		case "field-host":
 			return fieldHost(ctx)
-		case "field-send":
-			return fieldSender(ctx)
 		}
 	}
 	if len(args) != 2 || args[0] != "serve" {
-		return errors.New("usage: tsnetserver serve ABSOLUTE_PRIVATE_DIRECTORY | live-check | field-host | field-send | field-auto PLUGIN_DIR SERVER_ID NAME REMOTE_FILE SHA256")
+		return errors.New("usage: tsnetserver serve ABSOLUTE_PRIVATE_DIRECTORY | live-check | field-host | field-cert-check DOMAIN | field-plan [--https DOMAIN [--ipv6]] | field-send [--https DOMAIN [--ipv6]] | field-auto PLUGIN_DIR SERVER_ID NAME REMOTE_FILE SHA256 [--https DOMAIN [--ipv6]]")
 	}
 	root := args[1]
 	cfg, err := loadConfig(root)
