@@ -33,14 +33,14 @@ func newFieldBridge(input io.Writer, events io.Reader) fieldBridge {
 
 func (b fieldBridge) send(line string) error {
 	if _, err := fmt.Fprintln(b.input, line); err != nil {
-		return errors.New("private test session input failed")
+		return errors.New("private session input failed")
 	}
 	return nil
 }
 
 func (b fieldBridge) next() (string, error) {
 	if !b.events.Scan() {
-		return "", errors.New("private test session closed or sent an invalid frame")
+		return "", errors.New("private session closed or sent an invalid frame")
 	}
 	line := b.events.Text()
 	switch line {
@@ -49,11 +49,11 @@ func (b fieldBridge) next() (string, error) {
 	case "FAIL target":
 		return "", errors.New("Talus server identity, host trust or local SSH permission check failed")
 	case "FAIL preflight":
-		return "", errors.New("remote test file, checksum, ownership or execution check failed")
+		return "", errors.New("remote file, checksum, ownership or execution check failed")
 	case "FAIL timeout":
-		return "", errors.New("private test session timed out")
+		return "", errors.New("private session timed out")
 	case "FAIL protocol":
-		return "", errors.New("unexpected field-host output or missing remote receipt")
+		return "", errors.New("unexpected remote output or missing receipt")
 	}
 	if strings.HasPrefix(line, "FAIL") {
 		return "", errors.New("Talus terminal connection failed")
@@ -62,6 +62,10 @@ func (b fieldBridge) next() (string, error) {
 }
 
 func (b fieldBridge) pair(src liveNode, domain string, approve func(string) error) (fieldPair, error) {
+	return b.pairWith(testPairing, src, domain, approve)
+}
+
+func (b fieldBridge) pairWith(mode pairProtocol, src liveNode, domain string, approve func(string) error) (fieldPair, error) {
 	const empty = "unexpected private session response"
 	ready, err := b.next()
 	if err != nil {
@@ -70,30 +74,39 @@ func (b fieldBridge) pair(src liveNode, domain string, approve func(string) erro
 	if ready != "READY" {
 		return fieldPair{}, errors.New(empty)
 	}
-	request, finish, err := startFieldPair(src, domain)
+	request, finish, err := mode.start(src, domain)
 	if err != nil {
 		return fieldPair{}, errors.New("cannot start private pairing")
 	}
 	if err := b.send(request); err != nil {
 		return fieldPair{}, err
 	}
-	login, err := b.next()
+	response, err := b.next()
 	if err != nil {
 		if domain != "" {
 			return fieldPair{}, errors.Join(err, errors.New("before approval, verify the Linux account and run field-cert-check locally on Linux"))
 		}
 		return fieldPair{}, err
 	}
-	link, ok := strings.CutPrefix(login, "LOGIN ")
-	if !ok || !approvalURL.MatchString(link) {
-		return fieldPair{}, errors.New("refused unexpected Tailscale login destination")
+	// Only server-init may resume a previously approved, still unpaired node.
+	if link, ok := strings.CutPrefix(response, "LOGIN "); ok || mode != servicePairing {
+		if !ok || !approvalURL.MatchString(link) {
+			return fieldPair{}, errors.New("refused unexpected Tailscale login destination")
+		}
+		if approve(link) != nil {
+			return fieldPair{}, errors.New("cannot open the private approval page")
+		}
+		response, err = b.next()
+		if err != nil {
+			return fieldPair{}, err
+		}
 	}
-	if approve(link) != nil {
-		return fieldPair{}, errors.New("cannot open the private approval page")
-	}
-	response, err := b.next()
-	if err != nil {
-		return fieldPair{}, err
+	if mode == servicePairing {
+		line, ok := strings.CutPrefix(response, "PAIR ")
+		if !ok {
+			return fieldPair{}, errors.New(empty)
+		}
+		return finishServicePair(line, finish)
 	}
 	fields := strings.Split(response, " ")
 	if len(fields) != 3 || fields[0] != "PAIR" || !strings.HasPrefix(fields[1], linuxPrefix) {
@@ -144,9 +157,13 @@ func validAutoTarget(args []string) bool {
 		!fieldHostSHA.MatchString(args[3]) || !strings.HasSuffix(args[2], "-"+args[3][:12]) {
 		return false
 	}
-	id, err := strconv.ParseUint(args[0], 10, 53)
-	return err == nil && id > 0 && args[0] == strconv.FormatUint(id, 10) &&
-		len(args[1]) > 0 && len(args[1]) <= 256 && !strings.ContainsAny(args[1], "\x00\r\n")
+	return validTalusServer(args[0], args[1])
+}
+
+func validTalusServer(id, name string) bool {
+	n, err := strconv.ParseUint(id, 10, 53)
+	return err == nil && n > 0 && id == strconv.FormatUint(n, 10) &&
+		len(name) > 0 && len(name) <= 256 && !strings.ContainsAny(name, "\x00\r\n")
 }
 
 func autoField(parent context.Context, args []string) error {
@@ -171,36 +188,11 @@ func autoField(parent context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	bridge := filepath.Join(args[0], "server", "field-terminal.mjs")
-	if info, e := os.Lstat(bridge); e != nil || !info.Mode().IsRegular() {
-		return errors.New("Talus Connect field adapter missing; verify the installed plugin directory")
-	}
 	// Domain and address family travel only in the authenticated pairing
 	// transcript. The SSH adapter still receives exactly four arguments.
-	cmd := exec.CommandContext(ctx, "node", append([]string{bridge}, args[1:5]...)...)
-	cmd.WaitDelay = 3 * time.Second
-	cmd.Dir = args[0]
-	in, err := cmd.StdinPipe()
-	if err != nil {
-		return errors.New("cannot create private test input")
-	}
-	out, err := cmd.StdoutPipe()
-	if err != nil {
-		return errors.Join(errors.New("cannot create private test output"), in.Close())
-	}
-	if err := cmd.Start(); err != nil {
-		return errors.New("cannot launch the local Talus Connect adapter; check Node.js")
-	}
-	fmt.Println("Windows client verified. Checking the remote test program and SSH terminal.")
-	b := newFieldBridge(in, out)
-	test := func() error {
-		pair, err := b.pair(src, opts.domain, func(link string) error {
-			if err := openApproval(link); err != nil {
-				return err
-			}
-			fmt.Println("Approve observer-server in the Tailscale browser window. No codes are needed.")
-			return nil
-		})
+	err = runTalusAdapter(ctx, args[0], "field-terminal.mjs", args[1:5], func(b fieldBridge) error {
+		fmt.Println("Windows client verified. Checking the remote test program and SSH terminal.")
+		pair, err := b.pair(src, opts.domain, approveObserver)
 		if err != nil {
 			return err
 		}
@@ -213,12 +205,50 @@ func autoField(parent context.Context, args []string) error {
 		}
 		fmt.Println("New connection, persisted snapshot and replay verified. Checking cleanup.")
 		return b.finish()
+	})
+	if err != nil {
+		return err
 	}
-	result := test()
-	// Closing input asks the companion to close SSH on a failed check. The
-	// remote test also reacts to SIGHUP and has its own independent deadline.
+	fmt.Println("Temporary node logout, database cleanup and remote exit confirmed.\nPASS")
+	return nil
+}
+
+func approveObserver(link string) error {
+	if err := openApproval(link); err != nil {
+		return err
+	}
+	fmt.Println("Approve observer-server in the Tailscale browser window. No codes are needed.")
+	return nil
+}
+
+func runTalusAdapter(parent context.Context, dir, script string, args []string, exchange func(fieldBridge) error) error {
+	ctx, cancel := context.WithCancel(parent)
+	defer cancel()
+	bridge := filepath.Join(dir, "server", script)
+	if info, e := os.Lstat(bridge); e != nil || !info.Mode().IsRegular() {
+		return errors.New("Talus Connect adapter missing; verify the installed plugin directory")
+	}
+	cmd := exec.CommandContext(ctx, "node", append([]string{bridge}, args...)...)
+	cmd.WaitDelay = 3 * time.Second
+	cmd.Dir = dir
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		return errors.New("cannot create private input")
+	}
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		if in.Close() != nil {
+			return errors.New("cannot close private input")
+		}
+		return errors.New("cannot create private output")
+	}
+	if err := cmd.Start(); err != nil {
+		return errors.New("cannot launch the local Talus Connect adapter; check Node.js")
+	}
+	result := exchange(newFieldBridge(in, out))
+	// EOF asks the companion to close SSH on a failed exchange.
 	if closeErr := in.Close(); closeErr != nil && result == nil {
-		result = errors.New("private test channel close failed")
+		result = errors.New("private channel close failed")
 	}
 	stop := time.AfterFunc(10*time.Second, cancel)
 	waitErr := cmd.Wait()
@@ -229,6 +259,5 @@ func autoField(parent context.Context, args []string) error {
 	if waitErr != nil || ctx.Err() != nil {
 		return errors.New("Talus adapter did not exit cleanly")
 	}
-	fmt.Println("Temporary node logout, database cleanup and remote exit confirmed.\nPASS")
 	return nil
 }

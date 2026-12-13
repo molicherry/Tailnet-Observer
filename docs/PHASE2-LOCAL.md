@@ -41,7 +41,7 @@ $nodes.snapshot.peers | Format-Table peer_node_id, path_type, activity, rtt_ms
 
 - `-tailnet-id` 是操作者选定的本地命名空间标签，不能用作网络身份凭证。单库绑定一个标签。切换网络请另指定专用 `-data-dir`。
 - 默认数据库是 `server/data/local/local-snapshots.sqlite`。本地导入仅接受可信操作者的输入，不可接到网络服务。每次导入视为一次新的本地采样会话。读取结果是最后保存的快照，接收时间不代表当前在线。
-- v1 快照没有独立的整体采样时间，首次接收按批次发送时间排序。已替换会话的重放不会刷新当前快照。对于从未接收过的会话，无法仅凭新的发送时间辨别历史重放。
+- 本地导入的裸快照没有独立的整体采样时间，首次接收按批次发送时间排序。已替换会话的重放不会刷新当前快照。对于从未接收过的会话，无法仅凭新的发送时间辨别历史重放。常驻 Lite 另通过[协议第 8.1 节](PROTOCOL.md)的批次元数据保留原始采样时间。
 
 ## 使用本机已有的 Tailscale 客户端
 
@@ -99,6 +99,12 @@ Windows 竞态测试需要启用 cgo 并准备兼容的 C 编译器。
 或 IPv6 的 HTTPS 通道。离线测试用内存网络和临时证书检查域名、SNI、权限、持久化、
 过期证书、错误签发者和 HTTP 降级。实网测试另需自有域名、公共 CA 证书和 Linux 专用账号。
 
-常驻部署、用户凭据管理、方案 C 实网、Tunnel、持续采集、Web 和通用 CLI 仍待完成。继续按
+## 常驻试用
+
+按 [Linux systemd 安装指南](SYSTEMD.md)和[常驻运行指南](PRIVATE-RUNTIME.md)为
+Server 授权独立节点并配对单个 Windows Lite。常驻模式使用专用状态与数据库，
+不能复用上述临时节点或本地导入库。Lite 默认每 30 秒被动采样，补传保留原始采样时间。
+
+[首装、手动配对和服务重启已通过实测](../test/phase2/PRIVATE-RUNTIME-2026-12-13.md)。自动配对实网、长稳、完整凭据轮换与撤销、方案 C 实网、Tunnel、Web 和通用 CLI 仍待验证或交付。继续按
 [Phase 0 退出评审](PHASE0-EXIT-REVIEW.md) 跟踪。Android 与 Windows 工具条件可用
 [只读清点脚本](../test/phase0/LOCAL-CHECK.md) 检查。

@@ -2,7 +2,9 @@
 
 # Tailnet Observer（简体中文简介）
 
-> **Phase 2 开发中。** 可按[本地验证指南](../PHASE2-LOCAL.md)采集一份 Lite 被动快照、导入 SQLite 并查询节点。Windows Lite 与 Linux 临时节点上的[私有 tsnet 服务原型](../../integrations/tsnetserver/README.md)已通过[方案 A 跨主机实测](../../test/phase0/SCHEME-A-CROSS-HOST-2026-12-12.md)。常驻服务需要已授权的专用节点。[方案 C 测试包](../SCHEME-C-FIELD-TEST.md)支持通过 Tailnet IPv4 和 IPv6 验证 HTTPS。公共 CA 实网验证、Web 后台及发布包仍待完成。
+> **Phase 2 开发中。** [常驻试用包](../PRIVATE-RUNTIME.md)支持一个 Windows Lite 采集端与 [Linux systemd 服务](../SYSTEMD.md)配对。默认方案 A 仅通过已验证的 Tailnet 通道使用 HTTP。可选方案 C 使用自有域名和公共 CA 证书启用 HTTPS。[手动配对与服务重启](../../test/phase2/PRIVATE-RUNTIME-2026-12-13.md)已通过实测。方案 A 还支持使用 Talus Connect 0.5.0 完成首次配对。自动配对实网和长稳验证待完成。
+>
+> [本地验证指南](../PHASE2-LOCAL.md)覆盖单次快照与 SQLite 查询。Windows Lite 已通过连接 Linux 临时节点的[方案 A 跨主机实测](../../test/phase0/SCHEME-A-CROSS-HOST-2026-12-12.md)。[方案 C 实网验证](../SCHEME-C-FIELD-TEST.md)、Web 后台及发布包仍待完成。
 >
 > 参见 [Phase 0 有条件准出评审](../PHASE0-EXIT-REVIEW.md)、[Phase 1 协议与 SDK](../adr/0003-phase1-protocol-sdk-freeze.md) 及[路线图](../ROADMAP.md)。
 
@@ -57,7 +59,8 @@ Tailnet Observer 是一个面向公众发布的开源、自托管、Tailnet 原�
 ├── SECURITY.md               # 安全边界与漏洞响应 SLA（英文主入口）
 ├── CHANGELOG.md              # 变更日志（英文主入口）
 ├── .golangci.yml             # golangci-lint v2 代码检查配置
-├── go.mod                    # Go 模块根（极简外部依赖：仅 hujson；pkg/protocol 与 pkg/sdk 纯标准库实现）
+├── go.mod                    # 根 Go 模块，包含 SQLite 存储依赖
+├── integrations/tsnetserver/ # 私有 Server 与常驻 Windows Lite 独立模块
 ├── cmd/                      # 可执行入口骨架（server、lite、full、manager、runner、cli）
 ├── pkg/                      # 公共协议与非阻塞 Observer SDK
 ├── internal/                 # 严格隔离的内部业务域
@@ -74,7 +77,7 @@ Tailnet Observer 是一个面向公众发布的开源、自托管、Tailnet 原�
 
 ## 本地开发环境与自检
 
-- **Go**：1.26+（当前验证基线 `go1.26.1`）
+- 根模块需要 Go `1.26.1+`，常驻试用包使用 Go `1.27.4`。
 - **Node.js / pnpm**：Node 22+ / pnpm 11+（后续用于 `web/` 与 `desktop/` 前端构建）
 - **Git**：2.40+
 
@@ -83,6 +86,7 @@ Tailnet Observer 是一个面向公众发布的开源、自托管、Tailnet 原�
 ```powershell
 gofmt -l .
 go vet ./...
+go test ./...
 go test -race ./...
 powershell -ExecutionPolicy Bypass -File scripts/check-docs.ps1
 ```

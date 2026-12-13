@@ -1,0 +1,158 @@
+# 单台 Linux Server 与 Windows Lite 常驻试用
+
+适用于 Phase 2，依据 PRD D06、D08、T17、T35、T38、T40、T54、T67、T73、T77、
+AT01、AT06、AT13、AT14、AT23、AT24、ADR-0010 与 ADR-0011。先升级 Server，再启用新版 Lite。
+当前仅支持一台已配对的 Lite，保存最新快照和幂等回执。尚未完成长稳和 G05、G07 全量验收。
+
+## 准备两端
+
+- 按 [Linux 安装与恢复](SYSTEMD.md) 构建、核对 ZIP 的 SHA-256 并完成首次安装。
+  安装后服务处于停止状态，等待首次配对。不要复用临时检查的 `field-host` 或宿主的节点状态。
+- Windows amd64 使用已登录的官方 Tailscale 客户端，当前用户能读取 LocalAPI 和
+  `tailscale status --json`。将同一份已校验的包解压到仅受信任用户可写的固定本地目录。
+  下列 PowerShell 命令在该目录运行。配置目录另行创建，不放在构建或解压目录里。
+- 默认方案 A 使用专用节点的 Tailnet IPv4 和 TCP 8080。允许该 Windows 节点访问此端口，
+  核实同一 Tailnet 内的设备可见性和审批条件。无需为宿主开放公网端口、调整路由或重启宿主 VPN。
+  如需 HTTPS，请在首次配对前阅读下文方案 C 的准备要求。
+
+## 方案 A 首次自动配对
+
+仅对尚未绑定的两端执行一次。已完成配对时直接进入下方的启动验证。
+使用 Talus Connect 0.5.0 或更高版本、Windows 上的 Node.js 24 和完整的同版解压包。
+Linux 已按上文安装，尚未启动。程序默认使用当前用户的
+`%LOCALAPPDATA%\TailnetObserverLite`，可用 `-ProfileDir` 指定新目录。
+
+1. 在 Talus 核对服务器编号、名称和已信任的 SSH 主机密钥。使用已获得授权的 root SSH 连接，
+   需开启插件本机 Exec，具备目标服务器的 `servers:read`、`servers:terminal` 权限。
+   SSH 终端和 Windows 本机均须可信且无额外录制。专用适配器检查 Linux 程序的摘要、
+   属主和目录权限，通过 `setpriv` 切换到专用服务账号，只执行固定的初始化命令。
+2. 在已核验的解压目录中打开 PowerShell。以下参数均为示例，请替换成已核对的值。
+
+   ```powershell
+   $pair = @{
+       PluginDir = 'C:\path\to\talus-connect'
+       ServerId = 1
+       ServerName = 'example-server'
+   }
+   .\start-lite-auto.ps1 @pair -CheckOnly
+   .\start-lite-auto.ps1 @pair
+   ```
+
+3. 第一条脚本命令只检查本地条件。第二条自动交换配对消息。新设备会在系统浏览器中打开
+   Tailscale 官方授权页，核对并批准同一 Tailnet 中的 `observer-server`。若需管理员批准，
+   等待设备审批完成。已完成独立入网、仅需续接配对的节点可能无需再次登录。
+4. 成功退出后再按下文启动服务。自动配对不会启用服务或登记登录任务。终端权限、摘要、
+   主机身份或保存回执校验失败时停止。若本地已保存但远端结果不明确，请先核对双方状态。
+   不要重新执行、替换凭据、关闭校验或将配对内容发给他人。
+
+## 双终端首次绑定
+
+未使用 Talus 或选择方案 C 时，可在未配对的设备上使用以下方式。不需要重复执行两种流程。
+
+在两个可信、无录制的交互终端中操作。两端各有 20 分钟时限，首次入网授权最多等待 10 分钟。
+不要重定向输入输出。配对消息包含设备标识和公钥材料，仅在两个终端之间传递。
+不要把配对消息、登录链接、日志原文、私钥或配对目录发到聊天、工单或仓库。
+
+1. 在 Linux 管理终端中启动初始化，等待输入。
+
+   ```sh
+   runuser -u observer-server -- /usr/local/bin/observer-server server-init /var/lib/observer-server
+   ```
+
+2. 在日常使用的 Windows 用户下开始配对。让程序在已有的父目录下创建专用目录，
+   请勿手工预建、使用共享盘、映射盘或目录链接。
+
+   ```powershell
+   $dir = Join-Path $env:LOCALAPPDATA 'TailnetObserverLite'
+   .\observer-lite.exe lite-init $dir
+   ```
+
+3. 将 Windows 输出的 `TOP1W.` 整行粘贴到 Linux 正在等待的程序中。首次入网时，
+   在受信任的浏览器中打开 Linux 终端显示的官方授权地址，选择与 Windows 相同的 Tailnet，
+   核对并授权独立的 `observer-server` 设备。如需设备审批，等待管理员批准该设备。
+4. 把 Linux 输出的 `TOP1L.` 整行连同空格后的校验值粘贴回 Windows。Windows 验证对端后，
+   用当前用户的 DPAPI 分别加密写入和读取凭据。把保存成功后输出的 `TOP1OK.` 整行粘贴回 Linux。
+   Linux 收到有效回执并复核对端后才写入配置，配置中只存两份令牌的摘要。
+5. 等待两端成功退出。Windows 可用 `.\observer-lite.exe lite-check $dir` 离线验证目录与凭据。
+   此检查不访问网络。日常启动不再执行初始化。
+
+若中断时 Linux 已有完整的 `enrolled-node` 及配套专用身份，且尚无配置或数据库，
+可重试初始化，重新交换本轮消息。Windows 已有配置时使用新目录。若只有不完整的节点状态，
+应由管理员核实设备归属和授权情况后处理，程序不会接管未知身份、覆盖配置或清除历史状态。
+
+## 启动并验证
+
+Linux 在初始化进程退出后启动。专用节点身份和 SQLite 位于 `/var/lib/observer-server`。
+系统服务启动和停止时均保留专用身份。
+
+```sh
+systemctl start observer-server.service
+systemctl is-active observer-server.service
+```
+
+Windows 在前台启动采集。程序立即读取一次，之后每 30 秒采集一次。按 Ctrl+C 停止。
+以下命令使用默认配对目录。若配对时指定了其他目录，请在启动、读回和登记登录任务时
+将 `$dir` 设为当时使用的同一个绝对路径。
+
+```powershell
+$dir = Join-Path $env:LOCALAPPDATA 'TailnetObserverLite'
+.\observer-lite.exe lite-run $dir
+```
+
+见到 `Lite snapshot acknowledged` 后，从同一用户的第二个 PowerShell 窗口在解压目录读回。
+间隔约 40 秒再查一次，核对采样时间和接收时间是否前进。
+
+```powershell
+$dir = Join-Path $env:LOCALAPPDATA 'TailnetObserverLite'
+.\observer-lite.exe lite-status $dir
+Start-Sleep -Seconds 40
+.\observer-lite.exe lite-status $dir
+```
+
+- `Captured` 是原始采样时间，`received` 是当前快照首次被服务端接收的时间，均为 UTC。
+  `peers` 为快照中的对端数量。缓存状态对应采样当时。读到旧快照不能证明 VPN 当前状态。
+- 如需验证重启，在维护窗口暂停 Lite，记下最后一次读回的两个时间。在 Linux 执行
+  `systemctl restart observer-server.service`，待服务就绪后、重启 Lite 前再次读回。
+  两个时间应保持一致。随后恢复 Lite，核实新快照再次推进。
+- 如需验证补传，在维护窗口仅停止 Observer Server，保持两端 Tailscale 运行。等 Lite 采集
+  至少两轮，看到延迟提示后重启服务。观察回执恢复和新快照推进。当前接口只返回最新快照，
+  不能用它证明每个中间批次均成功写入。
+
+## 可选自启
+
+首次读写成功后，可在 Linux 执行 `systemctl enable observer-server.service`。
+Windows 可选择当前用户登录时启动。先停止手动运行的实例，保留已校验的程序目录和配置路径。
+
+```powershell
+$dir = Join-Path $env:LOCALAPPDATA 'TailnetObserverLite'
+.\register-lite-task.ps1 -ProfileDir $dir -CheckOnly
+.\register-lite-task.ps1 -ProfileDir $dir
+```
+
+第一行仅检查本地路径、程序摘要和用户配对凭据。第二行显式登记计划任务
+`Tailnet Observer Lite`，从下次登录开始运行，不覆盖同名任务。任务采用当前用户的有限权限，
+失败后每分钟重试一次，最多三次。停止并取消登录启动可在任务计划程序中停止和禁用该任务。
+注销用户后不保证持续采集。每个配置目录只允许一个写入进程，读回可独立执行。
+
+## 离线与异常处理
+
+- `profile.dpapi` 与当前 Windows 用户、角色和目录绑定。`pending.sqlite` 保存无凭据的快照，
+  依赖专用目录的访问控制，数据库自身未加密。禁止上传或跨用户复制整个目录。
+- 网络暂时不可用时，保留待发批次，按入队顺序退避重试。重启后沿用原幂等键和采样时间。
+  收到匹配回执才确认投递。默认保留 24 小时，批次 JSON 总量最多 64 MiB，另需 SQLite 开销。
+  达到限制时淘汰过期或最早的批次。缓存状态 `buffering` 表示有积压，
+  `degraded_dropped` 表示出现采样缺口或丢弃。采集失败不判定为 VPN 离线。
+- 鉴权失败、绑定冲突或其他不可重试的请求错误会暂停投递。先核对两端版本、节点、时间、
+  权限和证书，再重启 Lite。重新绑定目标时使用新凭据、专用状态和空队列，不迁移旧队列。
+  同一服务的升级和恢复见 [Linux 安装与恢复](SYSTEMD.md)。
+
+## 可选方案 C
+
+**申请证书前请确认自有域名和 SAN 可能永久出现在公开的证书透明度（CT）日志中。**
+准备系统信任的公共 CA 证书，在 Linux 专用状态目录放置 `fullchain.pem` 和 `privkey.pem`，
+由服务账号持有，使用普通文件和 `0600` 权限。不要设置 `SSL_CERT_FILE` 或 `SSL_CERT_DIR`。
+两端的初始化命令均在目录参数后追加相同的 `--https DOMAIN`，将 DOMAIN 替换为自有小写域名。
+若要固定使用 Tailnet IPv6，两端都在最后追加 `--ipv6`。日常启动沿用已保存绑定。
+
+拨号仅走已核实的私有地址和 TCP 8080，保留原始域名的 Host、SNI 和证书验证。
+证书到期、域名或链不匹配时停止连接，无 HTTP 降级或公网回退。证书更新后重启服务并重新验证。

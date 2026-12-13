@@ -147,4 +147,24 @@
 - 批次仅接受 v1 被动 Lite 快照，事件数组须为空，身份、实例及目标命名空间须匹配注册授权。线上报文上限 1 MiB，支持 gzip，解压上限 4 MiB。每次上报至少消耗一个配额。事务提交后返回 200 和 `BatchAck`。同一键重复投递不刷新接收时间，内容冲突返回 409。
 - 节点接口返回当前 Tailnet 的记录数组，包含 `agent_id`、`instance_id`、`node_id`、`snapshot` 和 `received_at`。注册后尚无可用快照时后两项为 null。Agent 凭据不能用于查询。
 
+### 8.1 常驻 Lite 采样时间与补传（T17、T35、T67、T77、AT06、AT14）
+
+按 [ADR-0010](adr/0010-persistent-lite.md)，常驻 Lite 使用已有 v1 快照的
+`latest_diagnostic` 传递采样元数据，事件数组仍为空。应先升级 Server，旧版私有接口会拒绝该字段。
+
+| 字段 | 校验规则 |
+|---|---|
+| `snapshot_id`、`boot_id`、`node_id` | 分别匹配批次 ID、批次中的非空启动 ID 和快照绑定的节点 ID |
+| `captured_at`、`monotonic_offset_ns` | 原始非零 UTC 采样时刻与非负单调偏移，重试时保持不变 |
+| `reporting`、`lifecycle`、`capabilities` | 与该 Lite 快照中的对应字段一致 |
+| `transport_mode` | 与已授权的方案 A 或 C 通道一致 |
+| `offline_cache_status` | 只允许 `empty`、`buffering` 或 `degraded_dropped`，反映采样时的缓存状态 |
+
+禁止附带诊断正文、时钟偏移值或时钟质量判断。采样元数据参与幂等摘要。SDK 重试时刷新
+`sent_at`，Server 对该字段和 `captured_at` 分别执行时间边界检查。越界快照返回 400，
+不持久化回执。按采样时间、会话与序号决定是否更新当前快照。合法迟到批次可获 ACK，
+不会用较早的采样替换较新的采样。此路径只保存批次回执和当前快照，未提供完整历史。
+旧版无采样元数据的快照仍用 `sent_at` 排序。`received_at` 表示当前快照的首次接收时刻，
+不能据此推算时钟偏移或 VPN 在线状态。
+
 本地标准输入导入使用独立数据库，不能作为真实对端注册、远程上报或 A/C 验收的证据。

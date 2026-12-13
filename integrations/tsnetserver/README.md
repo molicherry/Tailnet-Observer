@@ -5,6 +5,19 @@
 本模块只提供单个 Lite 实例的注册、快照上报和按 Tailnet 查询节点。
 使用 Go 1.27.4 和官方 Tailscale v1.106.4，需在本目录单独构建。
 
+## 单节点常驻试用
+
+按 [ADR-0010](../../docs/adr/0010-persistent-lite.md) 和[常驻运行指南](../../docs/PRIVATE-RUNTIME.md)，
+从仓库根目录运行 `./scripts/build-private-runtime.ps1`。Linux 以专用普通账号运行
+`server-init` 首次入网，Windows 用 `lite-init` 进行配对。常驻启动分别使用
+`serve` 与 `lite-run`，`lite-check` 离线检查用户凭据，`lite-status` 从服务端读回最新快照。
+生成的配置额外固定 `server_tailnet_ip`，两端仅使用所选私有地址的 TCP 8080。
+Linux 服务运行期间独占状态目录。不能将临时测试身份、配对消息或运行目录用于常驻服务。
+
+按 [ADR-0011](../../docs/adr/0011-attended-service-pairing.md)，首次安装方案 A 时也可运行
+`start-lite-auto.ps1`。Windows 的 `lite-auto` 与 Talus Connect 0.5.0 的专用终端自动交换
+配对消息，操作者只需在官方页面批准新设备。已配对的两端继续使用原有配置。
+
 ## Linux 与 Windows 跨主机测试
 
 见[方案 A 操作清单](../../docs/SCHEME-A-FIELD-TEST.md)与[方案 C 操作清单](../../docs/SCHEME-C-FIELD-TEST.md)。所有实测需要有人值守，批准同一
@@ -76,7 +89,7 @@ Listener，覆盖共享节点拒绝、节点与地址变更、状态预检、方
    对每个目标使用独立目录和新凭据，禁止复用旧数据库或其他客户端的身份。
 2. 目录内的 `tsnet/tailscaled.state` 必须来自已独立授权的专用 tsnet 节点，
    只含一个当前有效的官方控制台配置。程序检查该配置与指定稳定节点 ID 的绑定，
-   不提供首次登录入口。tsnet 会更新自身状态并在启动时重置 Serve 配置。
+   `serve` 不提供首次登录入口。tsnet 会更新自身状态并在启动时重置 Serve 配置。
    入口预检拒绝已有 Serve 配置、服务或路由通告的状态。
    请勿复制在用节点状态、传入控制台凭据或授予策略写入权限。
 3. 在此目录创建 `config.json`，以下值仅示意。通过可信渠道确认本机、发送端和

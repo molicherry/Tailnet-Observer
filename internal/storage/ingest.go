@@ -58,10 +58,19 @@ func (s *Store) Ingest(ctx context.Context, b *protocol.TelemetryBatch) (protoco
 		clock := protocol.NewClockEstimator(nil, protocol.DefaultClockConfig())
 		observed := b.SentAt
 		quarantined := clock.EvaluateEventTime(observed, received, 0).Quarantined
-		if len(b.Events) == 0 && quarantined {
-			// A snapshot has no independent observation time in v1. Reject
-			// an unusable timestamp rather than acknowledge a discarded sample.
-			return ErrInvalid
+		if len(b.Events) == 0 {
+			// The SDK refreshes sent_at on every attempt. Use the immutable
+			// capture time for queued Lite snapshots and preserve sent_at as
+			// the legacy fallback. Invalid timestamps roll back the receipt.
+			if quarantined {
+				return ErrInvalid
+			}
+			if d := b.Node.LatestDiagnostic; b.Node.AgentMode == protocol.AgentModeLite && d != nil {
+				observed = d.CapturedAt
+				if clock.EvaluateEventTime(observed, received, d.MonotonicOffsetNS).Quarantined {
+					return ErrInvalid
+				}
+			}
 		}
 		for i := range b.Events {
 			event := &b.Events[i]

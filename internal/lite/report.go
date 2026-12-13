@@ -5,8 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
+	"strconv"
+	"time"
 
 	"github.com/molicherry/Tailnet-Observer/internal/ingest"
 	"github.com/molicherry/Tailnet-Observer/pkg/protocol"
@@ -24,7 +25,7 @@ func Report(ctx context.Context, policy sdk.DialPolicyConfig, token protocol.Sec
 		ServerURL: policy.ServerBaseURL, Channel: policy.TransportMode,
 	}
 	if ingest.Target(ns) == nil || policy.VerifyTailnetPeer == nil || !token.IsSet() || batch.TargetNamespaceKey != ns.Key() ||
-		batch.Validate() != nil || !ingest.ValidBatch(&batch) {
+		batch.Validate() != nil || !ingest.ValidBatchForChannel(&batch, policy.TransportMode) {
 		return empty, errors.New("invalid Lite report or target binding")
 	}
 	client, err := sdk.NewVerifiedHTTPClient(policy)
@@ -52,7 +53,22 @@ func Report(ctx context.Context, policy sdk.DialPolicyConfig, token protocol.Sec
 		return empty, errors.New("registration response interrupted")
 	}
 	if resp.StatusCode != http.StatusNoContent {
-		return empty, fmt.Errorf("registration rejected (HTTP %d)", resp.StatusCode)
+		// Use the same retry classification as the subsequent SDK upload.
+		// Never echo a server-supplied response body or URL here.
+		rejected := &sdk.UploadError{
+			StatusCode: resp.StatusCode, Kind: sdk.FailureServerTransient, Message: "Lite registration rejected",
+		}
+		switch resp.StatusCode {
+		case http.StatusUnauthorized, http.StatusForbidden:
+			rejected.Kind = sdk.FailureAuthRejected
+		case http.StatusConflict:
+			rejected.Kind = sdk.FailureConflict
+		default:
+			if sec, err := strconv.ParseUint(resp.Header.Get("Retry-After"), 10, 32); err == nil {
+				rejected.RetryAfter = time.Duration(sec) * time.Second
+			}
+		}
+		return empty, rejected
 	}
 	up, err := sdk.NewHTTPUploader(sdk.HTTPUploaderConfig{
 		Client: client, Credentials: protocol.CredentialInput{Token: token}, UseGzip: true,
@@ -66,7 +82,8 @@ func Report(ctx context.Context, policy sdk.DialPolicyConfig, token protocol.Sec
 		return empty, err
 	}
 	if ack.SchemaVersion != batch.SchemaVersion || ack.IdempotencyKey != batch.IdempotencyKey ||
-		ack.BatchID != batch.BatchID || ack.AckedThroughSeq != batch.IdempotencyKey.Sequence || ack.ConflictCount != 0 {
+		ack.BatchID != batch.BatchID || ack.AckedThroughSeq != batch.IdempotencyKey.Sequence ||
+		ack.ConflictCount != 0 || ack.AcceptedCount != 0 || ack.DuplicateCount != 0 || ack.QuarantinedCount != 0 {
 		return empty, errors.New("server did not confirm this Lite snapshot")
 	}
 	return ack, nil

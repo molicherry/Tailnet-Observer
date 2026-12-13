@@ -184,7 +184,7 @@ func (a *privateAPI) ingest(w http.ResponseWriter, r *http.Request) {
 		writeError(w, storage.ErrConflict)
 		return
 	}
-	if !ingest.ValidBatch(b) {
+	if !ingest.ValidBatchForChannel(b, ns.Channel) {
 		http.Error(w, "invalid Lite snapshot", http.StatusBadRequest)
 		return
 	}

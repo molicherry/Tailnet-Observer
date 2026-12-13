@@ -37,8 +37,36 @@ func Target(ns protocol.NamespaceBinding) *url.URL {
 
 // ValidBatch applies the narrower Lite profile after v1 validation.
 func ValidBatch(b *protocol.TelemetryBatch) bool {
-	return ValidID(b.IdempotencyKey.AgentID) && ValidID(b.IdempotencyKey.SessionID) &&
-		ValidID(b.BatchID) && (b.BootID == "" || ValidID(b.BootID)) && len(b.Events) == 0 && ValidSnapshot(b.Node)
+	if b == nil || !ValidID(b.IdempotencyKey.AgentID) || !ValidID(b.IdempotencyKey.SessionID) ||
+		!ValidID(b.BatchID) || (b.BootID != "" && !ValidID(b.BootID)) || len(b.Events) != 0 {
+		return false
+	}
+	// Capture metadata is bound to its batch. Bare snapshots, including local
+	// stdin imports, must still reject every diagnostic (ADR-0010).
+	n := b.Node
+	if d := n.LatestDiagnostic; d != nil {
+		_, offset := d.CapturedAt.Zone()
+		if b.BootID == "" || d.BootID != b.BootID || d.SnapshotID != b.BatchID ||
+			d.NodeID != n.Binding.NodeID || d.CapturedAt.IsZero() || offset != 0 || d.MonotonicOffsetNS < 0 ||
+			d.Reporting != n.Reporting || d.Lifecycle != n.Lifecycle || d.Capabilities != n.Capabilities ||
+			(d.TransportMode != protocol.TransportModeSchemeATailnetHTTP && d.TransportMode != protocol.TransportModeSchemeCPublicDomainHTTPS) ||
+			d.ClockOffsetKnown || d.ClockOffsetMs != nil || d.TimeQualityWarning || d.Findings != nil {
+			return false
+		}
+		switch d.OfflineCacheStatus {
+		case protocol.OfflineCacheEmpty, protocol.OfflineCacheBuffering, protocol.OfflineCacheDegradedDropped:
+		default:
+			return false
+		}
+		n.LatestDiagnostic = nil
+	}
+	return ValidSnapshot(n)
+}
+
+// ValidBatchForChannel also verifies the channel against the trusted origin.
+func ValidBatchForChannel(b *protocol.TelemetryBatch, channel protocol.TransportMode) bool {
+	return (channel == protocol.TransportModeSchemeATailnetHTTP || channel == protocol.TransportModeSchemeCPublicDomainHTTPS) &&
+		ValidBatch(b) && (b.Node.LatestDiagnostic == nil || b.Node.LatestDiagnostic.TransportMode == channel)
 }
 
 func ValidBinding(b protocol.TailnetBinding) bool {

@@ -1,6 +1,8 @@
 # DEPLOYMENT.md — 部署拓扑、A/C 模式与 FlClash 接入指南
 
-> 本文描述目标部署方式。实际操作请使用[本地快照验证](PHASE2-LOCAL.md)、[方案 A 跨主机测试](SCHEME-A-FIELD-TEST.md)、[方案 C 跨主机测试](SCHEME-C-FIELD-TEST.md)或[私有 tsnet 服务原型](../integrations/tsnetserver/README.md)。尚未提供可直接部署的 Compose 服务。
+> **Phase 2 常驻试用**可按 [Linux systemd 首装与恢复](SYSTEMD.md)和[私有运行指南](PRIVATE-RUNTIME.md)配对一个 Windows Lite。默认使用方案 A，启用方案 C 需自有域名及公共 CA 证书。[手动配对与服务重启](../test/phase2/PRIVATE-RUNTIME-2026-12-13.md)已通过实测。自动配对实网与长稳验证待完成。
+>
+> 单次验证见[本地快照](PHASE2-LOCAL.md)、[方案 A 跨主机测试](SCHEME-A-FIELD-TEST.md)及[方案 C 跨主机测试](SCHEME-C-FIELD-TEST.md)。下文为目标部署方式，尚未提供可直接部署的 Compose 服务。
 > 权威依据：[PRD.md](../PRD.md)（`D06`、`D07`、`D10`；第 7.5、8.1、11 节）
 
 ---

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -25,6 +26,7 @@ type settings struct {
 	ReaderNodeID string                    `json:"reader_node_id"`
 	AgentHash    string                    `json:"agent_sha256"`
 	ReaderHash   string                    `json:"reader_sha256"`
+	ServerIP     string                    `json:"server_tailnet_ip,omitempty"`
 }
 
 type listenerConfig struct {
@@ -32,6 +34,14 @@ type listenerConfig struct {
 	identity verifier
 	port     string
 	tls      *tls.Config
+}
+
+func (cfg *listenerConfig) listenAddress() (string, string) {
+	ip := cfg.identity.serverIP
+	if ip.IsValid() {
+		return fieldNetwork(ip), net.JoinHostPort(ip.String(), cfg.port)
+	}
+	return "tcp", ":" + cfg.port
 }
 
 var errConfig = errors.New("invalid private configuration or permissions")
@@ -80,6 +90,16 @@ func loadConfig(root string) (*listenerConfig, error) {
 		return nil, errConfig
 	}
 	cfg := &listenerConfig{port: u.Port(), identity: verifier{ns: s.Namespace}}
+	if s.ServerIP != "" {
+		ip, err := netip.ParseAddr(s.ServerIP)
+		if err != nil || ip.String() != s.ServerIP {
+			return nil, errConfig
+		}
+		if _, err := fieldTarget(s.Namespace, ip); err != nil {
+			return nil, errConfig
+		}
+		cfg.identity.serverIP = ip
+	}
 	cfg.grant = server.PrivateConfig{Namespace: s.Namespace, AgentID: s.AgentID, ReaderNodeID: s.ReaderNodeID, WhoIs: cfg.identity.whoIs}
 	if _, err := hex.Decode(cfg.grant.AgentDigest[:], []byte(s.AgentHash)); err != nil {
 		return nil, errConfig
@@ -101,13 +121,17 @@ func loadConfig(root string) (*listenerConfig, error) {
 	}
 	if u.Scheme == "http" {
 		ip, err := protocol.ParseTailnetIP(u.Hostname())
-		if err != nil {
+		if err != nil || (s.ServerIP != "" && cfg.identity.serverIP != ip) {
 			return nil, errConfig
 		}
 		cfg.identity.serverIP = ip
 		return cfg, nil
 	}
-	cfg.tls, err = loadTLS(root, u.Hostname())
+	if s.ServerIP != "" {
+		cfg.tls, err = serviceTLS(root, u.Hostname())
+	} else {
+		cfg.tls, err = loadTLS(root, u.Hostname())
+	}
 	if err != nil {
 		return nil, err
 	}

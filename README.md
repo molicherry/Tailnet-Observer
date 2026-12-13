@@ -2,7 +2,9 @@
 
 # Tailnet Observer
 
-> **Phase 2 is in progress.** The [local walkthrough](docs/PHASE2-LOCAL.md) covers a passive Lite snapshot, SQLite import and querying saved nodes. Windows Lite passed a [cross-host Scheme A test](test/phase0/SCHEME-A-CROSS-HOST-2026-12-12.md) against the [private tsnet server prototype](integrations/tsnetserver/README.md) on an ephemeral Linux node. The persistent server requires a dedicated, previously enrolled identity. The [Scheme C test kit](docs/SCHEME-C-FIELD-TEST.md) supports HTTPS over Tailnet IPv4 and IPv6. Public CA field verification, the dashboard and release packages are pending.
+> **Phase 2 is in progress.** The [private runtime](docs/PRIVATE-RUNTIME.md) pairs one Windows Lite collector with a [Linux systemd service](docs/SYSTEMD.md). It defaults to HTTP over a verified Tailnet path (Scheme A). Optional HTTPS (Scheme C) requires your own domain and a public CA certificate. [Manual pairing and a service restart](test/phase2/PRIVATE-RUNTIME-2026-12-13.md) passed on real hosts. Scheme A also supports first-time pairing through Talus Connect 0.5.0. Automated pairing on real hosts and long-term operation still need verification.
+>
+> The [local walkthrough](docs/PHASE2-LOCAL.md) covers a single snapshot and SQLite queries. Windows Lite passed a [Scheme A test](test/phase0/SCHEME-A-CROSS-HOST-2026-12-12.md) against an ephemeral Linux node. [Scheme C field verification](docs/SCHEME-C-FIELD-TEST.md), the dashboard and release packages are pending.
 >
 > See the [Phase 0 conditional exit](docs/PHASE0-EXIT-REVIEW.md), [Phase 1 protocol and SDK](docs/adr/0003-phase1-protocol-sdk-freeze.md) and [roadmap](docs/ROADMAP.md).
 
@@ -57,7 +59,8 @@ Start with **1× `observer-server`**, then follow the Server Web UI (**Agents �
 ├── SECURITY.md               # Security boundaries & vulnerability SLA (English)
 ├── CHANGELOG.md              # Changelog (English)
 ├── .golangci.yml             # golangci-lint v2 rules
-├── go.mod                    # Go module root (minimal dependencies: hujson only; stdlib-only pkg/protocol & pkg/sdk)
+├── go.mod                    # Root Go module, including SQLite storage
+├── integrations/tsnetserver/ # Separate module for the private server and Windows Lite runtime
 ├── cmd/                      # Binary entrypoints (server, lite, full, manager, runner, cli)
 ├── pkg/                      # Shared protocol & non-blocking Observer SDK
 ├── internal/                 # Strictly isolated internal domains
@@ -74,7 +77,7 @@ Start with **1× `observer-server`**, then follow the Server Web UI (**Agents �
 
 ## Local Toolchain & Checks
 
-- **Go**: `1.26+` (verified on `go1.26.1`)
+- The root module requires Go `1.26.1+`. The private runtime uses Go `1.27.4`.
 - **Node.js / pnpm**: `Node 22+` / `pnpm 11+` (for upcoming `web/` & `desktop/` frontend)
 - **Git**: `2.40+`
 
@@ -83,6 +86,7 @@ Run local verification before every commit:
 ```powershell
 gofmt -l .
 go vet ./...
+go test ./...
 go test -race ./...
 powershell -ExecutionPolicy Bypass -File scripts/check-docs.ps1
 ```

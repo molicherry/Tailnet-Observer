@@ -26,13 +26,22 @@ const (
 	maxFieldLine  = 1024
 )
 
+type pairProtocol struct {
+	request, response, context string
+}
+
+var (
+	testPairing    = pairProtocol{windowsPrefix, linuxPrefix, "Tailnet Observer field check v1"}
+	servicePairing = pairProtocol{"TOP1W.", "TOP1L.", "Tailnet Observer private service v1"}
+)
+
 type fieldPair struct {
 	src, dst                                          liveNode
 	ns                                                protocol.NamespaceBinding
 	agentID, writer, reader, fingerprint, restartCode string
 }
 
-var errFieldPair = errors.New("invalid pairing data; use the two lines from this test session")
+var errFieldPair = errors.New("invalid pairing data, use the messages from this pairing session")
 
 // Operators transfer the two public lines via a trusted SSH console.
 // Never encode a bearer token, login URL or private key in these lines.
@@ -105,7 +114,11 @@ func parseFieldLine(line, prefix, request string) (fieldHello, error) {
 }
 
 func validateFieldRequest(s string) (fieldHello, error) {
-	hello, err := parseFieldLine(s, windowsPrefix, "")
+	return testPairing.validate(s)
+}
+
+func (mode pairProtocol) validate(s string) (fieldHello, error) {
+	hello, err := parseFieldLine(s, mode.request, "")
 	if err != nil {
 		return fieldHello{}, err
 	}
@@ -124,6 +137,10 @@ func validateFieldRequest(s string) (fieldHello, error) {
 }
 
 func startFieldPair(src liveNode, domain string) (string, func(string) (fieldPair, error), error) {
+	return testPairing.start(src, domain)
+}
+
+func (mode pairProtocol) start(src liveNode, domain string) (string, func(string) (fieldPair, error), error) {
 	if !validFieldNode(src, domain) {
 		return "", nil, errFieldPair
 	}
@@ -131,18 +148,22 @@ func startFieldPair(src liveNode, domain string) (string, func(string) (fieldPai
 	if err != nil {
 		return "", nil, errFieldPair
 	}
-	req := publicLine(windowsPrefix, src, priv.PublicKey(), "", domain)
+	req := publicLine(mode.request, src, priv.PublicKey(), "", domain)
 	return req, func(resp string) (fieldPair, error) {
-		reply, err := parseFieldLine(resp, linuxPrefix, req)
+		reply, err := parseFieldLine(resp, mode.response, req)
 		if err != nil || reply.domain != domain {
 			return fieldPair{}, errFieldPair
 		}
-		return deriveFieldPair(src, reply.node, req, resp, priv, reply.key, domain)
+		return mode.derive(src, reply.node, req, resp, priv, reply.key, domain)
 	}, nil
 }
 
 func acceptFieldPair(req string, dst liveNode) (string, fieldPair, error) {
-	hello, err := parseFieldLine(req, windowsPrefix, "")
+	return testPairing.accept(req, dst)
+}
+
+func (mode pairProtocol) accept(req string, dst liveNode) (string, fieldPair, error) {
+	hello, err := parseFieldLine(req, mode.request, "")
 	if err != nil || !validFieldNode(dst, hello.domain) {
 		return "", fieldPair{}, errFieldPair
 	}
@@ -150,15 +171,15 @@ func acceptFieldPair(req string, dst liveNode) (string, fieldPair, error) {
 	if err != nil {
 		return "", fieldPair{}, errFieldPair
 	}
-	resp := publicLine(linuxPrefix, dst, priv.PublicKey(), req, hello.domain)
-	pair, err := deriveFieldPair(hello.node, dst, req, resp, priv, hello.key, hello.domain)
+	resp := publicLine(mode.response, dst, priv.PublicKey(), req, hello.domain)
+	pair, err := mode.derive(hello.node, dst, req, resp, priv, hello.key, hello.domain)
 	if err != nil {
 		return "", fieldPair{}, err
 	}
 	return resp, pair, nil
 }
 
-func deriveFieldPair(src, dst liveNode, req, resp string, priv *ecdh.PrivateKey, remote *ecdh.PublicKey, domain string) (fieldPair, error) {
+func (mode pairProtocol) derive(src, dst liveNode, req, resp string, priv *ecdh.PrivateKey, remote *ecdh.PublicKey, domain string) (fieldPair, error) {
 	if src.tailnet != dst.tailnet || src.id == dst.id || src.ip == dst.ip || src.ip.BitLen() != dst.ip.BitLen() || priv.PublicKey().Equal(remote) {
 		return fieldPair{}, errFieldPair
 	}
@@ -170,7 +191,7 @@ func deriveFieldPair(src, dst liveNode, req, resp string, priv *ecdh.PrivateKey,
 	salt := sha256.Sum256([]byte(req + "\n" + resp))
 	// Fixed, disjoint output segments: 2 x 32-byte tokens, 2 x
 	// 16-byte identifiers, 2 x 4-byte interactive cross-checks.
-	key, err := hkdf.Key(sha256.New, secret, salt[:], "Tailnet Observer field check v1", 104)
+	key, err := hkdf.Key(sha256.New, secret, salt[:], mode.context, 104)
 	if err != nil {
 		return fieldPair{}, errFieldPair
 	}

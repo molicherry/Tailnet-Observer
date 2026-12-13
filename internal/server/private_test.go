@@ -156,6 +156,27 @@ func TestPrivateSnapshotAccess(t *testing.T) {
 		nodes[0].Snapshot == nil || nodes[0].Snapshot.OS != "" || nodes[0].ReceivedAt == nil {
 		t.Fatal("conflicting replay replaced the original snapshot")
 	}
+
+	// The authenticated origin, not a body field, determines the channel.
+	b.BatchID, b.BootID, b.IdempotencyKey.Sequence = "b2", "boot", 2
+	b.SentAt = time.Now().UTC()
+	d := &protocol.DiagnosticSnapshot{
+		SnapshotID: b.BatchID, BootID: b.BootID, NodeID: ns.LocalNodeID, CapturedAt: b.SentAt,
+		Reporting: b.Node.Reporting, Lifecycle: b.Node.Lifecycle, Capabilities: b.Node.Capabilities,
+		TransportMode: protocol.TransportModeSchemeCPublicDomainHTTPS, OfflineCacheStatus: protocol.OfflineCacheBuffering,
+	}
+	b.Node.LatestDiagnostic = d
+	send(ingestPath, agent, src, mustJSON(t, b), "", 400)
+	d.TransportMode = ns.Channel
+	d.Findings = []protocol.DiagnosticFinding{{Detail: "secret.example.com"}}
+	send(ingestPath, agent, src, mustJSON(t, b), "", 400)
+	d.Findings = nil
+	send(ingestPath, agent, src, mustJSON(t, b), "", 200)
+	if err := json.Unmarshal(send(nodesPath, reader, admin, nil, "", 200), &nodes); err != nil || len(nodes) != 1 ||
+		nodes[0].Snapshot == nil || nodes[0].Snapshot.LatestDiagnostic == nil ||
+		nodes[0].Snapshot.LatestDiagnostic.SnapshotID != b.BatchID || !nodes[0].Snapshot.LatestDiagnostic.CapturedAt.Equal(d.CapturedAt) {
+		t.Fatal("missing capture metadata on authorized readback")
+	}
 }
 
 func TestRateLimit(t *testing.T) {

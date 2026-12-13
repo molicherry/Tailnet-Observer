@@ -1,0 +1,352 @@
+package lite
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"errors"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/molicherry/Tailnet-Observer/internal/server"
+	"github.com/molicherry/Tailnet-Observer/internal/storage"
+	"github.com/molicherry/Tailnet-Observer/pkg/protocol"
+	"github.com/molicherry/Tailnet-Observer/pkg/sdk"
+)
+
+type loopDial string
+
+func (d loopDial) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	if addr != "100.64.0.1:8080" || d == "" {
+		return nil, errors.New("refused unexpected address")
+	}
+	return (&net.Dialer{}).DialContext(ctx, network, string(d))
+}
+
+func continuousFixture(t *testing.T) (ContinuousConfig, protocol.NodeSnapshot) {
+	t.Helper()
+	ns := protocol.NamespaceBinding{ServerNodeID: "server", LocalNodeID: "sender", TailnetID: "tn", InstanceID: "instance",
+		ServerURL: "http://100.64.0.1:8080", Channel: protocol.TransportModeSchemeATailnetHTTP}
+	node, err := ParseStatus([]byte(`{"BackendState":"Running","Self":{"ID":"sender","TailscaleIPs":["100.64.0.2"]}}`), ns.TailnetID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := ContinuousConfig{
+		QueuePath: filepath.Join(t.TempDir(), "queue.sqlite"), Namespace: ns, AgentID: "agent",
+		Token: protocol.NewSecretString("synthetic-private-marker"),
+		Policy: sdk.DialPolicyConfig{
+			TransportMode: ns.Channel, ServerBaseURL: ns.ServerURL, ServerTailnetIP: "100.64.0.1",
+			ExpectedServerNodeID: ns.ServerNodeID, AllowTailnetHTTP: true, TailnetDialer: loopDial(""),
+			VerifyTailnetPeer: func(_ context.Context, ip netip.Addr, id string) error {
+				if ip.String() != "100.64.0.1" || id != ns.ServerNodeID {
+					return sdk.ErrPeerVerificationFailed
+				}
+				return nil
+			},
+		},
+		Collect: func(context.Context) (protocol.NodeSnapshot, error) { return node, nil },
+	}
+	return cfg, node
+}
+
+func testOutbox(t *testing.T, cfg ContinuousConfig) *outbox {
+	t.Helper()
+	q, err := openOutbox(t.Context(), cfg.QueuePath, cfg.Namespace, cfg.AgentID, cfg.Policy.ServerTailnetIP)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := q.close(); err != nil {
+			t.Error(err)
+		}
+	})
+	return q
+}
+
+func TestOutboxLossAndTargetIsolation(t *testing.T) {
+	ctx := t.Context()
+	cfg, node := continuousFixture(t)
+	q := testOutbox(t, cfg)
+	s := newSampler()
+	now := time.Now()
+	add := func(wantGap bool) {
+		t.Helper()
+		b := s.batch(q, node, now)
+		if gap, err := q.record(ctx, now, b); err != nil || gap != wantGap {
+			t.Fatalf("record gap=%v err=%v", gap, err)
+		}
+	}
+	add(false)
+	oldID, first, err := q.first(ctx, now)
+	if err != nil || first == nil || first.Node.LatestDiagnostic.OfflineCacheStatus != protocol.OfflineCacheEmpty {
+		t.Fatal("missing initial snapshot")
+	}
+	raw, err := encodePending(first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q.maxBytes = int64(len(raw) + 128)
+	now = now.Add(sampleInterval)
+	add(true)
+	if err := q.acknowledge(ctx, oldID); err != nil {
+		t.Fatal(err)
+	}
+	id, b, err := q.first(ctx, now)
+	if err != nil || id <= oldID || b == nil || b.IdempotencyKey.Sequence != 2 ||
+		b.Node.LatestDiagnostic.OfflineCacheStatus != protocol.OfflineCacheDegradedDropped {
+		t.Fatal("late ACK removed a newer row or eviction hidden")
+	}
+	now = now.Add(protocol.DefaultDiskSpoolRetention)
+	if _, b, err := q.first(ctx, now); err != nil || b != nil {
+		t.Fatal("expired snapshot retained")
+	}
+	add(true)
+	if err := q.close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, change := range []string{"agent", "url", "instance", "ip"} {
+		ns, agent, ip := cfg.Namespace, cfg.AgentID, cfg.Policy.ServerTailnetIP
+		switch change {
+		case "agent":
+			agent = "other"
+		case "url":
+			ns.ServerURL = "http://100.64.0.3:8080"
+		case "instance":
+			ns.InstanceID = "other"
+		case "ip":
+			ip = "100.64.0.3"
+		}
+		if box, err := openOutbox(ctx, cfg.QueuePath, ns, agent, ip); !errors.Is(err, errTarget) || box != nil {
+			t.Fatalf("queue reused after %s change", change)
+		}
+	}
+	q = testOutbox(t, cfg)
+	if _, b, err := q.first(ctx, now); err != nil || b == nil || b.IdempotencyKey.Sequence != 3 {
+		t.Fatal("reopen lost the original data")
+	}
+	if _, err := q.db.ExecContext(ctx, "UPDATE pending SET payload=x'00'"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := q.first(ctx, now); !errors.Is(err, errOutbox) {
+		t.Fatal("corrupt pending row was trusted")
+	}
+}
+
+func TestContinuousRestartAfterLostACK(t *testing.T) {
+	cfg, _ := continuousFixture(t)
+	db, err := storage.Open(t.Context(), filepath.Join(t.TempDir(), "receiver.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := db.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	h, err := server.NewPrivateHandler(db, server.PrivateConfig{
+		Namespace: cfg.Namespace, AgentID: cfg.AgentID, ReaderNodeID: "reader",
+		AgentDigest: sha256.Sum256([]byte(cfg.Token.Value())), ReaderDigest: sha256.Sum256([]byte("test-reader")),
+		WhoIs: func(context.Context, string) (string, error) { return cfg.Namespace.LocalNodeID, nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var uploads atomic.Int32
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/telemetry/batch" && uploads.Add(1) == 1 {
+			// Simulate a network failure after the SQLite commit.
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, r)
+			if rec.Code != http.StatusOK {
+				t.Errorf("receiver failed: %d", rec.Code)
+			}
+			http.Error(w, "synthetic-private-marker", http.StatusServiceUnavailable)
+			return
+		}
+		h.ServeHTTP(w, r)
+	}))
+	defer ts.Close()
+	cfg.Policy.TailnetDialer = loopDial(ts.Listener.Addr().String())
+	var receipt time.Time
+	var diagnostic protocol.DiagnosticSnapshot
+	for round := 0; round < 2; round++ {
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		var acks int
+		cfg.Notify = func(msg string) {
+			if strings.Contains(msg, cfg.Token.Value()) {
+				t.Error("credential surfaced")
+			}
+			if round == 0 {
+				if !strings.Contains(msg, "delayed") {
+					t.Errorf("unexpected initial result %q", msg)
+				}
+				cancel()
+				return
+			}
+			if !strings.Contains(msg, "acknowledged") {
+				t.Errorf("unexpected retry result %q", msg)
+				cancel()
+				return
+			}
+			acks++
+			if acks == 1 {
+				nodes, err := db.Nodes(ctx, "tn")
+				if err != nil || len(nodes) != 1 || nodes[0].ReceivedAt == nil || nodes[0].Snapshot == nil ||
+					nodes[0].Snapshot.LatestDiagnostic == nil || !nodes[0].ReceivedAt.Equal(receipt) ||
+					nodes[0].Snapshot.LatestDiagnostic.SnapshotID != diagnostic.SnapshotID {
+					t.Error("replay changed the original receipt")
+				}
+			} else {
+				cancel()
+			}
+		}
+		err := RunContinuous(ctx, cfg)
+		cancel()
+		if err != context.Canceled {
+			t.Fatalf("unexpected shutdown %v", err)
+		}
+		nodes, err := db.Nodes(t.Context(), "tn")
+		if err != nil || len(nodes) != 1 || nodes[0].ReceivedAt == nil || nodes[0].Snapshot == nil || nodes[0].Snapshot.LatestDiagnostic == nil {
+			t.Fatal("missing server receipt")
+		}
+		got := nodes[0].Snapshot.LatestDiagnostic
+		if round == 0 {
+			receipt = *nodes[0].ReceivedAt
+			diagnostic = *got
+			data, err := os.ReadFile(cfg.QueuePath)
+			if err != nil || !bytes.Contains(data, []byte(got.SnapshotID)) || bytes.Contains(data, []byte(cfg.Token.Value())) {
+				t.Fatal("queue payload not durable or token persisted")
+			}
+		} else if acks != 2 || uploads.Load() != 3 || got.BootID == diagnostic.BootID || !got.CapturedAt.After(diagnostic.CapturedAt) ||
+			got.OfflineCacheStatus != protocol.OfflineCacheBuffering {
+			t.Fatal("backlog not drained before fresh session")
+		}
+	}
+	if _, b, err := testOutbox(t, cfg).first(t.Context(), time.Now()); err != nil || b != nil {
+		t.Fatal("acknowledged backlog retained")
+	}
+}
+
+func TestContinuousStillSamplesWhileBlocked(t *testing.T) {
+	cfg, node := continuousFixture(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	ticks := make(chan time.Time, 2)
+	collects := 0
+	cfg.Collect = func(context.Context) (protocol.NodeSnapshot, error) {
+		collects++
+		if collects == 3 {
+			cancel()
+		}
+		return node, nil
+	}
+	var checks atomic.Int32
+	cfg.Policy.VerifyTailnetPeer = func(c context.Context, _ netip.Addr, _ string) error {
+		checks.Add(1)
+		ticks <- time.Now()
+		ticks <- time.Now()
+		<-c.Done()
+		return c.Err()
+	}
+	if err := runContinuous(ctx, cfg, ticks); !errors.Is(err, context.Canceled) || collects != 3 || checks.Load() != 1 {
+		t.Fatalf("network blocked collection or cancellation %v", err)
+	}
+	q := testOutbox(t, cfg)
+	var count int
+	if q.db.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM pending").Scan(&count) != nil || count != 2 {
+		t.Fatal("sampling stopped during pending network I/O")
+	}
+}
+
+func TestContinuousRejectionAndBackoff(t *testing.T) {
+	for _, status := range []int{401, 403, 409, 429, 503} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			cfg, _ := continuousFixture(t)
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			var registrations atomic.Int32
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/api/v1/agents/register" {
+					t.Error("sent data after registration rejection")
+				}
+				registrations.Add(1)
+				w.Header().Set("Retry-After", "60")
+				http.Error(w, "synthetic-private-marker", status)
+			}))
+			defer ts.Close()
+			cfg.Policy.TailnetDialer = loopDial(ts.Listener.Addr().String())
+			var notice string
+			cfg.Notify = func(msg string) { notice = msg; cancel() }
+			if err := RunContinuous(ctx, cfg); err != context.Canceled || registrations.Load() != 1 {
+				t.Fatalf("registration rejection was ignored: %v", err)
+			}
+			want := "paused"
+			if status == 429 || status >= 500 {
+				want = "delayed"
+			}
+			if !strings.Contains(notice, want) || strings.Contains(notice, cfg.Token.Value()) {
+				t.Fatal("unexpected status or sensitive error exposed")
+			}
+			if _, b, err := testOutbox(t, cfg).first(t.Context(), time.Now()); err != nil || b == nil {
+				t.Fatal("queue acknowledgement before successful upload")
+			}
+		})
+	}
+	if delay, _ := retryDelay(&sdk.UploadError{StatusCode: 429, RetryAfter: time.Minute}, 0); delay != time.Minute {
+		t.Fatal("did not honor Retry-After")
+	}
+	for _, n := range []int{0, 1, 2, 6, 50} {
+		base := time.Second << min(n, 6)
+		if delay, _ := retryDelay(errors.New("private-marker"), n); delay < base || delay >= 2*base {
+			t.Fatalf("backoff outside expected range at failure %d", n)
+		}
+	}
+}
+
+func TestContinuousRejectsUnsafeTargetsAndStaleSamples(t *testing.T) {
+	cfg, node := continuousFixture(t)
+	for _, change := range []func(*ContinuousConfig){
+		func(c *ContinuousConfig) { c.Policy.ServerTailnetIP = "100.64.0.3" },
+		func(c *ContinuousConfig) { c.Policy.ServerTailnetIP = "198.18.0.1" },
+		func(c *ContinuousConfig) { c.Policy.VerifyTailnetPeer = nil },
+		func(c *ContinuousConfig) { c.Policy.TailnetDialer = nil },
+		func(c *ContinuousConfig) { c.Policy.TransportMode = protocol.TransportModeTunnelPublicFallback },
+		func(c *ContinuousConfig) { c.Policy.ExpectedServerNodeID = "other" },
+		func(c *ContinuousConfig) { c.Policy.AllowTailnetHTTP = false },
+		func(c *ContinuousConfig) { c.Token.Clear() },
+	} {
+		bad := cfg
+		change(&bad)
+		if bad.valid() {
+			t.Fatal("unsafe target accepted")
+		}
+	}
+	q := testOutbox(t, cfg)
+	s := newSampler()
+	var notice string
+	cfg.Notify = func(msg string) { notice = msg }
+	node.Binding.TailnetID = "other"
+	cfg.Collect = func(context.Context) (protocol.NodeSnapshot, error) { return node, nil }
+	if err := s.sample(t.Context(), q, &cfg); err != nil || !strings.Contains(notice, "gap") {
+		t.Fatal("stale identity failed to create a sampling gap")
+	}
+	if _, b, err := q.first(t.Context(), time.Now()); err != nil || b != nil {
+		t.Fatal("cross-Tailnet snapshot persisted")
+	}
+	node.Binding.TailnetID = "tn"
+	if err := s.sample(t.Context(), q, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	_, b, err := q.first(t.Context(), time.Now())
+	if err != nil || b == nil || b.Node.LatestDiagnostic.OfflineCacheStatus != protocol.OfflineCacheDegradedDropped {
+		t.Fatal("missing explicit gap in next valid sample")
+	}
+}

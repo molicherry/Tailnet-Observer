@@ -29,6 +29,12 @@ func liveDir() (string, error) {
 	if err != nil || !localRoot(parent) {
 		return "", failure
 	}
+	return makeUserDirectory(filepath.Join(parent, "observer-session-"+rand.Text()))
+}
+
+func makeUserDirectory(path string) (string, error) {
+	failure := errors.New("cannot create a private local directory")
+	parent := filepath.Dir(path)
 	volume, err := windows.UTF16PtrFromString(filepath.VolumeName(parent) + "\\")
 	if err != nil || windows.GetDriveType(volume) != windows.DRIVE_FIXED {
 		return "", failure
@@ -44,7 +50,6 @@ func liveDir() (string, error) {
 	}
 	sa := windows.SecurityAttributes{SecurityDescriptor: sd}
 	sa.Length = uint32(unsafe.Sizeof(sa))
-	path := filepath.Join(parent, "observer-session-"+rand.Text())
 	ptr, err := windows.UTF16PtrFromString(path)
 	if err != nil || windows.CreateDirectory(ptr, &sa) != nil {
 		return "", failure

@@ -1,0 +1,228 @@
+package lite
+
+import (
+	"context"
+	"crypto/rand"
+	"errors"
+	random "math/rand/v2"
+	"net/http"
+	"net/netip"
+	"time"
+
+	"github.com/molicherry/Tailnet-Observer/internal/ingest"
+	"github.com/molicherry/Tailnet-Observer/pkg/protocol"
+	"github.com/molicherry/Tailnet-Observer/pkg/sdk"
+)
+
+const sampleInterval = 30 * time.Second
+
+// ContinuousConfig is immutable for one run. The host verifies the installed
+// node in Collect, owns the queue directory and supplies a private dialer.
+// Notify receives fixed, non-sensitive status strings on the sampling loop.
+type ContinuousConfig struct {
+	QueuePath string
+	Namespace protocol.NamespaceBinding
+	AgentID   string
+	Token     protocol.SecretString
+	Policy    sdk.DialPolicyConfig
+	Collect   func(context.Context) (protocol.NodeSnapshot, error)
+	Notify    func(string)
+}
+
+func (cfg *ContinuousConfig) valid() bool {
+	ns, p := cfg.Namespace, cfg.Policy
+	u := ingest.Target(ns)
+	dst, err := netip.ParseAddr(p.ServerTailnetIP)
+	if u == nil || err != nil || !protocol.IsTailnetIP(dst) || dst.Is4In6() || dst.String() != p.ServerTailnetIP ||
+		p.ServerBaseURL != ns.ServerURL || p.ExpectedServerNodeID != ns.ServerNodeID || ns.ServerNodeID == ns.LocalNodeID ||
+		p.TransportMode != ns.Channel || p.TailnetDialer == nil || p.VerifyTailnetPeer == nil ||
+		cfg.Collect == nil || !cfg.Token.IsSet() || !ingest.ValidID(cfg.AgentID) {
+		return false
+	}
+	if u.Scheme == "http" {
+		return p.AllowTailnetHTTP && u.Hostname() == p.ServerTailnetIP
+	}
+	_, ipErr := netip.ParseAddr(u.Hostname())
+	return ipErr != nil && !p.AllowTailnetHTTP
+}
+
+// One session per process. A queued batch never inherits the session,
+// sequence, observation time or credentials of a subsequent process.
+type sampler struct {
+	start         time.Time
+	boot, session string
+	seq           uint64
+}
+
+func newSampler() *sampler {
+	return &sampler{start: time.Now(), boot: rand.Text(), session: rand.Text()}
+}
+
+func (s *sampler) batch(q *outbox, node protocol.NodeSnapshot, now time.Time) *protocol.TelemetryBatch {
+	s.seq++
+	id := rand.Text()
+	node.LatestDiagnostic = &protocol.DiagnosticSnapshot{
+		SnapshotID: id, BootID: s.boot, NodeID: node.Binding.NodeID, CapturedAt: now.UTC(),
+		MonotonicOffsetNS: now.Sub(s.start).Nanoseconds(), TransportMode: q.ns.Channel,
+		Reporting: node.Reporting, Lifecycle: node.Lifecycle, Capabilities: node.Capabilities,
+	}
+	return &protocol.TelemetryBatch{
+		SchemaVersion: protocol.CurrentSchemaVersion, TargetNamespaceKey: q.ns.Key(),
+		BatchID: id, BootID: s.boot, Node: node,
+		IdempotencyKey: protocol.IdempotencyKey{AgentID: q.agent, InstanceID: q.ns.InstanceID, SessionID: s.session, Sequence: s.seq},
+	}
+}
+
+func (s *sampler) sample(ctx context.Context, q *outbox, cfg *ContinuousConfig) error {
+	attempt, stop := context.WithTimeout(ctx, 20*time.Second)
+	node, err := cfg.Collect(attempt)
+	valid := err == nil && attempt.Err() == nil && node.Binding.NodeID == q.ns.LocalNodeID &&
+		node.Binding.TailnetID == q.ns.TailnetID && ingest.ValidSnapshot(node)
+	stop()
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	now := time.Now()
+	var b *protocol.TelemetryBatch
+	if valid {
+		b = s.batch(q, node, now)
+	}
+	gap, err := q.record(ctx, now, b)
+	if err != nil {
+		return err
+	}
+	if !valid {
+		cfg.Notify("Lite sampling gap: local status or identity unavailable")
+	} else if gap {
+		cfg.Notify("Lite sampling gap: missed, expired or evicted snapshots")
+	}
+	return nil
+}
+
+// Retry the same private target. A zero delay pauses delivery until the
+// operator fixes a binding/credential error and restarts the process.
+func retryDelay(err error, failures int) (time.Duration, string) {
+	var u *sdk.UploadError
+	var minimum time.Duration
+	if errors.As(err, &u) {
+		switch {
+		case u.Kind == sdk.FailureAuthRejected:
+			return 0, "Lite delivery paused: authorization rejected"
+		case u.Kind == sdk.FailureConflict:
+			return 0, "Lite delivery paused: binding or idempotency conflict"
+		case u.StatusCode >= 400 && u.StatusCode < 500 && u.StatusCode != http.StatusTooManyRequests && u.StatusCode != http.StatusRequestTimeout:
+			return 0, "Lite delivery paused: request rejected"
+		}
+		minimum = u.RetryAfter
+	}
+	// Equal jitter bounds reconnect bursts across agents. A rate-limited
+	// request also honors the server's Retry-After.
+	base := time.Second << min(failures, 6)
+	return max(minimum, base+random.N(base)), "Lite delivery delayed: pending snapshots retained"
+}
+
+// RunContinuous samples immediately and every 30 seconds. Only one private
+// upload runs at a time. The sampling loop owns all SQLite I/O and does not
+// hold a transaction while waiting on the network (ADR-0010).
+func RunContinuous(ctx context.Context, cfg ContinuousConfig) error {
+	ticker := time.NewTicker(sampleInterval)
+	defer ticker.Stop()
+	return runContinuous(ctx, cfg, ticker.C)
+}
+
+func runContinuous(parent context.Context, cfg ContinuousConfig, ticks <-chan time.Time) (err error) {
+	defer cfg.Token.Clear()
+	if !cfg.valid() {
+		return errors.New("invalid continuous Lite configuration")
+	}
+	if cfg.Notify == nil {
+		cfg.Notify = func(string) {}
+	}
+	q, err := openOutbox(parent, cfg.QueuePath, cfg.Namespace, cfg.AgentID, cfg.Policy.ServerTailnetIP)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err == errOutbox && parent.Err() != nil {
+			err = parent.Err()
+		}
+		if closeErr := q.close(); closeErr != nil {
+			err = errors.Join(err, closeErr)
+		}
+	}()
+
+	ctx, cancel := context.WithCancel(parent)
+	var result <-chan error
+	defer func() {
+		cancel()
+		if result != nil {
+			<-result
+		}
+	}()
+	s := newSampler()
+	if err := s.sample(ctx, q, &cfg); err != nil {
+		return err
+	}
+	timer := time.NewTimer(0)
+	defer timer.Stop()
+	ready := timer.C
+	var pendingID int64
+	var failures int
+	var paused bool
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticks:
+			if err := s.sample(ctx, q, &cfg); err != nil {
+				return err
+			}
+			if !paused && result == nil && ready == nil {
+				timer.Reset(0)
+				ready = timer.C
+			}
+		case <-ready:
+			ready = nil
+			id, b, err := q.first(ctx, time.Now())
+			if err != nil {
+				return err
+			}
+			if b == nil {
+				continue
+			}
+			pendingID = id
+			done := make(chan error, 1)
+			result = done
+			go func() {
+				attempt, stop := context.WithTimeout(ctx, 45*time.Second)
+				defer stop()
+				_, err := Report(attempt, cfg.Policy, cfg.Token, *b)
+				done <- err
+			}()
+		case delivery := <-result:
+			result = nil
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			delay := 200 * time.Millisecond // At most five replayed batches per second.
+			if delivery == nil {
+				if err := q.acknowledge(ctx, pendingID); err != nil {
+					return err
+				}
+				failures = 0
+				cfg.Notify("Lite snapshot acknowledged")
+			} else {
+				var message string
+				delay, message = retryDelay(delivery, failures)
+				failures++
+				cfg.Notify(message)
+				if delay == 0 {
+					paused = true
+					continue
+				}
+			}
+			timer.Reset(delay)
+			ready = timer.C
+		}
+	}
+}

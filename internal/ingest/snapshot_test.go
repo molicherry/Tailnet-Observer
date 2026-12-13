@@ -57,3 +57,64 @@ func TestPrivateOrigin(t *testing.T) {
 		}
 	}
 }
+
+func TestLiteCaptureMetadata(t *testing.T) {
+	n := protocol.NodeSnapshot{
+		Binding:   protocol.TailnetBinding{NodeID: "node", TailnetID: "tn", ControlURL: "https://controlplane.tailscale.com", TailnetIPv4: "100.64.0.1"},
+		AgentMode: protocol.AgentModeLite, ProbeMode: protocol.ProbeModePassive,
+		Lifecycle: protocol.LifecycleRunning, Reporting: protocol.ReportingUnknown,
+		Capabilities: protocol.Capabilities{CanReadPathKind: true},
+	}
+	b := protocol.TelemetryBatch{Node: n, BatchID: "batch", BootID: "boot",
+		IdempotencyKey: protocol.IdempotencyKey{AgentID: "ag", SessionID: "session", InstanceID: "instance", Sequence: 1}}
+	const a, c = protocol.TransportModeSchemeATailnetHTTP, protocol.TransportModeSchemeCPublicDomainHTTPS
+	d := protocol.DiagnosticSnapshot{
+		SnapshotID: b.BatchID, BootID: b.BootID, NodeID: n.Binding.NodeID, CapturedAt: time.Now().UTC(),
+		Lifecycle: n.Lifecycle, Reporting: n.Reporting, Capabilities: n.Capabilities,
+		TransportMode: a, OfflineCacheStatus: protocol.OfflineCacheEmpty,
+	}
+	if !ValidBatchForChannel(&b, a) || ValidBatchForChannel(&b, protocol.TransportModeTunnelPublicFallback) {
+		t.Fatal("incorrect legacy snapshot handling")
+	}
+	b.Node.LatestDiagnostic = &d
+	for _, state := range []protocol.OfflineCacheStatus{protocol.OfflineCacheEmpty, protocol.OfflineCacheBuffering, protocol.OfflineCacheDegradedDropped} {
+		d.OfflineCacheStatus = state
+		for _, channel := range []protocol.TransportMode{a, c} {
+			d.TransportMode = channel
+			if !ValidBatchForChannel(&b, channel) || ValidSnapshot(b.Node) ||
+				ValidBatchForChannel(&b, a) == ValidBatchForChannel(&b, c) {
+				t.Fatal("capture metadata not confined to its bound channel and batch")
+			}
+		}
+	}
+	for name, edit := range map[string]func(*protocol.DiagnosticSnapshot){
+		"snapshot":        func(x *protocol.DiagnosticSnapshot) { x.SnapshotID = "other" },
+		"boot":            func(x *protocol.DiagnosticSnapshot) { x.BootID = "other" },
+		"node":            func(x *protocol.DiagnosticSnapshot) { x.NodeID = "other" },
+		"unobserved":      func(x *protocol.DiagnosticSnapshot) { x.CapturedAt = time.Time{} },
+		"zone":            func(x *protocol.DiagnosticSnapshot) { x.CapturedAt = x.CapturedAt.In(time.FixedZone("test", 3600)) },
+		"offset":          func(x *protocol.DiagnosticSnapshot) { x.MonotonicOffsetNS = -1 },
+		"lifecycle":       func(x *protocol.DiagnosticSnapshot) { x.Lifecycle = "" },
+		"reporting":       func(x *protocol.DiagnosticSnapshot) { x.Reporting = "" },
+		"capabilities":    func(x *protocol.DiagnosticSnapshot) { x.Capabilities = protocol.Capabilities{} },
+		"fallback":        func(x *protocol.DiagnosticSnapshot) { x.TransportMode = protocol.TransportModeTunnelPublicFallback },
+		"unsupported":     func(x *protocol.DiagnosticSnapshot) { x.OfflineCacheStatus = protocol.OfflineCacheUnsupported },
+		"offset known":    func(x *protocol.DiagnosticSnapshot) { x.ClockOffsetKnown = true },
+		"measured offset": func(x *protocol.DiagnosticSnapshot) { x.ClockOffsetMs = new(float64) },
+		"warning":         func(x *protocol.DiagnosticSnapshot) { x.TimeQualityWarning = true },
+		"findings": func(x *protocol.DiagnosticSnapshot) {
+			x.Findings = []protocol.DiagnosticFinding{{Summary: "unrestricted"}}
+		},
+	} {
+		invalid, altered := b, d
+		edit(&altered)
+		invalid.Node.LatestDiagnostic = &altered
+		if ValidBatch(&invalid) {
+			t.Errorf("accepted %s", name)
+		}
+	}
+	b.BootID, d.BootID = "", ""
+	if ValidBatch(&b) {
+		t.Fatal("accepted missing boot identity")
+	}
+}

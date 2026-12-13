@@ -292,6 +292,71 @@ func TestInvalidInputAndCancellation(t *testing.T) {
 	requireCounts(t, s, 0, 0)
 }
 
+func TestLiteReplayUsesCaptureTime(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "lite.db")
+	s := mustOpen(t, path)
+	if err := s.Register(ctx, "agent", "instance", binding); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	snapshot := func(session string, seq uint64, captured time.Time, host string) protocol.TelemetryBatch {
+		b := sample(seq, now)
+		b.Events = nil
+		b.IdempotencyKey.SessionID = session
+		b.Node.Hostname, b.BootID = host, "boot"
+		b.Node.LatestDiagnostic = &protocol.DiagnosticSnapshot{
+			BootID: b.BootID, SnapshotID: b.BatchID, NodeID: binding.NodeID,
+			CapturedAt: captured, TransportMode: protocol.TransportModeSchemeATailnetHTTP,
+			OfflineCacheStatus: protocol.OfflineCacheBuffering,
+		}
+		return b
+	}
+	send := func(b protocol.TelemetryBatch, want error) {
+		t.Helper()
+		ack, err := s.Ingest(ctx, &b)
+		if !errors.Is(err, want) || (want == nil && ack.AckedThroughSeq != b.IdempotencyKey.Sequence) ||
+			(want != nil && ack.AckedThroughSeq != 0) {
+			t.Fatalf("ingest %s: ack %d, err %v, want %v", b.Node.Hostname, ack.AckedThroughSeq, err, want)
+		}
+	}
+	fresh := snapshot("current", 1, now.Add(-time.Minute), "current")
+	send(fresh, nil)
+	live := node(t, s)
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s = mustOpen(t, path)
+	// A later sent_at or a new session cannot make a two-hour-old sample fresh.
+	for _, session := range []string{"current", "unknown"} {
+		late := snapshot(session, 2, now.Add(-2*time.Hour), "delayed")
+		late.SentAt = now.Add(time.Second)
+		send(late, nil)
+		late.SentAt = now.Add(2 * time.Second)
+		send(late, nil)
+		late.Node.LatestDiagnostic.CapturedAt = now
+		send(late, ErrConflict)
+	}
+	for _, invalid := range []time.Time{time.Time{}, now.Add(24 * time.Hour), now.Add(-400 * 24 * time.Hour)} {
+		send(snapshot("current", 3, invalid, "bad-capture"), ErrInvalid)
+	}
+	badSend := snapshot("current", 3, now, "bad-send")
+	badSend.SentAt = now.Add(24 * time.Hour)
+	send(badSend, ErrInvalid)
+	got := node(t, s)
+	if got.Snapshot == nil || got.Snapshot.Hostname != "current" || got.Snapshot.LatestDiagnostic == nil ||
+		!got.Snapshot.LatestDiagnostic.CapturedAt.Equal(fresh.Node.LatestDiagnostic.CapturedAt) ||
+		live.ReceivedAt == nil || got.ReceivedAt == nil || !got.ReceivedAt.Equal(*live.ReceivedAt) {
+		t.Fatal("late replay or invalid capture changed the current snapshot")
+	}
+	requireCounts(t, s, 3, 0)
+	send(snapshot("current", 3, now, "recovered"), nil)
+	if got := node(t, s); got.Snapshot.Hostname != "recovered" {
+		t.Fatal("failed to publish the next fresh capture after a replay")
+	}
+	requireCounts(t, s, 4, 0)
+}
+
 func TestConcurrentRetry(t *testing.T) {
 	s := registered(t)
 	at := time.Now().UTC()

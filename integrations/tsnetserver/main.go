@@ -32,6 +32,41 @@ func main() {
 }
 
 func run(ctx context.Context, args []string) (err error) {
+	if len(args) > 0 && args[0] == "lite-auto" {
+		return autoLite(ctx, args[1:])
+	}
+	if len(args) >= 2 {
+		switch args[0] {
+		case "server-init", "lite-init":
+			opts, err := parseFieldOptions(args[2:])
+			if err != nil {
+				return err
+			}
+			if err := checkEnvironment(); err != nil {
+				return err
+			}
+			if !localRoot(args[1]) {
+				return errProfile
+			}
+			ctx, cancel := context.WithTimeout(ctx, 20*time.Minute)
+			defer cancel()
+			if args[0] == "server-init" {
+				return initServer(ctx, args[1], opts)
+			}
+			return initLite(ctx, args[1], opts)
+		case "lite-run", "lite-status", "lite-check":
+			if len(args) != 2 || !localRoot(args[1]) {
+				return errProfile
+			}
+			if err := checkEnvironment(); err != nil {
+				return err
+			}
+			if args[0] == "lite-check" {
+				return checkLite(ctx, args[1])
+			}
+			return runLite(ctx, args[1], args[0] == "lite-status")
+		}
+	}
 	if len(args) != 0 && args[0] == "field-auto" {
 		return autoField(ctx, args[1:])
 	}
@@ -70,12 +105,23 @@ func run(ctx context.Context, args []string) (err error) {
 		}
 	}
 	if len(args) != 2 || args[0] != "serve" {
-		return errors.New("usage: tsnetserver serve ABSOLUTE_PRIVATE_DIRECTORY | live-check | field-host | field-cert-check DOMAIN | field-plan [--https DOMAIN [--ipv6]] | field-send [--https DOMAIN [--ipv6]] | field-auto PLUGIN_DIR SERVER_ID NAME REMOTE_FILE SHA256 [--https DOMAIN [--ipv6]]")
+		return errors.New("usage: server-init or lite-init ABSOLUTE_DIR [--https DOMAIN [--ipv6]] | lite-auto ABSOLUTE_DIR PLUGIN_DIR SERVER_ID NAME SHA256 | serve or lite-run or lite-status or lite-check ABSOLUTE_DIR | live-check | field-host | field-cert-check DOMAIN | field-plan [--https DOMAIN [--ipv6]] | field-send [--https DOMAIN [--ipv6]] | field-auto PLUGIN_DIR SERVER_ID NAME REMOTE_FILE SHA256 [--https DOMAIN [--ipv6]]")
 	}
 	root := args[1]
 	cfg, err := loadConfig(root)
 	if err != nil {
 		return err
+	}
+	lock, err := lockService(root)
+	if err != nil {
+		return err
+	}
+	if lock != nil {
+		defer func() {
+			if lock.Close() != nil {
+				err = errors.Join(err, errors.New("cannot release server directory"))
+			}
+		}()
 	}
 	s, err := existingServer(filepath.Join(root, "tsnet"), cfg.grant.Namespace.ServerNodeID)
 	if err != nil {
@@ -113,7 +159,8 @@ func run(ctx context.Context, args []string) (err error) {
 	if err != nil || !cfg.identity.validSelf(st) {
 		return errors.New("cannot confirm server identity and tailnet")
 	}
-	ln, err := s.Listen("tcp", ":"+cfg.port)
+	network, address := cfg.listenAddress()
+	ln, err := s.Listen(network, address)
 	if err != nil {
 		return errors.New("cannot listen on tsnet")
 	}

@@ -20,3 +20,5 @@
 - [0007-cross-host-scheme-a.md](0007-cross-host-scheme-a.md) — Linux 临时节点与 Windows Lite 的跨主机测试
 - [0008-supervised-field-check.md](0008-supervised-field-check.md) — 跨主机测试自动配对与收尾
 - [0009-scheme-c-field-check.md](0009-scheme-c-field-check.md) — 跨主机方案 C 的证书与配对
+- [0010-persistent-lite.md](0010-persistent-lite.md) — 单节点常驻服务与 Lite 被动快照
+- [0011-attended-service-pairing.md](0011-attended-service-pairing.md) — 常驻节点首次配对自动化
