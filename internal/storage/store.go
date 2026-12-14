@@ -256,8 +256,39 @@ func verifyBinding(ctx context.Context, tx *sql.Tx, agentID, instanceID string, 
 
 // Nodes returns the last usable snapshot per registered agent, in stable order.
 func (s *Store) Nodes(ctx context.Context, tailnetID string) ([]Node, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT agent_id, instance_id, node_id, snapshot, received_ns
-		FROM agents CROSS JOIN server_tailnet WHERE tailnet_id=? ORDER BY node_id,agent_id`, tailnetID)
+	return s.nodes(ctx, tailnetID, nil, "", "")
+}
+
+// AuthorizedNodes excludes inactive identities in SQL, before allocating or
+// decoding any snapshot. A missing allowlist must never select every agent.
+func (s *Store) AuthorizedNodes(ctx context.Context, tailnetID string, agents []string) ([]Node, error) {
+	if len(agents) == 0 || len(agents) > MaxAdditionalCollectors+1 {
+		return nil, ErrInvalid
+	}
+	return s.nodes(ctx, tailnetID, agents, "", "")
+}
+
+// ProjectionNodes keeps the selected adjacency list and at most one edge
+// pointing back to it per other collector. Discard unrelated peers per row,
+// before retaining the next snapshot. All rows share one SQLite read view.
+func (s *Store) ProjectionNodes(ctx context.Context, tailnetID string, agents []string, selected, node string) ([]Node, error) {
+	if len(agents) == 0 || len(agents) > MaxAdditionalCollectors+1 || selected == "" || node == "" {
+		return nil, ErrInvalid
+	}
+	return s.nodes(ctx, tailnetID, agents, selected, node)
+}
+
+func (s *Store) nodes(ctx context.Context, tailnetID string, agents []string, selected, node string) ([]Node, error) {
+	query := `SELECT agent_id, instance_id, node_id, snapshot, received_ns
+		FROM agents CROSS JOIN server_tailnet WHERE tailnet_id=?`
+	args := []any{tailnetID}
+	if len(agents) > 0 {
+		query += " AND agent_id IN (?" + strings.Repeat(",?", len(agents)-1) + ")"
+		for _, agent := range agents {
+			args = append(args, agent)
+		}
+	}
+	rows, err := s.db.QueryContext(ctx, query+" ORDER BY node_id,agent_id", args...)
 	if err != nil {
 		return nil, fmt.Errorf("query nodes: %w", err)
 	}
@@ -275,6 +306,16 @@ func (s *Store) Nodes(ctx context.Context, tailnetID string) ([]Node, error) {
 			n.ReceivedAt = &received
 			if err := json.Unmarshal(data, &n.Snapshot); err != nil {
 				return nil, fmt.Errorf("decode stored snapshot: %w", err)
+			}
+			if selected != "" && n.AgentID != selected && n.Snapshot != nil {
+				peers := n.Snapshot.Peers
+				n.Snapshot.Peers = nil
+				for _, p := range peers {
+					if p.PeerNodeID == node {
+						n.Snapshot.Peers = []protocol.PeerLinkSample{p}
+						break
+					}
+				}
 			}
 		}
 		nodes = append(nodes, n)

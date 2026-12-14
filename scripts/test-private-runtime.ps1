@@ -8,7 +8,7 @@ $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
 $dest = Join-Path $repo 'build/private-runtime'
 $archive = Join-Path $repo 'build/observer-private-runtime.zip'
-$payload = @('observer-server', 'observer-lite.exe', 'observer-server.service', 'install-server.sh',
+$payload = @('observer-server', 'observer-lite.exe', 'observer-server.service', 'observer-agent-lite.service', 'install-server.sh',
              'start-lite-auto.ps1', 'register-lite-task.ps1', 'SYSTEMD.md', 'PRIVATE-RUNTIME.md')
 $names = $payload + 'SHA256SUMS'
 $digests = @{}
@@ -57,7 +57,7 @@ foreach ($name in 'observer-server','observer-lite.exe') {
         if ($info -cnotcontains "`tbuild`t$setting") { throw "Incorrect $setting for $name" }
     }
 }
-foreach ($name in 'install-server.sh','observer-server.service') {
+foreach ($name in 'install-server.sh','observer-server.service','observer-agent-lite.service') {
     $path = Join-Path $dest $name
     if ([IO.File]::ReadAllText($path).Contains("`r") -or
         (Get-FileHash -LiteralPath (Join-Path $repo "deploy/systemd/$name")).Hash -ne $digests[$name]) {
@@ -71,5 +71,14 @@ foreach ($setting in 'User=observer-server','Group=observer-server','UMask=0077'
     $key = $setting.Split('=')[0]
     $values = @($unit | Where-Object { $_ -match "^\s*$key\s*=" })
     if ($values.Count -ne 1 -or $values[0] -cne $setting) { throw "Invalid systemd directive: $key" }
+}
+$lite = Get-Content -LiteralPath (Join-Path $dest 'observer-agent-lite.service') -Encoding utf8
+foreach ($setting in 'User=observer-lite','Group=observer-lite','UMask=0077','NoNewPrivileges=yes',
+        'CapabilityBoundingSet=','ProtectSystem=strict','ReadWritePaths=/var/lib/observer-lite',
+        'ConditionPathExists=/var/lib/observer-lite/collector.profile',
+        'ExecStart=/usr/local/bin/observer-lite lite-run /var/lib/observer-lite') {
+    $key = $setting.Split('=')[0]
+    $values = @($lite | Where-Object { $_ -match "^\s*$key\s*=" })
+    if ($values.Count -ne 1 -or $values[0] -cne $setting) { throw "Invalid Lite directive: $key" }
 }
 Write-Output 'Private kit checks passed. Installation and live enrollment were not tested.'

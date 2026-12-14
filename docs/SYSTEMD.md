@@ -95,6 +95,16 @@ systemctl show observer-server.service -p User -p Group -p MainPID -p NRestarts 
 
 ## 更新、停止和恢复
 
+- 按 [ADR-0016](adr/0016-private-collectors.md)，已有固定目标的常驻服务升级时自动创建
+  `collectors.sqlite` 版本 1，保存新增采集器的授权绑定、凭据摘要、决定和撤销时刻。
+  该库必须由服务账号私有，目录 0700，数据库 0600。它与 `private.sqlite` 版本 2、
+  `web.sqlite` 版本 1 分开保存，恢复时一起核对。升级本身不授权任何新设备。
+  [只写 Lite 单元](PRIVATE-RUNTIME.md#linux-追加采集器常驻)是独立选项，不随服务自动安装。
+- 备份和恢复期间暂停本机授权命令。恢复旧授权库可能重新启用已撤销的凭据。
+  隔离监听并核对所有授权，先补齐撤销记录，再开放服务。回退到只支持单来源的版本前，
+  停止附加 Lite，保留当前状态，并恢复对应的单来源监控库和配套状态。旧版的节点查询
+  无法按新增授权过滤多来源数据，不能直接用它读取已接入新采集器的库。
+
 - [节点名称和状态](PRIVATE-RUNTIME.md#节点名称和状态)沿用版本 2 监控库与版本 1 账户库。
   先更新 Linux 程序，确认旧版 Lite 上报正常后再升级 Windows Lite。
 - 历史功能兼容原有配对和服务单元，监控数据库需从版本 1 升级到版本 2。先更新 Linux 程序，再按
@@ -109,7 +119,7 @@ systemctl show observer-server.service -p User -p Group -p MainPID -p NRestarts 
   `private.sqlite` 时，用 SQLite `VACUUM INTO` 创建同目录 0600 的
   `private.sqlite.before-v2-*.sqlite`。验证应用标识、版本、表结构与 `quick_check` 后才在事务中
   迁移。失败时停止启动，不删除原库或备份。新库直接初始化为版本 2。自动备份仅含监控库，
-  不包含 `web.sqlite`、节点状态或配置，不能取代完整备份。禁止将备份放入安装包或诊断导出。
+  不包含 `web.sqlite`、`collectors.sqlite`、节点状态或配置，不能取代完整备份。禁止将备份放入安装包或诊断导出。
 - 启动后核对服务专用账号、原绑定身份、`lite-status` 和 `lite-web`。使用新版客户端的
   `lite-history` 核对两次连续观察后样本及覆盖时长增加。升级不会从旧快照推造历史。
   旧程序拒绝版本 2，禁止直接修改 `user_version` 或将旧主库与新 WAL、SHM 文件混用。

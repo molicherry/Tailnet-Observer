@@ -1,5 +1,5 @@
 #Requires -Version 7.3
-# Private, unsigned Linux Server + Windows Lite kit. No enrollment or installation.
+# Private, unsigned Linux Server and Linux/Windows Lite kit. No enrollment or installation.
 [CmdletBinding()]
 param(
     [ValidateSet('amd64', 'arm64')][string]$LinuxArch = 'amd64'
@@ -10,6 +10,7 @@ $dest = Join-Path $repo 'build/private-runtime'
 $archive = Join-Path $repo 'build/observer-private-runtime.zip'
 $sources = @(
     'deploy/systemd/observer-server.service',
+    'deploy/systemd/observer-agent-lite.service',
     'deploy/systemd/install-server.sh',
     'scripts/start-lite-auto.ps1',
     'scripts/register-lite-task.ps1',

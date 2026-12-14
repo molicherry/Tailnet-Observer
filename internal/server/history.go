@@ -31,7 +31,7 @@ func linkHistory(ctx context.Context, db *storage.Store, cfg PrivateConfig, peer
 }
 
 func (a *privateAPI) history(w http.ResponseWriter, r *http.Request) {
-	if !a.authorize(w, r, true) {
+	if !a.reader(w, r) {
 		return
 	}
 	peer := r.PathValue("peer")
@@ -44,7 +44,12 @@ func (a *privateAPI) history(w http.ResponseWriter, r *http.Request) {
 		slowDown(w)
 		return
 	}
-	view, err := linkHistory(r.Context(), a.db, a.cfg, peer, now)
+	cfg, err := resolveSource(r.Context(), a.cfg, r.PathValue("agent"), now)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	view, err := linkHistory(r.Context(), a.db, cfg, peer, now)
 	if err != nil {
 		writeError(w, err)
 		return
@@ -64,8 +69,17 @@ func historyPath(path string) (string, bool) {
 // Check the browser session again on completion. A different tab may log
 // out during a database read, or the session may expire.
 func (a *dashboardAPI) read(w http.ResponseWriter, r *http.Request, now time.Time) {
-	peer, historyRequest := historyPath(r.URL.Path)
-	if r.Method != http.MethodGet || (!historyRequest && r.URL.Path != webPrefix+"snapshot") {
+	path, agent := r.URL.Path, ""
+	if rest, ok := strings.CutPrefix(path, webPrefix+"collectors/"); ok {
+		id, route, found := strings.Cut(rest, "/")
+		if !found || a.cfg.Collectors == nil || !ingest.ValidID(id) {
+			http.NotFound(w, r)
+			return
+		}
+		path, agent = webPrefix+route, id
+	}
+	peer, historyRequest := historyPath(path)
+	if r.Method != http.MethodGet || (!historyRequest && path != webPrefix+"snapshot") {
 		http.NotFound(w, r)
 		return
 	}
@@ -81,7 +95,13 @@ func (a *dashboardAPI) read(w http.ResponseWriter, r *http.Request, now time.Tim
 			slowDown(w)
 			return
 		}
-		data, err = linkHistory(r.Context(), a.db, a.cfg, peer, now)
+		var cfg PrivateConfig
+		cfg, err = resolveSource(r.Context(), a.cfg, agent, now)
+		if err == nil {
+			data, err = linkHistory(r.Context(), a.db, cfg, peer, now)
+		}
+	} else if agent != "" {
+		data, err = sourceSnapshot(r.Context(), a.db, a.cfg, agent, a.now, true)
 	} else {
 		data, err = a.snapshot(r.Context())
 	}

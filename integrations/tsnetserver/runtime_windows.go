@@ -7,10 +7,8 @@ import (
 	"net/http"
 	"net/netip"
 	"os"
-	"path/filepath"
 	"time"
 
-	"github.com/molicherry/Tailnet-Observer/internal/lite"
 	"github.com/molicherry/Tailnet-Observer/pkg/protocol"
 	"github.com/molicherry/Tailnet-Observer/pkg/sdk"
 	"tailscale.com/client/local"
@@ -120,23 +118,6 @@ func saveCheckedLite(ctx context.Context, root string, p fieldPair) error {
 	return nil
 }
 
-func collectBound(ctx context.Context, client *local.Client, c liteCredential) (protocol.NodeSnapshot, error) {
-	n, err := installedNode(ctx, client, c.LocalIP.Is6())
-	if err != nil || !c.matches(n) {
-		return protocol.NodeSnapshot{}, errIdentity
-	}
-	node, err := lite.Collect(ctx, c.Namespace.TailnetID)
-	if err != nil {
-		return protocol.NodeSnapshot{}, errors.New("cannot collect local Lite snapshot")
-	}
-	now, err := installedNode(ctx, client, c.LocalIP.Is6())
-	if err != nil || n != now || node.Binding.NodeID != n.id ||
-		(node.Binding.TailnetIPv4 != n.ip.String() && node.Binding.TailnetIPv6 != n.ip.String()) {
-		return protocol.NodeSnapshot{}, errIdentity
-	}
-	return node, nil
-}
-
 // An offline preflight for the optional per-user scheduled task. Never
 // initialize a profile or contact the installed daemon from this command.
 func checkLite(ctx context.Context, root string) error {
@@ -199,7 +180,7 @@ func showWebAddress(parent context.Context, root string) error {
 	return nil
 }
 
-func runLite(ctx context.Context, root, command, argument string) (err error) {
+func runLite(ctx context.Context, root, command, argument, source string) (err error) {
 	if err := checkLiteDir(root, false); err != nil {
 		return err
 	}
@@ -207,7 +188,7 @@ func runLite(ctx context.Context, root, command, argument string) (err error) {
 	switch command {
 	case "lite-run":
 		role = "writer"
-	case "lite-status", "lite-history", "lite-links":
+	case "lite-status", "lite-history", "lite-links", "lite-collectors":
 	default:
 		return errProfile
 	}
@@ -233,11 +214,18 @@ func runLite(ctx context.Context, root, command, argument string) (err error) {
 	if role == "reader" {
 		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
+		if command == "lite-collectors" {
+			return showCollectors(ctx, policy, c, argument == "--list", os.Stdout)
+		}
+		selection, err := readerSource(ctx, policy, c, source)
+		if err != nil {
+			return err
+		}
 		if command == "lite-history" {
-			return showLiteHistory(ctx, policy, c, argument)
+			return selectedHistory(ctx, policy, c, selection, argument)
 		}
 		if command == "lite-links" {
-			return showLiteLinks(ctx, policy, c, argument == "--list", os.Stdout)
+			return selectedLinks(ctx, policy, c, selection, argument == "--list", os.Stdout)
 		}
 		return showLiteStatus(ctx, policy, c)
 	}
@@ -250,20 +238,7 @@ func runLite(ctx context.Context, root, command, argument string) (err error) {
 			err = errors.Join(err, errProfile)
 		}
 	}()
-	fmt.Println("Lite started. Sampling every 30 seconds. Only the paired Tailnet route is enabled.")
-	cfg := lite.ContinuousConfig{
-		QueuePath: filepath.Join(root, "pending.sqlite"), Namespace: c.Namespace, AgentID: c.AgentID,
-		Token: protocol.NewSecretString(c.Token), Policy: policy,
-		Collect: func(ctx context.Context) (protocol.NodeSnapshot, error) { return collectBound(ctx, client, c) },
-		Notify:  func(message string) { fmt.Println(message) },
-	}
-	c.Token = ""
-	defer cfg.Token.Clear()
-	err = lite.RunContinuous(ctx, cfg)
-	if ctx.Err() == context.Canceled && err == context.Canceled {
-		return nil
-	}
-	return err
+	return streamLite(ctx, root, client, c, policy, "")
 }
 
 func showLiteStatus(ctx context.Context, policy sdk.DialPolicyConfig, c liteCredential) error {

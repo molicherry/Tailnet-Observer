@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { ArrowRight, ChevronLeft, ChevronRight, CircleHelp, History, RefreshCw } from '@lucide/vue'
-import { ApiError, request } from './api'
+import { ApiError, request, sourceRoute } from './api'
 import { duration, label, metrics, series, validReport, type HistoryReport } from './history'
 import { timeText, type Link } from './model'
 import HistoryTrend from './HistoryTrend.vue'
 
-const props = defineProps<{ source: string; sourceName: string; targetName: string; link: Link; refreshed: string }>()
+const props = defineProps<{ source: string; agent: string; sourceName: string; targetName: string; link: Link; refreshed: string }>()
 const emit = defineEmits<{ unauthorized: [] }>()
 const report = shallowRef<HistoryReport>()
 const busy = ref(false)
@@ -30,7 +30,7 @@ async function refresh() {
   try {
     const target = props.link.target
     if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/.test(target)) throw new ApiError(404)
-    const data = await request<HistoryReport>(`links/${target}/history`, undefined, undefined, controller.signal)
+    const data = await request<HistoryReport>(sourceRoute(props.agent, `links/${target}/history`), undefined, undefined, controller.signal)
     if (controller.signal.aborted) return
     if (!validReport(data, props.source, props.link)) throw new ApiError(502)
     report.value = data

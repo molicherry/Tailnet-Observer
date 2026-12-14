@@ -15,10 +15,11 @@ import (
 var errPinnedRoute = errors.New("cannot confirm the local Tailscale interface and route")
 
 type pinnedDialer struct {
-	self   verifier
-	target netip.AddrPort
-	wantID string
-	open   func(context.Context, netip.Addr, netip.AddrPort) (net.Conn, error)
+	requireServerProof bool
+	self               verifier
+	target             netip.AddrPort
+	wantID             string
+	open               func(context.Context, netip.Addr, netip.AddrPort) (net.Conn, error)
 }
 
 func livePolicy(lc *local.Client, ns protocol.NamespaceBinding, src, dst netip.Addr) (sdk.DialPolicyConfig, error) {
@@ -52,7 +53,7 @@ func (d *pinnedDialer) verify(ctx context.Context, ip netip.Addr, want string) e
 	if ip != d.target.Addr() || want != d.wantID {
 		return sdk.ErrPeerVerificationFailed
 	}
-	id, err := d.self.whoIs(ctx, d.target.String())
+	id, err := d.self.whoIsFor(ctx, d.target.String(), d.requireServerProof)
 	if err != nil || id != want {
 		return sdk.ErrPeerVerificationFailed
 	}

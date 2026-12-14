@@ -2,11 +2,11 @@
 
 依据 [PRD](../../PRD.md) D06、T40、T54、AT01、G05、G07 和
 [ADR-0005](../../docs/adr/0005-private-runtime-boundaries.md)。
-本模块提供单个 Lite 实例的注册、快照上报、按 Tailnet 查询节点和 24 小时单向历史。Linux 常驻套件另含
+本模块提供 Lite 实例注册、快照上报、按授权来源查询节点和 24 小时单向历史。Linux 常驻套件另含
 [私网监控面板](../../docs/PRIVATE-RUNTIME.md#私网监控面板)，遵循 [ADR-0012](../../docs/adr/0012-private-dashboard.md)。
 使用 Go 1.27.4 和官方 Tailscale v1.106.4，需在本目录单独构建。
 
-## 单节点常驻试用
+## 常驻试用
 
 按 [ADR-0010](../../docs/adr/0010-persistent-lite.md) 和[常驻运行指南](../../docs/PRIVATE-RUNTIME.md)，
 从仓库根目录运行 `./scripts/build-private-runtime.ps1`。Linux 以专用普通账号运行
@@ -14,6 +14,13 @@
 `serve` 与 `lite-run`，`lite-check` 离线检查用户凭据，`lite-status` 从服务端读回最新快照。
 生成的配置额外固定 `server_tailnet_ip`，两端仅使用所选私有地址的 TCP 8080。
 Linux 服务运行期间独占状态目录。不能将临时测试身份、配对消息或运行目录用于常驻服务。
+
+按 [ADR-0016](../../docs/adr/0016-private-collectors.md) 在原服务上[接入更多 Lite](../../docs/PRIVATE-RUNTIME.md#多采集器接入)。
+Windows 和 Linux 可用 `lite-join` 申请只写身份，`lite-run` 在批准后开始上报。
+Linux 服务账号可运行 `collector-target`、`collector-list` 和 `collector-approve`、`collector-deny`、
+`collector-revoke`。原 Windows 读取端使用 `lite-collectors [目录] [--list]` 核对来源，
+并在下列 `lite-links` 和 `lite-history` 命令末尾追加 `--source AGENT_ID` 切换。
+机器注册和上报格式不变，新增凭据不含读取权限。常规临时验证不启用多采集器。
 
 新版 Windows 客户端的 `lite-web` 命令核对并显示已有私网入口。Linux 服务账号可运行
 `web-approve` 授权一个浏览器首次建号。该命令只访问独立认证库，不启动第二个网络实例。

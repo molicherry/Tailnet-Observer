@@ -26,3 +26,4 @@
 - [0013-lite-link-history.md](0013-lite-link-history.md) — 常驻 Lite 单向链路历史、时间口径与 Server 数据升级
 - [0014-lite-node-presence.md](0014-lite-node-presence.md) — Lite 的机器名称、在线状态与节点密钥到期信息
 - [0015-lite-link-views.md](0015-lite-link-views.md) — Lite 有向链路矩阵、拓扑与私有读取接口
+- [0016-private-collectors.md](0016-private-collectors.md) — 多台 Lite 独立接入、撤销和双向观测

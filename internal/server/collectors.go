@@ -1,0 +1,208 @@
+package server
+
+import (
+	"context"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/molicherry/Tailnet-Observer/internal/ingest"
+	"github.com/molicherry/Tailnet-Observer/internal/storage"
+)
+
+// CollectorSummary describes one approved identity, including the time
+// before registration and the interval before its first valid sample.
+type CollectorSummary struct {
+	AgentID        string     `json:"agent_id"`
+	InstanceID     string     `json:"instance_id"`
+	NodeID         string     `json:"node_id"`
+	MachineName    string     `json:"machine_name,omitempty"`
+	Primary        bool       `json:"primary"`
+	Registered     bool       `json:"registered"`
+	SampledAt      *time.Time `json:"sampled_at"`
+	FreshUntil     *time.Time `json:"fresh_until"`
+	ReportingUntil *time.Time `json:"reporting_until"`
+}
+
+type collectorTarget struct {
+	ServerNodeID string `json:"server_node_id"`
+	ServerIP     string `json:"server_ip"`
+	TailnetID    string `json:"tailnet_id"`
+	ServerURL    string `json:"server_url"`
+}
+
+// CollectorRoster is shared by the web and reader projections. Only the
+// authenticated administrator gets pending requests and the join parameters.
+type CollectorRoster struct {
+	ServerTime time.Time                `json:"server_time"`
+	Sources    []CollectorSummary       `json:"sources"`
+	Pending    []storage.CollectorGrant `json:"pending,omitempty"`
+	Target     *collectorTarget         `json:"target,omitempty"`
+}
+
+func sources(ctx context.Context, cfg PrivateConfig, now time.Time) ([]PrivateConfig, []storage.CollectorGrant, error) {
+	grants, err := cfg.Collectors.List(ctx, now, false)
+	if err != nil {
+		return nil, nil, err
+	}
+	active := []PrivateConfig{cfg}
+	var pending []storage.CollectorGrant
+	for _, g := range grants {
+		if !ingest.ValidCollectorID(g.AgentID) || !ingest.ValidID(g.InstanceID) || !ingest.ValidID(g.NodeID) ||
+			g.NodeID == cfg.Namespace.LocalNodeID || g.NodeID == cfg.ReaderNodeID || g.NodeID == cfg.Namespace.ServerNodeID {
+			return nil, nil, storage.ErrConflict
+		}
+		if g.State == "pending" {
+			pending = append(pending, g)
+			continue
+		}
+		if g.State != "active" {
+			return nil, nil, storage.ErrConflict
+		}
+		// These copies are read selectors only, never listener credentials.
+		ns := cfg.Namespace
+		ns.LocalNodeID, ns.InstanceID = g.NodeID, g.InstanceID
+		active = append(active, PrivateConfig{AgentID: g.AgentID, Namespace: ns})
+	}
+	return active, pending, nil
+}
+
+func resolveSource(ctx context.Context, cfg PrivateConfig, agent string, now time.Time) (PrivateConfig, error) {
+	if agent == "" || agent == cfg.AgentID {
+		return cfg, nil
+	}
+	if cfg.Collectors != nil && ingest.ValidCollectorID(agent) {
+		active, _, err := sources(ctx, cfg, now)
+		if err != nil {
+			return PrivateConfig{}, err
+		}
+		for _, c := range active {
+			if c.AgentID == agent {
+				return c, nil
+			}
+		}
+	}
+	return PrivateConfig{}, storage.ErrLinkUnavailable
+}
+
+func sourceSnapshot(ctx context.Context, db *storage.Store, cfg PrivateConfig, agent string, clock func() time.Time, admin bool) (dashboardView, error) {
+	if cfg.Collectors == nil {
+		if agent != "" {
+			return dashboardView{}, storage.ErrLinkUnavailable
+		}
+		return currentSnapshot(ctx, db, cfg, clock)
+	}
+	active, pending, err := sources(ctx, cfg, clock())
+	if err != nil {
+		return dashboardView{}, err
+	}
+	if agent == "" {
+		agent = cfg.AgentID
+	}
+	ids := make([]string, 0, len(active))
+	var selected string
+	for _, c := range active {
+		ids = append(ids, c.AgentID)
+		if c.AgentID == agent {
+			selected = c.Namespace.LocalNodeID
+		}
+	}
+	if selected == "" {
+		return dashboardView{}, storage.ErrLinkUnavailable
+	}
+	nodes, err := db.ProjectionNodes(ctx, cfg.Namespace.TailnetID, ids, agent, selected)
+	if err != nil {
+		return dashboardView{}, err
+	}
+	now := clock().UTC()
+	roster := &CollectorRoster{ServerTime: now}
+	if admin {
+		roster.Pending = pending
+		ns := cfg.Namespace
+		roster.Target = &collectorTarget{ServerNodeID: ns.ServerNodeID, ServerIP: cfg.ServerIP, TailnetID: ns.TailnetID, ServerURL: ns.ServerURL}
+	}
+	var view dashboardView
+	reverse := make(map[string]*DirectedLink)
+	for _, c := range active {
+		v, err := projectSnapshot(nodes, c, now)
+		if err != nil {
+			return dashboardView{}, err
+		}
+		s := CollectorSummary{AgentID: c.AgentID, InstanceID: c.Namespace.InstanceID, NodeID: c.Namespace.LocalNodeID, Primary: c.AgentID == cfg.AgentID}
+		if source := v.Collector; source != nil {
+			s.Registered = true
+			s.MachineName = source.MachineName
+			if s.MachineName == "" {
+				s.MachineName = source.Hostname
+			}
+			s.SampledAt, s.FreshUntil, s.ReportingUntil = source.SampledAt, source.FreshUntil, source.ReportingUntil
+		}
+		roster.Sources = append(roster.Sources, s)
+		if c.AgentID == agent {
+			view = v
+			continue
+		}
+		// Independent evidence only. Never copy the selected path, guess
+		// from a third node or attach a reverse to an unrelated target.
+		if len(v.Links) == 1 && v.Links[0].Target == selected {
+			d := directed(v.Links[0])
+			reverse[s.NodeID] = &d
+		}
+	}
+	view.Roster = roster
+	for i := range view.Links {
+		view.Links[i].Reverse = reverse[view.Links[i].Target]
+	}
+	return view, nil
+}
+
+func (a *privateAPI) collectors(w http.ResponseWriter, r *http.Request) {
+	if !a.reader(w, r) {
+		return
+	}
+	if r.Method != http.MethodGet || r.URL.RawPath != "" || r.URL.ForceQuery {
+		http.NotFound(w, r)
+		return
+	}
+	v, err := sourceSnapshot(r.Context(), a.db, a.cfg, "", time.Now, false)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	respond(w, v.Roster)
+}
+
+func (a *dashboardAPI) decideCollector(w http.ResponseWriter, r *http.Request, now time.Time) {
+	if a.cfg.Collectors == nil {
+		http.NotFound(w, r)
+		return
+	}
+	s, ok := a.current(r, now)
+	if !ok || s.username == "" {
+		http.Error(w, "login required", http.StatusUnauthorized)
+		return
+	}
+	if !csrfOK(r, s) {
+		http.Error(w, "csrf rejected", http.StatusForbidden)
+		return
+	}
+	agent, ok := singleValue(w, r, "agent_id")
+	if !ok {
+		return
+	}
+	if !ingest.ValidCollectorID(agent) {
+		http.Error(w, "invalid collector", http.StatusBadRequest)
+		return
+	}
+	now = a.now()
+	if !a.sessions.valid(s, now) {
+		http.Error(w, "login required", http.StatusUnauthorized)
+		return
+	}
+	decision := strings.TrimPrefix(r.URL.Path, webPrefix+"collectors/")
+	if err := a.cfg.Collectors.Decide(r.Context(), agent, decision, now); err != nil {
+		writeError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}

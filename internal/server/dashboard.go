@@ -15,6 +15,7 @@ type dashboardView struct {
 	ServerTime time.Time           `json:"server_time"`
 	Collector  *dashboardCollector `json:"collector"`
 	Links      []dashboardLink     `json:"links"`
+	Roster     *CollectorRoster    `json:"roster,omitempty"`
 }
 
 type dashboardCollector struct {
@@ -45,6 +46,7 @@ type dashboardLink struct {
 	Confidence     protocol.CausalConfidence `json:"confidence"`
 	ObservedAt     *time.Time                `json:"observed_at"`
 	PathUntil      *time.Time                `json:"path_until"`
+	Reverse        *DirectedLink             `json:"reverse,omitempty"`
 }
 
 // Names remain useful after a missed report. Status is only current within
@@ -67,18 +69,21 @@ func projectPresence(p protocol.NodePresence, fresh bool) dashboardPresence {
 const liteInterval = 30 * time.Second
 
 func (a *dashboardAPI) snapshot(ctx context.Context) (dashboardView, error) {
-	return currentSnapshot(ctx, a.db, a.cfg, a.now)
+	return sourceSnapshot(ctx, a.db, a.cfg, "", a.now, true)
 }
 
 // Both readers use one evidence window and one trusted instance selection.
 // Read the clock after SQLite so waiting for a read cannot extend freshness.
 func currentSnapshot(ctx context.Context, db *storage.Store, cfg PrivateConfig, clock func() time.Time) (dashboardView, error) {
-	ns := cfg.Namespace
-	nodes, err := db.Nodes(ctx, ns.TailnetID)
+	nodes, err := db.AuthorizedNodes(ctx, cfg.Namespace.TailnetID, []string{cfg.AgentID})
 	if err != nil {
 		return dashboardView{}, err
 	}
-	now := clock().UTC()
+	return projectSnapshot(nodes, cfg, clock().UTC())
+}
+
+func projectSnapshot(nodes []storage.Node, cfg PrivateConfig, now time.Time) (dashboardView, error) {
+	ns := cfg.Namespace
 	v := dashboardView{ServerTime: now, Links: []dashboardLink{}}
 	for _, n := range nodes {
 		if n.AgentID != cfg.AgentID || n.InstanceID != ns.InstanceID || n.NodeID != ns.LocalNodeID {

@@ -86,7 +86,7 @@
 .matrix-row:hover { background: #f6faf8 }
 .matrix-row .node-status { margin-top: 4px; flex-direction: row; gap: 8px; flex-wrap: wrap; align-items: center; font-size: 12px }
 .matrix-reverse { color: var(--muted) }
-.matrix-forward .hint { display: block; font-size: 12px; margin-top: 4px }
+.matrix-forward .hint, .matrix-reverse .hint { display: block; font-size: 12px; margin-top: 4px }
 .matrix-label { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden }
 @media (max-width: 1150px) {
   .link-search { grid-template-columns: minmax(168px,1fr) 115px 144px auto auto; gap: 9px }

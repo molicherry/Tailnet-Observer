@@ -125,13 +125,21 @@ function curve(index: number) {
             <PathBadge :link="peer.link" :fresh="view.fresh"/>
             <span v-if="peer.link.observed_at" class="hint">观测于 {{ timeText(peer.link.observed_at) }}</span>
           </span>
-          <span class="matrix-reverse"><span class="matrix-label">对端 → 采集端</span>未观测</span>
+          <span class="matrix-reverse">
+            <span class="matrix-label">对端 → 采集端</span>
+            <template v-if="peer.link.reverse">
+              <PathBadge :link="peer.link.reverse" :fresh="peer.sourceFresh"/>
+              <span v-if="peer.link.reverse.observed_at" class="hint">观测于 {{ timeText(peer.link.reverse.observed_at) }}</span>
+              <span v-else-if="!peer.sourceFresh" class="hint">反向快照已过期</span>
+            </template>
+            <template v-else>未观测</template>
+          </span>
           <ChevronRight/>
         </a>
       </div>
       <div class="link-note">
         <p v-if="!matrix"><span class="line-key"></span>已观测路径<span class="line-key dashed"></span>暂无路径证据</p>
-        <p>仅展示采集端视角，反向未观测。选定路径不能证明实际流量。点击对端查看详情和历史。</p>
+        <p>{{ matrix ? '反向仅采用对端自己的采样，两个方向分别过期。' : '拓扑按当前采集端展示，方向矩阵可对照反向。' }}选定路径不能证明实际流量。点击对端查看详情和历史。</p>
       </div>
     </template>
     <div v-else class="empty"><Network/>等待首份链路快照</div>

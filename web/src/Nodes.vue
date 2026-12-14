@@ -15,8 +15,8 @@ const page = ref(1)
 const perPage = 10
 const scopes = computed(() => [
   { key: 'all', label: '全部节点', count: props.view.nodes.length },
-  { key: 'managed', label: '已接入', count: Number(!!props.view.c) },
-  { key: 'peer', label: '仅对端', count: props.view.links.length },
+  { key: 'managed', label: '已接入', count: props.view.managed },
+  { key: 'peer', label: '仅对端', count: props.view.nodes.length - props.view.managed },
 ])
 const matching = computed(() => filterNodes(props.view.nodes, query.value, scope.value, kind.value))
 const counts = computed(() => statusCounts(matching.value))
@@ -84,7 +84,8 @@ function reset() {
             </a></td>
             <td class="mono"><span class="truncate">{{ node.ips[0] || '未观测' }}</span><small v-if="node.ips.length > 1">共 {{ node.ips.length }} 个地址</small></td>
             <td><NodeStatus :node="node"/></td>
-            <td><span v-if="!node.link" class="badge green">Lite 采集端</span><span v-else>{{ node.link.observer_server ? '监控对端' : '仅对端' }}</span></td>
+            <td><span v-if="node.managed" :class="['badge', node.sourceFresh ? 'green' : 'gray']">{{ node.link ? 'Lite 已接入' : 'Lite 采集端' }}</span>
+              <span v-else>{{ node.link?.observer_server ? '监控对端' : node.source ? '已批准 · 待注册' : '仅对端' }}</span></td>
             <td><span v-if="node.link" class="state"><i :class="node.link.activity"></i>{{ activities[node.link.activity] }}</span><span v-else class="subtle">本机采集</span></td>
             <td><PathBadge v-if="node.link" :link="node.link" :fresh="view.fresh"/><span v-else class="subtle">观测源</span></td>
             <td><ChevronRight/></td>
@@ -102,5 +103,5 @@ function reset() {
       <button class="outline" aria-label="下一页" :disabled="page >= pages" @click="page++"><ChevronRight/></button>
     </div>
   </section>
-  <p class="hint">在线表示采样时连接到 Tailscale 控制平面。链路空闲时节点也可以在线。密钥过期单独标记，可与在线或离线一起筛选。</p>
+  <p class="hint">仅对端表示当前服务未收到该设备的有效注册，无法据此判断是否安装软件。在线表示采样时连接到 Tailscale 控制平面。链路空闲时节点也可以在线。密钥过期单独标记，可与在线或离线一起筛选。</p>
 </template>

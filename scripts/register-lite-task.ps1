@@ -37,7 +37,11 @@ function Assert-LiteTaskPath([string]$Path, [bool]$Directory) {
 $client = [IO.Path]::Combine($PSScriptRoot, 'observer-lite.exe')
 $manifest = [IO.Path]::Combine($PSScriptRoot, 'SHA256SUMS')
 Assert-LiteTaskPath $ProfileDir $true
-Assert-LiteTaskPath ([IO.Path]::Combine($ProfileDir, 'profile.dpapi')) $false
+$profiles = @('profile.dpapi', 'collector.profile' | Where-Object {
+    Test-Path -LiteralPath ([IO.Path]::Combine($ProfileDir, $_))
+})
+if ($profiles.Count -ne 1) { throw 'Expected exactly one paired or writer-only Lite profile' }
+Assert-LiteTaskPath ([IO.Path]::Combine($ProfileDir, $profiles[0])) $false
 Assert-LiteTaskPath $client $false
 Assert-LiteTaskPath $manifest $false
 

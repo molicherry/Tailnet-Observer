@@ -1,17 +1,23 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, shallowRef } from 'vue'
-import { AlertTriangle, ArrowLeft, ChevronRight, CircleHelp, LayoutDashboard, LogOut, Monitor, Network, RefreshCw, Server, ShieldCheck, WifiOff, X } from '@lucide/vue'
-import { ApiError, request, type Session } from './api'
-import { project, timeText, type Snapshot } from './model'
+import { AlertTriangle, ArrowLeft, ChevronRight, CircleHelp, LayoutDashboard, LogOut, Monitor, Network, Radio, RefreshCw, Server, ShieldCheck, WifiOff, X } from '@lucide/vue'
+import { ApiError, request, sourceRoute, type Decision, type Session } from './api'
+import { project, sourceState, timeText, type Snapshot, type Source } from './model'
 import SignIn from './SignIn.vue'
 import Overview from './Overview.vue'
 import Nodes from './Nodes.vue'
 import Links from './Links.vue'
 import NodeDetail from './NodeDetail.vue'
+import Collectors from './Collectors.vue'
 
 const secure = location.protocol === 'https:'
 const session = shallowRef<Session | null>(null)
 const snapshot = shallowRef<Snapshot | null>(null)
+const selected = ref('')
+const deciding = ref(false)
+const decisionMessage = ref('')
+const sourceNotice = ref('')
+let pendingRead: AbortController | undefined
 const authBusy = ref(false)
 const pendingLogout = ref('')
 const remaining = ref(0)
@@ -21,16 +27,18 @@ const authError = ref('')
 const fetchError = ref('')
 const help = ref<HTMLDialogElement>()
 const hash = ref(window.location.hash)
-const route = computed(() => /^#(nodes|links|matrix)(?:\/(.*))?$/.exec(hash.value))
+const route = computed(() => /^#(nodes|links|matrix|collectors)(?:\/(.*))?$/.exec(hash.value))
 const section = computed(() => route.value?.[1] || 'overview')
 const page = computed(() => route.value?.[2] !== undefined ? 'detail' : section.value)
 const current = computed(() => route.value?.[2] || '')
 const linkView = computed(() => section.value === 'links' || section.value === 'matrix')
 const title = computed(() => page.value === 'detail' ? (linkView.value ? '链路详情' : '节点详情')
-  : linkView.value ? '链路视图' : page.value === 'nodes' ? '节点列表' : '网络概览')
+  : linkView.value ? '链路视图' : page.value === 'nodes' ? '节点列表' : page.value === 'collectors' ? '采集器' : '网络概览')
 const signedIn = computed(() => session.value?.state === 'authenticated')
 const now = ref(Date.now())
 const view = computed(() => snapshot.value && project(snapshot.value, now.value))
+const sources = computed(() => snapshot.value?.roster?.sources ?? [])
+const activeSource = computed(() => sources.value.find(s => selected.value ? s.agent_id === selected.value : s.primary))
 let localAt = 0
 let monotonicAt = 0
 let expires = 0
@@ -47,6 +55,11 @@ function routeChanged() {
 
 function clearSession() {
   epoch++
+  pendingRead?.abort()
+  selected.value = ''
+  sourceNotice.value = ''
+  decisionMessage.value = ''
+  deciding.value = false
   session.value = null
   snapshot.value = null
   fetchError.value = ''
@@ -137,15 +150,75 @@ function updateTime() {
   }
 }
 
+function switchSource(source: Source, peer?: string) {
+  if (deciding.value || !signedIn.value) return
+  sourceNotice.value = ''
+  if (peer) location.hash = '#' + section.value + '/' + encodeURIComponent(peer)
+  else if (page.value === 'detail') location.hash = '#' + section.value
+  else if (page.value === 'collectors') location.hash = '#overview'
+  const agent = source.primary ? '' : source.agent_id
+  if (selected.value === agent) return
+  changeSource(agent)
+}
+
+function changeSource(id: string) {
+  epoch++
+  pendingRead?.abort()
+  loading.value = false
+  snapshot.value = null
+  selected.value = id
+  fetchError.value = ''
+  void refresh()
+}
+
+function chooseSource(event: Event) {
+  const source = sources.value.find(s => s.agent_id === (event.target as HTMLSelectElement).value)
+  if (source) switchSource(source)
+}
+
+async function decide(action: Decision, agent: string) {
+  if (!session.value || !signedIn.value || deciding.value || !/^lc-[a-f0-9]{32}$/.test(agent)) return
+  const active = ++epoch
+  pendingRead?.abort()
+  deciding.value = true
+  loading.value = false
+  decisionMessage.value = ''
+  let revoked = false
+  try {
+    await request(`collectors/${action}`, session.value.csrf, { agent_id: agent })
+    if (active !== epoch) return
+    revoked = action === 'revoke'
+    decisionMessage.value = { approve: '已批准。新设备运行 lite-run 后可独立上报。', deny: '已拒绝申请。', revoke: '已撤销上报权限。' }[action]
+  } catch (err) {
+    if (active !== epoch) return
+    const code = err instanceof ApiError ? err.status : 0
+    if (code === 401) return sessionRejected()
+    decisionMessage.value = code === 409 ? '该节点已有采集器。请先核对并撤销旧授权。'
+      : code === 403 ? '申请已过期、状态已变化或无权操作。请核对列表。'
+      : code === 429 ? '请求频繁或采集器已达上限，请稍后核对。' : '未确认操作结果，请刷新后核对列表。'
+  } finally {
+    if (active === epoch) {
+      deciding.value = false
+      if (revoked && selected.value === agent) changeSource('')
+      else void refresh()
+    }
+  }
+}
+
 async function refresh() {
-  if (loading.value || !signedIn.value) return
+  if (loading.value || !signedIn.value || deciding.value) return
   loading.value = true
   const active = epoch
+  const read = new AbortController()
+  pendingRead = read
   const start = performance.now()
   const wallStart = Date.now()
   try {
-    const data = await request<Snapshot>('snapshot')
+    const data = await request<Snapshot>(sourceRoute(selected.value, 'snapshot'), undefined, undefined, read.signal)
     if (epoch !== active) return
+    if (selected.value && !data.roster?.sources.some(s => !s.primary && s.agent_id === selected.value)) throw new ApiError(404)
+    if (data.collector && data.roster && !data.roster.sources.some(s => (selected.value ? s.agent_id === selected.value : s.primary)
+      && s.node_id === data.collector?.node_id && s.agent_id === data.collector.agent_id && s.instance_id === data.collector.instance_id)) throw new ApiError(502)
     snapshot.value = data
     monotonicAt = start
     localAt = wallStart
@@ -156,6 +229,12 @@ async function refresh() {
     const code = err instanceof ApiError ? err.status : 0
     if (code === 401 || code === 403) {
       sessionRejected()
+      return
+    }
+    if (code === 404 && selected.value) {
+      sourceNotice.value = '所选采集器已不可用，已切回主采集器。'
+      if (page.value === 'detail') location.hash = '#' + section.value
+      changeSource('')
       return
     }
     fetchError.value = code === 429 ? '请求频繁，请稍后重试。' : '无法刷新，请检查私网连接。'
@@ -214,6 +293,7 @@ onUnmounted(() => {
         <a href="#overview" :aria-current="page === 'overview' ? 'page' : undefined"><LayoutDashboard/>网络概览</a>
         <a href="#nodes" :aria-current="section === 'nodes' ? 'page' : undefined"><Monitor/>节点列表<span v-if="view" class="rail-count">{{ view.nodes.length }}</span></a>
         <a href="#links" :aria-current="linkView ? 'page' : undefined"><Network/>链路视图</a>
+        <a v-if="view?.roster || selected || page === 'collectors'" href="#collectors" :aria-current="section === 'collectors' ? 'page' : undefined"><Radio/>采集器<span v-if="view?.pending.length" class="rail-count waiting">{{ view.pending.length }}</span></a>
       </nav>
       <div class="rail-bottom">
         <div class="rail-info">
@@ -246,16 +326,29 @@ onUnmounted(() => {
         </div>
       </header>
       <div v-if="fetchError" class="notice" role="alert"><WifiOff/>{{ fetchError }}<button class="text-link" @click="refresh">重试</button></div>
+      <div v-if="sourceNotice" class="notice" role="status">{{ sourceNotice }}<button class="icon-button" aria-label="关闭提示" @click="sourceNotice = ''"><X/></button></div>
       <template v-if="view">
-        <div v-if="view.warnings.length" class="notice" role="status"><AlertTriangle/><div><p v-for="msg in view.warnings" :key="msg">{{ msg }}</p></div></div>
+        <div v-if="page !== 'collectors' && sources.length > 1 && activeSource" class="source-bar">
+          <label><Radio/>采集视角
+            <select aria-label="采集视角" :value="activeSource.agent_id" :disabled="deciding" @change="chooseSource">
+              <option v-for="s in sources" :key="s.agent_id" :value="s.agent_id">{{ s.machine_name ? s.machine_name + ' · ' : '' }}{{ s.node_id }}{{ s.primary ? '（主）' : '' }}</option>
+            </select>
+          </label>
+          <span>{{ sourceState(activeSource, view.now) }}</span>
+          <a class="text-link" href="#collectors">管理采集器<ChevronRight/></a>
+        </div>
+        <div v-if="page !== 'collectors' && view.warnings.length" class="notice" role="status"><AlertTriangle/><div><p v-for="msg in view.warnings" :key="msg">{{ msg }}</p></div></div>
+        <Collectors v-if="page === 'collectors'" :view="view" :busy="deciding || !!fetchError" :message="decisionMessage"
+          :selected="activeSource?.agent_id" @choose="switchSource" @decide="decide"/>
         <Overview v-if="page === 'overview'" :view="view" :error="!!fetchError"/>
         <KeepAlive><Nodes v-if="page === 'nodes'" :view="view"/></KeepAlive>
         <KeepAlive><Links v-if="linkView && page !== 'detail'" :view="view" :matrix="section === 'matrix'"/></KeepAlive>
-        <NodeDetail v-if="page === 'detail'" :view="view" :id="current" :refreshed="snapshot!.server_time" @unauthorized="sessionRejected"/>
+        <NodeDetail v-if="page === 'detail'" :view="view" :id="current" :agent="selected" :refreshed="snapshot!.server_time" @unauthorized="sessionRejected" @reverse="switchSource"/>
       </template>
       <div v-else class="empty panel" role="status">
         <RefreshCw v-if="loading" class="spin"/><WifiOff v-else/>
         {{ loading ? '正在读取节点和链路…' : '暂时无法读取快照' }}
+        <button class="text-link" v-if="!loading && selected" @click="changeSource('')">返回主采集器</button>
       </div>
       <footer>Observer Lite <ChevronRight/> 被动采集 <span class="divider"></span> 时间按浏览器本地时区显示</footer>
     </main>
@@ -264,7 +357,7 @@ onUnmounted(() => {
       <p v-if="secure">方案 C 使用 Tailnet 内的 HTTPS。请核对域名、证书及私网连接。</p>
       <p v-else>方案 A 通过 WireGuard 保护私网传输。HTTP 没有独立的应用层 TLS 身份验证，Cookie 不带 Secure 属性。请仅从可信设备访问并确认目标地址和 Tailnet 连接。</p>
       <p>会话 30 分钟后到期。页面每 15 秒读取一次数据库，Lite 每 30 秒采样。刷新不会触发网络探测。</p>
-      <p>当前只展示单台 Lite 看到的节点和它选中的路径。优先使用 Tailscale 机器名，也可以按节点 ID 搜索。在线状态独立于流量活动和密钥到期时间。快照过期后，节点状态显示未知。</p>
+      <p>每个视角展示对应 Lite 看见的设备和选定路径。反向链路来自对端自己的上报。仅对端表示当前服务没有该设备的本机注册记录，无法判断设备是否安装软件。在线状态独立于流量活动和密钥到期时间。快照过期后，节点状态显示未知。</p>
       <p><a class="text-link" href="/licenses.txt" rel="noopener" target="_blank">前端依赖许可</a> · <a class="text-link" href="/notices.txt" rel="noopener" target="_blank">第三方声明</a></p>
     </dialog>
   </div>

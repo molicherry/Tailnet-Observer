@@ -68,6 +68,22 @@ func TestBrowser(t *testing.T) {
 			t.Error(err)
 		}
 	}()
+	access, err := storage.OpenCollectorAccess(ctx, filepath.Join(dir, "collectors.sqlite"), server.WebScope(cfg))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := access.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	cfg.Collectors = access
+	cfg.ServerIP = "100.64.0.2"
+	digest := sha256.Sum256([]byte(rand.Text()))
+	extra, second := ingest.CollectorIdentity(ns, "node-02", digest)
+	if state, err := access.Request(ctx, ns, "node-02", digest, time.Now()); err != nil || state != "pending" {
+		t.Fatal("missing synthetic request")
+	}
 	assets, err := web.Assets()
 	if err != nil {
 		t.Fatal(err)
@@ -91,14 +107,26 @@ func TestBrowser(t *testing.T) {
 	poll := time.NewTicker(100 * time.Millisecond)
 	defer poll.Stop()
 	approved := false
+	reported := false
 	for {
 		select {
 		case err := <-done:
-			if err != nil || !approved {
+			if err != nil || !approved || !reported {
 				t.Fatalf("browser check incomplete: %v", err)
+			}
+			if err := access.Check(ctx, extra, second.InstanceID, second.LocalNodeID, digest); !errors.Is(err, storage.ErrCollectorDenied) {
+				t.Fatal("browser did not revoke collector")
 			}
 			return
 		case <-poll.C:
+			if approved && !reported {
+				if err := access.Check(ctx, extra, second.InstanceID, second.LocalNodeID, digest); err == nil {
+					seedReverse(t, db, extra, second, ns.LocalNodeID)
+					reported = true
+				} else if !errors.Is(err, storage.ErrCollectorDenied) {
+					t.Fatal(err)
+				}
+			}
 			if approved {
 				continue
 			}
@@ -115,6 +143,30 @@ func TestBrowser(t *testing.T) {
 			}
 			approved = true
 		}
+	}
+}
+
+func seedReverse(t *testing.T, db *storage.Store, id string, ns protocol.NamespaceBinding, peer string) {
+	t.Helper()
+	binding := protocol.TailnetBinding{NodeID: ns.LocalNodeID, TailnetID: ns.TailnetID, ControlURL: "https://controlplane.tailscale.com", TailnetIPv4: "100.64.0.3"}
+	if err := db.Register(t.Context(), id, ns.InstanceID, binding); err != nil {
+		t.Fatal(err)
+	}
+	caps := protocol.Capabilities{CanReadPathKind: true}
+	at := time.Now().UTC().Add(-time.Second)
+	b := &protocol.TelemetryBatch{SchemaVersion: 1, BatchID: "second-frame", BootID: "boot", SentAt: at, TargetNamespaceKey: ns.Key(),
+		IdempotencyKey: protocol.IdempotencyKey{AgentID: id, InstanceID: ns.InstanceID, SessionID: "test", Sequence: 1},
+		Node: protocol.NodeSnapshot{Binding: binding, Hostname: "design-mac", OS: "macOS", AgentMode: protocol.AgentModeLite, Presence: protocol.NodePresence{MachineName: "design-mac", Online: new(true)},
+			Lifecycle: protocol.LifecycleRunning, Reporting: protocol.ReportingUnknown, Capabilities: caps, ProbeMode: protocol.ProbeModePassive,
+			Peers: []protocol.PeerLinkSample{{PeerNodeID: peer, Presence: protocol.NodePresence{MachineName: "studio-windows", Online: new(true)},
+				Activity: protocol.ActivityActive, PathType: protocol.PathTypePeerRelay, Source: protocol.SourceObserved, Observed: true, Confidence: protocol.ConfidenceMedium, LastSeenAt: at}},
+			LatestDiagnostic: &protocol.DiagnosticSnapshot{NodeID: binding.NodeID, BootID: "boot", SnapshotID: "second-frame", Capabilities: caps, CapturedAt: at, TransportMode: ns.Channel,
+				OfflineCacheStatus: protocol.OfflineCacheEmpty, Lifecycle: protocol.LifecycleRunning, Reporting: protocol.ReportingUnknown}}}
+	if !ingest.ValidBatchForChannel(b, ns.Channel) {
+		t.Fatal("invalid second synthetic sample")
+	}
+	if _, err := db.Ingest(t.Context(), b); err != nil {
+		t.Fatal(err)
 	}
 }
 

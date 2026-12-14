@@ -118,8 +118,16 @@
 见[方案 A 节点名称与状态验证记录](../test/phase2/NODE-PRESENCE-2026-12-14.md)。
 
 T15 按 [ADR-0015](adr/0015-lite-link-views.md) 检查单采集端到多个对端的有向关系。
-监控与业务方向分开计数，反向保持未观测。切换视图、筛选和翻页不得批量读取历史或触发探测。
+监控与业务方向分开计数，只有单侧快照时反向保持未观测。切换视图、筛选和翻页不得批量读取历史或触发探测。
 实网与合成数据的验证范围见[方案 A 有向链路视图验证记录](../test/phase2/LINK-VIEWS-2026-12-14.md)。
+
+按 [ADR-0016](adr/0016-private-collectors.md) 检查 T1、T2、T35、T54、T67、T78 和 AT05 子集。
+根模块使用 `go test -race ./...` 覆盖不同节点同名、独立实例、并发申请、过期、重复提交、
+授权撤销与入库的顺序、反向缺失与独立过期。`integrations/tsnetserver` 中运行
+`go test -race -tags=ts_omit_logtail -mod=readonly ./...`，验证匿名目标核对失败时不会发送凭据，
+确认批准、只写上报与原读取端按来源读回。前端测试见[面板说明](../web/README.md)。
+实网用[接入步骤](PRIVATE-RUNTIME.md#多采集器接入)核对原读取端、第二台 Lite 和撤销结果。
+多台 Lite 的通过记录不证明 Full、Embedded 同核心冲突仲裁、流量计数器去重或全量 AT05 通过。
 
 ### 5.3 模块覆盖率最低基线（自 Phase 1 生效）
 

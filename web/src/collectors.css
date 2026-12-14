@@ -1,0 +1,86 @@
+.rail-count.waiting { color: #1b3733; background: var(--lime); font-weight: 650 }
+.source-bar, .source-bar label, .source-actions, .enroll-intro, .decision-message, .reverse-note {
+  display: flex; align-items: center; gap: 12px
+}
+.source-bar {
+  padding: 12px var(--pad); border-radius: 12px; border: 1px solid var(--line);
+  background: white; color: var(--muted); font-size: 13px
+}
+.source-bar label { white-space: nowrap; gap: 8px; font-weight: 550; color: var(--ink); min-width: 0 }
+.source-bar label svg { color: var(--green) }
+.source-bar select {
+  width: min(325px, 31vw); padding: 7px 24px 7px 10px; border-radius: 7px; font-weight: 550;
+  background: var(--soft); text-overflow: ellipsis
+}
+.source-bar a, .enroll-intro button { margin-left: auto; flex-shrink: 0 }
+.reverse-note { justify-content: space-between; flex-wrap: wrap; color: var(--muted); font-size: 13px; margin: 12px var(--pad) }
+.enroll { padding: var(--pad) }
+.enroll-intro { gap: 16px }
+.enroll-intro p, .requests > p { margin-top: 5px; color: var(--muted); font-size: 13px }
+.enroll ol { padding-left: 20px; margin: 15px 0 10px }
+.enroll li { padding-left: 4px; margin: 10px 0; line-height: 1.7 }
+.enroll li::marker { font-weight: 650; color: var(--green) }
+#join-guide { margin-top: 18px; border-top: 1px solid var(--line); padding-top: 18px }
+.platform { display: inline-flex; padding: 4px; gap: 4px; background: var(--soft); border-radius: 10px }
+.platform button { padding: 6px 14px; color: var(--muted); font-size: 13px; border-radius: 7px; font-weight: 550 }
+.platform button[aria-pressed=true] { color: var(--green); background: white; box-shadow: 0 1px 5px #183e3521 }
+#join-guide .command { font-size: 13px; padding: 12px; color: var(--deep); white-space: pre-wrap; min-height: 7em; field-sizing: content }
+.decision-message { background: var(--faint); color: var(--deep); padding: 14px 20px; border-radius: 10px }
+.requests > p { padding: 0 var(--pad) 15px }
+.source-list .panel-head { padding-bottom: 18px }
+.request-row, .source-row {
+  display: grid; grid-template-columns: auto minmax(0,1fr) minmax(118px,.42fr) 137px;
+  align-items: center; padding: 18px var(--pad); gap: 16px; border-top: 1px solid var(--line)
+}
+.request-row { grid-template-columns: minmax(0,1fr) auto }
+.source-identity, .source-last { display: grid; gap: 4px; min-width: 0; overflow-wrap: anywhere }
+.source-identity > div { display: flex; flex-wrap: wrap; align-items: center; gap: 7px }
+.source-identity b { color: var(--ink); font-size: 15px }
+.source-identity span, .source-identity summary { font-size: 12px; color: var(--muted) }
+.source-identity summary { cursor: pointer; width: fit-content }
+.source-identity summary:hover { color: var(--green) }
+.source-identity details span { display: block; margin-top: 4px }
+.source-identity code { color: #485c65; margin-left: 4px }
+.source-identity .badge { padding: 2px 6px }
+.source-identity .current-source { color: var(--green); font-weight: 550 }
+.request-row .request-time, .source-last .late { color: #90511d }
+.source-actions { justify-content: flex-end; gap: 16px }
+.revoke { color: #ab3c38; font-size: 13px; font-weight: 550 }
+.revoke-confirm { grid-column: 1 / -1; background: #fff6ed; padding: 14px; border-radius: 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 12px }
+.revoke-confirm p { flex: 1; min-width: 180px; font-size: 13px }
+
+@media (min-width: 681px) and (max-width: 900px) {
+  .rail:has(a[href="#collectors"]) { gap: 18px; padding-inline: 16px }
+  .rail:has(a[href="#collectors"]) .rail-count { display: none }
+  .rail:has(a[href="#collectors"]) nav a { padding-inline: 6px; font-size: 13px; gap: 4px }
+}
+@media (min-width: 681px) and (max-width: 745px) {
+  .rail:has(a[href="#collectors"]) nav a svg { display: none }
+}
+@media (max-width: 680px) {
+  .rail:has(a[href="#collectors"]) nav { gap: 4px }
+  .rail:has(a[href="#collectors"]) nav a { padding-inline: 0; min-width: 0; gap: 4px }
+  .rail:has(a[href="#collectors"]) .rail-count { display: none }
+  .source-bar { flex-wrap: wrap; padding: 10px 14px; gap: 8px }
+  .source-bar label { width: 100% }
+  .source-bar select { width: auto; flex: 1; min-width: 0 }
+  .source-row, .request-row { grid-template-columns: minmax(0,1fr) auto; gap: 12px; padding-block: 16px }
+  .source-identity { grid-column: 1 / -1 }
+  .source-identity code { display: block; margin-left: 0; word-break: break-all; font-size: 12px }
+  @supports not (field-sizing: content) { #join-guide .command { min-height: 18em } }
+  .source-row > .icon-tile { display: none }
+  .source-actions { gap: 12px }
+  .request-row .source-actions { grid-column: 1 / -1; justify-content: start }
+  .enroll-intro { flex-wrap: wrap; gap: 12px }
+  .enroll-intro > div { flex: 1; min-width: 0 }
+  .enroll-intro .primary { width: 100% }
+  .matrix-reverse .hint { width: 100%; text-align: end; margin-top: 0 }
+}
+@media (max-width: 430px) {
+  .rail:has(a[href="#collectors"]) nav a { flex-direction: column; font-size: 12px; gap: 3px; padding-block: 6px }
+  .source-list .panel-head { flex-wrap: wrap; gap: 6px }
+  .source-row { grid-template-columns: minmax(0,1fr) }
+  .source-last { grid-template-columns: auto minmax(0,1fr); align-items: center; gap: 12px }
+  .source-actions { justify-content: space-between }
+  .revoke-confirm p { flex-basis: 100% }
+}

@@ -5,7 +5,6 @@ import (
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"io"
@@ -28,6 +27,8 @@ type PrivateConfig struct {
 	Namespace                 protocol.NamespaceBinding
 	AgentID, ReaderNodeID     string
 	AgentDigest, ReaderDigest [sha256.Size]byte
+	Collectors                *storage.CollectorAccess // optional, only for the persistent private listener
+	ServerIP                  string                   // pinned private IP for the administrator's join command
 }
 
 type privateAPI struct {
@@ -35,8 +36,9 @@ type privateAPI struct {
 	db           *storage.Store
 	mu           sync.Mutex
 	host         string
-	lastRefill   time.Time
-	available    float64
+	uploads      map[string]uploadBucket
+	joinLimit    webBudget
+	verifyLimit  webBudget
 	historyLimit webBudget
 }
 
@@ -52,7 +54,10 @@ func NewPrivateHandler(db *storage.Store, cfg PrivateConfig) (http.Handler, erro
 		cfg.AgentDigest == empty || cfg.ReaderDigest == empty {
 		return nil, errors.New("invalid private listener configuration")
 	}
-	api := &privateAPI{cfg: cfg, db: db, host: target.Host, available: protocol.MaxAgentEventsPerSec, historyLimit: historyBudget()}
+	if cfg.Collectors != nil && (!cfg.Collectors.BoundTo(WebScope(cfg)) || ingest.ValidCollectorID(cfg.AgentID)) {
+		return nil, errors.New("invalid collector authorization scope")
+	}
+	api := &privateAPI{cfg: cfg, db: db, host: target.Host, historyLimit: historyBudget(), joinLimit: webBudget{max: 300, period: time.Minute}, verifyLimit: webBudget{max: 2400, period: time.Minute}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/v1/agents/register", api.register)
 	mux.HandleFunc("POST /api/v1/telemetry/batch", api.ingest)
@@ -60,6 +65,14 @@ func NewPrivateHandler(db *storage.Store, cfg PrivateConfig) (http.Handler, erro
 	mux.HandleFunc("GET /api/v1/links", api.currentLinks)
 	mux.HandleFunc("GET /api/v1/topology", api.currentLinks)
 	mux.HandleFunc("GET /api/v1/links/{peer}/history", api.history)
+	if cfg.Collectors != nil {
+		mux.HandleFunc("POST /api/v1/collectors/verify", api.enroll)
+		mux.HandleFunc("POST /api/v1/collectors/request", api.enroll)
+		mux.HandleFunc("GET /api/v1/collectors", api.collectors)
+		mux.HandleFunc("GET /api/v1/collectors/{agent}/links", api.currentLinks)
+		mux.HandleFunc("GET /api/v1/collectors/{agent}/topology", api.currentLinks)
+		mux.HandleFunc("GET /api/v1/collectors/{agent}/links/{peer}/history", api.history)
+	}
 	// Apply to mux-generated errors (including 405) as well as route handlers.
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -68,27 +81,10 @@ func NewPrivateHandler(db *storage.Store, cfg PrivateConfig) (http.Handler, erro
 	}), nil
 }
 
-func (a *privateAPI) authorize(w http.ResponseWriter, r *http.Request, reader bool) bool {
+func (a *privateAPI) listenerOK(w http.ResponseWriter, r *http.Request) bool {
 	if !strings.EqualFold(r.Host, a.host) || r.URL.RawQuery != "" ||
 		(r.TLS != nil) != (a.cfg.Namespace.Channel == protocol.TransportModeSchemeCPublicDomainHTTPS) {
 		http.Error(w, "wrong listener", http.StatusForbidden)
-		return false
-	}
-	expected, digest := a.cfg.Namespace.LocalNodeID, a.cfg.AgentDigest
-	if reader {
-		expected, digest = a.cfg.ReaderNodeID, a.cfg.ReaderDigest
-	}
-	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-	hash := sha256.Sum256([]byte(token))
-	if !ok || token == "" || len(r.Header.Values("Authorization")) != 1 ||
-		subtle.ConstantTimeCompare(hash[:], digest[:]) != 1 {
-		w.Header().Set("WWW-Authenticate", "Bearer")
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
-		return false
-	}
-	id, err := a.cfg.WhoIs(r.Context(), r.RemoteAddr)
-	if err != nil || id != expected {
-		http.Error(w, "peer rejected", http.StatusForbidden)
 		return false
 	}
 	return true
@@ -114,7 +110,8 @@ func readJSON(w http.ResponseWriter, r *http.Request, limit int64, allowGzip boo
 }
 
 func (a *privateAPI) register(w http.ResponseWriter, r *http.Request) {
-	if !a.authorize(w, r, false) {
+	writer, ok := a.writer(w, r)
+	if !ok {
 		return
 	}
 	data, ok := readJSON(w, r, 8192, false)
@@ -129,39 +126,57 @@ func (a *privateAPI) register(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid registration", http.StatusBadRequest)
 		return
 	}
-	ns := a.cfg.Namespace
-	if req.AgentID != a.cfg.AgentID || req.InstanceID != ns.InstanceID ||
-		req.TargetNamespaceKey != ns.Key() || req.Binding.NodeID != ns.LocalNodeID || req.Binding.TailnetID != ns.TailnetID {
+	ns := writer.ns
+	if req.AgentID != writer.agent || req.InstanceID != ns.InstanceID ||
+		req.TargetNamespaceKey != ns.Key() || !writer.matches(req.Binding, r.RemoteAddr) {
 		writeError(w, storage.ErrConflict)
 		return
 	}
-	if err := a.db.Register(r.Context(), a.cfg.AgentID, ns.InstanceID, req.Binding); err != nil {
+	if err := writer.commit(r.Context(), func() error { return a.db.Register(r.Context(), writer.agent, ns.InstanceID, req.Binding) }); err != nil {
 		writeError(w, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (a *privateAPI) allowUpload(now time.Time) bool {
+type uploadBucket struct {
+	last      time.Time
+	available float64
+}
+
+func (a *privateAPI) allowAgentUpload(agent string, now time.Time) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	const rate = protocol.MaxAgentEventsPerSec
-	if now.After(a.lastRefill) {
-		a.available = min(rate, a.available+now.Sub(a.lastRefill).Seconds()*rate)
-		a.lastRefill = now
+	if a.uploads == nil {
+		a.uploads = make(map[string]uploadBucket)
 	}
-	if a.available < 1 {
+	b, ok := a.uploads[agent]
+	if !ok {
+		for id, old := range a.uploads {
+			if now.Sub(old.last) >= time.Second {
+				delete(a.uploads, id)
+			}
+		}
+		b = uploadBucket{last: now, available: rate}
+	} else if now.After(b.last) {
+		b.available = min(rate, b.available+now.Sub(b.last).Seconds()*rate)
+		b.last = now
+	}
+	if b.available < 1 {
 		return false
 	}
-	a.available--
+	b.available--
+	a.uploads[agent] = b
 	return true
 }
 
 func (a *privateAPI) ingest(w http.ResponseWriter, r *http.Request) {
-	if !a.authorize(w, r, false) {
+	writer, ok := a.writer(w, r)
+	if !ok {
 		return
 	}
-	if !a.allowUpload(time.Now()) {
+	if !a.allowAgentUpload(writer.agent, time.Now()) {
 		w.Header().Set("Retry-After", "1")
 		http.Error(w, "slow down", http.StatusTooManyRequests)
 		return
@@ -185,9 +200,9 @@ func (a *privateAPI) ingest(w http.ResponseWriter, r *http.Request) {
 		badBody(w, err)
 		return
 	}
-	ns, k := a.cfg.Namespace, b.IdempotencyKey
-	if k.AgentID != a.cfg.AgentID || k.InstanceID != ns.InstanceID || b.TargetNamespaceKey != ns.Key() ||
-		b.Node.Binding.NodeID != ns.LocalNodeID || b.Node.Binding.TailnetID != ns.TailnetID {
+	ns, k := writer.ns, b.IdempotencyKey
+	if k.AgentID != writer.agent || k.InstanceID != ns.InstanceID || b.TargetNamespaceKey != ns.Key() ||
+		!writer.matches(b.Node.Binding, r.RemoteAddr) {
 		writeError(w, storage.ErrConflict)
 		return
 	}
@@ -195,7 +210,12 @@ func (a *privateAPI) ingest(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid Lite snapshot", http.StatusBadRequest)
 		return
 	}
-	ack, err := a.db.Ingest(r.Context(), b)
+	var ack protocol.BatchAck
+	err = writer.commit(r.Context(), func() error {
+		var ingestErr error
+		ack, ingestErr = a.db.Ingest(r.Context(), b)
+		return ingestErr
+	})
 	if err != nil {
 		writeError(w, err)
 		return
@@ -204,12 +224,16 @@ func (a *privateAPI) ingest(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *privateAPI) nodes(w http.ResponseWriter, r *http.Request) {
-	if !a.authorize(w, r, true) {
+	if !a.reader(w, r) {
 		return
 	}
-	nodes, err := a.db.Nodes(r.Context(), a.cfg.Namespace.TailnetID)
+	nodes, err := a.db.AuthorizedNodes(r.Context(), a.cfg.Namespace.TailnetID, []string{a.cfg.AgentID})
 	if err != nil {
 		writeError(w, err)
+		return
+	}
+	if len(nodes) > 0 && (nodes[0].NodeID != a.cfg.Namespace.LocalNodeID || nodes[0].InstanceID != a.cfg.Namespace.InstanceID) {
+		writeError(w, storage.ErrConflict)
 		return
 	}
 	respond(w, nodes)
@@ -226,6 +250,10 @@ func badBody(w http.ResponseWriter, err error) {
 
 func writeError(w http.ResponseWriter, err error) {
 	switch {
+	case errors.Is(err, storage.ErrCollectorDenied):
+		http.Error(w, "collector denied", http.StatusForbidden)
+	case errors.Is(err, storage.ErrCollectorLimit):
+		slowDown(w)
 	case errors.Is(err, storage.ErrLinkUnavailable):
 		http.Error(w, "link unavailable", http.StatusNotFound)
 	case errors.Is(err, storage.ErrUnregistered):

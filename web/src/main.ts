@@ -6,5 +6,6 @@ import './dashboard.css'
 import './history.css'
 import './links.css'
 import './access.css'
+import './collectors.css'
 
 createApp(App).mount('#app')

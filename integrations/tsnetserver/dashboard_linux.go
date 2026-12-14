@@ -9,32 +9,18 @@ import (
 	"fmt"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/molicherry/Tailnet-Observer/internal/server"
 	"github.com/molicherry/Tailnet-Observer/internal/storage"
 	"github.com/molicherry/Tailnet-Observer/web"
-	"golang.org/x/sys/unix"
 )
 
 func webStore(ctx context.Context, root string, cfg *listenerConfig, existing bool) (*storage.WebAuth, error) {
-	real, err := filepath.EvalSymlinks(root)
-	if err != nil || real != root || !localRoot(root) || os.Geteuid() == 0 || os.Geteuid() == 65534 || os.Geteuid() != os.Getuid() {
-		return nil, errProfile
-	}
-	dir, err := os.Open(root)
+	dbPath, err := serviceDatabasePath(root, "web.sqlite", existing)
 	if err != nil {
-		return nil, errProfile
-	}
-	var st unix.Stat_t
-	const name = "web.sqlite"
-	ok := unix.Fstat(int(dir.Fd()), &st) == nil && st.Uid == uint32(os.Geteuid()) && st.Mode&07777 == 0700 &&
-		st.Mode&unix.S_IFMT == unix.S_IFDIR && checkDatabaseFiles(dir, name) == nil
-	dbPath := filepath.Join(root, name)
-	if dir.Close() != nil || !ok || (existing && !privatePath(dbPath, false)) {
-		return nil, errProfile
+		return nil, err
 	}
 	return storage.OpenWebAuth(ctx, dbPath, server.WebScope(cfg.grant))
 }

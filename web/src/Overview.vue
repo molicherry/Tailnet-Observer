@@ -37,8 +37,8 @@ const monitor = computed(() => v.value.nodes.find(n => n.link?.observer_server))
     </section>
     <section class="metric panel">
       <div><span class="icon-tile amber"><Radar/></span>节点采集覆盖率</div>
-      <strong>{{ v.c?.received_at ? percent(Number(v.fresh), v.nodes.length) : '—' }}</strong>
-      <p>{{ v.c?.received_at ? Number(v.fresh) + ' / ' + v.nodes.length + ' 台有新鲜本机快照' : '尚无可见快照' }}</p>
+      <strong>{{ v.c?.received_at ? percent(v.covered, v.nodes.length) : '—' }}</strong>
+      <p>{{ v.c?.received_at ? v.covered + ' / ' + v.nodes.length + ' 台有新鲜本机快照' : '尚无可见快照' }}</p>
     </section>
   </section>
   <div class="summary-grid">

@@ -100,7 +100,7 @@ func loadConfig(root string) (*listenerConfig, error) {
 		}
 		cfg.identity.serverIP = ip
 	}
-	cfg.grant = server.PrivateConfig{Namespace: s.Namespace, AgentID: s.AgentID, ReaderNodeID: s.ReaderNodeID, WhoIs: cfg.identity.whoIs}
+	cfg.grant = server.PrivateConfig{Namespace: s.Namespace, AgentID: s.AgentID, ReaderNodeID: s.ReaderNodeID, WhoIs: cfg.identity.whoIs, ServerIP: s.ServerIP}
 	if _, err := hex.Decode(cfg.grant.AgentDigest[:], []byte(s.AgentHash)); err != nil {
 		return nil, errConfig
 	}

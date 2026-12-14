@@ -25,22 +25,64 @@ export interface Collector extends Presence {
   lifecycle: 'running' | 'unknown'
 }
 
-export interface Link extends Presence {
-  target: string
-  ips: string[]
-  observer_server: boolean
+export interface Direction {
   activity: Activity
   path: PathKind
-  source: 'observed' | 'unknown'
   confidence: 'medium' | 'unknown'
   observed_at: string | null
   path_until: string | null
+}
+
+interface Reverse extends Direction {
+  target: string
+  evidence: 'observed' | 'unknown'
+}
+
+export interface Link extends Presence, Direction {
+  target: string
+  ips: string[]
+  observer_server: boolean
+  source: 'observed' | 'unknown'
+  reverse?: Reverse
+}
+
+export interface Source {
+  agent_id: string
+  instance_id: string
+  node_id: string
+  machine_name?: string
+  primary: boolean
+  registered: boolean
+  sampled_at: string | null
+  fresh_until: string | null
+  reporting_until: string | null
+}
+
+export interface Application {
+  agent_id: string
+  node_id: string
+  requested_at: string
+  expires_at: string
+}
+
+export interface JoinTarget {
+  server_ip: string
+  server_node_id: string
+  server_url: string
+  tailnet_id: string
+}
+
+export interface Roster {
+  sources: Source[]
+  pending?: Application[]
+  target?: JoinTarget
 }
 
 export interface Snapshot {
   server_time: string
   collector: Collector | null
   links: Link[]
+  roster?: Roster
 }
 
 export interface NodeRow {
@@ -48,6 +90,9 @@ export interface NodeRow {
   name: string
   ips: string[]
   link: Link | null
+  source?: Source
+  managed: boolean
+  sourceFresh: boolean
   connection: 'online' | 'offline' | 'unknown'
   keyExpired: boolean
   keyExpiry: string | null
@@ -112,28 +157,51 @@ export function nodeUrl(id: string): string {
   return '#nodes/' + encodeURIComponent(id)
 }
 
-function current(until: string | null | undefined, now: number): boolean {
+export function current(until: string | null | undefined, now: number): boolean {
   return !!until && Date.parse(until) > now
+}
+
+export function sourceState(source: Source, now: number) {
+  if (!source.registered) return '等待注册'
+  if (!source.reporting_until) return '等待首报'
+  if (!current(source.reporting_until, now)) return '采集器失联'
+  if (!current(source.fresh_until, now)) return '采样已过期'
+  return '上报正常'
+}
+
+function projectReverse(link: Link, source: Source | undefined, self: string | undefined, now: number) {
+  const reverse = link.reverse
+  if (!source?.registered || !self || !reverse || reverse.target !== self || link.observer_server) return
+  const fresh = current(source.fresh_until, now)
+  if (fresh && reverse.activity === 'active' && reverse.evidence === 'observed' && current(reverse.path_until, now)) return reverse
+  return { ...reverse, activity: fresh ? reverse.activity : 'unknown', path: 'unknown', evidence: 'unknown',
+    confidence: 'unknown', observed_at: null, path_until: null } satisfies Reverse
 }
 
 // No browser wall-clock assumptions. The caller supplies an advancing estimate
 // of server time. A paused or failed fetch cannot keep a path fresh.
 export function project(snapshot: Snapshot, now: number) {
   const c = snapshot.collector
+  const roster = snapshot.roster
+  const sources = new Map(roster?.sources.map(s => [s.node_id, s]))
   const fresh = current(c?.fresh_until, now)
   const stale = !!c?.sampled_at && !fresh
   const reporting = !c?.received_at ? 'unknown' : current(c.reporting_until, now) ? 'healthy' : 'unavailable'
   const collectorName = c?.machine_name || c?.hostname || c?.node_id || '未接入'
   const nodes: NodeRow[] = c ? [{ id: c.node_id, name: collectorName, hostname: c.hostname,
+    managed: true, source: sources.get(c.node_id), sourceFresh: fresh,
     ips: c.ips, link: null, ...presence(c, fresh) }] : []
   const links = snapshot.links.map((link): Link => {
+    const reverse = projectReverse(link, sources.get(link.target), c?.node_id, now)
     const active = fresh && link.activity === 'active'
-    if (active && link.source === 'observed' && current(link.path_until, now)) return link
-    return { ...link, activity: fresh ? link.activity : 'unknown', path: 'unknown', source: 'unknown',
+    if (active && link.source === 'observed' && current(link.path_until, now)) return { ...link, reverse }
+    return { ...link, reverse, activity: fresh ? link.activity : 'unknown', path: 'unknown', source: 'unknown',
       confidence: 'unknown', observed_at: null, path_until: null }
   })
   for (const l of links) {
-    nodes.push({ id: l.target, name: l.machine_name || (l.observer_server ? 'Observer Server' : l.target),
+    const source = l.observer_server ? undefined : sources.get(l.target)
+    nodes.push({ id: l.target, name: l.machine_name || source?.machine_name || (l.observer_server ? 'Observer Server' : l.target),
+      source, managed: !!source?.registered, sourceFresh: !!source?.registered && current(source.fresh_until, now),
       ips: l.ips, link: l, ...presence(l, fresh) })
   }
   const business = links.filter(l => !l.observer_server)
@@ -146,14 +214,16 @@ export function project(snapshot: Snapshot, now: number) {
   const preview = nodes.slice(1).filter(n => !n.link?.observer_server)
     .sort((a, b) => priority[a.link!.activity] - priority[b.link!.activity]).slice(0, 5)
   const warnings: string[] = []
-  if (!c) warnings.push('还没有注册的 Lite 采集器。请在配对设备上启动采集。')
+  if (!c) warnings.push('当前采集器尚未注册。请在对应设备上启动 lite-run。')
   else if (!c.sampled_at) warnings.push('缺少有效采样时间，暂时无法判断当前链路。')
   else if (stale) warnings.push('快照已过期，已停止统计当前路径。节点列表保留上次可见的设备。')
   if (reporting === 'unavailable') warnings.push('90 秒未收到有效上报。采集器失联，VPN 状态未知。')
   if (c?.cache === 'degraded_dropped') warnings.push('采样时缓存曾丢弃数据，可能存在观测缺口。')
   if (c?.cache === 'buffering') warnings.push('采样时有待补传数据，请留意接收时间。')
   return { c, nodes, links, business, active, known, groups, preview, warnings, collectorName, fresh, stale,
-    counts: statusCounts(nodes),
+    counts: statusCounts(nodes), roster, managed: nodes.filter(n => n.managed).length,
+    covered: nodes.filter(n => n.sourceFresh).length,
+    pending: roster?.pending?.filter(p => current(p.expires_at, now)) ?? [],
     freshness: fresh ? '新鲜' : stale ? '已过期' : '缺失', reporting, now }
 }
 
@@ -165,7 +235,7 @@ export function filterNodes(nodes: NodeRow[], query: string, scope: string, kind
   const term = query.toLowerCase().trim()
   return nodes.filter(n => {
     const l = n.link
-    if (scope === 'managed' && l || scope === 'peer' && !l) return false
+    if (scope === 'managed' && !n.managed || scope === 'peer' && n.managed) return false
     if (kind === 'unknown' && l?.activity === 'idle') return false
     if (kind && (!l || ![l.activity, l.path, l.observer_server ? 'monitor' : ''].includes(kind))) return false
     return [n.name, n.id, n.hostname || '', l?.observer_server ? 'Observer Server' : '', ...n.ips]

@@ -2,6 +2,7 @@ package server
 
 import (
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/molicherry/Tailnet-Observer/pkg/protocol"
@@ -53,11 +54,7 @@ func projectLinks(v dashboardView, topology bool) CurrentLinks {
 		out.Nodes = append(out.Nodes, LinkNode{ID: c.NodeID, MachineName: name})
 	}
 	for _, link := range v.Links {
-		out.Links = append(out.Links, DirectedLink{
-			Target: link.Target, ObserverServer: link.ObserverServer,
-			Activity: link.Activity, Path: link.Path, Evidence: link.Source, Confidence: link.Confidence,
-			ObservedAt: link.ObservedAt, PathUntil: link.PathUntil,
-		})
+		out.Links = append(out.Links, directed(link))
 		if topology {
 			out.Nodes = append(out.Nodes, LinkNode{ID: link.Target, MachineName: link.MachineName})
 		}
@@ -65,18 +62,29 @@ func projectLinks(v dashboardView, topology bool) CurrentLinks {
 	return out
 }
 
+func directed(link dashboardLink) DirectedLink {
+	return DirectedLink{Target: link.Target, ObserverServer: link.ObserverServer,
+		Activity: link.Activity, Path: link.Path, Evidence: link.Source, Confidence: link.Confidence,
+		ObservedAt: link.ObservedAt, PathUntil: link.PathUntil}
+}
+
 func (a *privateAPI) currentLinks(w http.ResponseWriter, r *http.Request) {
-	if !a.authorize(w, r, true) {
+	if !a.reader(w, r) {
 		return
 	}
 	if r.Method != http.MethodGet || r.URL.RawPath != "" || r.URL.ForceQuery {
 		http.NotFound(w, r)
 		return
 	}
-	v, err := currentSnapshot(r.Context(), a.db, a.cfg, time.Now)
+	cfg, err := resolveSource(r.Context(), a.cfg, r.PathValue("agent"), time.Now())
 	if err != nil {
 		writeError(w, err)
 		return
 	}
-	respond(w, projectLinks(v, r.URL.Path == "/api/v1/topology"))
+	v, err := currentSnapshot(r.Context(), a.db, cfg, time.Now)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	respond(w, projectLinks(v, strings.HasSuffix(r.URL.Path, "/topology")))
 }

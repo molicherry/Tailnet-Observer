@@ -37,6 +37,10 @@ func run(ctx context.Context, args []string) (err error) {
 	}
 	if len(args) >= 2 {
 		switch args[0] {
+		case "lite-join":
+			return joinLite(ctx, args[1], args[2:])
+		case "collector-list", "collector-target", "collector-approve", "collector-deny", "collector-revoke":
+			return manageCollectors(ctx, args)
 		case "web-approve":
 			if len(args) != 3 || !localRoot(args[1]) {
 				return errors.New("usage: web-approve ABSOLUTE_DIR FINGERPRINT")
@@ -59,10 +63,17 @@ func run(ctx context.Context, args []string) (err error) {
 				return initServer(ctx, args[1], opts)
 			}
 			return initLite(ctx, args[1], opts)
-		case "lite-run", "lite-status", "lite-check", "lite-web", "lite-history", "lite-links":
-			argument := ""
+		case "lite-run", "lite-status", "lite-check", "lite-web", "lite-history", "lite-links", "lite-collectors":
+			argument, source := "", ""
+			if (args[0] == "lite-links" || args[0] == "lite-history") && len(args) >= 4 && args[len(args)-2] == "--source" {
+				source = args[len(args)-1]
+				if !ingest.ValidID(source) {
+					return errProfile
+				}
+				args = args[:len(args)-2]
+			}
 			if len(args) == 3 && (args[0] == "lite-history" && ingest.ValidID(args[2]) ||
-				args[0] == "lite-links" && args[2] == "--list") {
+				(args[0] == "lite-links" || args[0] == "lite-collectors") && args[2] == "--list") {
 				argument = args[2]
 			} else if len(args) != 2 {
 				return errProfile
@@ -73,13 +84,18 @@ func run(ctx context.Context, args []string) (err error) {
 			if err := checkEnvironment(); err != nil {
 				return err
 			}
+			if args[0] == "lite-run" || args[0] == "lite-check" {
+				if handled, err := additionalLite(ctx, args[1], args[0]); handled {
+					return err
+				}
+			}
 			if args[0] == "lite-check" {
 				return checkLite(ctx, args[1])
 			}
 			if args[0] == "lite-web" {
 				return showWebAddress(ctx, args[1])
 			}
-			return runLite(ctx, args[1], args[0], argument)
+			return runLite(ctx, args[1], args[0], argument, source)
 		}
 	}
 	if len(args) != 0 && args[0] == "field-auto" {
@@ -120,7 +136,12 @@ func run(ctx context.Context, args []string) (err error) {
 		}
 	}
 	if len(args) != 2 || args[0] != "serve" {
-		return errors.New("usage: server-init or lite-init ABSOLUTE_DIR [--https DOMAIN [--ipv6]] | lite-auto ABSOLUTE_DIR PLUGIN_DIR SERVER_ID NAME SHA256 | serve or lite-run or lite-status or lite-check or lite-web ABSOLUTE_DIR | lite-history ABSOLUTE_DIR [PEER_ID] | lite-links ABSOLUTE_DIR [--list] | web-approve ABSOLUTE_DIR FINGERPRINT | live-check | field-host | field-cert-check DOMAIN | field-plan [--https DOMAIN [--ipv6]] | field-send [--https DOMAIN [--ipv6]] | field-auto PLUGIN_DIR SERVER_ID NAME REMOTE_FILE SHA256 [--https DOMAIN [--ipv6]]")
+		return errors.New("usage: server-init or lite-init ABSOLUTE_DIR [--https DOMAIN [--ipv6]] | lite-auto ABSOLUTE_DIR PLUGIN_DIR SERVER_ID NAME SHA256 | " +
+			"serve or lite-run or lite-status or lite-check or lite-web ABSOLUTE_DIR | lite-join ABSOLUTE_DIR SERVER_IP SERVER_NODE_ID TAILNET_ID [--https DOMAIN] | " +
+			"lite-collectors ABSOLUTE_DIR [--list] | lite-history ABSOLUTE_DIR [PEER_ID] [--source AGENT_ID] | lite-links ABSOLUTE_DIR [--list] [--source AGENT_ID] | " +
+			"collector-list or collector-target ABSOLUTE_DIR | collector-approve or collector-deny or collector-revoke ABSOLUTE_DIR COLLECTOR_ID | " +
+			"web-approve ABSOLUTE_DIR FINGERPRINT | live-check | field-host | field-cert-check DOMAIN | field-plan [--https DOMAIN [--ipv6]] | " +
+			"field-send [--https DOMAIN [--ipv6]] | field-auto PLUGIN_DIR SERVER_ID NAME REMOTE_FILE SHA256 [--https DOMAIN [--ipv6]]")
 	}
 	root := args[1]
 	cfg, err := loadConfig(root)
@@ -151,6 +172,20 @@ func run(ctx context.Context, args []string) (err error) {
 			err = errors.Join(err, errors.New("database close failed"))
 		}
 	}()
+	if cfg.grant.ServerIP != "" {
+		access, openErr := collectorStore(ctx, root, cfg, false)
+		if openErr != nil {
+			return errors.New("cannot open private collector store")
+		}
+		if access != nil {
+			cfg.grant.Collectors = access
+			defer func() {
+				if access.Close() != nil {
+					err = errors.Join(err, errors.New("collector store close failed"))
+				}
+			}()
+		}
+	}
 	handler, accounts, err := serviceHandler(ctx, root, cfg, db)
 	if err != nil {
 		return err

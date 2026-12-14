@@ -14,7 +14,17 @@ export class ApiError extends Error {
   }
 }
 
-export async function request<T>(route: 'session' | 'snapshot' | 'login' | 'setup' | 'logout' | `links/${string}/history`,
+export type Decision = 'approve' | 'deny' | 'revoke'
+type ViewRoute = 'snapshot' | `links/${string}/history`
+type Route = 'session' | 'login' | 'setup' | 'logout' | ViewRoute | `collectors/${string}/${ViewRoute}` | `collectors/${Decision}`
+
+export function sourceRoute(agent: string, path: ViewRoute): Route {
+  if (!agent) return path
+  if (!/^lc-[0-9a-f]{32}$/.test(agent)) throw new ApiError(404)
+  return `collectors/${agent}/${path}`
+}
+
+export async function request<T>(route: Route,
   csrf?: string, body?: object, signal?: AbortSignal): Promise<T> {
   const headers: Record<string, string> = { 'X-Observer-Web': '1' }
   if (body) {

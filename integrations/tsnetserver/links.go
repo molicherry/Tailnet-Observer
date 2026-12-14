@@ -20,18 +20,22 @@ var errLinks = errors.New("cannot verify paired links. Check the server version,
 // Summary requests do not fetch labels. Display them only on explicit request
 // and after validating the whole response, including every target and label.
 func showLiteLinks(ctx context.Context, policy sdk.DialPolicyConfig, c liteCredential, list bool, out io.Writer) error {
+	return selectedLinks(ctx, policy, c, primarySelection(c), list, out)
+}
+
+func selectedLinks(ctx context.Context, policy sdk.DialPolicyConfig, c liteCredential, sel readSelection, list bool, out io.Writer) error {
 	if c.Role != "reader" {
 		return errProfile
 	}
-	path := "api/v1/links"
+	path := sel.prefix + "links"
 	if list {
-		path = "api/v1/topology"
+		path = sel.prefix + "topology"
 	}
 	var view server.CurrentLinks
 	if !readPinnedJSON(ctx, policy, c.Token, path, http.StatusOK, &view) {
 		return errLinks
 	}
-	report, err := formatLinks(view, c.Namespace, list)
+	report, err := formatLinks(view, sel.ns, list)
 	if err != nil {
 		return err
 	}
@@ -102,7 +106,7 @@ func formatLinks(v server.CurrentLinks, ns protocol.NamespaceBinding, list bool)
 		}
 	}
 	var summary strings.Builder
-	fmt.Fprintf(&summary, "Outbound snapshot at %s. Business %d, monitor %d. Reverse unobserved.\n", v.ServerTime.UTC().Format(time.RFC3339), len(v.Links)-monitor, monitor)
+	fmt.Fprintf(&summary, "Outbound snapshot at %s. Business %d, monitor %d. Reverse unobserved in this outbound report.\n", v.ServerTime.UTC().Format(time.RFC3339), len(v.Links)-monitor, monitor)
 	switch {
 	case !fresh:
 		summary.WriteString("No fresh sample. Current activity and selected paths unavailable.\n")

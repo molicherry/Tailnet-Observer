@@ -141,7 +141,7 @@
 
 ## 8. Phase 2 首轮私有接口
 
-本轮只接受预授权的单个 Lite 实例和独立查询身份。宿主必须提供可信对端查询函数，按连接地址验证节点。请求须符合绑定的 Host、A/C 模式和独立 Bearer 凭据。来源转发头不能用于身份判定。
+原配对保留一个 Lite 实例和独立查询身份。常驻模式可按 8.5 节增加已批准的只写实例。宿主必须提供可信对端查询函数，按连接地址验证节点。请求须符合绑定的 Host、A/C 模式和独立 Bearer 凭据。来源转发头不能用于身份判定。
 
 - 注册接受至多 8 KiB 的 JSON [Registration](../pkg/protocol/registration.go)，字段为 `schema_version`、`agent_id`、`instance_id`、`target_namespace_key`、`binding`。绑定一致的重复注册幂等返回 204。凭据摘要由宿主提供，数据库不写入凭据。
 - 批次仅接受 v1 被动 Lite 快照，事件数组须为空，身份、实例及目标命名空间须匹配注册授权。线上报文上限 1 MiB，支持 gzip，解压上限 4 MiB。每次上报至少消耗一个配额。事务提交后返回 200 和 `BatchAck`。同一键重复投递不刷新接收时间，内容冲突返回 409。
@@ -208,7 +208,8 @@ WhoIs 不等于读取节点的请求。静态资源同样检查私网身份。We
 引导凭据和登录会话分别最多保留 32 个，各自绝对有效期 15 与 30 分钟。引导授权最长 10 分钟。
 服务端内存保存会话。Cookie 为 Host-only、HttpOnly、SameSite=Strict，路径为 `/`。方案 A 使用
 `observer_private_a`，方案 C 使用带 Secure 的 `__Host-observer_private_c`。不自动续期。
-前端不将令牌或节点数据写入 Web Storage。Web 登录不授权 Manager、Runner、注册或控制面操作。
+前端不将令牌或节点数据写入 Web Storage。登录后的管理员可按 8.5 节决定本服务的采集器申请。
+注册仍由已批准的机器独立完成。Web 登录不授权 Manager、Runner 或控制面操作。
 
 视图使用 `sampled_at`、`received_at`、`observed_at` 分别标注采样、首次入库和路径证据时刻。
 `fresh_until` 取采样和接收时间的较早者加 60 秒，路径还受独立 `path_until` 限制。
@@ -269,4 +270,36 @@ WhoIs 不等于读取节点的请求。静态资源同样检查私网身份。We
 
 两个接口均只读当前实例的最近可见集合，不返回节点地址、认证和采集实例信息。快照过期保留
 方向及名称，活动和路径改为未知。没有样本时不能根据可见性推断通信。查询与输出规模随可见
-对端数线性增长，Web 在本地分页。当前没有实测反向、任意对端互连或多源融合。
+对端数线性增长，Web 在本地分页。多来源下仍按单个方向读取，各来源的对照见下节。
+
+### 8.5 追加只写 Lite（T1、T2、T11、T35、T40、T54、T66–T68、T78、AT05、AT14、AT23）
+
+按 [ADR-0016](adr/0016-private-collectors.md) 试行，限已固定 `server_tailnet_ip` 的常驻 Linux 私网服务。
+原有注册和上报的 v1 载荷不变。每个新增实例使用独立凭据与 Agent ID、Instance ID。
+不能在其他来源、服务或网络上复用。未启用此授权库的临时监听器不注册追加路由。
+
+| 请求 | 来源和结果 |
+|---|---|
+| `POST /api/v1/collectors/verify` | 新节点通过固定通道发随机挑战 `{"value":"…"}`，不带凭据。服务端核对自身和连接来源后返回 `proof`，客户端检查与预期目标及来源相符 |
+| `POST /api/v1/collectors/request` | 新节点在核对目标后提交独立 Bearer 和 `{"value":"…"}`，值为新增实例的命名空间键。返回 `agent_id` 和 `state`，状态仅为 `pending` 或 `active` |
+| `GET /api/v1/collectors` | 原读取端的独立凭据和 WhoIs。仅返回 `server_time` 和已批准的 `sources`，含主来源、Agent、实例、节点、名称、注册标志及采样与有效期 |
+| `GET /api/v1/collectors/{agent}/links`、`/topology`、`/links/{peer}/history` | 同一原读取端，选择一个生效来源。响应按 8.3 和 8.4 节，方向为该来源到可见目标。旧版无前缀请求仍只读主来源 |
+| `GET /api/web/v1/collectors/{agent}/snapshot`、`/links/{peer}/history` | 8.2 节登录会话。快照含 `roster`，除已批准来源外还可见待审 `pending` 和公开接入参数 `target`。默认 `snapshot` 同样包含清单 |
+| `POST /api/web/v1/collectors/{approve,deny,revoke}` | 仅限原读取节点的已登录管理员，检查 Origin、会话和 CSRF，正文仅含 `{"agent_id":"lc-…"}`。按申请和当前状态原子执行，成功返回 204 |
+
+申请和挑战的值均为 64 位小写十六进制。首次生成随机 32 字节写凭据，并以小写十六进制发送。
+以凭据文本的 SHA-256 摘要为 HMAC 密钥，绑定验证过的节点和目标，具体派生见
+[collector.go](../internal/ingest/collector.go)。服务仅在独立授权库存摘要。匿名核对是已固定
+Tailnet 内的一致性检查，不能替代双方的 WhoIs、路由和方案 C 的证书验证。
+追加 Linux 只写端的旧版 LocalAPI 缺少稳定 Tailnet ID 时必须由该检查补全验证。
+任何一端提供的显式 ID 冲突均拒绝。追加来源的注册及上报还须包含连接所用的节点地址。
+
+新增 POST 只接受最多 512 字节的未压缩 JSON，拒绝多余或重复字段。申请与挑战分别有每分钟
+300 和 2400 次的服务预算。最多 50 个并行申请和 49 个附加生效来源。10 分钟到期或拒绝后
+不得重开。撤销与授权写入的最后一次校验串行。请求冲突返回 409，限额 429，非活动来源
+查询返回 404。不同 Agent 单独计算上传速率。浏览器会话和历史读限额仍按 8.2、8.3 节执行。
+
+快照的 `links[].reverse` 只在目标有生效 Lite 且该实例可见当前源时存在。对象使用 8.4 节的
+出向字段，`target` 指回当前源。独立校验采样和路径时效，不能按名称合并、相加时长或对称补齐。
+查询时只保留所选来源的完整邻接表及其余各来源指回该节点的记录。历史帧仍共享全库上限。
+撤销后旧实例退出视图，不删除原始数据。Full 与 Embedded 的重叠核心仲裁及计数器去重仍待完成。

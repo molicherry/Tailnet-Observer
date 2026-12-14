@@ -183,11 +183,11 @@ func TestRateLimit(t *testing.T) {
 	var api privateAPI
 	now := time.Unix(1700000000, 0)
 	for range protocol.MaxAgentEventsPerSec {
-		if !api.allowUpload(now) {
+		if !api.allowAgentUpload("one", now) {
 			t.Fatal("initial burst refused")
 		}
 	}
-	if api.allowUpload(now) || !api.allowUpload(now.Add(time.Second)) {
+	if api.allowAgentUpload("one", now) || !api.allowAgentUpload("two", now) || !api.allowAgentUpload("one", now.Add(time.Second)) {
 		t.Fatal("quota not enforced or replenished")
 	}
 }

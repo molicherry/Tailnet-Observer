@@ -34,8 +34,18 @@ type liveNode struct {
 }
 
 func liveIdentity(st *ipnstate.Status, ipv6 bool) (liveNode, error) {
+	return boundIdentity(st, ipv6, "")
+}
+
+func boundIdentity(st *ipnstate.Status, ipv6 bool, proofTailnet string) (liveNode, error) {
 	if st != nil && st.Self != nil && st.CurrentTailnet != nil {
 		n := liveNode{id: string(st.Self.ID), tailnet: string(st.CurrentTailnet.StableID)}
+		if proofTailnet != "" {
+			if n.tailnet != "" && n.tailnet != proofTailnet {
+				return liveNode{}, errIdentity
+			}
+			n.tailnet = proofTailnet
+		}
 		for _, address := range st.TailscaleIPs {
 			if validFieldIP(address) && address.Is6() == ipv6 {
 				n.ip = address
@@ -45,7 +55,7 @@ func liveIdentity(st *ipnstate.Status, ipv6 bool) (liveNode, error) {
 		v := verifier{serverIP: n.ip, ns: protocol.NamespaceBinding{
 			ServerNodeID: n.id, TailnetID: n.tailnet, Channel: protocol.TransportModeSchemeATailnetHTTP,
 		}}
-		if ingest.ValidID(n.id) && ingest.ValidID(n.tailnet) && n.ip.IsValid() && v.validSelf(st) {
+		if ingest.ValidID(n.id) && ingest.ValidID(n.tailnet) && n.ip.IsValid() && v.validSelfFor(st, proofTailnet != "") {
 			return n, nil
 		}
 	}
@@ -53,6 +63,10 @@ func liveIdentity(st *ipnstate.Status, ipv6 bool) (liveNode, error) {
 }
 
 func installedNode(ctx context.Context, client *local.Client, ipv6 bool) (liveNode, error) {
+	return boundInstalledNode(ctx, client, ipv6, "")
+}
+
+func boundInstalledNode(ctx context.Context, client *local.Client, ipv6 bool, proofTailnet string) (liveNode, error) {
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
 	prefs, err := client.GetPrefs(ctx)
@@ -63,7 +77,7 @@ func installedNode(ctx context.Context, client *local.Client, ipv6 bool) (liveNo
 	if err != nil {
 		return liveNode{}, errors.New("installed LocalAPI unavailable")
 	}
-	n, err := liveIdentity(st, ipv6)
+	n, err := boundIdentity(st, ipv6, proofTailnet)
 	if err != nil {
 		return liveNode{}, err
 	}

@@ -1,8 +1,9 @@
-# 单台 Linux Server 与 Windows Lite 常驻试用
+# Linux Server 与多台 Lite 常驻试用
 
 适用于 Phase 2，依据 PRD D06、D08、T3、T17、T35、T38、T40、T54、T67、T68、T73、T77、
 AT01、AT06、AT13、AT14、AT23、AT24、AT27、ADR-0010 至 ADR-0013。先升级 Server，再启用新版 Lite。
-当前仅支持一台已配对的 Lite，保存最新快照、幂等回执与有限的单向路径历史。尚未完成长稳和 G05、G07 全量验收。
+保留首次配对的 Windows Lite 和唯一读取端。其他 Windows 或 Linux 节点可单独申请上报权限，
+各自保存快照、幂等回执和有限的单向路径历史。尚未完成长稳和 G05、G07 全量验收。
 
 ## 准备两端
 
@@ -56,9 +57,10 @@ Linux 私有套件把面板嵌入 Server，沿用原来的 Tailnet 私有端口�
    访问仅限现有读取节点，来自其他 Tailnet 设备的请求会被拒绝。不要公开映射端口。
 
 概览展示最新可见节点、当前单向活跃链路、已知选定路径比例及本机采集覆盖率。
-已知路径比例的分母为活跃业务链路数，覆盖率的分母为快照内去重后的可见节点数。
+已知路径比例的分母为活跃业务链路数。采集覆盖率为有新鲜本机采样的可见节点数除以当前视角的可见节点数，
+含采集端自身。各视角独立计算，不能据此推断整个 Tailnet 的设备总数。
 监控服务自身对端从业务链路单列。节点列表支持筛选、搜索与分页。详情页分别列出采样、
-入库和具体路径观测时间。当前无法推断反向路径、连续 RTT、实际流量或中继区域。
+入库和具体路径观测时间。反向路径只取自对端自身的独立上报。连续 RTT、实际流量和中继区域仍未知。
 
 ### 节点名称和状态
 
@@ -81,7 +83,88 @@ Linux 私有套件把面板嵌入 Server，沿用原来的 Tailnet 私有端口�
 刷新每 15 秒读取最新入库状态，后台标签页暂停请求，不发起探测。暂停刷新期间数据仍会老化。
 连续两次采样缺失后，60 秒前的路径不再计入当前状态。90 秒未见有效上报仅表示采集器失联。
 晚到的旧快照可以证明发生了投递，不能证明当前 VPN 在线。缺少采样时间的旧快照只显示身份。
-当前尚无独立公网入口、Manager 审批或多采集器仲裁。
+当前尚无独立公网入口、Manager 审批或跨模式仲裁。
+
+## 多采集器接入
+
+按 [ADR-0016](adr/0016-private-collectors.md) 试行 T1、T2、T15、T35、T40、T54、T66–T68 与 AT05 子集。
+已经配对的服务先[备份并升级 Server](SYSTEMD.md#更新停止和恢复)。保留原有配置、账户、计划任务和队列。
+追加采集器不需要重新运行 `server-init` 或 `lite-init`，也不会新建 Tailscale 节点。
+
+1. 选择另一台已登录同一官方 Tailnet 的设备。确保它能直接看到服务节点，允许访问对应私网 TCP 8080。
+   设备要能读取本机 LocalAPI 和 `tailscale status --json`。使用与平台和架构匹配的同版可信运行包。
+   Linux 使用内核模式 `tailscale0`，专用非 root 账号和私有的本地目录。无需重启宿主 VPN。
+2. 在原读取设备登录面板，选择「采集器」→「添加采集器」，选 Windows 或 Linux。
+   可在文本框选择命令，也可下载文本。命令含私网目标及稳定 ID，请仅交给预期设备。
+   在新设备的解压目录执行。Linux 需先核对摘要并给包内的 `observer-server` 设置可执行权限。
+   同一 Linux 程序使用 `lite-join` 和 `lite-run` 子命令时只运行采集器。后台安装见下文。
+3. 将新设备终端的完整申请 ID 与面板待审批项核对，确认对应的稳定节点 ID 后批准。名称可能重复。
+   申请有效期 10 分钟，重试不延长。命令的后半段会每 15 秒等待批准，获批后立即开始采集。
+   新设备不会得到读取权限。拒绝、过期或撤销的申请不可恢复，重新申请须使用新私有目录。
+4. 在「已授权」检查注册、首报和采样时间。点击「查看视角」或使用页面上方的「采集视角」。
+   选择「方向矩阵」查看当前来源及反向。两端分别遵守 60 秒观测窗口，可能显示不同路径。
+   详情中的「查看反向历史」会切换到对端视角。只有一端上报时不补造反向或时长。
+5. 在新设备上按 Ctrl+C 停止前台采集。以后运行 `lite-run ABSOLUTE_DIR` 即可。
+   `lite-check ABSOLUTE_DIR` 只检查本地配置。Windows 可用下文的登录任务，指定新增目录。
+   原配对目录含 `profile.dpapi`，新增目录只含只写配置 `collector.profile` 及本地运行文件。
+   Windows 采用当前用户 DPAPI。Linux 通过专用账号、0700 目录和 0600 文件保护，不提供磁盘加密。
+   终端中断后可以在原设备用相同参数重试未过期的申请。切勿复制凭据、队列或混用配置目录。
+
+### 原配对端读回
+
+在原来的 Windows 用户下使用新版程序。默认只输出汇总，`--list` 会列出敏感的设备信息。
+按节点核对清单，将 `$source` 和 `$peer` 分别设为对应的 Agent ID 和可见对端的节点 ID。
+
+```powershell
+$dir = Join-Path $env:LOCALAPPDATA 'TailnetObserverLite'
+.\observer-lite.exe lite-collectors $dir
+.\observer-lite.exe lite-collectors $dir --list
+.\observer-lite.exe lite-links $dir --source $source
+.\observer-lite.exe lite-links $dir --list --source $source
+.\observer-lite.exe lite-history $dir $peer --source $source
+```
+
+省略 `--source` 使用原配对来源，`lite-status` 始终只核对原来源。上报超时不表示 VPN 离线。
+采集来源上限为原配对一台加其他 49 台，同时待审最多 50 项。每个稳定节点只能有一个生效的 Lite。
+同一节点换实例时先停止原采集器，在面板中核对完整标识再撤销。撤销阻止后续写入，并将该来源移出视图，
+保留现有审计和按原保留策略管理的历史。撤销不会远程停止该进程或清空本地队列。
+新实例从新目录和空队列开始。原配对身份不在这一撤销流程中。
+
+### 服务端本机管理
+
+可在受信任的服务端终端使用以下命令。`collector-target` 输出申请所需参数，含方案 C 的域名选项。
+`collector-list` 显示主来源、生效及待审项，另列最近 25 条失效记录。清单勿写入公开日志。
+
+```sh
+cd /
+runuser -u observer-server -- /usr/local/bin/observer-server collector-target /var/lib/observer-server
+runuser -u observer-server -- /usr/local/bin/observer-server collector-list /var/lib/observer-server
+```
+
+逐项决策使用 `runuser -u observer-server -- /usr/local/bin/observer-server ACTION /var/lib/observer-server COLLECTOR_ID`。
+将 `ACTION` 替换为 `collector-approve`、`collector-deny` 或 `collector-revoke` 中的一项。
+`COLLECTOR_ID` 必须是已核对的完整 `lc-` 开头的申请 ID。命令仅访问本机配置和授权库，不发起入网。
+
+### Linux 追加采集器常驻
+
+Linux 设备只需安装采集端。使用独立的 `observer-lite` 系统账号和同名组，禁止交互登录。
+核对没有同名现有服务、可执行文件或目录后，在已校验解压目录由管理员执行以下首装步骤。
+若准备常驻，直接在此目录结构中申请，不要先使用面板命令中的前台目录再搬运凭据。
+
+```sh
+install -o root -g root -m 0755 observer-server /usr/local/bin/observer-lite
+install -o root -g root -m 0644 observer-agent-lite.service /etc/systemd/system/observer-agent-lite.service
+install -d -o observer-lite -g observer-lite -m 0700 /var/lib/observer-lite
+systemctl daemon-reload
+cd /
+runuser -u observer-lite -- /usr/local/bin/observer-lite lite-join /var/lib/observer-lite SERVER_IP SERVER_NODE_ID TAILNET_ID
+```
+
+最后三个占位参数依次是服务端私网 IP、稳定节点 ID、稳定 Tailnet ID。方案 C 还必须追加
+`--https DOMAIN`，使用已经验证的自有域名，不能改用 HTTP。原面板批准后再执行
+`systemctl enable --now observer-agent-lite.service` 并核对 `systemctl is-active observer-agent-lite.service`
+及原读取端的两次连续回执。用 `systemctl disable --now observer-agent-lite.service` 停用。
+服务与采集器同机时也必须使用各自的账号、目录和身份。Server 安装脚本不会配置此单元。
 
 ## 链路拓扑和方向矩阵
 

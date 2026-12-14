@@ -24,10 +24,21 @@ type verifier struct {
 }
 
 func (v *verifier) validSelf(st *ipnstate.Status) bool {
+	return v.validSelfFor(st, false)
+}
+
+// The old installed Linux daemon can omit the stable Tailnet ID. Only
+// writer-only enrollment pins may require a second, server-side check.
+// An explicitly different ID is always a hard failure.
+func (v *verifier) validSelfFor(st *ipnstate.Status, requireServerProof bool) bool {
 	if st == nil || st.BackendState != "Running" || st.Self == nil || !st.Self.InNetworkMap ||
 		st.Self.Expired || (st.Self.KeyExpiry != nil && !time.Now().Before(*st.Self.KeyExpiry)) ||
 		st.Self.ID == "" || string(st.Self.ID) != v.ns.ServerNodeID ||
-		st.CurrentTailnet == nil || st.CurrentTailnet.StableID == "" || string(st.CurrentTailnet.StableID) != v.ns.TailnetID {
+		st.CurrentTailnet == nil || v.ns.TailnetID == "" {
+		return false
+	}
+	id := string(st.CurrentTailnet.StableID)
+	if id != v.ns.TailnetID && (id != "" || !requireServerProof) {
 		return false
 	}
 	// Only the general Scheme C service can listen on all its Tailnet IPs.
@@ -43,6 +54,10 @@ func (v *verifier) validSelf(st *ipnstate.Status) bool {
 var errIdentity = errors.New("unable to confirm private peer")
 
 func (v *verifier) whoIs(ctx context.Context, remote string) (string, error) {
+	return v.whoIsFor(ctx, remote, false)
+}
+
+func (v *verifier) whoIsFor(ctx context.Context, remote string, requireServerProof bool) (string, error) {
 	src, err := netip.ParseAddrPort(remote)
 	if err != nil || src.Port() == 0 || !protocol.IsTailnetIP(src.Addr()) || v.client == nil {
 		return "", errIdentity
@@ -50,7 +65,7 @@ func (v *verifier) whoIs(ctx context.Context, remote string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	st, err := v.client.StatusWithoutPeers(ctx)
-	if err != nil || !v.validSelf(st) {
+	if err != nil || !v.validSelfFor(st, requireServerProof) {
 		return "", errIdentity
 	}
 	resp, err := v.client.WhoIs(ctx, remote)

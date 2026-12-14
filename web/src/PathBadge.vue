@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ArrowUpRight, CircleHelp, Minus, Waypoints } from '@lucide/vue'
-import { paths, type Link } from './model'
-defineProps<{ link: Link; fresh: boolean }>()
+import { paths, type Direction } from './model'
+defineProps<{ link: Direction; fresh: boolean }>()
 </script>
 <template>
   <span v-if="!fresh" class="neutral"><Minus/>未观测</span>

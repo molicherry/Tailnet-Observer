@@ -35,14 +35,18 @@ func passwordHash(password string, salt []byte) []byte {
 	return argon2.IDKey([]byte(password), salt, 3, 32*1024, 1, 32)
 }
 
+func csrfOK(r *http.Request, s webSession) bool {
+	tokens := r.Header.Values("X-CSRF-Token")
+	return len(tokens) == 1 && s.csrf != "" && subtle.ConstantTimeCompare([]byte(s.csrf), []byte(tokens[0])) == 1
+}
+
 func (a *dashboardAPI) authenticate(w http.ResponseWriter, r *http.Request, now time.Time) {
 	s, ok := a.current(r, now)
 	if !ok {
 		http.Error(w, "session required", http.StatusUnauthorized)
 		return
 	}
-	tokens := r.Header.Values("X-CSRF-Token")
-	if len(tokens) != 1 || subtle.ConstantTimeCompare([]byte(s.csrf), []byte(tokens[0])) != 1 {
+	if !csrfOK(r, s) {
 		http.Error(w, "csrf rejected", http.StatusForbidden)
 		return
 	}

@@ -74,6 +74,17 @@ type protectedCredentials struct {
 	Writer, Reader []byte
 }
 
+func protectWriter(data []byte, root string, seal bool) ([]byte, error) {
+	return dpapi(data, root, "collector-writer", seal)
+}
+
+func checkWriterFile(path string) error {
+	if !privatePath(path, false) {
+		return errProfile
+	}
+	return nil
+}
+
 // DPAPI without LOCAL_MACHINE restricts decryption to the interactive
 // account. Bind both the role and the directory as additional entropy.
 func dpapi(data []byte, root, role string, seal bool) ([]byte, error) {
@@ -132,6 +143,9 @@ func saveCredentials(ctx context.Context, root string, p fieldPair) error {
 }
 
 func loadCredential(ctx context.Context, root, role string) (liteCredential, error) {
+	if _, err := os.Lstat(filepath.Join(root, writerFile)); !errors.Is(err, os.ErrNotExist) {
+		return liteCredential{}, errProfile
+	}
 	var sealed protectedCredentials
 	data, err := readPrivate(ctx, filepath.Join(root, "profile.dpapi"))
 	if err != nil || json.Unmarshal(data, &sealed) != nil {

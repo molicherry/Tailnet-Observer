@@ -16,14 +16,18 @@ import (
 // Read with the pinned reader route, never the upload credential. Print only
 // aggregate counts and timestamps so a check need not expose node identities.
 func showLiteHistory(ctx context.Context, policy sdk.DialPolicyConfig, c liteCredential, peer string) error {
+	return selectedHistory(ctx, policy, c, primarySelection(c), peer)
+}
+
+func selectedHistory(ctx context.Context, policy sdk.DialPolicyConfig, c liteCredential, sel readSelection, peer string) error {
 	if peer == "" {
-		peer = c.Namespace.ServerNodeID
+		peer = sel.ns.ServerNodeID
 	}
-	if !ingest.ValidID(peer) || peer == c.Namespace.LocalNodeID || c.Role != "reader" {
+	if !ingest.ValidID(peer) || peer == sel.ns.LocalNodeID || c.Role != "reader" {
 		return errProfile
 	}
 	var r server.LinkHistory
-	if !readPinnedJSON(ctx, policy, c.Token, "api/v1/links/"+peer+"/history", 200, &r) || !expectedHistory(r, c.Namespace, peer) {
+	if !readPinnedJSON(ctx, policy, c.Token, sel.prefix+"links/"+peer+"/history", 200, &r) || !expectedHistory(r, sel.ns, peer) {
 		return errors.New("cannot confirm the paired link history. Check the server version, current peer visibility and reader permissions")
 	}
 	kind := "peer"
