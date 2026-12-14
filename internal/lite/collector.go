@@ -23,19 +23,23 @@ import (
 // Only decode fields used by the collector. CLI status can also contain auth
 // URLs, keys, user profiles and public endpoints that must never be forwarded.
 type status struct {
-	BackendState string
-	TailscaleIPs []string
-	Self         peer
-	Peer         map[string]peer
+	BackendState   string
+	MagicDNSSuffix string
+	CurrentTailnet struct{ MagicDNSSuffix string }
+	TailscaleIPs   []string
+	Self           peer
+	Peer           map[string]peer
 }
 
 type peer struct {
-	ID, HostName, OS    string
-	TailscaleIPs        []string
-	ShareeNode, Expired bool
-	AltSharerUserID     int64
-	Active              *bool
-	CurAddr, PeerRelay  string
+	ID, HostName, DNSName, OS string
+	TailscaleIPs              []string
+	ShareeNode, Expired       bool
+	AltSharerUserID           int64
+	Online                    *bool
+	KeyExpiry                 time.Time
+	Active                    *bool
+	CurAddr, PeerRelay        string
 }
 
 // ValidTailnetID checks the local namespace label before reading any status.
@@ -161,12 +165,17 @@ func ParseStatus(raw []byte, tailnetID string) (protocol.NodeSnapshot, error) {
 		node.OS = st.Self.OS
 	}
 	now := time.Now().UTC()
+	suffix := st.CurrentTailnet.MagicDNSSuffix
+	if suffix == "" {
+		suffix = st.MagicDNSSuffix
+	}
+	node.Presence = st.Self.presence(suffix, now)
 	for _, p := range st.Peer {
 		// Peer map keys are rotating public keys, never stable identifiers.
 		if p.ShareeNode || p.AltSharerUserID != 0 || p.ID == st.Self.ID || !ingest.ValidID(p.ID) {
 			continue
 		}
-		node.Peers = append(node.Peers, p.sample(now))
+		node.Peers = append(node.Peers, p.sample(suffix, now))
 	}
 	sort.Slice(node.Peers, func(i, j int) bool {
 		return node.Peers[i].PeerNodeID < node.Peers[j].PeerNodeID
@@ -194,9 +203,27 @@ func tailnetIPs(raw []string) (v4, v6 string) {
 	return v4, v6
 }
 
-func (p peer) sample(now time.Time) protocol.PeerLinkSample {
+// Use the same Tailnet-relative name as the CLI. Do not forward a domain,
+// strip an unrelated suffix, or resolve names on the network.
+func (p peer) presence(suffix string, now time.Time) protocol.NodePresence {
+	v := protocol.NodePresence{Online: p.Online, KeyExpired: p.Expired}
+	label, domain, qualified := strings.Cut(strings.TrimSuffix(p.DNSName, "."), ".")
+	if (!qualified || domain != "" && strings.EqualFold(domain, strings.TrimSuffix(suffix, "."))) && ingest.ValidHost(label) {
+		v.MachineName = label
+	} else if ingest.ValidHost(p.HostName) {
+		v.MachineName = p.HostName
+	}
+	if t := p.KeyExpiry.UTC(); t.Year() > 1 && t.Year() <= 9999 {
+		v.KeyExpiry = t
+		v.KeyExpired = v.KeyExpired || !t.After(now)
+	}
+	return v
+}
+
+func (p peer) sample(suffix string, now time.Time) protocol.PeerLinkSample {
 	s := protocol.PeerLinkSample{
 		PeerNodeID: p.ID, PathType: protocol.PathTypeUnknown,
+		Presence: p.presence(suffix, now),
 		Activity: protocol.ActivityUnknown, Source: protocol.SourceUnknown,
 		Confidence: protocol.ConfidenceUnknown,
 	}
@@ -207,7 +234,7 @@ func (p peer) sample(now time.Time) protocol.PeerLinkSample {
 	if v6 != "" {
 		s.PeerTailnetIPs = append(s.PeerTailnetIPs, v6)
 	}
-	if p.Active == nil || p.Expired {
+	if p.Active == nil || s.Presence.KeyExpired {
 		return s
 	}
 	if !*p.Active {

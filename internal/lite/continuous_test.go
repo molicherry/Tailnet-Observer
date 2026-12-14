@@ -142,6 +142,25 @@ func TestOutboxLossAndTargetIsolation(t *testing.T) {
 
 func TestContinuousRestartAfterLostACK(t *testing.T) {
 	cfg, _ := continuousFixture(t)
+	testRestartAfterLostACK(t, cfg, false)
+}
+
+func TestContinuousPresenceAfterLostACK(t *testing.T) {
+	cfg, _ := continuousFixture(t)
+	node, err := ParseStatus([]byte(`{
+		"BackendState":"Running","MagicDNSSuffix":"network.invalid",
+		"Self":{"ID":"sender","HostName":"old","DNSName":"desk-1.network.invalid.","Online":true,"TailscaleIPs":["100.64.0.2"]},
+		"Peer":{"a":{"ID":"other","DNSName":"desk-2.network.invalid.","Online":false,"Expired":true,"KeyExpiry":"2001-01-01T00:00:00Z"}}
+	}`), cfg.Namespace.TailnetID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Collect = func(context.Context) (protocol.NodeSnapshot, error) { return node, nil }
+	testRestartAfterLostACK(t, cfg, true)
+}
+
+func testRestartAfterLostACK(t *testing.T, cfg ContinuousConfig, withPresence bool) {
+	t.Helper()
 	db, err := storage.Open(t.Context(), filepath.Join(t.TempDir(), "receiver.sqlite"))
 	if err != nil {
 		t.Fatal(err)
@@ -215,7 +234,19 @@ func TestContinuousRestartAfterLostACK(t *testing.T) {
 		}
 		nodes, err := db.Nodes(t.Context(), "tn")
 		if err != nil || len(nodes) != 1 || nodes[0].ReceivedAt == nil || nodes[0].Snapshot == nil || nodes[0].Snapshot.LatestDiagnostic == nil {
-			t.Fatal("missing server receipt")
+			t.Fatalf("missing server receipt after round %d (uploads %d, nodes %d, read error %v)", round, uploads.Load(), len(nodes), err)
+		}
+		if withPresence {
+			snapshot := nodes[0].Snapshot
+			if snapshot.Presence.MachineName != "desk-1" || snapshot.Presence.Online == nil ||
+				!*snapshot.Presence.Online || len(snapshot.Peers) != 1 {
+				t.Fatal("collector presence lost during delivery")
+			}
+			p := snapshot.Peers[0].Presence
+			if p.MachineName != "desk-2" || p.Online == nil || *p.Online || !p.KeyExpired ||
+				!p.KeyExpiry.Equal(time.Date(2001, 1, 1, 0, 0, 0, 0, time.UTC)) {
+				t.Fatal("peer status changed during delivery")
+			}
 		}
 		got := nodes[0].Snapshot.LatestDiagnostic
 		if round == 0 {

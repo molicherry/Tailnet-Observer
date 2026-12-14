@@ -257,7 +257,7 @@ onUnmounted(() => {
       <p v-if="secure">方案 C 使用 Tailnet 内的 HTTPS。请核对域名、证书及私网连接。</p>
       <p v-else>方案 A 通过 WireGuard 保护私网传输。HTTP 没有独立的应用层 TLS 身份验证，Cookie 不带 Secure 属性。请仅从可信设备访问并确认目标地址和 Tailnet 连接。</p>
       <p>会话 30 分钟后到期。页面每 15 秒读取一次数据库，Lite 每 30 秒采样。刷新不会触发网络探测。</p>
-      <p>当前只展示单台 Lite 看到的节点和它选中的路径。对端空闲、失联或缺少反向观测，都无法证明 VPN 离线。</p>
+      <p>当前只展示单台 Lite 看到的节点和它选中的路径。优先使用 Tailscale 机器名，也可以按节点 ID 搜索。在线状态独立于流量活动和密钥到期时间。快照过期后，节点状态显示未知。</p>
       <p><a class="text-link" href="/licenses.txt" rel="noopener" target="_blank">前端依赖许可</a> · <a class="text-link" href="/notices.txt" rel="noopener" target="_blank">第三方声明</a></p>
     </dialog>
   </div>

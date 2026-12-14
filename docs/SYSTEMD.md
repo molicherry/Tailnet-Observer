@@ -95,7 +95,9 @@ systemctl show observer-server.service -p User -p Group -p MainPID -p NRestarts 
 
 ## 更新、停止和恢复
 
-- 本次更新兼容原有配对和服务单元，监控数据库需从版本 1 升级到版本 2。先更新 Linux 程序，再按
+- [节点名称和状态](PRIVATE-RUNTIME.md#节点名称和状态)沿用版本 2 监控库与版本 1 账户库。
+  先更新 Linux 程序，确认旧版 Lite 上报正常后再升级 Windows Lite。
+- 历史功能兼容原有配对和服务单元，监控数据库需从版本 1 升级到版本 2。先更新 Linux 程序，再按
   [私网监控面板](PRIVATE-RUNTIME.md#私网监控面板)验证。不要重新配对或运行首装脚本。
   服务会创建独立的 `web.sqlite`，仅限专用账号访问。它保存目标绑定、建号授权、
   用户名、随机盐与口令派生值，必须作为敏感状态单独保护。禁止放进遥测或诊断导出。

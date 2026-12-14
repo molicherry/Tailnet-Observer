@@ -10,7 +10,8 @@
 ## [Unreleased]
 
 ### 新增（Added）
-- 新增 [Lite 24 小时单向历史](../adr/0013-lite-link-history.md)、小时与分钟视图、覆盖率、路径切换记录及只读 `lite-history` 命令。[Server 数据库版本 2](../SYSTEMD.md) 迁移前备份版本 1，回退旧程序需要配套备份。Web 账户库和上报格式不变。
+- 私网面板优先显示 [Tailscale 机器名](../adr/0014-lite-node-presence.md)。在线、离线、状态未知与链路活动分开显示，密钥已过期可独立标记和筛选。先升级 Server，再升级 Lite。旧快照保留原名称或 ID，在线状态显示未知。
+- 新增 [Lite 24 小时单向历史](../adr/0013-lite-link-history.md)、小时与分钟视图、覆盖率、路径切换记录及只读 `lite-history` 命令。[Server 数据库版本 2](../SYSTEMD.md) 迁移前备份版本 1，回退旧程序需要配套备份。Web 账户库不变。
 - Linux 试用包内嵌[私网监控面板](../../web/README.md)。配对读取节点通过限时浏览器授权创建独立账户，查看最新 Lite 快照、节点列表与单向观测证据。过期路径与采集器联系状态分开判断。
 - 新增一个 Windows Lite 采集端与 [Linux systemd 服务](../SYSTEMD.md)配对的[常驻试用包](../PRIVATE-RUNTIME.md)。Lite 默认每 30 秒采样一次，用有界 SQLite 队列缓存待发送批次，补传时保留原始采样时间。[手动配对与服务重启](../../test/phase2/PRIVATE-RUNTIME-2026-12-13.md)已通过实测。新增可选的 Talus Connect 0.5.0 方案 A 配对脚本。
 - 新增[方案 C 跨主机测试](../SCHEME-C-FIELD-TEST.md)，支持 Linux 证书预检、显式 HTTPS 配对和指定 Tailnet IPv4 或 IPv6 直拨。公共 CA 实网验证待执行。

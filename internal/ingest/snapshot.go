@@ -11,14 +11,13 @@ import (
 )
 
 var idPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
-var hostPattern = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$`)
 
 func ValidID(id string) bool {
 	return idPattern.MatchString(id) && protocol.RedactSecrets(id) == id
 }
 
 func ValidHost(host string) bool {
-	return hostPattern.MatchString(host) && protocol.RedactSecrets(host) == host
+	return protocol.ValidMachineName(host)
 }
 
 // Target returns only a private A or C server origin, never a fallback.
@@ -75,13 +74,13 @@ func ValidBinding(b protocol.TailnetBinding) bool {
 }
 
 // Only the fields produced by the passive collector are enabled. In particular,
-// never persist raw endpoints, DNS names, per-path counters or free-form data.
+// never persist raw endpoints, full DNS names, per-path counters or free-form data.
 func ValidSnapshot(n protocol.NodeSnapshot) bool {
 	if !ValidBinding(n.Binding) || n.AgentMode != protocol.AgentModeLite || n.ProbeMode != protocol.ProbeModePassive ||
 		n.Lifecycle != protocol.LifecycleRunning || n.Reporting != protocol.ReportingUnknown ||
 		n.Capabilities != (protocol.Capabilities{CanReadPathKind: true}) ||
 		n.AgentVersion != "" || n.UpstreamCommit != "" || n.Underlay != nil || n.LatestDiagnostic != nil ||
-		(n.Hostname != "" && !ValidHost(n.Hostname)) ||
+		!n.Presence.IsValid() || (n.Hostname != "" && !ValidHost(n.Hostname)) ||
 		(n.OS != "" && (!ValidID(n.OS) || len(n.OS) > 32)) {
 		return false
 	}
@@ -89,6 +88,7 @@ func ValidSnapshot(n protocol.NodeSnapshot) bool {
 	now, limits := time.Now(), protocol.DefaultClockConfig()
 	for _, p := range n.Peers {
 		if p.PeerNodeID == n.Binding.NodeID || !ValidID(p.PeerNodeID) || seen[p.PeerNodeID] ||
+			!p.Presence.IsValid() || (p.Presence.KeyExpired && p.Activity != protocol.ActivityUnknown) ||
 			p.ActiveEndpoint != "" || p.PeerDNSName != "" || p.DERPRegionID != 0 || p.RTTMs != nil ||
 			p.DedupKey != (protocol.CounterDedupKey{}) || p.TxBytesDelta|p.RxBytesDelta|p.TxPacketsDelta|p.RxPacketsDelta != 0 ||
 			p.MonotonicOffsetNS != 0 || len(p.PeerTailnetIPs) > 2 || !p.Activity.IsValid() || p.Activity == protocol.ActivityNegotiating {

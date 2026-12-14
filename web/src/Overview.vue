@@ -3,6 +3,7 @@ import { computed, defineAsyncComponent } from 'vue'
 import { Activity, ArrowRight, ArrowUpRight, ChevronRight, CircleHelp, Clock3, Cpu, Laptop, Network, Radio, Radar, Route, Server, Unplug } from '@lucide/vue'
 import { activities, age, caches, nodeUrl, percent, timeText, type View } from './model'
 import PathBadge from './PathBadge.vue'
+import NodeStatus from './NodeStatus.vue'
 
 const PathChart = defineAsyncComponent(() => import('./PathChart.vue'))
 const props = defineProps<{ view: View; error: boolean }>()
@@ -10,7 +11,7 @@ const v = computed(() => props.view)
 const activityAvailable = computed(() => v.value.fresh && v.value.business.some(l => l.activity !== 'unknown'))
 const activeLabel = computed(() => activityAvailable.value ? v.value.active.length : '—')
 const report = computed(() => ({ healthy: '上报正常', unavailable: '采集器失联', unknown: '等待上报' })[v.value.reporting])
-const monitor = computed(() => v.value.links.find(l => l.observer_server))
+const monitor = computed(() => v.value.nodes.find(n => n.link?.observer_server))
 </script>
 
 <template>
@@ -18,7 +19,11 @@ const monitor = computed(() => v.value.links.find(l => l.observer_server))
     <a class="metric panel" href="#nodes">
       <div><span class="icon-tile"><Network/></span>{{ v.stale ? '上次可见节点' : '可见节点' }}<ArrowUpRight class="end-icon"/></div>
       <strong>{{ v.c?.received_at ? v.nodes.length : '—' }}</strong>
-      <p>{{ v.c ? '已接入 1 台 · ' + v.links.length + ' 个对端' : '等待设备接入' }}</p>
+      <p v-if="v.c?.received_at && (v.counts.online || v.counts.offline)" class="presence-summary">
+        在线 {{ v.counts.online }} · 离线 {{ v.counts.offline }}<template v-if="v.counts.unknown"> · 未知 {{ v.counts.unknown }}</template>
+      </p>
+      <p v-else>{{ v.c ? '在线状态未知' : '等待设备接入' }}</p>
+      <p v-if="v.counts.expired" class="expiry-summary">{{ v.counts.expired }} 台密钥已过期</p>
     </a>
     <section class="metric panel">
       <div><span class="icon-tile blue"><Activity/></span>活跃链路</div>
@@ -67,7 +72,8 @@ const monitor = computed(() => v.value.links.find(l => l.observer_server))
       <template v-if="v.c">
         <a class="source" :href="nodeUrl(v.c.node_id)">
           <span class="icon-tile"><Laptop/></span>
-          <div><strong>{{ v.collectorName }}</strong><p>Lite · {{ v.c.os || '系统未知' }} · 被动采集</p></div><ChevronRight/>
+          <div><strong>{{ v.collectorName }}</strong><p>Lite · {{ v.c.os || '系统未知' }} · 被动采集</p></div>
+          <NodeStatus :node="v.nodes[0]!"/><ChevronRight/>
         </a>
         <dl class="status-lines">
           <div><dt><Radio/>最近采样</dt><dd :title="timeText(v.c.sampled_at, true)">{{ age(v.c.sampled_at, v.now) }} <span>· {{ v.freshness }}</span></dd></div>
@@ -83,12 +89,13 @@ const monitor = computed(() => v.value.links.find(l => l.observer_server))
     <div class="panel-head"><h2>业务链路</h2><a class="text-link" href="#nodes">全部节点<ArrowRight/></a></div>
     <div v-if="v.preview.length" class="table-wrap">
       <table aria-label="单向业务链路">
-        <thead><tr><th>采集端</th><th class="direction"></th><th>目标节点</th><th>活动状态</th><th>选定路径</th><th>路径观测时间</th><th></th></tr></thead>
+        <thead><tr><th>采集端</th><th class="direction"></th><th>目标节点</th><th>节点状态</th><th>链路活动</th><th>选定路径</th><th>路径观测时间</th><th></th></tr></thead>
         <tbody>
           <tr v-for="node in v.preview" :key="node.id">
             <td class="from"><span class="truncate">{{ v.collectorName }}</span></td>
             <td class="direction"><ArrowRight/></td>
             <td><a class="row-link" :href="nodeUrl(node.id)"><b class="truncate">{{ node.name }}</b><small>{{ node.ips[0] || '地址未知' }}</small></a></td>
+            <td><NodeStatus :node="node"/></td>
             <td><span class="state"><i :class="node.link!.activity"></i>{{ activities[node.link!.activity] }}</span></td>
             <td><PathBadge :link="node.link!" :fresh="v.fresh"/></td>
             <td class="mono">{{ timeText(node.link!.observed_at) }}</td>
@@ -100,5 +107,8 @@ const monitor = computed(() => v.value.links.find(l => l.observer_server))
     <div v-else class="empty"><Route/>尚未看到业务对端</div>
     <div v-if="v.preview.length" class="table-foot">单侧观测 · 优先展示活跃链路，共 {{ v.preview.length }} / {{ v.business.length }} 条</div>
   </section>
-  <a v-if="monitor" class="monitor-row" :href="nodeUrl(monitor.target)"><Server/><div>监控链路 <span>Lite → Observer Server · 不计入业务统计</span></div><PathBadge :link="monitor" :fresh="v.fresh"/><ChevronRight/></a>
+  <a v-if="monitor?.link" class="monitor-row" :href="nodeUrl(monitor.id)"><Server/>
+    <div>监控链路 <span>{{ v.collectorName }} → {{ monitor.name }} · 不计入业务统计</span></div>
+    <NodeStatus :node="monitor"/><PathBadge :link="monitor.link" :fresh="v.fresh"/><ChevronRight/>
+  </a>
 </template>

@@ -1,13 +1,16 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { ArrowRight, ChevronLeft, ChevronRight, Laptop, Monitor, Search, Server, SlidersHorizontal, X } from '@lucide/vue'
-import { activities, filterNodes, nodeUrl, timeText, type View } from './model'
+import { ArrowRight, ChevronLeft, ChevronRight, KeyRound, Laptop, Monitor, Search, Server, SlidersHorizontal, X } from '@lucide/vue'
+import { activities, connections, filterNodes, filterStatus, nodeUrl, statusCounts, timeText, type NodeRow, type View } from './model'
 import PathBadge from './PathBadge.vue'
+import NodeStatus from './NodeStatus.vue'
 
 const props = defineProps<{ view: View }>()
 const scope = ref('all')
 const query = ref('')
 const kind = ref('')
+const connection = ref<NodeRow['connection'] | ''>('')
+const expiredOnly = ref(false)
 const page = ref(1)
 const perPage = 10
 const scopes = computed(() => [
@@ -15,12 +18,16 @@ const scopes = computed(() => [
   { key: 'managed', label: '已接入', count: Number(!!props.view.c) },
   { key: 'peer', label: '仅对端', count: props.view.links.length },
 ])
-const filtered = computed(() => filterNodes(props.view.nodes, query.value, scope.value, kind.value))
+const matching = computed(() => filterNodes(props.view.nodes, query.value, scope.value, kind.value))
+const counts = computed(() => statusCounts(matching.value))
+const filtered = computed(() => filterStatus(matching.value, connection.value, expiredOnly.value))
 const pages = computed(() => Math.max(1, Math.ceil(filtered.value.length / perPage)))
 const rows = computed(() => filtered.value.slice((page.value - 1) * perPage, page.value * perPage))
-watch([scope, query, kind], () => { page.value = 1 })
+watch([scope, query, kind, connection, expiredOnly], () => { page.value = 1 })
 watch(pages, n => { page.value = Math.min(page.value, n) })
 function reset() {
+  connection.value = ''
+  expiredOnly.value = false
   scope.value = 'all'
   query.value = ''
   kind.value = ''
@@ -36,7 +43,7 @@ function reset() {
       </div>
       <div class="filters">
         <div class="input-shell">
-          <Search/><input v-model="query" aria-label="搜索节点" placeholder="搜索名称、ID 或 IP" maxlength="160">
+          <Search/><input v-model="query" aria-label="搜索节点" placeholder="名称、ID 或 IP" maxlength="160">
           <button v-if="query" class="icon-button" aria-label="清空搜索" @click="query = ''"><X/></button>
         </div>
         <label class="select"><SlidersHorizontal/>
@@ -50,17 +57,33 @@ function reset() {
         </label>
       </div>
     </div>
-    <div class="list-meta"><span>采集端 <b>{{ view.collectorName }}</b></span><ArrowRight/> 可见对端 <span class="divider"></span> 最近采样 {{ timeText(view.c?.sampled_at, true) }}</div>
+    <div class="presence-filters" role="group" aria-label="按节点状态筛选">
+      <button :aria-pressed="connection === '' && !expiredOnly" @click="connection = ''; expiredOnly = false">全部状态</button>
+      <button v-for="(label, key) in connections" :key="key" :aria-pressed="connection === key"
+        @click="connection = connection === key ? '' : key">
+        <span class="connection" :data-state="key"><i aria-hidden="true"></i>{{ label }}</span>{{ counts[key] }}
+      </button>
+      <span class="divider"></span>
+      <button class="expiry-filter" :aria-pressed="expiredOnly" :disabled="!counts.expiryKnown && !expiredOnly"
+        @click="expiredOnly = !expiredOnly" title="可与在线或离线同时筛选">
+        <KeyRound aria-hidden="true"/>密钥已过期 {{ counts.expiryKnown ? counts.expired : '—' }}
+      </button>
+    </div>
+    <div class="list-meta">
+      <span>采集端 <b>{{ view.collectorName }}</b> <ArrowRight/> 可见对端</span>
+      <span class="divider"></span><span>最近采样 {{ timeText(view.c?.sampled_at, true) }}</span>
+    </div>
     <div v-if="rows.length" class="table-wrap">
       <table aria-label="节点清单">
-        <thead><tr><th>节点</th><th>Tailnet IP</th><th>接入类型</th><th>链路活动</th><th>选定路径</th><th></th></tr></thead>
+        <thead><tr><th>节点</th><th>Tailnet IP</th><th>节点状态</th><th>接入类型</th><th>链路活动</th><th>选定路径</th><th></th></tr></thead>
         <tbody>
           <tr v-for="node in rows" :key="node.id">
             <td><a class="row-link node-name" :href="nodeUrl(node.id)">
               <span class="icon-tile"><Laptop v-if="!node.link"/><Server v-else-if="node.link.observer_server"/><Monitor v-else/></span>
-              <div><b class="truncate">{{ node.name }}</b><small class="truncate">{{ node.name !== node.id ? node.id : '节点 ID' }}</small></div>
+              <div><b class="truncate" :title="node.name">{{ node.name }}</b><small class="truncate">{{ node.name !== node.id ? node.id : '节点 ID' }}</small></div>
             </a></td>
             <td class="mono"><span class="truncate">{{ node.ips[0] || '未观测' }}</span><small v-if="node.ips.length > 1">共 {{ node.ips.length }} 个地址</small></td>
+            <td><NodeStatus :node="node"/></td>
             <td><span v-if="!node.link" class="badge green">Lite 采集端</span><span v-else>{{ node.link.observer_server ? '监控对端' : '仅对端' }}</span></td>
             <td><span v-if="node.link" class="state"><i :class="node.link.activity"></i>{{ activities[node.link.activity] }}</span><span v-else class="subtle">本机采集</span></td>
             <td><PathBadge v-if="node.link" :link="node.link" :fresh="view.fresh"/><span v-else class="subtle">观测源</span></td>
@@ -79,5 +102,5 @@ function reset() {
       <button class="outline" aria-label="下一页" :disabled="page >= pages" @click="page++"><ChevronRight/></button>
     </div>
   </section>
-  <p class="hint">仅对端的节点信息由采集端单侧提供。请进入详情查看完整地址、观测方向和证据。</p>
+  <p class="hint">在线表示采样时连接到 Tailscale 控制平面。链路空闲时节点也可以在线。密钥过期单独标记，可与在线或离线一起筛选。</p>
 </template>

@@ -31,7 +31,8 @@ $nodes.snapshot.peers | Format-Table peer_node_id, path_type, activity, rtt_ms
 ## 现有 Tailscale 客户端
 
 省略 `-stdin` 时，Lite 只调用本机 `tailscale status --json`。请使用当前账户私有的目录，
-快照可能包含稳定节点 ID、主机名和 Tailnet 地址。勿将真实输出提交到仓库。
+快照可能包含稳定节点 ID、机器短名、主机名、Tailnet 地址、在线状态和节点密钥到期时间。
+字段边界见 [ADR-0014](adr/0014-lite-node-presence.md)。勿将真实输出提交到仓库。
 
 ```powershell
 ./build/bin/observer-agent-lite.exe snapshot -tailnet-id my-network |

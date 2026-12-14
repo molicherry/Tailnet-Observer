@@ -2,7 +2,14 @@ export type Activity = 'active' | 'idle' | 'unknown'
 export type PathKind = 'direct_ipv4' | 'direct_ipv6' | 'peer_relay' | 'unknown'
 export type Cache = 'empty' | 'buffering' | 'degraded_dropped' | ''
 
-export interface Collector {
+interface Presence {
+  machine_name?: string
+  online?: boolean
+  key_expired?: boolean
+  key_expiry?: string
+}
+
+export interface Collector extends Presence {
   agent_id: string
   instance_id: string
   node_id: string
@@ -18,7 +25,7 @@ export interface Collector {
   lifecycle: 'running' | 'unknown'
 }
 
-export interface Link {
+export interface Link extends Presence {
   target: string
   ips: string[]
   observer_server: boolean
@@ -41,6 +48,31 @@ export interface NodeRow {
   name: string
   ips: string[]
   link: Link | null
+  connection: 'online' | 'offline' | 'unknown'
+  keyExpired: boolean
+  keyExpiry: string | null
+  hostname?: string
+}
+
+export const connections = { online: '在线', offline: '离线', unknown: '状态未知' }
+
+function presence(p: Presence, fresh: boolean): Pick<NodeRow, 'connection' | 'keyExpired' | 'keyExpiry'> {
+  const online = fresh ? p.online : undefined
+  return {
+    connection: online === true ? 'online' : online === false ? 'offline' : 'unknown',
+    keyExpired: fresh && p.key_expired === true,
+    keyExpiry: fresh && p.key_expiry && Number.isFinite(Date.parse(p.key_expiry)) ? p.key_expiry : null,
+  }
+}
+
+export function statusCounts(nodes: NodeRow[]) {
+  const counts = { online: 0, offline: 0, unknown: 0, expired: 0, expiryKnown: 0 }
+  for (const node of nodes) {
+    counts[node.connection]++
+    if (node.keyExpired) counts.expired++
+    if (node.keyExpired || node.keyExpiry) counts.expiryKnown++
+  }
+  return counts
 }
 
 export const paths = {
@@ -91,8 +123,9 @@ export function project(snapshot: Snapshot, now: number) {
   const fresh = current(c?.fresh_until, now)
   const stale = !!c?.sampled_at && !fresh
   const reporting = !c?.received_at ? 'unknown' : current(c.reporting_until, now) ? 'healthy' : 'unavailable'
-  const collectorName = c?.hostname || c?.node_id || '未接入'
-  const nodes: NodeRow[] = c ? [{ id: c.node_id, name: collectorName, ips: c.ips, link: null }] : []
+  const collectorName = c?.machine_name || c?.hostname || c?.node_id || '未接入'
+  const nodes: NodeRow[] = c ? [{ id: c.node_id, name: collectorName, hostname: c.hostname,
+    ips: c.ips, link: null, ...presence(c, fresh) }] : []
   const links = snapshot.links.map((link): Link => {
     const active = fresh && link.activity === 'active'
     if (active && link.source === 'observed' && current(link.path_until, now)) return link
@@ -100,7 +133,8 @@ export function project(snapshot: Snapshot, now: number) {
       confidence: 'unknown', observed_at: null, path_until: null }
   })
   for (const l of links) {
-    nodes.push({ id: l.target, name: l.observer_server ? 'Observer Server' : l.target, ips: l.ips, link: l })
+    nodes.push({ id: l.target, name: l.machine_name || (l.observer_server ? 'Observer Server' : l.target),
+      ips: l.ips, link: l, ...presence(l, fresh) })
   }
   const business = links.filter(l => !l.observer_server)
   const active = business.filter(l => l.activity === 'active')
@@ -119,10 +153,13 @@ export function project(snapshot: Snapshot, now: number) {
   if (c?.cache === 'degraded_dropped') warnings.push('采样时缓存曾丢弃数据，可能存在观测缺口。')
   if (c?.cache === 'buffering') warnings.push('采样时有待补传数据，请留意接收时间。')
   return { c, nodes, links, business, active, known, groups, preview, warnings, collectorName, fresh, stale,
+    counts: statusCounts(nodes),
     freshness: fresh ? '新鲜' : stale ? '已过期' : '缺失', reporting, now }
 }
 
 export type View = ReturnType<typeof project>
+
+const byName = new Intl.Collator('en', { numeric: true, sensitivity: 'base' })
 
 export function filterNodes(nodes: NodeRow[], query: string, scope: string, kind: string) {
   const term = query.toLowerCase().trim()
@@ -131,6 +168,12 @@ export function filterNodes(nodes: NodeRow[], query: string, scope: string, kind
     if (scope === 'managed' && l || scope === 'peer' && !l) return false
     if (kind === 'unknown' && l?.activity === 'idle') return false
     if (kind && (!l || ![l.activity, l.path, l.observer_server ? 'monitor' : ''].includes(kind))) return false
-    return [n.name, n.id, ...n.ips].some(value => value.toLowerCase().includes(term))
-  })
+    return [n.name, n.id, n.hostname || '', l?.observer_server ? 'Observer Server' : '', ...n.ips]
+      .some(value => value.toLowerCase().includes(term))
+  }).sort((a, b) => Number(!!a.link) - Number(!!b.link) ||
+    byName.compare(a.name, b.name) || byName.compare(a.id, b.id))
+}
+
+export function filterStatus(nodes: NodeRow[], connection: NodeRow['connection'] | '', expiredOnly: boolean) {
+  return nodes.filter(n => (!connection || n.connection === connection) && (!expiredOnly || n.keyExpired))
 }

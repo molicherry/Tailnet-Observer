@@ -3,6 +3,7 @@ import { computed } from 'vue'
 import { ArrowLeft, ArrowRight, ChevronRight, CircleHelp, Laptop, Monitor, Network, Radio, Server } from '@lucide/vue'
 import { activities, caches, nodeUrl, timeText, type View } from './model'
 import PathBadge from './PathBadge.vue'
+import NodeStatus from './NodeStatus.vue'
 import LinkHistory from './LinkHistory.vue'
 
 const props = defineProps<{ view: View; id: string; refreshed: string }>()
@@ -17,13 +18,16 @@ const report = computed(() => ({ healthy: '近期有上报', unavailable: '采�
     <section class="panel identity">
       <span class="icon-tile large"><Laptop v-if="!link"/><Server v-else-if="link.observer_server"/><Monitor v-else/></span>
       <div><h2>{{ node.name }}</h2><p>{{ link ? link.observer_server ? '监控对端 · 已绑定的 Observer Server' : '可见对端 · 仅有单侧观测' : '已接入 · Observer Lite · 被动采集' }}</p></div>
+      <NodeStatus :node="node"/>
       <span :class="['badge', view.fresh ? 'green' : 'gray']"><Radio/>快照{{ view.freshness }}</span>
     </section>
     <div class="detail-grid">
       <section class="panel">
         <div class="panel-head"><h2>节点身份</h2><Network/></div>
         <dl class="properties">
+          <div v-if="!link && c.hostname && c.hostname !== node.name"><dt>系统主机名</dt><dd>{{ c.hostname }}</dd></div>
           <div><dt>节点 ID</dt><dd class="mono">{{ node.id }}</dd></div>
+          <div><dt>节点密钥到期时间</dt><dd>{{ node.keyExpiry ? timeText(node.keyExpiry, true) : node.keyExpired ? '已过期，时间未知' : '未知' }}</dd></div>
           <div><dt>Tailnet IP</dt><dd class="mono"><template v-if="node.ips.length"><span v-for="ip in node.ips" :key="ip">{{ ip }}</span></template><template v-else>未观测</template></dd></div>
           <div><dt>系统</dt><dd>{{ !link && c.os || '未上报' }}</dd></div>
           <div><dt>Agent ID</dt><dd class="mono">{{ link ? '无本机上报' : c.agent_id }}</dd></div>
@@ -74,7 +78,7 @@ const report = computed(() => ({ healthy: '近期有上报', unavailable: '采�
       <h2>状态与可见范围</h2>
       <p>VPN 运行状态{{ !link && view.fresh && c.lifecycle === 'running' ? '在最近采样时为运行中。' : '未知。' }}
         {{ link ? '没有该对端的本机采集或反向上报。' : '采集器失联不代表 VPN 离线。' }}</p>
-      <p>当前快照没有设备角色的宣告、授权和使用记录。临时节点标记、密钥到期时间与时钟偏差均未知。</p>
+      <p>在线和离线来自 Tailscale 的控制平面连接状态。密钥到期时间按浏览器本地时区显示。临时节点标记、角色与时钟偏差仍未知。</p>
     </section>
   </template>
   <section v-else class="panel empty"><Monitor/>当前快照中找不到这个节点<a href="#nodes" class="text-link">返回节点列表</a></section>

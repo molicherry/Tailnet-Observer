@@ -417,6 +417,31 @@ func TestModelSchemaNegotiationArbitrationAndCodec(t *testing.T) {
 		t.Fatalf("content change must alter digest (err=%v)", err)
 	}
 
+	if bytes.Contains(encoded, []byte(`"presence"`)) {
+		t.Fatal("absent presence changed the v1 wire payload")
+	}
+	named := batch
+	named.PayloadSHA256 = ""
+	named.Node.Presence = NodePresence{MachineName: "desk-1", Online: new(true)}
+	named.Node.Peers = []PeerLinkSample{{PeerNodeID: "device", Presence: NodePresence{MachineName: "desk-2", Online: new(false), KeyExpired: true}}}
+	rawNames, err := EncodeBatchJSON(&named)
+	if err != nil || named.PayloadSHA256 == digest1 || bytes.Contains(rawNames, []byte(`"key_expiry"`)) {
+		t.Fatal("presence not included in digest or fabricated expiry timestamp")
+	}
+	readNames, err := DecodeBatchJSON(bytes.NewReader(rawNames))
+	if err != nil || len(readNames.Node.Peers) != 1 || readNames.Node.Peers[0].Presence.Online == nil ||
+		*readNames.Node.Peers[0].Presence.Online || !readNames.Node.Peers[0].Presence.KeyExpired {
+		t.Fatal("explicit offline or expired flag lost in v1 round trip")
+	}
+	readNames.Node.Peers[0].Presence.Online = nil
+	if digest, err := readNames.ComputeContentDigest(); err != nil || digest == named.PayloadSHA256 {
+		t.Fatal("missing and offline must have different digests")
+	}
+	named.Node.Peers[0].Presence.MachineName = "tskey-private"
+	if _, err := EncodeBatchJSON(&named); !errors.Is(err, ErrInvalidBatchPayload) || strings.Contains(err.Error(), "private") {
+		t.Fatal("unsafe machine name was accepted or echoed")
+	}
+
 	// Trailing data after the batch object is rejected.
 	trailing := append(append([]byte{}, encoded...), []byte(` {"x":1}`)...)
 	if _, err := DecodeBatchJSON(bytes.NewReader(trailing)); !errors.Is(err, ErrInvalidBatchPayload) {

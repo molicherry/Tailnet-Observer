@@ -24,17 +24,32 @@ func TestPassiveProfile(t *testing.T) {
 	if !ValidBatch(&b) {
 		t.Fatal("valid passive snapshot rejected")
 	}
+	b.Node.Presence = protocol.NodePresence{MachineName: "desk-2", Online: new(true), KeyExpiry: time.Now().UTC().Add(24 * time.Hour)}
+	b.Node.Peers[1].Presence = protocol.NodePresence{MachineName: "sleepy", Online: new(false)}
+	if !ValidBatch(&b) {
+		t.Fatal("valid names and independent online observations rejected")
+	}
+	b.Node.Presence.MachineName = "full.example.invalid"
+	if ValidBatch(&b) {
+		t.Fatal("accepted full collector domain")
+	}
+	b.Node.Presence = protocol.NodePresence{}
 	for label, mutate := range map[string]func(*protocol.PeerLinkSample){
-		"future":    func(v *protocol.PeerLinkSample) { v.LastSeenAt = time.Now().Add(time.Hour) },
-		"stale":     func(v *protocol.PeerLinkSample) { v.LastSeenAt = time.Now().Add(-400 * 24 * time.Hour) },
-		"private":   func(v *protocol.PeerLinkSample) { v.ActiveEndpoint = "192.0.2.2:443" },
-		"fakeip":    func(v *protocol.PeerLinkSample) { v.PeerTailnetIPs = []string{"198.18.0.1"} },
-		"duplicate": func(v *protocol.PeerLinkSample) { v.PeerNodeID = "idle" },
-		"self":      func(v *protocol.PeerLinkSample) { v.PeerNodeID = "node" },
-		"counter":   func(v *protocol.PeerLinkSample) { v.TxBytesDelta = 42 },
-		"inferred":  func(v *protocol.PeerLinkSample) { v.PathType = protocol.PathTypeDERP },
-		"unknown":   func(v *protocol.PeerLinkSample) { v.PathType = protocol.PathTypeUnknown },
-		"secret":    func(v *protocol.PeerLinkSample) { v.PeerNodeID = "tskey-secret" },
+		"peer domain":       func(v *protocol.PeerLinkSample) { v.Presence.MachineName = "full.example.invalid" },
+		"peer key":          func(v *protocol.PeerLinkSample) { v.Presence.MachineName = "TSKEY-private" },
+		"peer URL":          func(v *protocol.PeerLinkSample) { v.Presence.MachineName = "https://login.invalid" },
+		"expiry offset":     func(v *protocol.PeerLinkSample) { v.Presence.KeyExpiry = time.Now().In(time.FixedZone("zone", 3600)) },
+		"expired with path": func(v *protocol.PeerLinkSample) { v.Presence.KeyExpired = true },
+		"future":            func(v *protocol.PeerLinkSample) { v.LastSeenAt = time.Now().Add(time.Hour) },
+		"stale":             func(v *protocol.PeerLinkSample) { v.LastSeenAt = time.Now().Add(-400 * 24 * time.Hour) },
+		"private":           func(v *protocol.PeerLinkSample) { v.ActiveEndpoint = "192.0.2.2:443" },
+		"fakeip":            func(v *protocol.PeerLinkSample) { v.PeerTailnetIPs = []string{"198.18.0.1"} },
+		"duplicate":         func(v *protocol.PeerLinkSample) { v.PeerNodeID = "idle" },
+		"self":              func(v *protocol.PeerLinkSample) { v.PeerNodeID = "node" },
+		"counter":           func(v *protocol.PeerLinkSample) { v.TxBytesDelta = 42 },
+		"inferred":          func(v *protocol.PeerLinkSample) { v.PathType = protocol.PathTypeDERP },
+		"unknown":           func(v *protocol.PeerLinkSample) { v.PathType = protocol.PathTypeUnknown },
+		"secret":            func(v *protocol.PeerLinkSample) { v.PeerNodeID = "tskey-secret" },
 	} {
 		b.Node.Peers[0] = p
 		mutate(&b.Node.Peers[0])

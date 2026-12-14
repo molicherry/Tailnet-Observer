@@ -17,6 +17,7 @@ type dashboardView struct {
 }
 
 type dashboardCollector struct {
+	dashboardPresence
 	AgentID        string                      `json:"agent_id"`
 	InstanceID     string                      `json:"instance_id"`
 	NodeID         string                      `json:"node_id"`
@@ -33,6 +34,7 @@ type dashboardCollector struct {
 }
 
 type dashboardLink struct {
+	dashboardPresence
 	Target         string                    `json:"target"`
 	IPs            []string                  `json:"ips"`
 	ObserverServer bool                      `json:"observer_server"`
@@ -42,6 +44,23 @@ type dashboardLink struct {
 	Confidence     protocol.CausalConfidence `json:"confidence"`
 	ObservedAt     *time.Time                `json:"observed_at"`
 	PathUntil      *time.Time                `json:"path_until"`
+}
+
+// Names remain useful after a missed report. Status is only current within
+// the observation window, even when an old batch was delivered just now.
+type dashboardPresence struct {
+	MachineName string    `json:"machine_name,omitempty"`
+	Online      *bool     `json:"online,omitempty"`
+	KeyExpired  bool      `json:"key_expired,omitempty"`
+	KeyExpiry   time.Time `json:"key_expiry,omitzero"`
+}
+
+func projectPresence(p protocol.NodePresence, fresh bool) dashboardPresence {
+	d := dashboardPresence{MachineName: p.MachineName}
+	if fresh {
+		d.Online, d.KeyExpired, d.KeyExpiry = p.Online, p.KeyExpired, p.KeyExpiry
+	}
+	return d
 }
 
 const liteInterval = 30 * time.Second
@@ -86,11 +105,14 @@ func (a *dashboardAPI) snapshot(ctx context.Context) (dashboardView, error) {
 				c.Lifecycle = s.Lifecycle
 			}
 		}
+		fresh := c.FreshUntil != nil && now.Before(*c.FreshUntil)
+		c.dashboardPresence = projectPresence(s.Presence, fresh)
 		for _, p := range s.Peers {
 			l := dashboardLink{Target: p.PeerNodeID, IPs: append([]string{}, p.PeerTailnetIPs...),
-				ObserverServer: p.PeerNodeID == ns.ServerNodeID, Activity: protocol.ActivityUnknown,
+				dashboardPresence: projectPresence(p.Presence, fresh),
+				ObserverServer:    p.PeerNodeID == ns.ServerNodeID, Activity: protocol.ActivityUnknown,
 				Path: protocol.PathTypeUnknown, Source: protocol.SourceUnknown, Confidence: protocol.ConfidenceUnknown}
-			if c.FreshUntil != nil && now.Before(*c.FreshUntil) {
+			if fresh {
 				l.Activity = p.Activity
 				if p.Observed && p.Activity == protocol.ActivityActive && p.Source == protocol.SourceObserved &&
 					p.PathType != protocol.PathTypeUnknown && !p.LastSeenAt.IsZero() {

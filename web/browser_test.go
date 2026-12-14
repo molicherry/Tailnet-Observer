@@ -130,14 +130,28 @@ func seedBrowser(t *testing.T, db *storage.Store, cfg server.PrivateConfig, star
 	caps := protocol.Capabilities{CanReadPathKind: true}
 	batch := &protocol.TelemetryBatch{SchemaVersion: 1, BatchID: "snapshot", BootID: "boot", SentAt: now, TargetNamespaceKey: ns.Key(),
 		IdempotencyKey: protocol.IdempotencyKey{AgentID: cfg.AgentID, InstanceID: ns.InstanceID, SessionID: "test", Sequence: 1},
-		Node: protocol.NodeSnapshot{Binding: binding, Hostname: "studio-windows", OS: "Windows", AgentMode: protocol.AgentModeLite,
+		Node: protocol.NodeSnapshot{Binding: binding, Hostname: "DESKTOP-LAB", OS: "Windows", AgentMode: protocol.AgentModeLite,
+			Presence:  protocol.NodePresence{MachineName: "studio-windows", Online: new(true), KeyExpiry: now.Add(30 * 24 * time.Hour)},
 			Lifecycle: protocol.LifecycleRunning, Reporting: protocol.ReportingUnknown, Capabilities: caps, ProbeMode: protocol.ProbeModePassive,
 			LatestDiagnostic: &protocol.DiagnosticSnapshot{NodeID: binding.NodeID, BootID: "boot", SnapshotID: "snapshot",
 				Capabilities: caps, CapturedAt: now, TransportMode: ns.Channel, OfflineCacheStatus: protocol.OfflineCacheEmpty,
 				Lifecycle: protocol.LifecycleRunning, Reporting: protocol.ReportingUnknown}}}
-	for i := 0; i < 20; i++ {
+	names := []string{"observer-lab", "design-mac", "home-nas", "office-laptop", "backup-mini", "dev-linux",
+		"build-server", "tablet", "workstation", "reading-room", "notebook-1", "notebook-2", "media-pc",
+		"travel-phone", "living-room", "work-laptop", "test-vm", "remote-desktop", "archive-nas", "old-notebook"}
+	for i, name := range names {
 		peer := protocol.PeerLinkSample{PeerNodeID: fmt.Sprintf("node-%02d", i+1), PeerTailnetIPs: []string{fmt.Sprintf("100.64.0.%d", i+2)},
+			Presence: protocol.NodePresence{MachineName: name, Online: new(i < 10), KeyExpiry: now.Add(60 * 24 * time.Hour)},
 			PathType: protocol.PathTypeUnknown, Activity: protocol.ActivityIdle, Source: protocol.SourceUnknown, Confidence: protocol.ConfidenceUnknown}
+		if i == 10 || i == 19 {
+			peer.Presence.KeyExpired = true
+			peer.Presence.KeyExpiry = now.Add(-24 * time.Hour)
+			peer.Activity = protocol.ActivityUnknown
+		}
+		if i == 18 {
+			peer.Presence.Online = nil
+			peer.Presence.KeyExpiry = time.Time{}
+		}
 		if i == 0 {
 			peer.PeerNodeID = ns.ServerNodeID
 		}

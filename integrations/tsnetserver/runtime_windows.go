@@ -287,5 +287,23 @@ func showLiteStatus(ctx context.Context, policy sdk.DialPolicyConfig, c liteCred
 	}
 	fmt.Printf("Last committed snapshot. Captured %s, received %s, peers %d, cache at capture %s. Current VPN status unknown.\n",
 		d.CapturedAt.UTC().Format(time.RFC3339), n.ReceivedAt.UTC().Format(time.RFC3339), len(n.Snapshot.Peers), d.OfflineCacheStatus)
+	var named, online, offline, expired int
+	for _, p := range n.Snapshot.Peers {
+		if p.Presence.MachineName != "" {
+			named++
+		}
+		if p.Presence.Online != nil {
+			if *p.Presence.Online {
+				online++
+			} else {
+				offline++
+			}
+		}
+		if p.Presence.KeyExpired {
+			expired++
+		}
+	}
+	fmt.Printf("Peers at capture. Named %d, online %d, offline %d, unknown %d, marked key expired %d.\n",
+		named, online, offline, len(n.Snapshot.Peers)-online-offline, expired)
 	return nil
 }
