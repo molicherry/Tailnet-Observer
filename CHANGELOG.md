@@ -10,6 +10,7 @@ Format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- Added a [single-collector topology and directional matrix](docs/adr/0015-lite-link-views.md), private read APIs and the Windows `lite-links` command. Monitoring traffic stays separate from business links. Existing collectors can keep reporting after the server upgrade.
 - The private dashboard uses [Tailscale machine names](docs/adr/0014-lite-node-presence.md) and separates online, offline and unknown states from link activity. Expired keys have their own marker and filter. Upgrade Server before Lite. Older snapshots keep their names or ID fallback and show unknown status.
 - Added [24-hour directional Lite history](docs/adr/0013-lite-link-history.md), hourly and minute views, coverage, observed path changes and a read-only `lite-history` command. [Server schema v2](docs/SYSTEMD.md) backs up v1 before migration. Older servers require a matching backup. The Web account store is unchanged.
 - Embedded a [private dashboard](web/README.md) in the Linux kit. The paired reader can initialize a password account with a time-limited browser approval and view the latest Lite snapshot, node list and directional evidence. Stale paths expire independently of collector contact.

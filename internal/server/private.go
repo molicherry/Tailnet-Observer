@@ -57,13 +57,18 @@ func NewPrivateHandler(db *storage.Store, cfg PrivateConfig) (http.Handler, erro
 	mux.HandleFunc("POST /api/v1/agents/register", api.register)
 	mux.HandleFunc("POST /api/v1/telemetry/batch", api.ingest)
 	mux.HandleFunc("GET /api/v1/nodes", api.nodes)
+	mux.HandleFunc("GET /api/v1/links", api.currentLinks)
+	mux.HandleFunc("GET /api/v1/topology", api.currentLinks)
 	mux.HandleFunc("GET /api/v1/links/{peer}/history", api.history)
-	return mux, nil
+	// Apply to mux-generated errors (including 405) as well as route handlers.
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		mux.ServeHTTP(w, r)
+	}), nil
 }
 
 func (a *privateAPI) authorize(w http.ResponseWriter, r *http.Request, reader bool) bool {
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
 	if !strings.EqualFold(r.Host, a.host) || r.URL.RawQuery != "" ||
 		(r.TLS != nil) != (a.cfg.Namespace.Channel == protocol.TransportModeSchemeCPublicDomainHTTPS) {
 		http.Error(w, "wrong listener", http.StatusForbidden)

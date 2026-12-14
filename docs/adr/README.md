@@ -25,3 +25,4 @@
 - [0012-private-dashboard.md](0012-private-dashboard.md) — 私有 Web 会话与单侧快照视图
 - [0013-lite-link-history.md](0013-lite-link-history.md) — 常驻 Lite 单向链路历史、时间口径与 Server 数据升级
 - [0014-lite-node-presence.md](0014-lite-node-presence.md) — Lite 的机器名称、在线状态与节点密钥到期信息
+- [0015-lite-link-views.md](0015-lite-link-views.md) — Lite 有向链路矩阵、拓扑与私有读取接口

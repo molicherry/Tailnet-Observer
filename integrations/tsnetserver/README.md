@@ -20,6 +20,11 @@ Linux 服务运行期间独占状态目录。不能将临时测试身份、配�
 常驻套件的 Linux 构建使用 `-tags=ts_omit_logtail,observer_web`，依赖事先构建的
 `web/dist/`。下方未带 `observer_web` 的普通开发构建只包含机器接口。
 
+按 T15 和 [ADR-0015](../../docs/adr/0015-lite-link-views.md)，Windows 可以使用
+`lite-links ABSOLUTE_DIR` 查询当前绑定 Lite 的出向链路汇总。显式追加 `--list` 才请求
+拓扑标签并显示设备名称、稳定 ID 和每个方向的路径信息。命令不发起对端探测。
+升级 Server 后使用新版读取程序，原采集配置可保留。
+
 按 T3、T68、T77 与 [ADR-0013](../../docs/adr/0013-lite-link-history.md)，Windows 可运行
 `lite-history ABSOLUTE_DIR [PEER_ID]` 读取绑定采集端到可见对端的历史汇总，省略对端时读取监控链路。
 旧版常驻采集器可以继续上报。首次打开已有监控库将备份并升级至版本 2，回退需要

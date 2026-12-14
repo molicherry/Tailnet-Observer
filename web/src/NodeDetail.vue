@@ -65,7 +65,7 @@ const report = computed(() => ({ healthy: '近期有上报', unavailable: '采�
       <p class="chart-note"><CircleHelp/>单侧选定路径无法确认实际业务流量。被动 RTT 缺失，未发起可达性测试。</p>
     </section>
     <section v-else class="panel evidence">
-      <div class="panel-head"><h2>关联链路 · {{ view.links.length }}</h2><a class="text-link" href="#nodes">查看全部<ArrowRight/></a></div>
+      <div class="panel-head"><h2>关联链路 · {{ view.links.length }}</h2><a class="text-link" href="#links">链路视图<ArrowRight/></a></div>
       <div class="related" v-if="view.preview.length">
         <a v-for="n in view.preview" :key="n.id" :href="nodeUrl(n.id)"><ArrowRight/><span class="truncate">{{ n.name }}</span>
           <PathBadge :link="n.link!" :fresh="view.fresh"/><ChevronRight/></a>

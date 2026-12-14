@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/molicherry/Tailnet-Observer/internal/storage"
 	"github.com/molicherry/Tailnet-Observer/pkg/protocol"
 )
 
@@ -66,15 +67,21 @@ func projectPresence(p protocol.NodePresence, fresh bool) dashboardPresence {
 const liteInterval = 30 * time.Second
 
 func (a *dashboardAPI) snapshot(ctx context.Context) (dashboardView, error) {
-	ns := a.cfg.Namespace
-	nodes, err := a.db.Nodes(ctx, ns.TailnetID)
+	return currentSnapshot(ctx, a.db, a.cfg, a.now)
+}
+
+// Both readers use one evidence window and one trusted instance selection.
+// Read the clock after SQLite so waiting for a read cannot extend freshness.
+func currentSnapshot(ctx context.Context, db *storage.Store, cfg PrivateConfig, clock func() time.Time) (dashboardView, error) {
+	ns := cfg.Namespace
+	nodes, err := db.Nodes(ctx, ns.TailnetID)
 	if err != nil {
 		return dashboardView{}, err
 	}
-	now := a.now().UTC()
+	now := clock().UTC()
 	v := dashboardView{ServerTime: now, Links: []dashboardLink{}}
 	for _, n := range nodes {
-		if n.AgentID != a.cfg.AgentID || n.InstanceID != ns.InstanceID || n.NodeID != ns.LocalNodeID {
+		if n.AgentID != cfg.AgentID || n.InstanceID != ns.InstanceID || n.NodeID != ns.LocalNodeID {
 			continue
 		}
 		c := &dashboardCollector{AgentID: n.AgentID, InstanceID: n.InstanceID, NodeID: n.NodeID, IPs: []string{}, Lifecycle: protocol.LifecycleUnknown}

@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, shallowRef } from 'vue'
-import { AlertTriangle, ArrowLeft, ChevronRight, CircleHelp, LayoutDashboard, LogOut, Monitor, RefreshCw, Server, ShieldCheck, WifiOff, X } from '@lucide/vue'
+import { AlertTriangle, ArrowLeft, ChevronRight, CircleHelp, LayoutDashboard, LogOut, Monitor, Network, RefreshCw, Server, ShieldCheck, WifiOff, X } from '@lucide/vue'
 import { ApiError, request, type Session } from './api'
 import { project, timeText, type Snapshot } from './model'
 import SignIn from './SignIn.vue'
 import Overview from './Overview.vue'
 import Nodes from './Nodes.vue'
+import Links from './Links.vue'
 import NodeDetail from './NodeDetail.vue'
 
 const secure = location.protocol === 'https:'
@@ -20,9 +21,13 @@ const authError = ref('')
 const fetchError = ref('')
 const help = ref<HTMLDialogElement>()
 const hash = ref(window.location.hash)
-const page = computed(() => hash.value.startsWith('#nodes/') ? 'detail' : hash.value === '#nodes' ? 'nodes' : 'overview')
-const current = computed(() => hash.value.slice('#nodes/'.length))
-const title = computed(() => ({ detail: '节点详情', nodes: '节点列表', overview: '网络概览' })[page.value])
+const route = computed(() => /^#(nodes|links|matrix)(?:\/(.*))?$/.exec(hash.value))
+const section = computed(() => route.value?.[1] || 'overview')
+const page = computed(() => route.value?.[2] !== undefined ? 'detail' : section.value)
+const current = computed(() => route.value?.[2] || '')
+const linkView = computed(() => section.value === 'links' || section.value === 'matrix')
+const title = computed(() => page.value === 'detail' ? (linkView.value ? '链路详情' : '节点详情')
+  : linkView.value ? '链路视图' : page.value === 'nodes' ? '节点列表' : '网络概览')
 const signedIn = computed(() => session.value?.state === 'authenticated')
 const now = ref(Date.now())
 const view = computed(() => snapshot.value && project(snapshot.value, now.value))
@@ -207,7 +212,8 @@ onUnmounted(() => {
       <nav aria-label="主导航">
         <span class="rail-heading">监控</span>
         <a href="#overview" :aria-current="page === 'overview' ? 'page' : undefined"><LayoutDashboard/>网络概览</a>
-        <a href="#nodes" :aria-current="page !== 'overview' ? 'page' : undefined"><Monitor/>节点列表<span v-if="view" class="rail-count">{{ view.nodes.length }}</span></a>
+        <a href="#nodes" :aria-current="section === 'nodes' ? 'page' : undefined"><Monitor/>节点列表<span v-if="view" class="rail-count">{{ view.nodes.length }}</span></a>
+        <a href="#links" :aria-current="linkView ? 'page' : undefined"><Network/>链路视图</a>
       </nav>
       <div class="rail-bottom">
         <div class="rail-info">
@@ -224,7 +230,7 @@ onUnmounted(() => {
     <main class="workspace">
       <header class="topbar">
         <div>
-          <a v-if="page === 'detail'" class="back" href="#nodes"><ArrowLeft/>节点列表</a>
+          <a v-if="page === 'detail'" class="back" :href="'#' + section"><ArrowLeft/>{{ linkView ? (section === 'matrix' ? '方向矩阵' : '链路拓扑') : '节点列表' }}</a>
           <h1 id="page-title" tabindex="-1">{{ title }}</h1>
           <div class="subtitle">
             <span v-if="snapshot">更新于 {{ timeText(snapshot.server_time) }}</span><span v-else>正在读取私有快照</span>
@@ -244,6 +250,7 @@ onUnmounted(() => {
         <div v-if="view.warnings.length" class="notice" role="status"><AlertTriangle/><div><p v-for="msg in view.warnings" :key="msg">{{ msg }}</p></div></div>
         <Overview v-if="page === 'overview'" :view="view" :error="!!fetchError"/>
         <KeepAlive><Nodes v-if="page === 'nodes'" :view="view"/></KeepAlive>
+        <KeepAlive><Links v-if="linkView && page !== 'detail'" :view="view" :matrix="section === 'matrix'"/></KeepAlive>
         <NodeDetail v-if="page === 'detail'" :view="view" :id="current" :refreshed="snapshot!.server_time" @unauthorized="sessionRejected"/>
       </template>
       <div v-else class="empty panel" role="status">

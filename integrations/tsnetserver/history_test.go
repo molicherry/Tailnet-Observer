@@ -122,6 +122,13 @@ func TestPairedHistoryReadOffline(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	for _, list := range []bool{false, true} {
+		var report strings.Builder
+		if err := showLiteLinks(ctx, policy, c, list, &report); err != nil || !strings.Contains(report.String(), "Business 1, monitor 1") ||
+			strings.Contains(report.String(), " -> ") != list || strings.Contains(report.String(), reader) {
+			t.Fatal("paired current links read failed")
+		}
+	}
 	reject := func(p sdk.DialPolicyConfig, bad liteCredential, id string) {
 		t.Helper()
 		err := showLiteHistory(ctx, p, bad, id)
@@ -134,9 +141,16 @@ func TestPairedHistoryReadOffline(t *testing.T) {
 	bad := c
 	bad.Token = writer
 	reject(policy, bad, "")
+	var rejected strings.Builder
+	if err := showLiteLinks(ctx, policy, bad, true, &rejected); err == nil || rejected.Len() != 0 {
+		t.Fatal("writer allowed to read topology")
+	}
 	bad = c
 	bad.Role = "writer"
 	reject(policy, bad, "")
 	policy.VerifyTailnetPeer = func(context.Context, netip.Addr, string) error { return sdk.ErrPeerVerificationFailed }
 	reject(policy, c, "")
+	if err := showLiteLinks(ctx, policy, c, false, &rejected); err == nil || rejected.Len() != 0 {
+		t.Fatal("unverified peer allowed to serve current links")
+	}
 }

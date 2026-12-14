@@ -10,6 +10,7 @@
 ## [Unreleased]
 
 ### 新增（Added）
+- 新增[单采集端拓扑和方向矩阵](../adr/0015-lite-link-views.md)、私网只读接口和 Windows `lite-links` 命令。监控与业务链路单独展示。升级 Server 后原采集端可继续上报。
 - 私网面板优先显示 [Tailscale 机器名](../adr/0014-lite-node-presence.md)。在线、离线、状态未知与链路活动分开显示，密钥已过期可独立标记和筛选。先升级 Server，再升级 Lite。旧快照保留原名称或 ID，在线状态显示未知。
 - 新增 [Lite 24 小时单向历史](../adr/0013-lite-link-history.md)、小时与分钟视图、覆盖率、路径切换记录及只读 `lite-history` 命令。[Server 数据库版本 2](../SYSTEMD.md) 迁移前备份版本 1，回退旧程序需要配套备份。Web 账户库不变。
 - Linux 试用包内嵌[私网监控面板](../../web/README.md)。配对读取节点通过限时浏览器授权创建独立账户，查看最新 Lite 快照、节点列表与单向观测证据。过期路径与采集器联系状态分开判断。

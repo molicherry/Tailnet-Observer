@@ -73,6 +73,15 @@ dialog p { margin-top: 12px; color: #4e646c; line-height: 1.8 }
   .account { border: 0; padding: 0 }
   .workspace { padding: 25px 22px }
 }
+@media (min-width: 681px) and (max-width: 800px) {
+  .rail { gap: 14px; padding-inline: 15px }
+  .rail nav a { padding-inline: 7px; gap: 5px }
+  .rail-count { display: none }
+}
+@media (max-width: 440px) {
+  .rail-count { display: none }
+  .rail nav a { gap: 5px; padding-inline: 2px; font-size: 13px }
+}
 @media (max-width: 680px) {
   .rail { padding: 14px 16px 10px; flex-wrap: wrap; gap: 12px }
   .rail .brand { font-size: 17px }

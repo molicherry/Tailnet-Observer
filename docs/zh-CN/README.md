@@ -5,6 +5,7 @@
 > **Phase 2 开发中。** [常驻试用包](../PRIVATE-RUNTIME.md)支持一个 Windows Lite 采集端与 [Linux systemd 服务](../SYSTEMD.md)配对。默认方案 A 仅通过已验证的 Tailnet 通道使用 HTTP。可选方案 C 使用自有域名和公共 CA 证书启用 HTTPS。[手动配对与服务重启](../../test/phase2/PRIVATE-RUNTIME-2026-12-13.md)已通过实测。方案 A 还支持使用 Talus Connect 0.5.0 完成首次配对。自动配对实网和长稳验证待完成。
 >
 > Linux 试用包内嵌[私网监控面板](../../web/README.md)。在配对的读取节点登录后，可按 Tailscale 机器名、稳定 ID 或 IP 搜索，筛选在线和离线节点，分别查看密钥过期标记与链路活动。请先升级 Server，再升级 Lite 以获取[这些信息](../adr/0014-lite-node-presence.md)。
+> 在「链路视图」中切换[拓扑和方向矩阵](../adr/0015-lite-link-views.md)，可同时查看一台 Lite 到多个对端的链路。点击对端查看路径历史。反向标记为未观测。Windows 命令 `lite-links` 输出汇总，追加 `--list` 会显示名称和 ID。
 >
 > 面板可核对最多 24 小时的 Lite 单向路径历史。历史自[数据库升级](../SYSTEMD.md#更新停止和恢复)后开始记录。底层数据通道见[本地验证](../PHASE2-LOCAL.md)和[方案 A 跨主机实测](../../test/phase0/SCHEME-A-CROSS-HOST-2026-12-12.md)。长期汇总、[方案 C 实网验证](../SCHEME-C-FIELD-TEST.md)及发布包仍待完成。
 >

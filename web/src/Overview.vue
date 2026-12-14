@@ -25,11 +25,11 @@ const monitor = computed(() => v.value.nodes.find(n => n.link?.observer_server))
       <p v-else>{{ v.c ? '在线状态未知' : '等待设备接入' }}</p>
       <p v-if="v.counts.expired" class="expiry-summary">{{ v.counts.expired }} 台密钥已过期</p>
     </a>
-    <section class="metric panel">
-      <div><span class="icon-tile blue"><Activity/></span>活跃链路</div>
+    <a class="metric panel" href="#links">
+      <div><span class="icon-tile blue"><Activity/></span>活跃链路<ArrowUpRight class="end-icon"/></div>
       <strong>{{ activeLabel }}</strong>
       <p>{{ v.fresh ? '业务方向共 ' + v.business.length + ' 条' : '缺少当前观测' }}</p>
-    </section>
+    </a>
     <section class="metric panel">
       <div><span class="icon-tile violet"><Route/></span>已知路径比例</div>
       <strong>{{ percent(v.known, v.active.length) }}</strong>
