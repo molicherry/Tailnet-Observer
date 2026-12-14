@@ -27,3 +27,6 @@
 - [0014-lite-node-presence.md](0014-lite-node-presence.md) — Lite 的机器名称、在线状态与节点密钥到期信息
 - [0015-lite-link-views.md](0015-lite-link-views.md) — Lite 有向链路矩阵、拓扑与私有读取接口
 - [0016-private-collectors.md](0016-private-collectors.md) — 多台 Lite 独立接入、撤销和双向观测
+- [0017-lite-diagnostics.md](0017-lite-diagnostics.md) — Lite 基础诊断、来源选择和只读自检
+- [0018-history-rollups.md](0018-history-rollups.md) — 单向历史的时间窗口、迟到重算和分层汇总
+- [0019-transient-field-identity.md](0019-transient-field-identity.md) — 方案 C 跨主机测试的临时非共享身份

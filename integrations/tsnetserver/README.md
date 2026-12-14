@@ -34,7 +34,10 @@ Linux 服务账号可运行 `collector-target`、`collector-list` 和 `collector
 
 按 T3、T68、T77 与 [ADR-0013](../../docs/adr/0013-lite-link-history.md)，Windows 可运行
 `lite-history ABSOLUTE_DIR [PEER_ID]` 读取绑定采集端到可见对端的历史汇总，省略对端时读取监控链路。
-旧版常驻采集器可以继续上报。首次打开已有监控库将备份并升级至版本 2，回退需要
+可追加 `--week` 或 `--range FROM TO`，起止时间用 RFC3339 整点，`--source AGENT_ID` 放在最后。
+`doctor ABSOLUTE_DIR` 校验实际通路，方案 C 可显式加 `--browser-dns`。`lite-diagnostics ABSOLUTE_DIR`
+汇总当前诊断，详见[运行手册](../../docs/PRIVATE-RUNTIME.md#基础诊断和自检)。
+旧版常驻采集器可以继续上报。首次打开已有监控库将备份并升级至版本 3，回退需要
 [一致状态备份](../../docs/SYSTEMD.md#更新停止和恢复)。
 
 按 [ADR-0011](../../docs/adr/0011-attended-service-pairing.md)，首次安装方案 A 时也可运行

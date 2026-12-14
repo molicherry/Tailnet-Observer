@@ -87,3 +87,10 @@
   .trend-axis { margin-bottom: 16px }
   .trend-bars button { border-radius: 1px }
 }
+.history-options { display: flex; align-items: center; flex-wrap: wrap; margin: 14px 0; gap: 8px 12px }
+.history-options input { max-width: 100%; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; font-size: 13px }
+.history-options [role="alert"] { color: #975016 }
+.history-options label { min-width: 0; font-size: 13px }
+.chart-days { margin: 8px 0; justify-content: center }
+.chart-days span { flex: 0 1 auto; text-align: center; min-width: 0 }
+@media (max-width: 530px) { .chart-days span { flex-basis: 148px } }

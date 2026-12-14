@@ -10,6 +10,7 @@ Format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- Added [passive diagnostics](docs/adr/0017-lite-diagnostics.md), credential-free private transport checks and a local CLI. The [v3 monitoring database](docs/adr/0018-history-rollups.md) supports weekly and custom ranges, tiered retention and late-sample repair. Back up the entire service state before upgrading. [Scheme C field checks](docs/adr/0019-transient-field-identity.md) can use a dedicated transient Linux identity.
 - The [private kit](docs/SYSTEMD.md) now preserves the Linux binary's execute bit when built on Windows. Its offline check verifies Unix file permissions and content hashes.
 - The [private Linux service](docs/adr/0016-private-collectors.md) accepts additional writer-only Lite clients on Windows and Linux. Approve, deny and revoke each application from the paired dashboard or service account. The reader can switch sources and compare independent outbound and reverse samples. Back up the new `collectors.sqlite` authorization store with the private state.
 - Added a [single-collector topology and directional matrix](docs/adr/0015-lite-link-views.md), private read APIs and the Windows `lite-links` command. Monitoring traffic stays separate from business links. Existing collectors can keep reporting after the server upgrade.

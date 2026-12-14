@@ -196,11 +196,12 @@ $dir = Join-Path $env:LOCALAPPDATA 'TailnetObserverLite'
 无法用升级前的单张快照或回执补齐。通常第二次连续采样后才有第一段时长。
 
 在「节点列表」选择可见对端，在「路径历史」查看采集端到该节点的单向记录。Observer Server
-属于监控链路。上方指标始终按最近 24 小时计算。图表可选逐小时或最近一小时逐分钟，
+属于监控链路。可选最近 24 小时、最近 7 天，或最近 365 天内按 UTC 小时对齐的区间。
+日期输入和展示采用浏览器时区。图表可选逐小时或所选窗口末尾一小时逐分钟，
 点击柱形或使用左右方向键查看时段。切换记录按新到旧列出，时间范围由相邻的两次采样确定。
 从首次观察到中继至重新观察到直连的时长为估算值。中间有缺口时不推断恢复时间。
 
-覆盖率按可连续观测时长除以 24 小时计算。活跃路径已知比例按路径已知的活跃时长除以全部活跃时长
+覆盖率按可连续观测时长除以所选窗口长度计算。活跃路径已知比例按路径已知的活跃时长除以全部活跃时长
 计算。直连时间占比的分母仅含路径已知的活跃时长。空闲、未知和观测缺口分列。Lite 无法确认
 DERP 独占或混合路径，也无法根据选定路径推算实际流量。数据不足时显示横线。
 
@@ -210,11 +211,41 @@ DERP 独占或混合路径，也无法根据选定路径推算实际流量。数
 ```powershell
 $dir = Join-Path $env:LOCALAPPDATA 'TailnetObserverLite'
 .\observer-lite.exe lite-history $dir
+.\observer-lite.exe lite-history $dir --week
+$end = [DateTime]::UtcNow.Date
+.\observer-lite.exe lite-history $dir --range $end.AddDays(-14).ToString('yyyy-MM-ddTHH:mm:ssZ') $end.ToString('yyyy-MM-ddTHH:mm:ssZ')
 ```
 
 `Samples` 表示有效样本数，`covered` 为连续观测时长，`known active` 为路径已知的活跃时长。
-`excluded` 统计因时间异常或采样记录过大被隔离的帧，`limited` 提示查询是否触及读取上限。
+`excluded` 统计因时间异常或采样记录过大被隔离的帧，`limited` 提示查询达到上限或部分汇总缺失。
 超过保留时间的原始数据、缺口和对端离开可见范围都可能影响可查结果。
+
+## 基础诊断和自检
+
+依据 [ADR-0017](adr/0017-lite-diagnostics.md)、[ADR-0018](adr/0018-history-rollups.md)。
+从源码目录执行 `go run ./cmd/observer-cli doctor --json`，仅汇总当前本机官方客户端状态。
+命令不读取 Observer 凭据。无客户端、无法读取、需要登录、地址缺失会返回非零退出码。
+本机就绪只说明能读取当前配置，不保证与服务端连通。
+
+在套件目录中运行以下命令。第一条使用已配对的本地配置，验证固定的 Tailnet 身份和通路，
+不会发送账户或采集凭据。新加入的只写 Lite 也可以自检，使用匿名质询确认服务端。
+第二条仅限已配对的 Windows 读取端，沿用独立读取凭据，可在最后追加 `--source AGENT_ID`。
+
+```powershell
+$dir = Join-Path $env:LOCALAPPDATA 'TailnetObserverLite'
+.\observer-lite.exe doctor $dir
+.\observer-lite.exe lite-diagnostics $dir
+```
+
+仅方案 C 可追加 `doctor` 的 `--browser-dns` 参数。该操作向系统解析器查询已配置的证书域名。
+若无结果，核对 Split DNS 和仅针对该域名的 Rebinding 例外。遇到 FakeIP 时核对该域名的
+FakeIP Filter。地址族或预期节点不符时先核对路由与绑定，证书报错时核对主机名、时钟及完整信任链。
+系统解析器与浏览器可能不同。SDK 仍直拨已经绑定的 IP，域名用于 Host 与 TLS 身份校验。
+
+面板「基础诊断」按当前采集视角展示证据。R15 表示新鲜快照明确报告节点密钥过期。
+单向历史在窗口内至少两次确认从直连转为中继时展示 R02。可展开查看时间、缺失证据、
+置信度和核对建议。无法据此确定 NAT 故障、真实丢包、MTU、业务可达性或跨机时钟偏差。
+证据过期后不继续展示为当前结论。启动不依赖 Manager，诊断不会调整 VPN。
 
 ## 方案 A 首次自动配对
 

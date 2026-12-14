@@ -25,10 +25,13 @@ import (
 type status struct {
 	BackendState   string
 	MagicDNSSuffix string
-	CurrentTailnet struct{ MagicDNSSuffix string }
-	TailscaleIPs   []string
-	Self           peer
-	Peer           map[string]peer
+	CurrentTailnet struct {
+		MagicDNSSuffix  string
+		MagicDNSEnabled *bool
+	}
+	TailscaleIPs []string
+	Self         peer
+	Peer         map[string]peer
 }
 
 type peer struct {

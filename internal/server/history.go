@@ -3,9 +3,11 @@ package server
 import (
 	"context"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/molicherry/Tailnet-Observer/internal/diagnostics"
 	"github.com/molicherry/Tailnet-Observer/internal/history"
 	"github.com/molicherry/Tailnet-Observer/internal/ingest"
 	"github.com/molicherry/Tailnet-Observer/internal/storage"
@@ -14,20 +16,51 @@ import (
 // LinkHistory is the read-only view of one direction. It contains no agent,
 // session, boot, endpoint or account fields.
 type LinkHistory struct {
-	Source         string `json:"source"`
-	Target         string `json:"target"`
-	ObserverServer bool   `json:"observer_server"`
+	Source         string               `json:"source"`
+	Target         string               `json:"target"`
+	ObserverServer bool                 `json:"observer_server"`
+	Finding        *diagnostics.Finding `json:"finding,omitempty"`
 	history.Report
 }
 
 func historyBudget() webBudget { return webBudget{max: 12, period: time.Minute} }
 
-func linkHistory(ctx context.Context, db *storage.Store, cfg PrivateConfig, peer string, now time.Time) (LinkHistory, error) {
-	data, err := db.LinkHistory(ctx, cfg.Namespace, cfg.AgentID, peer, now)
+// Accept canonical paths only. URLs have no query string and never include
+// a credential. The server clock bounds all relative and custom ranges.
+func historyBounds(now time.Time, window string) (time.Time, time.Time, bool) {
+	switch window {
+	case "":
+		return now.Add(-history.Window), now, true
+	case "7d":
+		return now.Add(-history.Week), now, true
+	}
+	raw, ok := strings.CutPrefix(window, "range/")
+	a, b, found := strings.Cut(raw, "/")
+	if !ok || !found || len(a) > 11 || len(b) > 11 {
+		return time.Time{}, time.Time{}, false
+	}
+	first, e1 := strconv.ParseInt(a, 10, 64)
+	last, e2 := strconv.ParseInt(b, 10, 64)
+	if e1 != nil || e2 != nil || strconv.FormatInt(first, 10) != a || strconv.FormatInt(last, 10) != b ||
+		first <= 0 || last <= first || first%3600 != 0 || last%3600 != 0 {
+		return time.Time{}, time.Time{}, false
+	}
+	start, end := time.Unix(first, 0).UTC(), time.Unix(last, 0).UTC()
+	return start, end, !end.After(now) && end.Sub(start) <= history.Retention && !start.Before(now.Add(-history.Retention).Truncate(time.Hour))
+}
+
+func rangedHistory(ctx context.Context, db *storage.Store, cfg PrivateConfig, peer string, now time.Time, window string) (LinkHistory, error) {
+	start, end, ok := historyBounds(now, window)
+	if !ok {
+		return LinkHistory{}, storage.ErrLinkUnavailable
+	}
+	data, err := db.HistoryRange(ctx, cfg.Namespace, cfg.AgentID, peer, start, end, now)
 	if err != nil {
 		return LinkHistory{}, err
 	}
-	return LinkHistory{Source: cfg.Namespace.LocalNodeID, Target: peer, ObserverServer: peer == cfg.Namespace.ServerNodeID, Report: data}, nil
+	out := LinkHistory{Source: cfg.Namespace.LocalNodeID, Target: peer, ObserverServer: peer == cfg.Namespace.ServerNodeID, Report: data}
+	out.Finding = diagnostics.RepeatedFallback(out.Source, out.Target, out.ObserverServer, data)
+	return out, nil
 }
 
 func (a *privateAPI) history(w http.ResponseWriter, r *http.Request) {
@@ -35,7 +68,7 @@ func (a *privateAPI) history(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	peer := r.PathValue("peer")
-	if r.Method != http.MethodGet || r.URL.RawPath != "" || r.URL.ForceQuery || !ingest.ValidID(peer) {
+	if r.Method != http.MethodGet || r.URL.RawPath != "" || r.URL.ForceQuery || !ingest.ValidID(peer) || strings.HasSuffix(r.URL.Path, "/") {
 		http.NotFound(w, r)
 		return
 	}
@@ -49,7 +82,7 @@ func (a *privateAPI) history(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	view, err := linkHistory(r.Context(), a.db, cfg, peer, now)
+	view, err := rangedHistory(r.Context(), a.db, cfg, peer, now, r.PathValue("window"))
 	if err != nil {
 		writeError(w, err)
 		return
@@ -57,13 +90,15 @@ func (a *privateAPI) history(w http.ResponseWriter, r *http.Request) {
 	respond(w, view)
 }
 
-func historyPath(path string) (string, bool) {
+func historyPath(path string, now time.Time) (string, string, bool) {
 	id, ok := strings.CutPrefix(path, webPrefix+"links/")
-	if !ok {
-		return "", false
+	if !ok || strings.HasSuffix(path, "/") {
+		return "", "", false
 	}
-	id, ok = strings.CutSuffix(id, "/history")
-	return id, ok && ingest.ValidID(id)
+	id, tail, found := strings.Cut(id, "/")
+	route, window, _ := strings.Cut(tail, "/")
+	_, _, valid := historyBounds(now, window)
+	return id, window, found && route == "history" && valid && ingest.ValidID(id)
 }
 
 // Check the browser session again on completion. A different tab may log
@@ -78,7 +113,7 @@ func (a *dashboardAPI) read(w http.ResponseWriter, r *http.Request, now time.Tim
 		}
 		path, agent = webPrefix+route, id
 	}
-	peer, historyRequest := historyPath(path)
+	peer, window, historyRequest := historyPath(path, now)
 	if r.Method != http.MethodGet || (!historyRequest && path != webPrefix+"snapshot") {
 		http.NotFound(w, r)
 		return
@@ -98,7 +133,7 @@ func (a *dashboardAPI) read(w http.ResponseWriter, r *http.Request, now time.Tim
 		var cfg PrivateConfig
 		cfg, err = resolveSource(r.Context(), a.cfg, agent, now)
 		if err == nil {
-			data, err = linkHistory(r.Context(), a.db, cfg, peer, now)
+			data, err = rangedHistory(r.Context(), a.db, cfg, peer, now, window)
 		}
 	} else if agent != "" {
 		data, err = sourceSnapshot(r.Context(), a.db, a.cfg, agent, a.now, true)

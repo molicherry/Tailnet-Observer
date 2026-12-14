@@ -78,7 +78,31 @@ export interface Roster {
   target?: JoinTarget
 }
 
+export interface Finding {
+  version: string
+  rule: string
+  source: string
+  target: string
+  monitor?: boolean
+  start: string
+  end: string
+  until?: string
+  evidence: { field: string; at: string }[]
+  missing: string[]
+  confidence: string
+  action: string
+}
+
+export interface Diagnosis {
+  version: string
+  state: 'waiting' | 'observed' | 'sample_stale' | 'report_silent' | 'check_clock'
+  at: string
+  findings: Finding[]
+  missing: string[]
+}
+
 export interface Snapshot {
+  diagnostics?: Diagnosis
   server_time: string
   collector: Collector | null
   links: Link[]
@@ -220,7 +244,12 @@ export function project(snapshot: Snapshot, now: number) {
   if (reporting === 'unavailable') warnings.push('90 秒未收到有效上报。采集器失联，VPN 状态未知。')
   if (c?.cache === 'degraded_dropped') warnings.push('采样时缓存曾丢弃数据，可能存在观测缺口。')
   if (c?.cache === 'buffering') warnings.push('采样时有待补传数据，请留意接收时间。')
-  return { c, nodes, links, business, active, known, groups, preview, warnings, collectorName, fresh, stale,
+  const diagnosis = snapshot.diagnostics?.version === 'lite-1' ? snapshot.diagnostics : undefined
+  const evidence = new Map(nodes.filter(n => n.keyExpired).map(n => [n.id, n]))
+  const findings = fresh && diagnosis?.state === 'observed' ? diagnosis.findings.filter(f =>
+    f.version === diagnosis.version && f.rule === 'R15' && f.source === c?.node_id && evidence.has(f.target) &&
+    current(f.until, now) && f.evidence.some(e => e.field === 'key_expired' && e.at === c?.sampled_at)) : []
+  return { c, nodes, links, business, active, known, groups, preview, warnings, collectorName, fresh, stale, diagnosis, findings,
     counts: statusCounts(nodes), roster, managed: nodes.filter(n => n.managed).length,
     covered: nodes.filter(n => n.sourceFresh).length,
     pending: roster?.pending?.filter(p => current(p.expires_at, now)) ?? [],

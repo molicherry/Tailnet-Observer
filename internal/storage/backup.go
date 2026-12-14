@@ -9,14 +9,14 @@ import (
 	"path/filepath"
 )
 
-// backupV1 runs under the service's exclusive directory lock. SQLite must
+// backupServer runs under the service's exclusive directory lock. SQLite must
 // include the committed WAL, and no prior backup may ever be overwritten.
-func backupV1(ctx context.Context, db *sql.DB, path string) (err error) {
+func backupServer(ctx context.Context, db *sql.DB, path string, from int) (err error) {
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		return err
 	}
-	file, err := os.CreateTemp(filepath.Dir(abs), filepath.Base(abs)+".before-v2-*.sqlite")
+	file, err := os.CreateTemp(filepath.Dir(abs), filepath.Base(abs)+fmt.Sprintf(".before-v%d-*.sqlite", from+1))
 	if err != nil {
 		return err
 	}
@@ -44,8 +44,8 @@ func backupV1(ctx context.Context, db *sql.DB, path string) (err error) {
 	if err := backup.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 		return err
 	}
-	if ok != "ok" || app != 0x544F5356 || version != 1 {
+	if ok != "ok" || app != 0x544F5356 || version != from {
 		return errors.New("server backup identity or integrity mismatch")
 	}
-	return verifyServerSchema(ctx, backup, 1)
+	return verifyServerSchema(ctx, backup, from)
 }

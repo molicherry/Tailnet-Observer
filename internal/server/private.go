@@ -64,14 +64,18 @@ func NewPrivateHandler(db *storage.Store, cfg PrivateConfig) (http.Handler, erro
 	mux.HandleFunc("GET /api/v1/nodes", api.nodes)
 	mux.HandleFunc("GET /api/v1/links", api.currentLinks)
 	mux.HandleFunc("GET /api/v1/topology", api.currentLinks)
+	mux.HandleFunc("GET /api/v1/diagnostics", api.currentLinks)
 	mux.HandleFunc("GET /api/v1/links/{peer}/history", api.history)
+	mux.HandleFunc("GET /api/v1/links/{peer}/history/{window...}", api.history)
 	if cfg.Collectors != nil {
 		mux.HandleFunc("POST /api/v1/collectors/verify", api.enroll)
 		mux.HandleFunc("POST /api/v1/collectors/request", api.enroll)
 		mux.HandleFunc("GET /api/v1/collectors", api.collectors)
 		mux.HandleFunc("GET /api/v1/collectors/{agent}/links", api.currentLinks)
 		mux.HandleFunc("GET /api/v1/collectors/{agent}/topology", api.currentLinks)
+		mux.HandleFunc("GET /api/v1/collectors/{agent}/diagnostics", api.currentLinks)
 		mux.HandleFunc("GET /api/v1/collectors/{agent}/links/{peer}/history", api.history)
+		mux.HandleFunc("GET /api/v1/collectors/{agent}/links/{peer}/history/{window...}", api.history)
 	}
 	// Apply to mux-generated errors (including 405) as well as route handlers.
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

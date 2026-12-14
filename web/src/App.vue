@@ -9,6 +9,8 @@ import Nodes from './Nodes.vue'
 import Links from './Links.vue'
 import NodeDetail from './NodeDetail.vue'
 import Collectors from './Collectors.vue'
+import Diagnostics from './Diagnostics.vue'
+import { Stethoscope } from '@lucide/vue'
 
 const secure = location.protocol === 'https:'
 const session = shallowRef<Session | null>(null)
@@ -27,13 +29,14 @@ const authError = ref('')
 const fetchError = ref('')
 const help = ref<HTMLDialogElement>()
 const hash = ref(window.location.hash)
-const route = computed(() => /^#(nodes|links|matrix|collectors)(?:\/(.*))?$/.exec(hash.value))
+const route = computed(() => /^#(nodes|links|matrix|collectors|diagnostics)(?:\/(.*))?$/.exec(hash.value))
 const section = computed(() => route.value?.[1] || 'overview')
 const page = computed(() => route.value?.[2] !== undefined ? 'detail' : section.value)
 const current = computed(() => route.value?.[2] || '')
 const linkView = computed(() => section.value === 'links' || section.value === 'matrix')
 const title = computed(() => page.value === 'detail' ? (linkView.value ? '链路详情' : '节点详情')
-  : linkView.value ? '链路视图' : page.value === 'nodes' ? '节点列表' : page.value === 'collectors' ? '采集器' : '网络概览')
+  : linkView.value ? '链路视图' : page.value === 'nodes' ? '节点列表' : page.value === 'collectors' ? '采集器'
+    : page.value === 'diagnostics' ? '基础诊断' : '网络概览')
 const signedIn = computed(() => session.value?.state === 'authenticated')
 const now = ref(Date.now())
 const view = computed(() => snapshot.value && project(snapshot.value, now.value))
@@ -293,6 +296,7 @@ onUnmounted(() => {
         <a href="#overview" :aria-current="page === 'overview' ? 'page' : undefined"><LayoutDashboard/>网络概览</a>
         <a href="#nodes" :aria-current="section === 'nodes' ? 'page' : undefined"><Monitor/>节点列表<span v-if="view" class="rail-count">{{ view.nodes.length }}</span></a>
         <a href="#links" :aria-current="linkView ? 'page' : undefined"><Network/>链路视图</a>
+        <a href="#diagnostics" :aria-current="section === 'diagnostics' ? 'page' : undefined"><Stethoscope/>基础诊断</a>
         <a v-if="view?.roster || selected || page === 'collectors'" href="#collectors" :aria-current="section === 'collectors' ? 'page' : undefined"><Radio/>采集器<span v-if="view?.pending.length" class="rail-count waiting">{{ view.pending.length }}</span></a>
       </nav>
       <div class="rail-bottom">
@@ -341,6 +345,7 @@ onUnmounted(() => {
         <Collectors v-if="page === 'collectors'" :view="view" :busy="deciding || !!fetchError" :message="decisionMessage"
           :selected="activeSource?.agent_id" @choose="switchSource" @decide="decide"/>
         <Overview v-if="page === 'overview'" :view="view" :error="!!fetchError"/>
+        <Diagnostics v-if="page === 'diagnostics'" :view="view"/>
         <KeepAlive><Nodes v-if="page === 'nodes'" :view="view"/></KeepAlive>
         <KeepAlive><Links v-if="linkView && page !== 'detail'" :view="view" :matrix="section === 'matrix'"/></KeepAlive>
         <NodeDetail v-if="page === 'detail'" :view="view" :id="current" :agent="selected" :refreshed="snapshot!.server_time" @unauthorized="sessionRejected" @reverse="switchSource"/>

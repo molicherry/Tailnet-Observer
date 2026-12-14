@@ -21,7 +21,7 @@ import (
 
 // Keep the authorization URL off stdout and stderr, even if either is
 // redirected. The operator must use a trusted, non-recorded terminal.
-func fieldHost(parent context.Context) (err error) {
+func fieldHost(parent context.Context, transient bool) (err error) {
 	if err := checkEnvironment(); err != nil {
 		return err
 	}
@@ -52,9 +52,12 @@ func fieldHost(parent context.Context) (err error) {
 		return err
 	}
 	var cfg *tls.Config
+	if transient && hello.domain == "" {
+		return errFieldCertificate
+	}
 	if hello.domain != "" {
 		// Fail before creating any temporary state or requesting login.
-		cfg, err = fieldCertificate(ctx, hello.domain)
+		cfg, err = checkedFieldCertificate(ctx, hello.domain, transient)
 		if err != nil {
 			return err
 		}

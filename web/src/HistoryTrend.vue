@@ -9,12 +9,20 @@ const hourly = ref(true)
 const index = ref<number | null>(null)
 const buttons = ref<HTMLDivElement>()
 const step = computed(() => hourly.value ? hour : minute)
-const bars = computed(() => columns(hourly.value ? props.report.hours_ms : props.report.minutes_ms,
-  Date.parse(props.report.end), step.value))
+const offset = ref(0)
+const end = computed(() => Date.parse(props.report.end) - (hourly.value ? offset.value * 24 * hour : 0))
+const bars = computed(() => {
+  const to = props.report.hours_ms.length - offset.value * 24
+  return columns(hourly.value ? props.report.hours_ms.slice(Math.max(0, to - 24), to) : props.report.minutes_ms, end.value, step.value)
+})
+function move(delta: number) {
+  offset.value += delta
+  index.value = null
+}
 const current = computed(() => index.value ?? bars.value.length - 1)
 const selected = computed(() => bars.value[current.value])
 const ticks = computed(() => Array.from({ length: 5 }, (_, i) =>
-  clock(Date.parse(props.report.end) - step.value * bars.value.length * (4 - i) / 4).slice(0, 5)))
+  clock(end.value - step.value * bars.value.length * (4 - i) / 4).slice(0, 5)))
 function clock(ms: number) {
   return timeText(new Date(ms).toISOString())
 }
@@ -39,9 +47,14 @@ function select(i: number, focus = false) {
     <div class="trend-head">
       <strong>路径时长分布</strong>
       <div class="trend-range" role="group" aria-label="趋势时间范围">
-        <button :aria-pressed="hourly" @click="toggle(true)">24 小时</button>
-        <button :aria-pressed="!hourly" @click="toggle(false)">最近 1 小时</button>
+        <button :aria-pressed="hourly" @click="toggle(true)">{{ report.hours_ms.length === 24 ? '24 小时' : '逐小时' }}</button>
+        <button v-if="report.minutes_ms.length" :aria-pressed="!hourly" @click="toggle(false)">最近 1 小时</button>
       </div>
+    </div>
+    <div v-if="hourly && report.hours_ms.length > 24" class="trend-nav chart-days">
+      <button class="icon-button" aria-label="前一天" :disabled="(offset + 1) * 24 >= report.hours_ms.length" @click="move(1)"><ChevronLeft/></button>
+      <span>{{ timeText(new Date(bars[0].start).toISOString(), true) }} – {{ timeText(new Date(end).toISOString(), true) }}</span>
+      <button class="icon-button" aria-label="后一天" :disabled="!offset" @click="move(-1)"><ChevronRight/></button>
     </div>
     <div class="trend-layout">
       <div class="trend-axis" aria-hidden="true">

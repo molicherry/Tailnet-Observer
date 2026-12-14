@@ -23,6 +23,11 @@ var serverV1 string
 //go:embed server_v2.sql
 var serverV2 string
 
+//go:embed server_v3.sql
+var serverV3 string
+
+const serverSchema = 3
+
 var (
 	ErrConflict     = errors.New("conflicting registration or telemetry")
 	ErrUnregistered = errors.New("agent is not registered")
@@ -107,8 +112,8 @@ func initialize(ctx context.Context, db *sql.DB, path string) error {
 	if err := db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 		return err
 	}
-	if version > 2 {
-		return fmt.Errorf("server schema %d is newer than version 2. Upgrade the server or restore a compatible backup", version)
+	if version > serverSchema {
+		return fmt.Errorf("server schema %d is newer than version %d. Upgrade the server or restore a compatible backup", version, serverSchema)
 	}
 	if err := db.QueryRowContext(ctx, "PRAGMA application_id").Scan(&appID); err != nil {
 		return err
@@ -124,14 +129,14 @@ func initialize(ctx context.Context, db *sql.DB, path string) error {
 		if _, err := db.ExecContext(ctx, "PRAGMA auto_vacuum=INCREMENTAL"); err != nil {
 			return err
 		}
-	} else if (version != 1 && version != 2) || appID != 0x544F5356 {
+	} else if version < 1 || appID != 0x544F5356 {
 		return errors.New("not an Observer Server database")
 	}
-	if version == 1 {
-		if err := backupV1(ctx, db, path); err != nil {
+	if version > 0 && version < serverSchema {
+		if err := backupServer(ctx, db, path, version); err != nil {
 			return fmt.Errorf("back up server before migration: %w", err)
 		}
-	} else if version == 2 {
+	} else if version == serverSchema {
 		if err := verifyServerSchema(ctx, db, version); err != nil {
 			return err
 		}
@@ -143,17 +148,22 @@ func initialize(ctx context.Context, db *sql.DB, path string) error {
 	if journal != "wal" {
 		return errors.New("server database requires SQLite WAL")
 	}
-	if version < 2 {
+	if version < serverSchema {
 		return transact(ctx, db, func(tx *sql.Tx) error {
 			if version == 0 {
 				if _, err := tx.ExecContext(ctx, serverV1); err != nil {
 					return fmt.Errorf("create server schema: %w", err)
 				}
 			}
-			if _, err := tx.ExecContext(ctx, serverV2); err != nil {
-				return fmt.Errorf("create history schema: %w", err)
+			if version < 2 {
+				if _, err := tx.ExecContext(ctx, serverV2); err != nil {
+					return fmt.Errorf("create history schema: %w", err)
+				}
 			}
-			return verifyServerSchema(ctx, tx, 2)
+			if _, err := tx.ExecContext(ctx, serverV3); err != nil {
+				return fmt.Errorf("create history rollups: %w", err)
+			}
+			return verifyServerSchema(ctx, tx, serverSchema)
 		})
 	}
 	return nil
@@ -173,11 +183,15 @@ func verifyServerSchema(ctx context.Context, q interface {
 		`SELECT agent_id,session_id,sequence,received_ns,quarantined,payload FROM events LIMIT 0`,
 	}
 	triggers := []string{"retire_old_session"}
-	if version == 2 {
+	if version >= 2 {
 		checks = append(checks,
 			`SELECT states,digest FROM link_states LIMIT 0`,
 			`SELECT id,agent_id,namespace,session_id,sequence,boot_id,captured_ns,monotonic_ns,gap_before,state_digest,observed FROM link_frames LIMIT 0`)
 		triggers = append(triggers, "release_link_states")
+	}
+	if version >= 3 {
+		checks = append(checks, `SELECT revision,agent_id,namespace,hour_s FROM link_pending LIMIT 0`,
+			`SELECT agent_id,namespace,hour_s,revision,summary,minutes FROM link_rollups LIMIT 0`)
 	}
 	for _, stmt := range checks {
 		rows, err := q.QueryContext(ctx, stmt)

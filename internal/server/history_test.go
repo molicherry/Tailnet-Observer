@@ -107,3 +107,50 @@ func TestHistoryReaders(t *testing.T) {
 		})
 	}
 }
+
+func TestHistoryWindowSelectionAndPrivateAuth(t *testing.T) {
+	now := time.Unix(1800000000, 0).UTC()
+	end := now.Truncate(time.Hour)
+	for _, tc := range []struct {
+		path  string
+		width time.Duration
+	}{
+		{"", history.Window}, {"7d", history.Week}, {fmt.Sprintf("range/%d/%d", end.Add(-30*history.Window).Unix(), end.Unix()), 30 * history.Window},
+	} {
+		start, stop, ok := historyBounds(now, tc.path)
+		if !ok || stop.Sub(start) != tc.width {
+			t.Fatal(tc.path)
+		}
+	}
+	for _, bad := range []string{"7d/", "week", "range", "range/0/3600", "range/1/3601", "range/-1/42", "range/01800000000/1800003600", "range/1800000000/1800003600", "range/1700000000/1800000000", "range/1799996400/1800000000/extra"} {
+		if _, _, ok := historyBounds(now, bad); ok {
+			t.Fatal("unexpected range", bad)
+		}
+	}
+	for _, secure := range []bool{false, true} {
+		f := makeWebTest(t, secure)
+		b := &browserTest{}
+		seedHistory(t, f)
+		reader := func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+f.reader) }
+		const path = "/api/v1/links/a.b/history/"
+		f.request(t, b, path+"7d", nil, 401)
+		f.request(t, b, webPrefix+"links/a.b/history/7d", nil, 401)
+		f.request(t, b, path+"7d?token=absent", nil, 403, reader)
+		f.request(t, b, path+"unexpected", nil, 404, reader)
+		f.request(t, b, path, nil, 404, reader)
+		stop := time.Now().UTC().Truncate(time.Hour)
+		for _, span := range []struct {
+			suffix string
+			hours  int
+		}{
+			{"7d", 168}, {fmt.Sprintf("range/%d/%d", stop.Add(-30*history.Window).Unix(), stop.Unix()), 720},
+		} {
+			w := f.request(t, b, path+span.suffix, nil, 200, reader)
+			var r LinkHistory
+			if err := json.Unmarshal(w.Body.Bytes(), &r); err != nil || len(r.Hours) != span.hours || len(r.Changes) > 100 ||
+				(span.hours == 168 && (r.Samples != 3 || r.Aggregated)) || (span.hours == 720 && (!r.Limited || !r.Aggregated)) {
+				t.Fatal("bad window", span, r.Samples, r.Limited, err)
+			}
+		}
+	}
+}

@@ -22,6 +22,8 @@ export interface Change {
   return_after_ms: number | null
 }
 export interface HistoryReport {
+  aggregated?: boolean
+  finding?: import('./model').Finding
   source: string
   target: string
   observer_server: boolean
@@ -64,14 +66,14 @@ function share(n: number, d: number) {
   return +(100 * n / d).toFixed(1) + '%'
 }
 
-export function metrics(t: Durations) {
+export function metrics(t: Durations, width = day) {
   const direct = (t.direct_ipv4 ?? 0) + (t.direct_ipv6 ?? 0)
   const known = direct + (t.peer_relay ?? 0) + (t.derp ?? 0) + (t.mixed ?? 0)
   const active = known + (t.active_unknown ?? 0)
   const covered = active + (t.idle ?? 0) + (t.unknown ?? 0)
   return {
     direct, known, active, covered,
-    coverage: covered ? share(covered, day) : '—',
+    coverage: covered ? share(covered, width) : '—',
     knownShare: share(known, active),
     directShare: share(direct, known),
     // The current Lite collector cannot confirm an exclusive DERP path.
@@ -91,19 +93,24 @@ function validBucket(d: Durations, width: number) {
 }
 
 // Late responses or a partial response must never populate a different direction.
-export function validReport(r: HistoryReport, source: string, link: Link) {
+export function validReport(r: HistoryReport, source: string, link: Link, width = day, start?: number) {
+  const hours = width / hour
+  if (!Number.isInteger(hours) || hours < 1 || hours > 365 * 24 || !r) return false
+  const max = r.aggregated ? 512 * hours : hours > 24 ? 24576 : 4096
+  if (r.aggregated && start === undefined || start !== undefined && Date.parse(r.start) !== start) return false
   if (!r || r.source !== source || r.target !== link.target || r.observer_server !== link.observer_server ||
-      Date.parse(r.end) - Date.parse(r.start) !== day || !validBucket(r.totals_ms, day) ||
-      !Array.isArray(r.hours_ms) || r.hours_ms.length !== 24 || !r.hours_ms.every(d => validBucket(d, hour)) ||
-      !Array.isArray(r.minutes_ms) || r.minutes_ms.length !== 60 || !r.minutes_ms.every(d => validBucket(d, minute)) ||
-      ![r.samples, r.clock_lead, r.excluded, r.change_count].every(n => Number.isSafeInteger(n) && n >= 0 && n <= 4096) ||
+      Date.parse(r.end) - Date.parse(r.start) !== width || !validBucket(r.totals_ms, width) ||
+      !Array.isArray(r.hours_ms) || r.hours_ms.length !== hours || !r.hours_ms.every(d => validBucket(d, hour)) ||
+      !Array.isArray(r.minutes_ms) || !(r.minutes_ms.length === 60 || r.aggregated && !r.minutes_ms.length) ||
+      !r.minutes_ms.every(d => validBucket(d, minute)) ||
+      ![r.samples, r.clock_lead, r.excluded, r.change_count].every(n => Number.isSafeInteger(n) && n >= 0 && n <= max) ||
       typeof r.limited !== 'boolean' || !Array.isArray(r.changes) || r.changes.length !== Math.min(100, r.change_count)) return false
   if (!series.every(({ key }) => r.hours_ms.reduce((sum, b) => sum + (b[key] ?? 0), 0) === (r.totals_ms[key] ?? 0) &&
-      r.minutes_ms.reduce((sum, b) => sum + (b[key] ?? 0), 0) === (r.hours_ms[23][key] ?? 0))) return false
+      (!r.minutes_ms.length || r.minutes_ms.reduce((sum, b) => sum + (b[key] ?? 0), 0) === (r.hours_ms[hours - 1][key] ?? 0)))) return false
   return r.changes.every(e => e && keys.has(e.from) && keys.has(e.to) && e.from !== e.to &&
     Date.parse(e.previous) >= Date.parse(r.start) && Date.parse(e.previous) <= Date.parse(e.at) &&
     Date.parse(e.at) <= Date.parse(r.end) && (e.return_after_ms === null ||
-    Number.isSafeInteger(e.return_after_ms) && e.return_after_ms > 0 && e.return_after_ms <= day))
+    Number.isSafeInteger(e.return_after_ms) && e.return_after_ms > 0 && e.return_after_ms <= width))
 }
 
 export function columns(data: Durations[], end: number, step: number) {

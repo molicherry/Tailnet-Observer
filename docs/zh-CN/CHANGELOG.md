@@ -10,6 +10,7 @@
 ## [Unreleased]
 
 ### 新增（Added）
+- 新增[被动诊断](../adr/0017-lite-diagnostics.md)、不发送凭据的私网通路检查和本机 CLI。[监控库 v3](../adr/0018-history-rollups.md)支持 7 天和自选时段、分层保留及迟到重算。升级前请备份完整服务状态。[方案 C 实测](../adr/0019-transient-field-identity.md)可使用 Linux 临时专用身份。
 - 在 Windows 上构建的[私网试用包](../SYSTEMD.md)保留 Linux 程序的执行权限。离线校验同时检查归档内的 Unix 文件权限和内容摘要。
 - [私网 Linux 服务](../adr/0016-private-collectors.md)可接入多台 Windows 或 Linux 只写 Lite。原管理面板和服务账号可逐台批准、拒绝或撤销。读取端可以切换采集视角，对照正反向各自的观测。请将新增的 `collectors.sqlite` 授权库纳入私有状态备份。
 - 新增[单采集端拓扑和方向矩阵](../adr/0015-lite-link-views.md)、私网只读接口和 Windows `lite-links` 命令。监控与业务链路单独展示。升级 Server 后原采集端可继续上报。

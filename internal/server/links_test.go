@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/molicherry/Tailnet-Observer/internal/diagnostics"
 	"github.com/molicherry/Tailnet-Observer/pkg/protocol"
 )
 
@@ -32,7 +33,20 @@ func TestPrivateCurrentLinks(t *testing.T) {
 				}
 			}
 			f.request(t, b, "/api/v1/%6cinks", nil, 404, reader)
+			const diagnose = "/api/v1/diagnostics"
+			f.request(t, b, diagnose, nil, 401)
+			f.request(t, b, diagnose, nil, 401, func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+f.agent) })
+			f.request(t, b, diagnose, nil, 403, reader, func(r *http.Request) { r.RemoteAddr = "100.64.0.4:1234" })
+			f.request(t, b, diagnose+"?target=other", nil, 403, reader)
+			var d diagnostics.Report
+			if json.Unmarshal(f.request(t, b, diagnose, nil, 200, reader).Body.Bytes(), &d) != nil || d.State != "waiting" || len(d.Findings) > 0 {
+				t.Fatal("invented finding before registration")
+			}
 			seedHistory(t, f)
+			result := f.request(t, b, diagnose, nil, 200, reader).Body
+			if json.Unmarshal(result.Bytes(), &d) != nil || d.State != "sample_stale" || len(d.Findings) > 0 || strings.Contains(result.String(), "hidden-") {
+				t.Fatal("recent upload of old evidence must not imply loss of contact")
+			}
 			for _, path := range []string{"/api/v1/links", "/api/v1/topology"} {
 				w := f.request(t, b, path, nil, 200, reader)
 				body := w.Body.String()

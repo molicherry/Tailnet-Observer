@@ -111,10 +111,10 @@ func TestCollectorProfileIsolation(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "profile.dpapi")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("reader profile exists")
 	}
-	if done, err := additionalLite(ctx, dir, "lite-check"); !done || err != nil {
+	if done, err := additionalLite(ctx, dir, "lite-check", false); !done || err != nil {
 		t.Fatal("offline check failed")
 	}
-	if done, err := additionalLite(ctx, dir, "lite-status"); !done || err == nil {
+	if done, err := additionalLite(ctx, dir, "lite-status", false); !done || err == nil {
 		t.Fatal("writer allowed to read")
 	}
 	if runtime.GOOS == "windows" {

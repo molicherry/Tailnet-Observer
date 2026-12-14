@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/molicherry/Tailnet-Observer/internal/diagnostics"
 	"github.com/molicherry/Tailnet-Observer/internal/storage"
 	"github.com/molicherry/Tailnet-Observer/pkg/protocol"
 )
@@ -12,10 +13,23 @@ import (
 // The Web projection is an allowlist. In particular, new protocol fields,
 // diagnostic bodies and machine bindings are never serialized implicitly.
 type dashboardView struct {
-	ServerTime time.Time           `json:"server_time"`
-	Collector  *dashboardCollector `json:"collector"`
-	Links      []dashboardLink     `json:"links"`
-	Roster     *CollectorRoster    `json:"roster,omitempty"`
+	ServerTime  time.Time           `json:"server_time"`
+	Collector   *dashboardCollector `json:"collector"`
+	Links       []dashboardLink     `json:"links"`
+	Roster      *CollectorRoster    `json:"roster,omitempty"`
+	Diagnostics diagnostics.Report  `json:"diagnostics"`
+}
+
+func (v dashboardView) diagnose() diagnostics.Report {
+	var s diagnostics.Snapshot
+	if c := v.Collector; c != nil {
+		s.Source = diagnostics.Presence{Node: c.NodeID, Expired: c.KeyExpired}
+		s.Captured, s.Received, s.FreshUntil, s.ReportingUntil = c.SampledAt, c.ReceivedAt, c.FreshUntil, c.ReportingUntil
+		for _, l := range v.Links {
+			s.Peers = append(s.Peers, diagnostics.Presence{Node: l.Target, Expired: l.KeyExpired, Monitor: l.ObserverServer})
+		}
+	}
+	return diagnostics.Evaluate(s, v.ServerTime)
 }
 
 type dashboardCollector struct {
@@ -126,8 +140,10 @@ func projectSnapshot(nodes []storage.Node, cfg PrivateConfig, now time.Time) (da
 				Path: protocol.PathTypeUnknown, Source: protocol.SourceUnknown, Confidence: protocol.ConfidenceUnknown}
 			if fresh {
 				l.Activity = p.Activity
-				if p.Observed && p.Activity == protocol.ActivityActive && p.Source == protocol.SourceObserved &&
-					p.PathType != protocol.PathTypeUnknown && !p.LastSeenAt.IsZero() {
+				sample := protocol.CollectorSample{AgentID: n.AgentID, Mode: s.AgentMode, Source: p.Source,
+					PathType: p.PathType, ObservedAt: p.LastSeenAt, Freshness: protocol.FreshnessFresh,
+					ValidWindow: p.Observed && p.Activity == protocol.ActivityActive, Confidence: p.Confidence, Comparable: true}
+				if diagnostics.CurrentPath(sample) {
 					end := windowEnd(p.LastSeenAt, *n.ReceivedAt)
 					if c.FreshUntil.Before(end) {
 						end = *c.FreshUntil
@@ -142,6 +158,7 @@ func projectSnapshot(nodes []storage.Node, cfg PrivateConfig, now time.Time) (da
 		}
 		break
 	}
+	v.Diagnostics = v.diagnose()
 	return v, nil
 }
 

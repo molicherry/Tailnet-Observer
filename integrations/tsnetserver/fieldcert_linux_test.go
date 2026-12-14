@@ -8,6 +8,17 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+func TestTransientFieldIdentity(t *testing.T) {
+	for _, bad := range [][2]int{{0, 0}, {65534, 65534}, {61183, 61183}, {61184, 65534}, {65520, 65520}, {63000, 63001}} {
+		if transientIdentity(bad[0], bad[1]) {
+			t.Error("unexpected identity")
+		}
+	}
+	if !transientIdentity(61184, 61184) || !transientIdentity(65519, 65519) {
+		t.Error("expected dedicated identity")
+	}
+}
+
 func TestFieldCertificateDirectory(t *testing.T) {
 	for _, test := range []struct {
 		mode, owner uint32

@@ -48,3 +48,18 @@ test('a mismatched direction or incomplete rollup cannot overwrite the link view
   r.minutes_ms[59] = { direct_ipv4: 1000, gap: minute - 1000 }
   assert.equal(validReport(r, 'lite', link), false)
 })
+
+test('date range, coverage denominator and minute expiration are independent', () => {
+  const link = { target: 'peer', observer_server: false }
+  const r = { ...link, source: 'local', start: new Date(0).toISOString(), end: new Date(7 * day).toISOString(),
+    samples: 20000, excluded: 0, clock_lead: 0, limited: false, change_count: 0, changes: [],
+    totals_ms: { gap: day * 7 }, hours_ms: Array.from({ length: 168 }, () => ({ gap: hour })),
+    minutes_ms: Array.from({ length: 60 }, () => ({ gap: minute })) }
+  assert.equal(validReport(r, 'local', link), false)
+  assert.equal(validReport(r, 'local', link, 7 * day), true)
+  assert.equal(metrics({ idle: 7 * day / 2 }, 7 * day).coverage, '50%')
+  const archive = { ...r, aggregated: true, minutes_ms: [] }
+  assert.equal(validReport(archive, 'local', link, 7 * day), false)
+  assert.equal(validReport(archive, 'local', link, 7 * day, day), false)
+  assert.equal(validReport(archive, 'local', link, 7 * day, 0), true)
+})

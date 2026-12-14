@@ -13,7 +13,7 @@ D06、T40、T54、T75、AT01、AT23、G05、G07。
 
 ## 准备 Linux
 
-1. 使用专用的普通 Linux 账号。自动模式要求 Talus 的 SSH 连接以该账号登录。
+1. 使用专用的普通 Linux 账号，或选择下文的临时身份流程。普通账号模式下 Talus 的 SSH 连接以该账号登录。
    Talus Connect 0.4.0 会把 root 会话降到共享账号 `nobody`，这两种身份都不能加载
    测试私钥。请勿扩大私钥权限。若只有普通 SSH 可用，见下方双终端流程。
 2. 预置与 Windows 同一测试包的 Linux 程序。自动配对按[方案 A 的首次准备](SCHEME-A-FIELD-TEST.md)
@@ -35,6 +35,46 @@ D06、T40、T54、T75、AT01、AT23、G05、G07。
 ```sh
 ./observer-check-linux-amd64 field-cert-check observer.example.com
 ```
+
+## 已有受信 root 终端的临时身份
+
+依据 [ADR-0019](adr/0019-transient-field-identity.md)，Talus Connect 0.6.0 与新版同批测试包
+支持下述替代流程。只用于已经具备受信 root 连接的测试主机。请勿为此开启 root 登录。
+需要 systemd 的动态用户、运行时目录、凭据加载、`setpriv` 和允许执行测试文件的 `/tmp`。
+不要把证书私钥、账号授权信息或任何配对消息放进测试包、终端记录或插件附件。
+
+在 Linux 本机验证公开证书后，由管理员让 systemd 在短期服务中加载现有的完整链和私钥。
+示例路径为占位符，只在本机调整。先确认没有同名账号、组、目录或服务。
+
+```sh
+systemd-run --quiet --collect --unit=observer-field-identity \
+  -p DynamicUser=yes -p User=observer-field -p Group=observer-field \
+  -p RuntimeDirectory=observer-field -p RuntimeDirectoryMode=0700 \
+  -p RuntimeMaxSec=45min -p PrivateNetwork=yes -p PrivateDevices=yes \
+  -p NoNewPrivileges=yes -p UMask=0077 \
+  -p LoadCredential=fullchain.pem:/private/example/fullchain.pem \
+  -p LoadCredential=privkey.pem:/private/example/privkey.pem \
+  /bin/sh -ec 'cd /run/observer-field &&
+    /usr/bin/install -m0400 /run/credentials/observer-field-identity.service/fullchain.pem fullchain.pem &&
+    /usr/bin/install -m0400 /run/credentials/observer-field-identity.service/privkey.pem privkey.pem &&
+    exec /usr/bin/sleep 2600'
+```
+
+核对服务已经运行且主进程的 UID 和 GID 与 `/run/observer-field` 一致。两者必须相等，
+位于 61184–65519。目录必须为 0700，两个文件须归该用户所有，权限 0400，无链接。
+使用 Windows 的 `-CheckOnly` 取得确切远端文件名，核对文件摘要。管理员将这个测试文件
+设为 root 所有，组设为刚才核对的动态 GID，权限 0710，只允许单个硬链接。
+在 Linux 的 `/` 目录进行以下预检。变量 `uid` 为核对过的动态 UID，`binary` 为已验证的绝对路径。
+
+```sh
+/usr/bin/setpriv --reuid="$uid" --regid="$uid" --clear-groups --no-new-privs --reset-env \
+  "$binary" field-cert-check-c observer.example.com
+```
+
+预检通过后按下一节运行 Windows 自动配对。专用身份仅执行 `field-host-c`，
+拒绝没有域名的方案 A 配对。任一环节失败都不能将密钥交给 nobody。
+试验结束后立即停止 `observer-field-identity.service`，确认运行时目录、凭据副本及临时节点
+均已清理，并收回测试文件的动态组访问权限。不得把本机 ACME 原始证书当作临时文件清理。
 
 ## Windows 自动配对
 

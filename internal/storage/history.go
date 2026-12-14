@@ -19,7 +19,7 @@ import (
 
 const (
 	frameRetention = 7 * 24 * time.Hour
-	frameLimit     = 24576
+	frameLimit     = 50 * history.MaxWeekSamples
 	frameBytes     = 32 << 10
 )
 
@@ -109,6 +109,9 @@ func recordFrame(ctx context.Context, tx *sql.Tx, b *protocol.TelemetryBatch, f 
 	if err != nil {
 		return fmt.Errorf("read link frame index: %w", err)
 	}
+	if err := markHours(ctx, tx, k.AgentID, b.TargetNamespaceKey, d.CapturedAt); err != nil {
+		return err
+	}
 	return pruneFrames(ctx, tx, id-frameLimit, received.Add(-frameRetention).UnixNano())
 }
 
@@ -129,16 +132,38 @@ var ErrLinkUnavailable = errors.New("link outside current visibility")
 // LinkHistory returns the caller's own configured direction only. Even a
 // previously visible peer cannot be enumerated once it leaves the snapshot.
 func (s *Store) LinkHistory(parent context.Context, ns protocol.NamespaceBinding, agent, peer string, now time.Time) (history.Report, error) {
+	return s.HistoryRange(parent, ns, agent, peer, now.Add(-history.Window), now, now)
+}
+
+// HistoryRange permits whole-hour spans. Long-term aggregates require UTC
+// hour boundaries so the duration of a partial bucket is never estimated.
+func (s *Store) HistoryRange(parent context.Context, ns protocol.NamespaceBinding, agent, peer string, start, end, now time.Time) (history.Report, error) {
 	if ingest.Target(ns) == nil || !ingest.ValidID(agent) || !ingest.ValidID(peer) || peer == ns.LocalNodeID {
 		return history.Report{}, ErrLinkUnavailable
 	}
-	ctx, cancel := context.WithTimeout(parent, 4*time.Second)
+	width := end.Sub(start)
+	archive := start.Before(now.Add(-history.Week))
+	if width < time.Hour || width%time.Hour != 0 || end.After(now) || start.Before(now.Add(-history.Retention).Truncate(time.Hour)) ||
+		width > history.Retention || archive && (!start.Equal(start.Truncate(time.Hour)) || end.After(now.Truncate(time.Hour))) {
+		return history.Report{}, ErrLinkUnavailable
+	}
+	ctx, cancel := context.WithTimeout(parent, 8*time.Second)
 	defer cancel()
 	tx, err := s.reader.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return history.Report{}, fmt.Errorf("start history query: %w", err)
 	}
-	samples, limited, readErr := loadFrames(ctx, tx, ns, agent, peer, now)
+	readErr := visibleLink(ctx, tx, ns, agent, peer)
+	var report history.Report
+	var samples []history.Sample
+	var limited bool
+	if readErr == nil {
+		if archive {
+			report, readErr = readArchive(ctx, tx, ns.Key(), agent, peer, start, end, now)
+		} else {
+			samples, limited, readErr = loadFrames(ctx, tx, ns, agent, peer, start, end)
+		}
+	}
 	closeErr := tx.Rollback()
 	if closeErr != nil && !errors.Is(closeErr, sql.ErrTxDone) {
 		return history.Report{}, errors.Join(readErr, fmt.Errorf("close history read: %w", closeErr))
@@ -146,27 +171,38 @@ func (s *Store) LinkHistory(parent context.Context, ns protocol.NamespaceBinding
 	if readErr != nil {
 		return history.Report{}, readErr
 	}
-	return history.Build(ctx, samples, now, limited)
+	if archive {
+		return report, nil
+	}
+	return history.BuildWindow(ctx, samples, start, end, limited, false)
 }
 
-func loadFrames(ctx context.Context, tx *sql.Tx, ns protocol.NamespaceBinding, agent, peer string, now time.Time) ([]history.Sample, bool, error) {
+func visibleLink(ctx context.Context, tx *sql.Tx, ns protocol.NamespaceBinding, agent, peer string) error {
 	var raw []byte
 	err := tx.QueryRowContext(ctx, `SELECT snapshot FROM agents CROSS JOIN server_tailnet
          WHERE agent_id=? AND instance_id=? AND node_id=? AND tailnet_id=?`, agent, ns.InstanceID, ns.LocalNodeID, ns.TailnetID).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && len(raw) == 0) {
-		return nil, false, ErrLinkUnavailable
+		return ErrLinkUnavailable
 	}
 	if err != nil {
-		return nil, false, fmt.Errorf("check link visibility: %w", err)
+		return fmt.Errorf("check link visibility: %w", err)
 	}
 	var n protocol.NodeSnapshot
 	if err := json.Unmarshal(raw, &n); err != nil {
-		return nil, false, fmt.Errorf("read visibility: %w", err)
+		return fmt.Errorf("read visibility: %w", err)
 	}
 	if n.AgentMode != protocol.AgentModeLite || n.Binding.NodeID != ns.LocalNodeID || n.Binding.TailnetID != ns.TailnetID ||
 		n.LatestDiagnostic == nil || n.LatestDiagnostic.TransportMode != ns.Channel ||
 		!slices.ContainsFunc(n.Peers, func(p protocol.PeerLinkSample) bool { return p.PeerNodeID == peer }) {
-		return nil, false, ErrLinkUnavailable
+		return ErrLinkUnavailable
+	}
+	return nil
+}
+
+func loadFrames(ctx context.Context, tx *sql.Tx, ns protocol.NamespaceBinding, agent, peer string, start, end time.Time) ([]history.Sample, bool, error) {
+	limit := history.MaxSamples
+	if end.Sub(start) > history.Window {
+		limit = history.MaxWeekSamples
 	}
 	// ValidID excludes JSON quoting characters. Quote the whole label so dots
 	// in a stable ID are never interpreted as nested object navigation.
@@ -177,7 +213,7 @@ func loadFrames(ctx context.Context, tx *sql.Tx, ns protocol.NamespaceBinding, a
         LEFT JOIN link_states s ON f.state_digest=s.digest
         WHERE f.agent_id=? AND f.namespace=? AND f.captured_ns>=? AND f.captured_ns<=?
         ORDER BY f.captured_ns DESC,f.id DESC LIMIT ?`, label, label, agent, ns.Key(),
-		now.Add(-history.Window-history.Lifetime).UnixNano(), now.UnixNano(), history.MaxSamples+1)
+		start.Add(-history.Lifetime).UnixNano(), end.UnixNano(), limit+1)
 	if err != nil {
 		return nil, false, fmt.Errorf("query link history: %w", err)
 	}
@@ -185,7 +221,7 @@ func loadFrames(ctx context.Context, tx *sql.Tx, ns protocol.NamespaceBinding, a
 	var samples []history.Sample
 	limited := false
 	for rows.Next() {
-		if len(samples) == history.MaxSamples {
+		if len(samples) == limit {
 			limited = true
 			break
 		}

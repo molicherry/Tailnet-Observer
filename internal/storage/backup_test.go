@@ -50,7 +50,7 @@ func TestBackupAndMigrateServer(t *testing.T) {
 			t.Fatalf("%s: %d, want %d: %v", query, n, want, err)
 		}
 	}
-	count(s.db, "PRAGMA user_version", 2)
+	count(s.db, "PRAGMA user_version", 3)
 	count(s.db, "SELECT count(*) FROM link_frames", 0)
 	requireCounts(t, s, 1, 1)
 	if node(t, s).Snapshot == nil {

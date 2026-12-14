@@ -4,6 +4,7 @@ package history
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/molicherry/Tailnet-Observer/pkg/protocol"
@@ -22,11 +23,16 @@ const (
 	ActiveUnknown Kind = "active_unknown"
 	Gap           Kind = "gap" // no usable pair of observations
 
-	Window     = 24 * time.Hour
-	Lifetime   = time.Minute
-	MaxLead    = 30 * time.Second
-	MaxSamples = 4096
-	maxChanges = 100
+	Window          = 24 * time.Hour
+	Lifetime        = time.Minute
+	MaxLead         = 30 * time.Second
+	MaxSamples      = 4096
+	Week            = 7 * Window
+	Retention       = 365 * Window
+	MinuteRetention = 90 * Window
+	MaxWeekSamples  = 24576
+	MaxChanges      = 100
+	maxChanges      = MaxChanges
 )
 
 func (k Kind) direct() bool { return k == Direct4 || k == Direct6 }
@@ -60,6 +66,7 @@ type Change struct {
 }
 
 type Report struct {
+	Aggregated  bool        `json:"aggregated,omitempty"`
 	Start       time.Time   `json:"start"`
 	End         time.Time   `json:"end"`
 	Samples     int         `json:"samples"`
@@ -141,30 +148,42 @@ func interval(a, b Kind) Kind {
 // possible predecessor of the left boundary. Never advance from the last
 // sample to "now". A late sample can repair adjacent pairs on the next read.
 func Build(ctx context.Context, samples []Sample, now time.Time, limited bool) (Report, error) {
+	return BuildWindow(ctx, samples, now.Add(-Window), now, limited, false)
+}
+
+// BuildWindow clips continuous intervals to both edges. Calendar archives
+// include one succeeding sample to close the right edge, never to infer
+// an outcome from a sample outside the window. Their counts are [start,end).
+func BuildWindow(ctx context.Context, samples []Sample, start, end time.Time, limited, archive bool) (Report, error) {
 	if err := ctx.Err(); err != nil {
 		return Report{}, err
 	}
-	end := now.UTC().Truncate(time.Millisecond)
-	result := Report{Start: end.Add(-Window), End: end, Limited: limited, Totals: Durations{},
-		Hours: buckets(24, time.Hour), Minutes: buckets(60, time.Minute), Changes: []Change{}}
+	start, end = start.UTC().Truncate(time.Millisecond), end.UTC().Truncate(time.Millisecond)
+	width := end.Sub(start)
+	if width < time.Hour || width > Week || width%time.Hour != 0 || archive && width != time.Hour {
+		return Report{}, errors.New("invalid history interval")
+	}
+	result := Report{Start: start, End: end, Limited: limited, Totals: Durations{},
+		Hours: buckets(int(width/time.Hour), time.Hour), Minutes: buckets(60, time.Minute), Changes: []Change{}}
 	var departed *Sample
 	for i := range samples {
 		if err := ctx.Err(); err != nil {
 			return Report{}, err
 		}
 		p := &samples[i]
-		if p.At.After(end) {
+		if p.At.After(end) && (!archive || i == 0 || !samples[i-1].At.Before(end)) {
 			break
 		}
 		if p.At.Before(result.Start) {
 			continue
 		}
-		if p.At.After(p.Received) {
+		inside := !archive || p.At.Before(end)
+		if inside && p.At.After(p.Received) {
 			result.ClockLead++
 		}
-		if p.usable() {
+		if inside && p.usable() {
 			result.Samples++
-		} else if p.Omitted || p.At.Sub(p.Received) > MaxLead {
+		} else if inside && (p.Omitted || p.At.Sub(p.Received) > MaxLead) {
 			result.Excluded++
 		}
 		if i == 0 {
@@ -182,12 +201,13 @@ func Build(ctx context.Context, samples []Sample, now time.Time, limited bool) (
 		from := max(a.At.UnixMilli(), to-elapsed.Round(time.Millisecond).Milliseconds())
 		before, after := a.evidence(p.At), p.evidence(p.At)
 		kind := interval(before, after)
+		to = min(to, end.UnixMilli())
 		place(result.Hours, time.Hour, end.UnixMilli(), from, to, kind)
 		place(result.Minutes, time.Minute, end.UnixMilli(), from, to, kind)
 		if !before.known() || !after.known() || before == Mixed || after == Mixed {
 			departed = nil
 		}
-		if before == after || !before.known() || !after.known() || a.At.Before(result.Start) {
+		if !inside || before == after || !before.known() || !after.known() || !archive && a.At.Before(result.Start) {
 			continue
 		}
 		change := Change{From: before, To: after, Previous: a.At, At: p.At}
@@ -196,7 +216,7 @@ func Build(ctx context.Context, samples []Sample, now time.Time, limited bool) (
 		}
 		if before.relay() && after.direct() && departed != nil {
 			ms := time.Duration(p.OffsetNS - departed.OffsetNS).Milliseconds()
-			if ms > 0 && ms <= Window.Milliseconds() {
+			if ms > 0 && ms <= width.Milliseconds() {
 				change.ReturnAfterMS = &ms
 			}
 			departed = nil

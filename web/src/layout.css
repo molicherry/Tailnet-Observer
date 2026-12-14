@@ -82,6 +82,14 @@ dialog p { margin-top: 12px; color: #4e646c; line-height: 1.8 }
   .rail-count { display: none }
   .rail nav a { gap: 5px; padding-inline: 2px; font-size: 13px }
 }
+@media (max-width: 520px), (min-width: 681px) and (max-width: 900px) {
+  .rail nav a svg.lucide { display: none }
+  .rail nav a { white-space: nowrap; padding-inline: 1px }
+  .rail nav { gap: 3px }
+}
+@media (max-width: 360px) {
+  .rail nav a { font-size: 12px }
+}
 @media (max-width: 680px) {
   .rail { padding: 14px 16px 10px; flex-wrap: wrap; gap: 12px }
   .rail .brand { font-size: 17px }

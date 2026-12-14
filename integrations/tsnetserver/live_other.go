@@ -21,7 +21,7 @@ func initLite(context.Context, string, fieldOptions) error {
 func initLiteAuto(context.Context, string, string, []string) error {
 	return errors.New("lite-auto requires Windows")
 }
-func runLite(context.Context, string, string, string, string) error {
+func runLite(context.Context, string, string, string, string, historyFilter) error {
 	return errors.New("reader operations require the paired Windows Lite profile")
 }
 func checkLite(context.Context, string) error {

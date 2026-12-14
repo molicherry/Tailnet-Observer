@@ -15,7 +15,7 @@ export class ApiError extends Error {
 }
 
 export type Decision = 'approve' | 'deny' | 'revoke'
-type ViewRoute = 'snapshot' | `links/${string}/history`
+type ViewRoute = 'snapshot' | `links/${string}/history` | `links/${string}/history/7d` | `links/${string}/history/range/${number}/${number}`
 type Route = 'session' | 'login' | 'setup' | 'logout' | ViewRoute | `collectors/${string}/${ViewRoute}` | `collectors/${Decision}`
 
 export function sourceRoute(agent: string, path: ViewRoute): Route {

@@ -239,7 +239,7 @@ func joinLite(parent context.Context, root string, args []string) (err error) {
 	return nil
 }
 
-func additionalLite(ctx context.Context, root, command string) (handled bool, err error) {
+func additionalLite(ctx context.Context, root, command string, browserDNS bool) (handled bool, err error) {
 	if err := checkLiteDir(root, false); err != nil {
 		return true, err
 	}
@@ -256,6 +256,13 @@ func additionalLite(ctx context.Context, root, command string) (handled bool, er
 	if command == "lite-check" {
 		fmt.Println("Local writer-only Lite profile verified. Network access was not tested.")
 		return true, nil
+	}
+	if command == "doctor" {
+		policy, err := collectorPolicy(new(local.Client), c)
+		if err != nil {
+			return true, err
+		}
+		return true, doctor(ctx, policy, true, browserDNS, os.Stdout)
 	}
 	if command != "lite-run" {
 		return true, errProfile

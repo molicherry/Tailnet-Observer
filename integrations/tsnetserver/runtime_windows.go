@@ -180,7 +180,7 @@ func showWebAddress(parent context.Context, root string) error {
 	return nil
 }
 
-func runLite(ctx context.Context, root, command, argument, source string) (err error) {
+func runLite(ctx context.Context, root, command, argument, source string, filter historyFilter) (err error) {
 	if err := checkLiteDir(root, false); err != nil {
 		return err
 	}
@@ -188,7 +188,7 @@ func runLite(ctx context.Context, root, command, argument, source string) (err e
 	switch command {
 	case "lite-run":
 		role = "writer"
-	case "lite-status", "lite-history", "lite-links", "lite-collectors":
+	case "lite-status", "lite-history", "lite-links", "lite-collectors", "lite-diagnostics", "doctor":
 	default:
 		return errProfile
 	}
@@ -214,6 +214,10 @@ func runLite(ctx context.Context, root, command, argument, source string) (err e
 	if role == "reader" {
 		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
+		if command == "doctor" {
+			c.Token = ""
+			return doctor(ctx, policy, false, argument == "--browser-dns", os.Stdout)
+		}
 		if command == "lite-collectors" {
 			return showCollectors(ctx, policy, c, argument == "--list", os.Stdout)
 		}
@@ -222,7 +226,10 @@ func runLite(ctx context.Context, root, command, argument, source string) (err e
 			return err
 		}
 		if command == "lite-history" {
-			return selectedHistory(ctx, policy, c, selection, argument)
+			return historyFor(ctx, policy, c, selection, argument, filter)
+		}
+		if command == "lite-diagnostics" {
+			return selectedDiagnostics(ctx, policy, c, selection, os.Stdout)
 		}
 		if command == "lite-links" {
 			return selectedLinks(ctx, policy, c, selection, argument == "--list", os.Stdout)

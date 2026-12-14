@@ -86,5 +86,9 @@ func (a *privateAPI) currentLinks(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
+	if strings.HasSuffix(r.URL.Path, "/diagnostics") {
+		respond(w, v.Diagnostics)
+		return
+	}
 	respond(w, projectLinks(v, strings.HasSuffix(r.URL.Path, "/topology")))
 }

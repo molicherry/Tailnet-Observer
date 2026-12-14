@@ -14,6 +14,10 @@ import (
 // component relative to its verified parent and retain the file descriptors
 // through preflight. A shared account must not have access to the TLS key.
 func fieldCertificate(ctx context.Context, domain string) (cfg *tls.Config, err error) {
+	return checkedFieldCertificate(ctx, domain, false)
+}
+
+func checkedFieldCertificate(ctx context.Context, domain string, transient bool) (cfg *tls.Config, err error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -23,8 +27,15 @@ func fieldCertificate(ctx context.Context, domain string) (cfg *tls.Config, err 
 	if uid != os.Getuid() || uid == 0 || uid == 65534 || certFile || certDir || !validFieldDomain(domain) {
 		return nil, errFieldCertificate
 	}
+	dirs := []string{"/etc", "tailnet-observer", "field-c"}
+	if transient {
+		if !transientIdentity(uid, os.Getegid()) || os.Getegid() != os.Getgid() {
+			return nil, errFieldCertificate
+		}
+		dirs = []string{"/run", "observer-field"}
+	}
 	parent := unix.AT_FDCWD
-	for _, name := range []string{"/etc", "tailnet-observer", "field-c"} {
+	for i, name := range dirs {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
@@ -38,7 +49,8 @@ func fieldCertificate(ctx context.Context, domain string) (cfg *tls.Config, err 
 			}
 		}()
 		var st unix.Stat_t
-		if unix.Fstat(fd, &st) != nil || !validCertDirectory(&st, uint32(uid), name == "field-c") {
+		last := i == len(dirs)-1
+		if unix.Fstat(fd, &st) != nil || !validCertDirectory(&st, uint32(uid), last) || transient && last && st.Gid != uint32(os.Getegid()) {
 			return nil, errFieldCertificate
 		}
 		parent = fd
@@ -57,6 +69,10 @@ func fieldCertificate(ctx context.Context, domain string) (cfg *tls.Config, err 
 		return nil, ctx.Err()
 	}
 	return cfg, err
+}
+
+func transientIdentity(uid, gid int) bool {
+	return uid >= 61184 && uid <= 65519 && gid == uid
 }
 
 func validCertDirectory(st *unix.Stat_t, uid uint32, private bool) bool {

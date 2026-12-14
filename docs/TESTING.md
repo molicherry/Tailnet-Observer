@@ -1,5 +1,15 @@
 # TESTING.md — 测试策略、性能基准与发布准入规范
 
+## Phase 2 定向回归
+
+按 T11、T37、T40、T54、T75、T77、T78、AT05、AT06、AT27、AT30，
+执行 `go test -race ./internal/diagnostics ./internal/history ./internal/storage ./internal/server ./internal/lite ./cmd/observer-cli`，
+再在 `integrations/tsnetserver` 中执行 `go test -race -tags=ts_omit_logtail ./...`。
+重点检查方向与凭据隔离、跨小时裁剪、迟到修订、汇总清理、失联与过期、计数器重叠和切换、新旧库升级。
+浏览器测试按 [Web 说明](../web/README.md) 验证首次建号、暂停刷新、基础诊断、7 天与自选窗口。
+[实网 C](SCHEME-C-FIELD-TEST.md) 须单独核对动态身份、证书、入网和清理。
+模拟数据与真实网络结果分开记录。
+
 > 状态：Phase 0 测试体系规划  
 > 权威依据：[PRD.md](../PRD.md)（第 12、13 节；`G01–G08`、`AT01–AT35`）
 
