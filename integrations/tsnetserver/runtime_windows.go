@@ -245,7 +245,7 @@ func runLite(ctx context.Context, root, command, argument, source string, filter
 			err = errors.Join(err, errProfile)
 		}
 	}()
-	return streamLite(ctx, root, client, c, policy, "")
+	return streamLite(ctx, root, client, c, policy, "", argument)
 }
 
 func showLiteStatus(ctx context.Context, policy sdk.DialPolicyConfig, c liteCredential) error {

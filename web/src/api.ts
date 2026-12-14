@@ -1,4 +1,5 @@
 export interface Session {
+  read_only?: boolean
   state: 'waiting' | 'setup' | 'login' | 'authenticated'
   username?: string
   csrf: string

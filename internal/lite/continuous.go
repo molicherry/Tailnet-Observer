@@ -20,13 +20,14 @@ const sampleInterval = 30 * time.Second
 // node in Collect, owns the queue directory and supplies a private dialer.
 // Notify receives fixed, non-sensitive status strings on the sampling loop.
 type ContinuousConfig struct {
-	QueuePath string
-	Namespace protocol.NamespaceBinding
-	AgentID   string
-	Token     protocol.SecretString
-	Policy    sdk.DialPolicyConfig
-	Collect   func(context.Context) (protocol.NodeSnapshot, error)
-	Notify    func(string)
+	QueuePath    string
+	Namespace    protocol.NamespaceBinding
+	AgentID      string
+	Token        protocol.SecretString
+	Policy       sdk.DialPolicyConfig
+	FallbackHost string
+	Collect      func(context.Context) (protocol.NodeSnapshot, error)
+	Notify       func(string)
 }
 
 func (cfg *ContinuousConfig) valid() bool {
@@ -36,7 +37,10 @@ func (cfg *ContinuousConfig) valid() bool {
 	if u == nil || err != nil || !protocol.IsTailnetIP(dst) || dst.Is4In6() || dst.String() != p.ServerTailnetIP ||
 		p.ServerBaseURL != ns.ServerURL || p.ExpectedServerNodeID != ns.ServerNodeID || ns.ServerNodeID == ns.LocalNodeID ||
 		p.TransportMode != ns.Channel || p.TailnetDialer == nil || p.VerifyTailnetPeer == nil ||
-		cfg.Collect == nil || !cfg.Token.IsSet() || !ingest.ValidID(cfg.AgentID) {
+		p.PublicFallback != nil || cfg.Collect == nil || !cfg.Token.IsSet() || !ingest.ValidID(cfg.AgentID) {
+		return false
+	}
+	if cfg.FallbackHost != "" && !validFallback(cfg.FallbackHost, u.Hostname()) {
 		return false
 	}
 	if u.Scheme == "http" {
@@ -121,7 +125,7 @@ func retryDelay(err error, failures int) (time.Duration, string) {
 	return max(minimum, base+random.N(base)), "Lite delivery delayed: pending snapshots retained"
 }
 
-// RunContinuous samples immediately and every 30 seconds. Only one private
+// RunContinuous samples immediately and every 30 seconds. Only one
 // upload runs at a time. The sampling loop owns all SQLite I/O and does not
 // hold a transaction while waiting on the network (ADR-0010).
 func RunContinuous(ctx context.Context, cfg ContinuousConfig) error {
@@ -152,14 +156,16 @@ func runContinuous(parent context.Context, cfg ContinuousConfig, ticks <-chan ti
 	}()
 
 	ctx, cancel := context.WithCancel(parent)
-	var result <-chan error
+	var result <-chan deliveryResult
+	s := newSampler()
+	sender := newDelivery(s.session)
 	defer func() {
 		cancel()
 		if result != nil {
 			<-result
 		}
+		sender.scrub()
 	}()
-	s := newSampler()
 	if err := s.sample(ctx, q, &cfg); err != nil {
 		return err
 	}
@@ -191,13 +197,12 @@ func runContinuous(parent context.Context, cfg ContinuousConfig, ticks <-chan ti
 				continue
 			}
 			pendingID = id
-			done := make(chan error, 1)
+			done := make(chan deliveryResult, 1)
 			result = done
 			go func() {
 				attempt, stop := context.WithTimeout(ctx, 45*time.Second)
 				defer stop()
-				_, err := Report(attempt, cfg.Policy, cfg.Token, *b)
-				done <- err
+				done <- sender.deliver(attempt, &cfg, *b, uploadSnapshot)
 			}()
 		case delivery := <-result:
 			result = nil
@@ -205,7 +210,10 @@ func runContinuous(parent context.Context, cfg ContinuousConfig, ticks <-chan ti
 				return ctx.Err()
 			}
 			delay := 200 * time.Millisecond // At most five replayed batches per second.
-			if delivery == nil {
+			if delivery.notice != "" {
+				cfg.Notify(delivery.notice)
+			}
+			if delivery.err == nil {
 				if err := q.acknowledge(ctx, pendingID); err != nil {
 					return err
 				}
@@ -213,7 +221,7 @@ func runContinuous(parent context.Context, cfg ContinuousConfig, ticks <-chan ti
 				cfg.Notify("Lite snapshot acknowledged")
 			} else {
 				var message string
-				delay, message = retryDelay(delivery, failures)
+				delay, message = retryDelay(delivery.err, failures)
 				failures++
 				cfg.Notify(message)
 				if delay == 0 {

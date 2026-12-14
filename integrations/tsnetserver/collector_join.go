@@ -240,6 +240,10 @@ func joinLite(parent context.Context, root string, args []string) (err error) {
 }
 
 func additionalLite(ctx context.Context, root, command string, browserDNS bool) (handled bool, err error) {
+	return additionalLiteWithFallback(ctx, root, command, browserDNS, "")
+}
+
+func additionalLiteWithFallback(ctx context.Context, root, command string, browserDNS bool, fallback string) (handled bool, err error) {
 	if err := checkLiteDir(root, false); err != nil {
 		return true, err
 	}
@@ -290,7 +294,7 @@ func additionalLite(ctx context.Context, root, command string, browserDNS bool) 
 	if err := awaitWriter(ctx, policy, c, statErr == nil); err != nil {
 		return true, err
 	}
-	return true, streamLite(ctx, root, lc, c, policy, proofTailnet(c.Namespace.TailnetID))
+	return true, streamLite(ctx, root, lc, c, policy, proofTailnet(c.Namespace.TailnetID), fallback)
 }
 
 func awaitWriter(parent context.Context, policy sdk.DialPolicyConfig, c liteCredential, resuming bool) error {

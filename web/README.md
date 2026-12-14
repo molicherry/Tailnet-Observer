@@ -5,6 +5,11 @@ D06、T1、T11、T35、T37、T40、T54、T67、AT04、AT05、AT27、G07 及
 [ADR-0012](../docs/adr/0012-private-dashboard.md)。安装与首次登录见
 [私网监控面板](../docs/PRIVATE-RUNTIME.md#私网监控面板)。数据语义见[协议说明](../docs/PROTOCOL.md)。
 
+可选[公网只读面板](../docs/TUNNEL.md)（T53、T76）使用独立 HTTPS 域名和账户。
+会话返回 `read_only: true` 时只显示登录和监控视图，隐藏首次设置、接入目标、待审请求
+和采集器管理操作。服务端另有独立的路由和权限校验。浏览器回归见
+[origin.spec.mjs](tests/browser/origin.spec.mjs)。
+
 概览从最新 Lite 快照展示采集状态、可见节点数、当前业务链路与路径证据。
 节点清单支持按名称、稳定 ID、私网地址、接入类型及链路筛选，详情页明确标出方向与未观测项。
 按 [ADR-0014](../docs/adr/0014-lite-node-presence.md) 优先显示 Tailscale 机器名，

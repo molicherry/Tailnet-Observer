@@ -31,10 +31,15 @@ func collectBound(ctx context.Context, client *local.Client, c liteCredential, p
 	return node, nil
 }
 
-func streamLite(ctx context.Context, root string, client *local.Client, c liteCredential, policy sdk.DialPolicyConfig, proofTailnet string) error {
-	fmt.Println("Lite started. Sampling every 30 seconds. Only the paired Tailnet route is enabled.")
+func streamLite(ctx context.Context, root string, client *local.Client, c liteCredential, policy sdk.DialPolicyConfig, proofTailnet, fallback string) error {
+	if fallback == "" {
+		fmt.Println("Lite started. Sampling every 30 seconds. Only the paired Tailnet route is enabled.")
+	} else {
+		fmt.Println("Lite started. Sampling every 30 seconds. Public HTTPS fallback requires separate private authorization.")
+	}
 	cfg := lite.ContinuousConfig{
-		QueuePath: filepath.Join(root, "pending.sqlite"), Namespace: c.Namespace, AgentID: c.AgentID,
+		FallbackHost: fallback,
+		QueuePath:    filepath.Join(root, "pending.sqlite"), Namespace: c.Namespace, AgentID: c.AgentID,
 		Token: protocol.NewSecretString(c.Token), Policy: policy,
 		Collect: func(ctx context.Context) (protocol.NodeSnapshot, error) {
 			return collectBound(ctx, client, c, proofTailnet)

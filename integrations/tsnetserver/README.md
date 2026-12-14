@@ -6,6 +6,11 @@
 [私网监控面板](../../docs/PRIVATE-RUNTIME.md#私网监控面板)，遵循 [ADR-0012](../../docs/adr/0012-private-dashboard.md)。
 使用 Go 1.27.4 和官方 Tailscale v1.106.4，需在本目录单独构建。
 
+按 [T53/T76 的独立授权说明](../../docs/TUNNEL.md)，Linux `observer_web` 构建可选
+`origin-web-init ABSOLUTE_DIR HOST USERNAME` 和 `serve ABSOLUTE_DIR --origins`。
+Windows/Linux Lite 可单独选择 `lite-run ABSOLUTE_DIR --public-fallback HOST`。
+均默认关闭。现有私网端口只用于已验证 Tailnet，不能作为代理目标。
+
 ## 常驻试用
 
 按 [ADR-0010](../../docs/adr/0010-persistent-lite.md) 和[常驻运行指南](../../docs/PRIVATE-RUNTIME.md)，
@@ -156,4 +161,6 @@ Tailnet 路径连接域名所指向的私有服务。
 处理器按请求校验 Host、通道、角色令牌以及本机和对端身份。WhoIs 使用连接的真实
 远端地址，拒绝共享节点、无法核实的节点以及仅通过子网路由可达的地址。该版本
 通常只给本机下发稳定 Tailnet ID，因此必须预先核准对端稳定 ID。
-按 Ctrl+C 停止。真实 A/C 双端验收和完整部署仍待单独验证。
+按 Ctrl+C 停止。[方案 A 跨主机验证](../../test/phase0/SCHEME-A-CROSS-HOST-2026-12-12.md)
+与[方案 C 双栈实测](../../test/phase2/SCHEME-C-2026-12-14.md)分别记录实测范围。
+关闭 MagicDNS 与官方 HTTPS 的专用测试环境仍待验证。

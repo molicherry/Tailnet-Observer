@@ -2,6 +2,12 @@
 
 ## Phase 2 定向回归
 
+T17、T40、T53、T76、AT13、AT23 的本机回归执行
+`go test -race ./pkg/sdk ./internal/lite ./internal/server`。其中
+`TestDeliverySwitchAndPrivateRecovery` 使用模拟私网故障和回环 TLS，验证排队、限流退避、
+幂等批次及私网恢复。隔离 Linux 容器另见 [Tunnel 实测步骤](../test/phase2/TUNNEL-2026-12-14.md)。
+只有在明确授权后才运行公网检查。常规 CI 不申请节点、签发证书或发布路由。
+
 按 T11、T37、T40、T54、T75、T77、T78、AT05、AT06、AT27、AT30，
 执行 `go test -race ./internal/diagnostics ./internal/history ./internal/storage ./internal/server ./internal/lite ./cmd/observer-cli`，
 再在 `integrations/tsnetserver` 中执行 `go test -race -tags=ts_omit_logtail ./...`。

@@ -19,6 +19,9 @@ import (
 )
 
 var (
+	// ErrTailnetUnreachable may be returned only by a verified, pinned TCP
+	// dial that could not connect. Identity, TLS and HTTP errors are distinct.
+	ErrTailnetUnreachable = errors.New("verified Tailnet TCP destination unreachable")
 	// ErrInvalidDialPolicy indicates invalid Scheme A/C or Tailnet dial configuration.
 	ErrInvalidDialPolicy = errors.New("invalid SDK transport/dial policy")
 	// ErrUntrustedTransport indicates plaintext HTTP on unverified non-Tailnet path or Scheme C downgrade.
@@ -61,6 +64,8 @@ type DialPolicyConfig struct {
 	ResolveHost          HostResolver
 	RootCAs              *x509.CertPool
 	Timeout              time.Duration
+	// PublicFallback is required only for the explicitly authorized HTTPS channel.
+	PublicFallback *FallbackController
 }
 
 // VerifiedHTTPClient wraps a hardened *http.Client whose transport strictly prevents
@@ -86,7 +91,7 @@ func (c *VerifiedHTTPClient) CloseIdleConnections() {
 //   - Scheme C: HTTPS verified via public/configured CAs; when ServerTailnetIP is
 //     specified, dials that IP directly over TailnetDialer while preserving original
 //     URL hostname for HTTP Host, TLS ServerName (SNI), and X.509 verification.
-//   - Never uses InsecureSkipVerify and blocks all HTTP redirects.
+//   - Validates certificates and blocks all HTTP redirects.
 func NewVerifiedHTTPClient(cfg DialPolicyConfig) (*VerifiedHTTPClient, error) {
 	rawURL := strings.TrimSpace(cfg.ServerBaseURL)
 	if rawURL == "" {
@@ -119,6 +124,13 @@ func NewVerifiedHTTPClient(cfg DialPolicyConfig) (*VerifiedHTTPClient, error) {
 	channel := ChannelVerifiedTailnet
 	if cfg.TransportMode == protocol.TransportModeTunnelPublicFallback {
 		channel = ChannelAuthorizedPublicFallback
+		if cfg.PublicFallback == nil || !cfg.PublicFallback.permits(cfg.ServerBaseURL) ||
+			cfg.ServerTailnetIP != "" || cfg.ExpectedServerNodeID != "" || cfg.AllowTailnetHTTP ||
+			cfg.VerifyTailnetPeer != nil || cfg.RootCAs != nil || cfg.TailnetDialer == nil {
+			return nil, fmt.Errorf("%w: missing or mismatched public channel authorization", ErrUntrustedTransport)
+		}
+	} else if cfg.PublicFallback != nil {
+		return nil, ErrInvalidDialPolicy
 	}
 
 	switch expectedScheme {
@@ -205,6 +217,9 @@ func NewVerifiedHTTPClient(cfg DialPolicyConfig) (*VerifiedHTTPClient, error) {
 			if protocol.IsFakeIP(unmapped) {
 				return netip.Addr{}, "", fmt.Errorf("%w: DNS resolved %q to FakeIP %s", protocol.ErrFakeIPForbidden, host, unmapped)
 			}
+			if channel == ChannelAuthorizedPublicFallback && !publicDestination(unmapped) {
+				return netip.Addr{}, "", ErrUntrustedTransport
+			}
 		}
 		chosen := ips[0].Unmap()
 		if channel == ChannelVerifiedTailnet {
@@ -280,6 +295,7 @@ func NewVerifiedHTTPClient(cfg DialPolicyConfig) (*VerifiedHTTPClient, error) {
 	}
 
 	pinnedRT := &schemeAndHostPinnedRoundTripper{
+		fallback:       cfg.PublicFallback,
 		expectedScheme: expectedScheme,
 		expectedHost:   expectedHost,
 		expectedPort:   defaultPortForURL(parsedURL),
@@ -321,6 +337,7 @@ func defaultPortForURL(u *url.URL) string {
 }
 
 type schemeAndHostPinnedRoundTripper struct {
+	fallback       *FallbackController
 	expectedScheme string
 	expectedHost   string
 	expectedPort   string
@@ -332,6 +349,12 @@ func (r *schemeAndHostPinnedRoundTripper) RoundTrip(req *http.Request) (*http.Re
 		return nil, fmt.Errorf("%w: nil request URL", ErrInvalidDialPolicy)
 	}
 	reqScheme := strings.ToLower(req.URL.Scheme)
+	if r.fallback != nil && (!r.fallback.permits("https://"+req.URL.Host) ||
+		req.Method != http.MethodPost || req.URL.Path != defaultBatchPath || req.URL.RawPath != "" ||
+		req.URL.RawQuery != "" || req.URL.ForceQuery || req.URL.Fragment != "" || req.URL.User != nil ||
+		req.URL.Opaque != "" || req.Host != req.URL.Host) {
+		return nil, ErrUntrustedTransport
+	}
 	if reqScheme != r.expectedScheme {
 		return nil, fmt.Errorf("%w: request scheme %q drifted from %q (anti-downgrade guard)", ErrUntrustedTransport, reqScheme, r.expectedScheme)
 	}
@@ -377,7 +400,7 @@ type FallbackDecision struct {
 
 // FallbackController governs switching between ChannelVerifiedTailnet and
 // ChannelAuthorizedPublicFallback per PRD §8.1.1 & AT13:
-//   - Auth failures (401/403) and conflicts (409) NEVER trigger public fallback.
+//   - Only consecutive, explicit network unreachable errors can trigger fallback.
 //   - Plaintext HTTP or unconfigured public URL NEVER triggers fallback.
 //   - Recovers back to ChannelVerifiedTailnet immediately when Tailnet succeeds.
 type FallbackController struct {
@@ -398,12 +421,17 @@ func NewFallbackController(policy FallbackPolicy) (*FallbackController, error) {
 		if ip, err := netip.ParseAddr(u.Hostname()); err == nil && protocol.IsFakeIP(ip) {
 			return nil, fmt.Errorf("%w: fallback URL uses forbidden FakeIP", protocol.ErrFakeIPForbidden)
 		}
+		if !protocol.ValidTunnelHost(u.Hostname()) || policy.AuthorizedPublicURL != "https://"+u.Hostname() {
+			return nil, ErrUntrustedTransport
+		}
 		if !policy.HasBoundCredential {
 			return nil, fmt.Errorf("%w: authorized public fallback requires bound credential", ErrInvalidDialPolicy)
 		}
 	}
-	if policy.MaxConsecutiveTailnetFailures <= 0 {
+	if policy.MaxConsecutiveTailnetFailures == 0 {
 		policy.MaxConsecutiveTailnetFailures = 3
+	} else if policy.MaxConsecutiveTailnetFailures < 2 || policy.MaxConsecutiveTailnetFailures > 10 {
+		return nil, ErrInvalidDialPolicy
 	}
 	if policy.Clock == nil {
 		policy.Clock = protocol.RealClock{}
@@ -427,16 +455,17 @@ func (f *FallbackController) RecordTailnetFailure(kind FailureKind) FallbackDeci
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
-	if kind == FailureAuthRejected || kind == FailureConflict {
+	if kind != FailureNetworkUnreach {
 		f.activeChannel = ChannelVerifiedTailnet
+		f.consecutiveFailures = 0
 		return FallbackDecision{
 			Channel:            f.activeChannel,
 			SwitchedToFallback: false,
-			Reason:             "non_fallback_failure_" + string(kind),
+			Reason:             "network_unreachable_not_confirmed",
 		}
 	}
 
-	f.consecutiveFailures++
+	f.consecutiveFailures = min(f.consecutiveFailures+1, f.policy.MaxConsecutiveTailnetFailures)
 	if !f.policy.Enabled {
 		return FallbackDecision{
 			Channel:            f.activeChannel,
@@ -445,7 +474,10 @@ func (f *FallbackController) RecordTailnetFailure(kind FailureKind) FallbackDeci
 		}
 	}
 
-	if f.activeChannel == ChannelVerifiedTailnet && f.consecutiveFailures >= f.policy.MaxConsecutiveTailnetFailures {
+	if f.activeChannel == ChannelAuthorizedPublicFallback {
+		return FallbackDecision{Channel: f.activeChannel, Reason: "tailnet_still_unreachable"}
+	}
+	if f.consecutiveFailures >= f.policy.MaxConsecutiveTailnetFailures {
 		f.activeChannel = ChannelAuthorizedPublicFallback
 		return FallbackDecision{
 			Channel:            f.activeChannel,

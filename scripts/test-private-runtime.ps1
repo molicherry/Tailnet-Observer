@@ -9,7 +9,7 @@ $repo = Split-Path -Parent $PSScriptRoot
 $dest = Join-Path $repo 'build/private-runtime'
 $archive = Join-Path $repo 'build/observer-private-runtime.zip'
 $payload = @('observer-server', 'observer-lite.exe', 'observer-server.service', 'observer-agent-lite.service', 'install-server.sh',
-             'start-lite-auto.ps1', 'register-lite-task.ps1', 'SYSTEMD.md', 'PRIVATE-RUNTIME.md')
+             'start-lite-auto.ps1', 'register-lite-task.ps1', 'SYSTEMD.md', 'PRIVATE-RUNTIME.md', 'TUNNEL.md')
 $names = $payload + 'SHA256SUMS'
 $digests = @{}
 foreach ($name in $names) {
@@ -42,6 +42,11 @@ try {
         if ($digest -ne $digests[$entry.FullName]) { throw 'Archive payload hash mismatch' }
     }
 } finally { $zip.Dispose() }
+foreach ($name in 'SYSTEMD.md','PRIVATE-RUNTIME.md','TUNNEL.md') {
+    if ((Get-FileHash -LiteralPath (Join-Path $repo "docs/$name")).Hash -ne $digests[$name]) {
+        throw "Packaged documentation differs from the repository: $name"
+    }
+}
 foreach ($name in 'start-lite-auto.ps1','register-lite-task.ps1') {
     $errors = $null
     $null = [Management.Automation.Language.Parser]::ParseFile((Join-Path $dest $name), [ref]$null, [ref]$errors)

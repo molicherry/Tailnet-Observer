@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -94,7 +95,7 @@ func (s *WebAuth) BoundTo(scope string) bool {
 // AuthorizeBrowser is called only from the local service CLI. A new permit
 // replaces the previous one, and can never modify an existing account.
 func (s *WebAuth) AuthorizeBrowser(ctx context.Context, fingerprint string, now time.Time) error {
-	if len(fingerprint) != 32 {
+	if strings.HasPrefix(s.scope, "origin-web/") || len(fingerprint) != 32 {
 		return ErrWebDenied
 	}
 	return s.update(ctx, `UPDATE web_account SET permit=?,deadline=?
@@ -120,12 +121,22 @@ func (s *WebAuth) Account(ctx context.Context, fingerprint string, now time.Time
 // ClaimBrowser consumes the exact permit in the same statement as account
 // creation. Neither a concurrent request nor another CLI can replace it.
 func (s *WebAuth) ClaimBrowser(ctx context.Context, fingerprint string, now time.Time, user WebAccount) error {
-	if len(fingerprint) != 32 || user.Username == "" || len(user.Salt) != 16 || len(user.Hash) != 32 {
+	if strings.HasPrefix(s.scope, "origin-web/") || len(fingerprint) != 32 || user.Username == "" || len(user.Salt) != 16 || len(user.Hash) != 32 {
 		return ErrWebDenied
 	}
 	return s.update(ctx, `UPDATE web_account SET permit='',deadline=0,username=?,salt=?,digest=?
 		WHERE id=1 AND scope=? AND username='' AND permit=? AND deadline>?`,
 		user.Username, user.Salt, user.Hash, s.scope, fingerprint, now.Unix())
+}
+
+// InitializeOriginAccount is for the local CLI only. The separate scope prefix
+// prevents this path from bypassing first-browser approval on a private store.
+func (s *WebAuth) InitializeOriginAccount(ctx context.Context, user WebAccount) error {
+	if !strings.HasPrefix(s.scope, "origin-web/") || user.Username == "" || len(user.Salt) != 16 || len(user.Hash) != 32 {
+		return ErrWebDenied
+	}
+	return s.update(ctx, `UPDATE web_account SET username=?,salt=?,digest=?
+		WHERE id=1 AND scope=? AND username='' AND permit='' AND deadline=0`, user.Username, user.Salt, user.Hash, s.scope)
 }
 
 func (s *WebAuth) update(ctx context.Context, stmt string, args ...any) error {

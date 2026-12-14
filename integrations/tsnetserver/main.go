@@ -1,5 +1,5 @@
 // Command tsnetserver serves private Lite routes on a dedicated tsnet
-// instance, or runs an explicit ephemeral check. No host TCP listener.
+// instance. Separate, narrowly scoped container listeners require --origins.
 package main
 
 import (
@@ -18,7 +18,9 @@ import (
 	"time"
 
 	"github.com/molicherry/Tailnet-Observer/internal/ingest"
+	"github.com/molicherry/Tailnet-Observer/internal/server"
 	"github.com/molicherry/Tailnet-Observer/internal/storage"
+	"github.com/molicherry/Tailnet-Observer/pkg/protocol"
 )
 
 func main() {
@@ -37,6 +39,11 @@ func run(ctx context.Context, args []string) (err error) {
 	}
 	if len(args) >= 2 {
 		switch args[0] {
+		case "origin-web-init":
+			if len(args) != 4 || !localRoot(args[1]) {
+				return errors.New("usage: origin-web-init ABSOLUTE_DIR HOST USERNAME")
+			}
+			return initOriginWeb(ctx, args[1], args[2], args[3])
 		case "lite-join":
 			return joinLite(ctx, args[1], args[2:])
 		case "collector-list", "collector-target", "collector-approve", "collector-deny", "collector-revoke":
@@ -65,6 +72,10 @@ func run(ctx context.Context, args []string) (err error) {
 			return initLite(ctx, args[1], opts)
 		case "lite-run", "lite-status", "lite-check", "lite-web", "lite-history", "lite-links", "lite-collectors", "doctor", "lite-diagnostics":
 			argument, source := "", ""
+			if args[0] == "lite-run" && len(args) == 4 && args[2] == "--public-fallback" && protocol.ValidTunnelHost(args[3]) {
+				argument = args[3]
+				args = args[:2]
+			}
 			if (args[0] == "lite-links" || args[0] == "lite-history" || args[0] == "lite-diagnostics") && len(args) >= 4 && args[len(args)-2] == "--source" {
 				source = args[len(args)-1]
 				if !ingest.ValidID(source) {
@@ -92,7 +103,11 @@ func run(ctx context.Context, args []string) (err error) {
 				return err
 			}
 			if args[0] == "lite-run" || args[0] == "lite-check" || args[0] == "doctor" {
-				if handled, err := additionalLite(ctx, args[1], args[0], argument == "--browser-dns"); handled {
+				fallback := ""
+				if args[0] == "lite-run" {
+					fallback = argument
+				}
+				if handled, err := additionalLiteWithFallback(ctx, args[1], args[0], argument == "--browser-dns", fallback); handled {
 					return err
 				}
 			}
@@ -142,9 +157,10 @@ func run(ctx context.Context, args []string) (err error) {
 			return fieldHost(ctx, args[0] == "field-host-c")
 		}
 	}
-	if len(args) != 2 || args[0] != "serve" {
+	withOrigins := len(args) == 3 && args[2] == "--origins"
+	if len(args) == 0 || args[0] != "serve" || len(args) != 2 && !withOrigins {
 		return errors.New("usage: server-init or lite-init ABSOLUTE_DIR [--https DOMAIN [--ipv6]] | lite-auto ABSOLUTE_DIR PLUGIN_DIR SERVER_ID NAME SHA256 | " +
-			"serve or lite-run or lite-status or lite-check or lite-web ABSOLUTE_DIR | lite-join ABSOLUTE_DIR SERVER_IP SERVER_NODE_ID TAILNET_ID [--https DOMAIN] | " +
+			"serve ABSOLUTE_DIR [--origins] | origin-web-init ABSOLUTE_DIR HOST USERNAME | lite-run ABSOLUTE_DIR [--public-fallback HOST] | lite-status or lite-check or lite-web ABSOLUTE_DIR | lite-join ABSOLUTE_DIR SERVER_IP SERVER_NODE_ID TAILNET_ID [--https DOMAIN] | " +
 			"doctor ABSOLUTE_DIR [--browser-dns] | lite-diagnostics ABSOLUTE_DIR [--source AGENT_ID] | " +
 			"lite-collectors ABSOLUTE_DIR [--list] | lite-history ABSOLUTE_DIR [PEER_ID] [--week | --range FROM TO] [--source AGENT_ID] | lite-links ABSOLUTE_DIR [--list] [--source AGENT_ID] | " +
 			"collector-list or collector-target ABSOLUTE_DIR | collector-approve or collector-deny or collector-revoke ABSOLUTE_DIR COLLECTOR_ID | " +
@@ -194,6 +210,11 @@ func run(ctx context.Context, args []string) (err error) {
 			}()
 		}
 	}
+	if withOrigins {
+		// The private issuer and the optional listener need the same capability.
+		// It remains inactive until a validated telemetry listener has bound.
+		cfg.grant.Fallback = server.NewFallbackAccess(db, cfg.grant)
+	}
 	handler, accounts, err := serviceHandler(ctx, root, cfg, db)
 	if err != nil {
 		return err
@@ -223,6 +244,15 @@ func run(ctx context.Context, args []string) (err error) {
 	cancel()
 	if err != nil || !cfg.identity.validSelf(st) {
 		return errors.New("cannot confirm server identity and tailnet")
+	}
+	// Do not publish the previous identity's data during a failed startup.
+	// After this check neither origin uses the private listener or WhoIs.
+	if withOrigins {
+		stop, startErr := runOrigins(ctx, root, cfg, db)
+		if startErr != nil {
+			return startErr
+		}
+		defer func() { err = errors.Join(err, stop()) }()
 	}
 	network, address := cfg.listenAddress()
 	ln, err := s.Listen(network, address)

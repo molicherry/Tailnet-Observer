@@ -30,7 +30,8 @@ const fetchError = ref('')
 const help = ref<HTMLDialogElement>()
 const hash = ref(window.location.hash)
 const route = computed(() => /^#(nodes|links|matrix|collectors|diagnostics)(?:\/(.*))?$/.exec(hash.value))
-const section = computed(() => route.value?.[1] || 'overview')
+const readOnly = computed(() => session.value?.read_only === true)
+const section = computed(() => readOnly.value && route.value?.[1] === 'collectors' ? 'overview' : route.value?.[1] || 'overview')
 const page = computed(() => route.value?.[2] !== undefined ? 'detail' : section.value)
 const current = computed(() => route.value?.[2] || '')
 const linkView = computed(() => section.value === 'links' || section.value === 'matrix')
@@ -78,6 +79,11 @@ function sessionRejected() {
 }
 
 function accept(s: Session) {
+  if (s.read_only && (!secure || (s.state !== 'login' && s.state !== 'authenticated'))) {
+    clearSession()
+    authError.value = '只读入口需要 HTTPS 和预先设置的独立账号。'
+    return
+  }
   session.value = s
   remaining.value = s.expires_in
   expires = Date.now() + s.expires_in * 1000
@@ -96,7 +102,7 @@ async function checkSession() {
   try {
     accept(await request<Session>('session'))
   } catch (err) {
-    authError.value = err instanceof ApiError && err.status === 429 ? '请求过于频繁，请稍后再试。' : '连接失败，请检查私网连接和设备访问权限。'
+    authError.value = err instanceof ApiError && err.status === 429 ? '请求过于频繁，请稍后再试。' : '连接失败，请检查访问地址和设备权限。'
     nextCheck = Date.now() + 30000
   } finally {
     authBusy.value = false
@@ -180,7 +186,7 @@ function chooseSource(event: Event) {
 }
 
 async function decide(action: Decision, agent: string) {
-  if (!session.value || !signedIn.value || deciding.value || !/^lc-[a-f0-9]{32}$/.test(agent)) return
+  if (readOnly.value || !session.value || !signedIn.value || deciding.value || !/^lc-[a-f0-9]{32}$/.test(agent)) return
   const active = ++epoch
   pendingRead?.abort()
   deciding.value = true
@@ -240,7 +246,7 @@ async function refresh() {
       changeSource('')
       return
     }
-    fetchError.value = code === 429 ? '请求频繁，请稍后重试。' : '无法刷新，请检查私网连接。'
+    fetchError.value = code === 429 ? '请求频繁，请稍后重试。' : '无法刷新，请检查网络连接。'
     if (snapshot.value) fetchError.value += ' 当前显示上次取得的快照。'
   } finally {
     if (epoch === active) {
@@ -297,16 +303,16 @@ onUnmounted(() => {
         <a href="#nodes" :aria-current="section === 'nodes' ? 'page' : undefined"><Monitor/>节点列表<span v-if="view" class="rail-count">{{ view.nodes.length }}</span></a>
         <a href="#links" :aria-current="linkView ? 'page' : undefined"><Network/>链路视图</a>
         <a href="#diagnostics" :aria-current="section === 'diagnostics' ? 'page' : undefined"><Stethoscope/>基础诊断</a>
-        <a v-if="view?.roster || selected || page === 'collectors'" href="#collectors" :aria-current="section === 'collectors' ? 'page' : undefined"><Radio/>采集器<span v-if="view?.pending.length" class="rail-count waiting">{{ view.pending.length }}</span></a>
+        <a v-if="!readOnly && (view?.roster || selected || page === 'collectors')" href="#collectors" :aria-current="section === 'collectors' ? 'page' : undefined"><Radio/>采集器<span v-if="view?.pending.length" class="rail-count waiting">{{ view.pending.length }}</span></a>
       </nav>
       <div class="rail-bottom">
         <div class="rail-info">
           <div><Server/>Observer Server<span :class="['dot', { muted: !!fetchError || !view }]" :title="fetchError || (view ? '上次请求成功' : '等待响应')"></span></div>
-          <button @click="help?.showModal()"><ShieldCheck/>私网 · {{ secure ? 'HTTPS' : 'HTTP' }}<CircleHelp/></button>
+          <button @click="help?.showModal()"><ShieldCheck/>{{ readOnly ? '只读' : '私网' }} · {{ secure ? 'HTTPS' : 'HTTP' }}<CircleHelp/></button>
         </div>
         <div class="account">
           <span class="avatar">{{ session?.username?.charAt(0).toUpperCase() }}</span>
-          <div><strong>{{ session?.username }}</strong><span>管理员</span></div>
+          <div><strong>{{ session?.username }}</strong><span>{{ readOnly ? '只读用户' : '管理员' }}</span></div>
           <button aria-label="退出登录" title="退出登录" class="icon-button" @click="signOut"><LogOut/></button>
         </div>
       </div>
@@ -317,9 +323,9 @@ onUnmounted(() => {
           <a v-if="page === 'detail'" class="back" :href="'#' + section"><ArrowLeft/>{{ linkView ? (section === 'matrix' ? '方向矩阵' : '链路拓扑') : '节点列表' }}</a>
           <h1 id="page-title" tabindex="-1">{{ title }}</h1>
           <div class="subtitle">
-            <span v-if="snapshot">更新于 {{ timeText(snapshot.server_time) }}</span><span v-else>正在读取私有快照</span>
+            <span v-if="snapshot">更新于 {{ timeText(snapshot.server_time) }}</span><span v-else>正在读取快照</span>
             <span class="divider"></span>
-            <button @click="help?.showModal()"><ShieldCheck/>{{ secure ? 'HTTPS' : 'HTTP' }} 私网</button>
+            <button @click="help?.showModal()"><ShieldCheck/>{{ secure ? 'HTTPS' : 'HTTP' }} {{ readOnly ? '公网只读' : '私网' }}</button>
           </div>
         </div>
         <div class="actions">
@@ -339,10 +345,10 @@ onUnmounted(() => {
             </select>
           </label>
           <span>{{ sourceState(activeSource, view.now) }}</span>
-          <a class="text-link" href="#collectors">管理采集器<ChevronRight/></a>
+          <a v-if="!readOnly" class="text-link" href="#collectors">管理采集器<ChevronRight/></a>
         </div>
         <div v-if="page !== 'collectors' && view.warnings.length" class="notice" role="status"><AlertTriangle/><div><p v-for="msg in view.warnings" :key="msg">{{ msg }}</p></div></div>
-        <Collectors v-if="page === 'collectors'" :view="view" :busy="deciding || !!fetchError" :message="decisionMessage"
+        <Collectors v-if="!readOnly && page === 'collectors'" :view="view" :busy="deciding || !!fetchError" :message="decisionMessage"
           :selected="activeSource?.agent_id" @choose="switchSource" @decide="decide"/>
         <Overview v-if="page === 'overview'" :view="view" :error="!!fetchError"/>
         <Diagnostics v-if="page === 'diagnostics'" :view="view"/>
@@ -358,8 +364,9 @@ onUnmounted(() => {
       <footer>Observer Lite <ChevronRight/> 被动采集 <span class="divider"></span> 时间按浏览器本地时区显示</footer>
     </main>
     <dialog ref="help" aria-labelledby="private-title">
-      <div class="panel-head"><h2 id="private-title">私网访问说明</h2><button class="icon-button" aria-label="关闭" @click="help?.close()"><X/></button></div>
-      <p v-if="secure">方案 C 使用 Tailnet 内的 HTTPS。请核对域名、证书及私网连接。</p>
+      <div class="panel-head"><h2 id="private-title">{{ readOnly ? '公网只读访问说明' : '私网访问说明' }}</h2><button class="icon-button" aria-label="关闭" @click="help?.close()"><X/></button></div>
+      <p v-if="readOnly">当前经 Tunnel 访问。此账号仅可查看监控数据。请在受信任的私网入口批准或撤销采集器。</p>
+      <p v-else-if="secure">方案 C 使用 Tailnet 内的 HTTPS。请核对域名、证书及私网连接。</p>
       <p v-else>方案 A 通过 WireGuard 保护私网传输。HTTP 没有独立的应用层 TLS 身份验证，Cookie 不带 Secure 属性。请仅从可信设备访问并确认目标地址和 Tailnet 连接。</p>
       <p>会话 30 分钟后到期。页面每 15 秒读取一次数据库，Lite 每 30 秒采样。刷新不会触发网络探测。</p>
       <p>每个视角展示对应 Lite 看见的设备和选定路径。反向链路来自对端自己的上报。仅对端表示当前服务没有该设备的本机注册记录，无法判断设备是否安装软件。在线状态独立于流量活动和密钥到期时间。快照过期后，节点状态显示未知。</p>

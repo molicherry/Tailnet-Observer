@@ -15,7 +15,8 @@ $sources = @(
     'scripts/start-lite-auto.ps1',
     'scripts/register-lite-task.ps1',
     'docs/SYSTEMD.md',
-    'docs/PRIVATE-RUNTIME.md'
+    'docs/PRIVATE-RUNTIME.md',
+    'docs/TUNNEL.md'
 )
 $payload = @('observer-server', 'observer-lite.exe') + @($sources | ForEach-Object { Split-Path -Leaf $_ })
 foreach ($source in $sources) {

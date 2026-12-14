@@ -252,6 +252,24 @@ func (s *Store) Register(ctx context.Context, agentID, instanceID string, bindin
 	})
 }
 
+// CheckRegistration is read-only. A request for a fallback grant must never
+// create, modify or infer a registration from the proposed public host.
+func (s *Store) CheckRegistration(ctx context.Context, agentID, instanceID, nodeID, tailnetID string) error {
+	var matches bool
+	err := s.reader.QueryRowContext(ctx, `SELECT instance_id=? AND node_id=? AND tailnet_id=?
+		FROM agents CROSS JOIN server_tailnet WHERE agent_id=?`, instanceID, nodeID, tailnetID, agentID).Scan(&matches)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrUnregistered
+	}
+	if err != nil {
+		return fmt.Errorf("check existing registration: %w", err)
+	}
+	if !matches {
+		return ErrConflict
+	}
+	return nil
+}
+
 func verifyBinding(ctx context.Context, tx *sql.Tx, agentID, instanceID string, b protocol.TailnetBinding) error {
 	var matches bool
 	err := tx.QueryRowContext(ctx, `SELECT instance_id=? AND node_id=? AND control_url=? AND tailnet_id=?

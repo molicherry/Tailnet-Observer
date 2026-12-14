@@ -136,7 +136,7 @@ func (a *dashboardAPI) read(w http.ResponseWriter, r *http.Request, now time.Tim
 			data, err = rangedHistory(r.Context(), a.db, cfg, peer, now, window)
 		}
 	} else if agent != "" {
-		data, err = sourceSnapshot(r.Context(), a.db, a.cfg, agent, a.now, true)
+		data, err = sourceSnapshot(r.Context(), a.db, a.cfg, agent, a.now, !a.public)
 	} else {
 		data, err = a.snapshot(r.Context())
 	}

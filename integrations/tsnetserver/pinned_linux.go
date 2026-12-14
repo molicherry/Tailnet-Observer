@@ -8,6 +8,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/molicherry/Tailnet-Observer/pkg/sdk"
 	"golang.org/x/sys/unix"
 )
 
@@ -68,6 +69,9 @@ func openPinned(ctx context.Context, src netip.Addr, dst netip.AddrPort) (net.Co
 	}
 	conn, err := dial.DialContext(ctx, family, dst.String())
 	if err != nil {
+		if ctx.Err() == nil && !errors.Is(err, errPinnedRoute) && (errors.Is(err, unix.ENETUNREACH) || errors.Is(err, unix.EHOSTUNREACH) || errors.Is(err, unix.ETIMEDOUT) || isConnectTimeout(err)) {
+			return nil, sdk.ErrTailnetUnreachable
+		}
 		return nil, errPinnedRoute
 	}
 	local, okLocal := conn.LocalAddr().(*net.TCPAddr)

@@ -61,6 +61,11 @@ flowchart TB
 
 ### 3.2 独立 Tunnel Origin 隔离（`T76`）
 
+[ADR-0020](adr/0020-tunnel-origins.md) 定义 Phase 2 的 Linux 隔离入口。
+`serve ABSOLUTE_DIR --origins` 需要明确的[本机配置](TUNNEL.md)。每个入口各自绑定专用接口与地址，
+核验实际连接器来源和唯一 Host。独立 Web 账户只获授监控读取权限。Lite 在成功私网
+上报后，经同一私网绑定获取限时上报授权。私网不可达不会自动开启任何入口。
+
 - 当且仅当用户显式开启公网 Web 或公网备用遥测时，启动绑定隔离网络 `observer-origin`（仅供 `cloudflared` 访问）的独立 Origin Listener。
 - Origin Listener 与 `tsnet` Listener 严格区分路由表与鉴权中间件：
   - 公网备用遥测路由仅接受已完成 Tailnet 绑定的已注册 Agent 上传有界遥测并返回 ACK，严禁初始注册、凭据签发/轮换、策略拉取或诊断指令下发；

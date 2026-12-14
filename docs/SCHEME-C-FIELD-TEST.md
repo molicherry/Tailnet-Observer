@@ -5,6 +5,8 @@ Windows Lite 通过同一 Tailnet 访问 Linux 临时节点上的 HTTPS 服务�
 修改 DNS、开启公网监听或改变现有 VPN 配置。仓库依据为 ADR-0009 和 PRD
 D06、T40、T54、T75、AT01、AT23、G05、G07。
 
+[双栈实测记录](../test/phase2/SCHEME-C-2026-12-14.md)列出运行身份、逐项结果和未覆盖条件。
+
 ## 申请证书前
 
 **公开信任证书中的域名和 SAN 可能永久留在证书透明度（CT）公共日志中。**

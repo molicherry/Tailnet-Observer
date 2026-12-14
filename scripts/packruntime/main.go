@@ -14,7 +14,7 @@ import (
 
 var members = [...]string{
 	"observer-server", "observer-lite.exe", "observer-server.service", "observer-agent-lite.service",
-	"install-server.sh", "start-lite-auto.ps1", "register-lite-task.ps1", "SYSTEMD.md", "PRIVATE-RUNTIME.md", "SHA256SUMS",
+	"install-server.sh", "start-lite-auto.ps1", "register-lite-task.ps1", "SYSTEMD.md", "PRIVATE-RUNTIME.md", "TUNNEL.md", "SHA256SUMS",
 }
 
 func main() {

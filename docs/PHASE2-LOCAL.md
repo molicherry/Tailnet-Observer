@@ -109,6 +109,7 @@ Server 授权独立节点并配对单个 Windows Lite。常驻模式使用专用
 [首装、手动配对和服务重启已通过实测](../test/phase2/PRIVATE-RUNTIME-2026-12-13.md)。
 Linux 套件内嵌[私网面板](PRIVATE-RUNTIME.md#私网监控面板)，从已配对的读取节点查看最新快照和
 [单向路径历史](PRIVATE-RUNTIME.md#单向路径历史)。本地导入的裸快照没有会话采样证据，不生成历史区间。
-自动配对实网、长稳、完整凭据轮换与撤销、方案 C 实网、Tunnel、长期汇总和通用 CLI 仍待验证或交付。继续按
+[方案 C 双栈实测](../test/phase2/SCHEME-C-2026-12-14.md)已通过。[监控库 v3 私网升级](../test/phase2/PRIVATE-UPGRADE-2026-12-14.md)及
+[Tunnel 隔离网络四种组合](../test/phase2/TUNNEL-2026-12-14.md)已通过。常驻首次自动配对、长稳、完整凭据轮换与撤销、DNS-01 续期和公网端到端仍需分别验证。继续按
 [Phase 0 退出评审](PHASE0-EXIT-REVIEW.md) 跟踪。Android 与 Windows 工具条件可用
 [只读清点脚本](../test/phase0/LOCAL-CHECK.md) 检查。

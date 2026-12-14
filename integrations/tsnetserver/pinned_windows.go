@@ -9,6 +9,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/molicherry/Tailnet-Observer/pkg/sdk"
 	"golang.org/x/sys/windows"
 	"tailscale.com/tsconst"
 )
@@ -105,6 +106,9 @@ func openPinned(ctx context.Context, src netip.Addr, dst netip.AddrPort) (net.Co
 	if err != nil {
 		if errors.Is(err, errPinnedRoute) {
 			return nil, errPinnedRoute
+		}
+		if ctx.Err() == nil && (errors.Is(err, windows.WSAENETUNREACH) || errors.Is(err, windows.WSAEHOSTUNREACH) || errors.Is(err, windows.WSAETIMEDOUT) || isConnectTimeout(err)) {
+			return nil, sdk.ErrTailnetUnreachable
 		}
 		return nil, errors.New("pinned Tailnet TCP connection failed")
 	}

@@ -19,3 +19,8 @@ func serviceHandler(_ context.Context, _ string, cfg *listenerConfig, db *storag
 func approveBrowser(context.Context, string, string) error {
 	return errors.New("web-approve requires the Linux private dashboard build")
 }
+
+func runOrigins(context.Context, string, *listenerConfig, *storage.Store) (func() error, error) {
+	return nil, server.ErrOrigin
+}
+func initOriginWeb(context.Context, string, string, string) error { return server.ErrOrigin }

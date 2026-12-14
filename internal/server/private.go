@@ -29,14 +29,14 @@ type PrivateConfig struct {
 	AgentDigest, ReaderDigest [sha256.Size]byte
 	Collectors                *storage.CollectorAccess // optional, only for the persistent private listener
 	ServerIP                  string                   // pinned private IP for the administrator's join command
+	Fallback                  *FallbackAccess          // nil unless the operator enables the separate origin runtime
 }
 
 type privateAPI struct {
-	cfg          PrivateConfig
-	db           *storage.Store
-	mu           sync.Mutex
+	cfg PrivateConfig
+	db  *storage.Store
+	uploadBudget
 	host         string
-	uploads      map[string]uploadBucket
 	joinLimit    webBudget
 	verifyLimit  webBudget
 	historyLimit webBudget
@@ -57,10 +57,16 @@ func NewPrivateHandler(db *storage.Store, cfg PrivateConfig) (http.Handler, erro
 	if cfg.Collectors != nil && (!cfg.Collectors.BoundTo(WebScope(cfg)) || ingest.ValidCollectorID(cfg.AgentID)) {
 		return nil, errors.New("invalid collector authorization scope")
 	}
+	if cfg.Fallback != nil && !cfg.Fallback.boundTo(db, cfg) {
+		return nil, errors.New("invalid fallback authorization scope")
+	}
 	api := &privateAPI{cfg: cfg, db: db, host: target.Host, historyLimit: historyBudget(), joinLimit: webBudget{max: 300, period: time.Minute}, verifyLimit: webBudget{max: 2400, period: time.Minute}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/v1/agents/register", api.register)
 	mux.HandleFunc("POST /api/v1/telemetry/batch", api.ingest)
+	if cfg.Fallback != nil {
+		mux.HandleFunc("POST /api/v1/telemetry/fallback", api.authorizeFallback)
+	}
 	mux.HandleFunc("GET /api/v1/nodes", api.nodes)
 	mux.HandleFunc("GET /api/v1/links", api.currentLinks)
 	mux.HandleFunc("GET /api/v1/topology", api.currentLinks)
@@ -148,7 +154,12 @@ type uploadBucket struct {
 	available float64
 }
 
-func (a *privateAPI) allowAgentUpload(agent string, now time.Time) bool {
+type uploadBudget struct {
+	mu      sync.Mutex
+	uploads map[string]uploadBucket
+}
+
+func (a *uploadBudget) allowAgentUpload(agent string, now time.Time) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	const rate = protocol.MaxAgentEventsPerSec
@@ -180,7 +191,18 @@ func (a *privateAPI) ingest(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !a.allowAgentUpload(writer.agent, time.Now()) {
+	limit := &a.uploadBudget
+	if a.cfg.Fallback != nil {
+		limit = &a.cfg.Fallback.uploads
+	}
+	submitSnapshot(w, r, a.db, limit, writer, func(b protocol.TailnetBinding) bool { return writer.matches(b, r.RemoteAddr) }, nil)
+}
+
+// Both channels commit the original private namespace and digest. The
+// transport changes neither the observed path nor the idempotency key.
+func submitSnapshot(w http.ResponseWriter, r *http.Request, db *storage.Store, limit *uploadBudget, writer privateWriter,
+	matches func(protocol.TailnetBinding) bool, authorized func() bool) {
+	if !limit.allowAgentUpload(writer.agent, time.Now()) {
 		w.Header().Set("Retry-After", "1")
 		http.Error(w, "slow down", http.StatusTooManyRequests)
 		return
@@ -206,7 +228,7 @@ func (a *privateAPI) ingest(w http.ResponseWriter, r *http.Request) {
 	}
 	ns, k := writer.ns, b.IdempotencyKey
 	if k.AgentID != writer.agent || k.InstanceID != ns.InstanceID || b.TargetNamespaceKey != ns.Key() ||
-		!writer.matches(b.Node.Binding, r.RemoteAddr) {
+		!matches(b.Node.Binding) {
 		writeError(w, storage.ErrConflict)
 		return
 	}
@@ -217,7 +239,10 @@ func (a *privateAPI) ingest(w http.ResponseWriter, r *http.Request) {
 	var ack protocol.BatchAck
 	err = writer.commit(r.Context(), func() error {
 		var ingestErr error
-		ack, ingestErr = a.db.Ingest(r.Context(), b)
+		if authorized != nil && !authorized() {
+			return storage.ErrCollectorDenied
+		}
+		ack, ingestErr = db.Ingest(r.Context(), b)
 		return ingestErr
 	})
 	if err != nil {

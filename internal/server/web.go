@@ -30,6 +30,7 @@ type dashboardAPI struct {
 	assets                  fs.FS
 	host, origin, cookie    string
 	secure                  bool
+	public                  bool
 	now                     func() time.Time
 	sessions                webSessions
 	apiLimit, passwordLimit webBudget
@@ -88,16 +89,18 @@ func (a *dashboardAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.Set("Cross-Origin-Opener-Policy", "same-origin")
 	}
 	h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
-	if !strings.EqualFold(r.Host, a.host) || (r.TLS != nil) != a.secure || r.URL.RawQuery != "" || r.URL.ForceQuery ||
+	if !strings.EqualFold(r.Host, a.host) || (!a.public && (r.TLS != nil) != a.secure) || r.URL.RawQuery != "" || r.URL.ForceQuery ||
 		r.URL.RawPath != "" || len(r.Header.Values("Authorization")) != 0 ||
 		(len(r.Header.Values("Origin")) != 0 && !singleHeader(r, "Origin", a.origin)) {
 		http.Error(w, "wrong listener", http.StatusForbidden)
 		return
 	}
-	peer, err := a.cfg.WhoIs(r.Context(), r.RemoteAddr)
-	if err != nil || peer != a.cfg.ReaderNodeID {
-		http.Error(w, "peer rejected", http.StatusForbidden)
-		return
+	if !a.public {
+		peer, err := a.cfg.WhoIs(r.Context(), r.RemoteAddr)
+		if err != nil || peer != a.cfg.ReaderNodeID {
+			http.Error(w, "peer rejected", http.StatusForbidden)
+			return
+		}
 	}
 	if !strings.HasPrefix(r.URL.Path, webPrefix) {
 		a.asset(w, r)
@@ -111,6 +114,19 @@ func (a *dashboardAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	now := a.now()
 	if !a.apiLimit.allow(now) {
 		slowDown(w)
+		return
+	}
+	if a.public {
+		// Keep an explicit allowlist. New private actions never become public
+		// by being added to the private switch below.
+		switch r.Method + " " + r.URL.Path {
+		case "GET " + webPrefix + "session":
+			a.session(w, r, now)
+		case "POST " + webPrefix + "login", "POST " + webPrefix + "logout":
+			a.authenticate(w, r, now)
+		default:
+			a.read(w, r, now)
+		}
 		return
 	}
 	switch r.Method + " " + r.URL.Path {

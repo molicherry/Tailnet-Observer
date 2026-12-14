@@ -2,12 +2,14 @@
 
 # Tailnet Observer（简体中文简介）
 
-> **Phase 2 开发中。** [常驻试用包](../PRIVATE-RUNTIME.md)支持一个 Windows Lite 采集端与 [Linux systemd 服务](../SYSTEMD.md)配对。默认方案 A 仅通过已验证的 Tailnet 通道使用 HTTP。可选方案 C 使用自有域名和公共 CA 证书启用 HTTPS。[手动配对与服务重启](../../test/phase2/PRIVATE-RUNTIME-2026-12-13.md)已通过实测。方案 A 还支持使用 Talus Connect 0.5.0 完成首次配对。自动配对实网和长稳验证待完成。
+> **Phase 2 开发中。** [常驻试用包](../PRIVATE-RUNTIME.md)支持一个 Windows Lite 采集端与 [Linux systemd 服务](../SYSTEMD.md)配对。默认方案 A 仅通过已验证的 Tailnet 通道使用 HTTP。可选方案 C 使用自有域名和公共 CA 证书启用 HTTPS。[手动配对与服务重启](../../test/phase2/PRIVATE-RUNTIME-2026-12-13.md)已通过实测。方案 A 还支持使用 Talus Connect 0.5.0 完成首次配对。[临时方案 C 节点](../../test/phase2/SCHEME-C-2026-12-14.md)已使用 Talus Connect 0.6.0 通过 IPv4 和 IPv6 实测。常驻节点首次自动配对和长稳验证待完成。
 >
 > Linux 试用包内嵌[私网监控面板](../../web/README.md)。在配对的读取节点登录后，可按 Tailscale 机器名、稳定 ID 或 IP 搜索，筛选在线和离线节点，分别查看密钥过期标记与链路活动。请先升级 Server，再升级 Lite 以获取[这些信息](../adr/0014-lite-node-presence.md)。
 > 在「采集器」页为现有服务[接入其他 Windows 或 Linux Lite](../PRIVATE-RUNTIME.md#多采集器接入)，逐台批准上报权限。原读取端可以切换采集视角，在[方向矩阵](../adr/0016-private-collectors.md)对照两个方向并查看各自的历史。缺少反向证据时显示未观测。Windows 命令 `lite-collectors` 查看采集情况，`lite-links` 读取一个来源，追加 `--list` 会显示名称和 ID。
 >
 > [诊断与历史](../PRIVATE-RUNTIME.md#基础诊断和自检)支持核对密钥过期、反复转中继及 24 小时、7 天和自定义单向记录。[监控库 v3 升级](../SYSTEMD.md#更新停止和恢复)会汇总仍保留的观测。用 `go run ./cmd/observer-cli doctor` 自检本机状态。私网链路见[方案 A 跨主机实测](../../test/phase0/SCHEME-A-CROSS-HOST-2026-12-12.md)。公共证书要求见[方案 C 验证](../SCHEME-C-FIELD-TEST.md)。
+>
+> [公网只读 Web 和备用上报](../TUNNEL.md)分别授权，默认关闭。Linux Server 需要独立的隔离监听器。Windows 和 Linux Lite 通过公网 HTTPS 上报前还需获得独立的短期授权。参见[隔离验证结果](../../test/phase2/TUNNEL-2026-12-14.md)和[私网 v3 升级记录](../../test/phase2/PRIVATE-UPGRADE-2026-12-14.md)。
 >
 > 参见 [Phase 0 有条件准出评审](../PHASE0-EXIT-REVIEW.md)、[Phase 1 协议与 SDK](../adr/0003-phase1-protocol-sdk-freeze.md) 及[路线图](../ROADMAP.md)。
 

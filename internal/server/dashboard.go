@@ -83,7 +83,7 @@ func projectPresence(p protocol.NodePresence, fresh bool) dashboardPresence {
 const liteInterval = 30 * time.Second
 
 func (a *dashboardAPI) snapshot(ctx context.Context) (dashboardView, error) {
-	return sourceSnapshot(ctx, a.db, a.cfg, "", a.now, true)
+	return sourceSnapshot(ctx, a.db, a.cfg, "", a.now, !a.public)
 }
 
 // Both readers use one evidence window and one trusted instance selection.

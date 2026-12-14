@@ -14,6 +14,11 @@ import (
 
 var errPinnedRoute = errors.New("cannot confirm the local Tailscale interface and route")
 
+func isConnectTimeout(err error) bool {
+	var op *net.OpError
+	return errors.As(err, &op) && op.Op == "dial" && op.Timeout()
+}
+
 type pinnedDialer struct {
 	requireServerProof bool
 	self               verifier

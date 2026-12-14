@@ -30,3 +30,4 @@
 - [0017-lite-diagnostics.md](0017-lite-diagnostics.md) — Lite 基础诊断、来源选择和只读自检
 - [0018-history-rollups.md](0018-history-rollups.md) — 单向历史的时间窗口、迟到重算和分层汇总
 - [0019-transient-field-identity.md](0019-transient-field-identity.md) — 方案 C 跨主机测试的临时非共享身份
+- [0020-tunnel-origins.md](0020-tunnel-origins.md) — 独立 Tunnel 入口与私网授权的短期上报凭据

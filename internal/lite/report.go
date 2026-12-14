@@ -70,6 +70,11 @@ func Report(ctx context.Context, policy sdk.DialPolicyConfig, token protocol.Sec
 		}
 		return empty, rejected
 	}
+	return uploadSnapshot(ctx, client, token, batch)
+}
+
+func uploadSnapshot(ctx context.Context, client *sdk.VerifiedHTTPClient, token protocol.SecretString, batch protocol.TelemetryBatch) (protocol.BatchAck, error) {
+	var empty protocol.BatchAck
 	up, err := sdk.NewHTTPUploader(sdk.HTTPUploaderConfig{
 		Client: client, Credentials: protocol.CredentialInput{Token: token}, UseGzip: true,
 	})

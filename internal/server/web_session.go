@@ -117,6 +117,7 @@ func (a *dashboardAPI) setCookie(w http.ResponseWriter, s webSession, now time.T
 }
 
 type sessionView struct {
+	ReadOnly    bool   `json:"read_only,omitempty"`
 	State       string `json:"state"`
 	Username    string `json:"username,omitempty"`
 	CSRF        string `json:"csrf"`
@@ -130,7 +131,7 @@ func (a *dashboardAPI) session(w http.ResponseWriter, r *http.Request, now time.
 		s, _ = a.sessions.issue("", "", now)
 		a.setCookie(w, s, now)
 	}
-	view := sessionView{State: "authenticated", Username: s.username, CSRF: s.csrf, ExpiresIn: int(s.expires.Sub(now) / time.Second)}
+	view := sessionView{State: "authenticated", ReadOnly: a.public, Username: s.username, CSRF: s.csrf, ExpiresIn: int(s.expires.Sub(now) / time.Second)}
 	if s.username == "" {
 		account, deadline, err := a.accounts.Account(r.Context(), s.fingerprint(), now)
 		if err != nil {
@@ -140,6 +141,9 @@ func (a *dashboardAPI) session(w http.ResponseWriter, r *http.Request, now time.
 		switch {
 		case account.Username != "":
 			view.State = "login"
+		case a.public:
+			http.Error(w, "account unavailable", http.StatusServiceUnavailable)
+			return
 		case now.Before(deadline):
 			view.State = "setup"
 			view.ExpiresIn = min(view.ExpiresIn, int(deadline.Sub(now)/time.Second))

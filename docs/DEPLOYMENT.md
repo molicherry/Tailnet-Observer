@@ -1,5 +1,9 @@
 # DEPLOYMENT.md — 部署拓扑、A/C 模式与 FlClash 接入指南
 
+> Phase 2 实际提供的可选公网入口见[只读 Web 和备用上报](TUNNEL.md)（D06、T53、T76）。
+> 两个入口独立授权、默认关闭。需由管理员准备同机专用网络和云端路由。
+> 禁止把现有私网监听、初始化接口、Manager 或 Runner 直接接入 Tunnel。
+
 > [私网监控面板](PRIVATE-RUNTIME.md#私网监控面板)随 Linux 常驻试用包构建，复用现有 tsnet 监听。面板只允许配对的读取节点访问，初次建号需通过本地授权。依据 D06、T1、T11、T54、T67、ADR-0012。
 
 > **Phase 2 常驻试用**可按 [Linux systemd 首装与恢复](SYSTEMD.md)和[私有运行指南](PRIVATE-RUNTIME.md)配对一个 Windows Lite。默认使用方案 A，启用方案 C 需自有域名及公共 CA 证书。[手动配对与服务重启](../test/phase2/PRIVATE-RUNTIME-2026-12-13.md)已通过实测。自动配对实网与长稳验证待完成。

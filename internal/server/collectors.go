@@ -173,7 +173,7 @@ func (a *privateAPI) collectors(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *dashboardAPI) decideCollector(w http.ResponseWriter, r *http.Request, now time.Time) {
-	if a.cfg.Collectors == nil {
+	if a.public || a.cfg.Collectors == nil {
 		http.NotFound(w, r)
 		return
 	}

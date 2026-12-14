@@ -90,7 +90,7 @@ func (a *dashboardAPI) authenticate(w http.ResponseWriter, r *http.Request, now 
 		return
 	}
 	if r.URL.Path == webPrefix+"setup" {
-		if !a.now().Before(deadline) || user.Username != "" {
+		if a.public || !a.now().Before(deadline) || user.Username != "" {
 			http.Error(w, "setup unavailable", http.StatusForbidden)
 			return
 		}
@@ -134,5 +134,5 @@ func (a *dashboardAPI) authenticate(w http.ResponseWriter, r *http.Request, now 
 		return
 	}
 	a.setCookie(w, next, now)
-	respond(w, sessionView{State: "authenticated", Username: next.username, CSRF: next.csrf, ExpiresIn: int(loginLifetime / time.Second)})
+	respond(w, sessionView{State: "authenticated", ReadOnly: a.public, Username: next.username, CSRF: next.csrf, ExpiresIn: int(loginLifetime / time.Second)})
 }

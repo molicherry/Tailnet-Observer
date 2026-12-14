@@ -60,7 +60,7 @@ function submit() {
         </svg>
       </div>
       <div class="welcome-copy">
-        <div class="eyebrow"><span class="dot"></span> PRIVATE NETWORK</div>
+        <div class="eyebrow"><span class="dot"></span> {{ session?.read_only ? 'READ-ONLY ACCESS' : 'TAILNET OBSERVER' }}</div>
         <h1>看清每一条可见链路。</h1>
         <p>从一台设备出发，查看 Tailnet 节点、活动路径和采集状态。</p>
       </div>
@@ -84,6 +84,7 @@ function submit() {
         </template>
         <template v-else-if="session">
           <p class="subtle" v-if="first"><Check :size="16"/> 浏览器已获授权。请在 {{ countdown }}内设置登录凭据。</p>
+          <p v-else-if="session?.read_only" class="subtle">可查看节点、链路、历史和基础诊断。</p>
           <p v-else class="subtle">使用此 Observer Server 的本地账户继续。</p>
           <form @submit.prevent="submit">
             <label for="name">用户名</label>
@@ -106,9 +107,13 @@ function submit() {
         </button>
         <div class="access-notice">
           <ShieldCheck/>
-          <div><strong>仅限 Tailnet 私网 · {{ secure ? 'HTTPS' : 'HTTP' }}</strong>
+          <div v-if="session?.read_only"><strong>公网只读 · HTTPS</strong>
+            <p>请使用独立的只读账号登录。请勿输入私网管理员密码或采集器凭据。</p>
+          </div>
+          <div v-else-if="session"><strong>仅限 Tailnet 私网 · {{ secure ? 'HTTPS' : 'HTTP' }}</strong>
             <p>{{ secure ? '请确认私网连接、域名与证书有效。' : '连接由 WireGuard 保护，HTTP 不提供独立 TLS 验证。请仅在可信设备上确认 Tailnet 连接和目标地址后使用。' }}</p>
           </div>
+          <div v-else><strong>监控面板</strong><p>连接后请先确认当前访问方式。</p></div>
         </div>
       </div>
     </section>
