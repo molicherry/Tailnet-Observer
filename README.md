@@ -9,7 +9,9 @@
 >
 > Use [diagnostics and history](docs/PRIVATE-RUNTIME.md#基础诊断和自检) to check expired keys, review repeated relay transitions, and compare 24 hours, 7 days or custom time ranges. The [v3 upgrade](docs/SYSTEMD.md#更新停止和恢复) rolls up retained observations. Run `go run ./cmd/observer-cli doctor` for a local status check. The [Scheme A field test](test/phase0/SCHEME-A-CROSS-HOST-2026-12-12.md) covers the private data path. See [Scheme C verification](docs/SCHEME-C-FIELD-TEST.md) for public certificate requirements.
 >
-> [Read-only Web and fallback uploads](docs/TUNNEL.md) are separate opt-ins. Both default to off. The Linux Server needs isolated listeners. Windows and Linux Lite require a separate, short-lived grant before sending any batch through the public HTTPS route. See the [isolated test results](test/phase2/TUNNEL-2026-12-14.md) and [private v3 upgrade](test/phase2/PRIVATE-UPGRADE-2026-12-14.md).
+> [Read-only Web and fallback uploads](docs/TUNNEL.md) are separate opt-ins. Both default to off. The Linux Server needs isolated listeners. Windows and Linux Lite require a separate, short-lived grant before sending any batch through the public HTTPS route. The [public HTTPS test](test/phase2/TUNNEL-2026-12-14.md) used synthetic data and simulated private connection failures. The [v3 upgrade](test/phase2/PRIVATE-UPGRADE-2026-12-14.md) kept the live service private.
+>
+> The [Phase 2 checklist](docs/PHASE2-EXIT-REVIEW.md) still requires a Scheme A test on a Tailnet with both MagicDNS and HTTPS Certificates disabled.
 >
 > See the [Phase 0 conditional exit](docs/PHASE0-EXIT-REVIEW.md), [Phase 1 protocol and SDK](docs/adr/0003-phase1-protocol-sdk-freeze.md) and [roadmap](docs/ROADMAP.md).
 

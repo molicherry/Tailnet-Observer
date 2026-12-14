@@ -9,7 +9,9 @@
 >
 > [诊断与历史](../PRIVATE-RUNTIME.md#基础诊断和自检)支持核对密钥过期、反复转中继及 24 小时、7 天和自定义单向记录。[监控库 v3 升级](../SYSTEMD.md#更新停止和恢复)会汇总仍保留的观测。用 `go run ./cmd/observer-cli doctor` 自检本机状态。私网链路见[方案 A 跨主机实测](../../test/phase0/SCHEME-A-CROSS-HOST-2026-12-12.md)。公共证书要求见[方案 C 验证](../SCHEME-C-FIELD-TEST.md)。
 >
-> [公网只读 Web 和备用上报](../TUNNEL.md)分别授权，默认关闭。Linux Server 需要独立的隔离监听器。Windows 和 Linux Lite 通过公网 HTTPS 上报前还需获得独立的短期授权。参见[隔离验证结果](../../test/phase2/TUNNEL-2026-12-14.md)和[私网 v3 升级记录](../../test/phase2/PRIVATE-UPGRADE-2026-12-14.md)。
+> [公网只读 Web 和备用上报](../TUNNEL.md)分别授权，默认关闭。Linux Server 需要独立的隔离监听器。Windows 和 Linux Lite 通过公网 HTTPS 上报前还需获得独立的短期授权。[公网 HTTPS 实测](../../test/phase2/TUNNEL-2026-12-14.md)使用合成数据，模拟私网连接失败。[v3 升级](../../test/phase2/PRIVATE-UPGRADE-2026-12-14.md)后的常驻服务仍只对私网开放。
+>
+> [Phase 2 验收清单](../PHASE2-EXIT-REVIEW.md)还缺一项实测。方案 A 需在同时关闭 MagicDNS 和 HTTPS Certificates 的 Tailnet 上验证。
 >
 > 参见 [Phase 0 有条件准出评审](../PHASE0-EXIT-REVIEW.md)、[Phase 1 协议与 SDK](../adr/0003-phase1-protocol-sdk-freeze.md) 及[路线图](../ROADMAP.md)。
 

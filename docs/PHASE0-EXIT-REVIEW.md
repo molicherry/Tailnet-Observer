@@ -30,7 +30,7 @@
 | `G04` | `IN_PROGRESS` | 交叉编译、Wintun 锁定与验签、SHA-256 清单脚本、服务宿主竞态测试 | Windows x64 自检未就绪，独立核对已安装客户端的 DLL | Full 后端、GUI、安装器与完整 `AT11` 验收 |
 | `G05` | `IN_PROGRESS` | HuJSON/ETag/412/OAuth 原型全绿（含 HTTP/1.1 锁定与空体拦截），方案 C 域名绑定、证书预检与双栈 HTTPS 往返 | 官方 API 最小三 scope、ETag 条件写入、412 冲突中止、HuJSON 注释保留与回滚，另有 Windows Lite 方案 A 同机及跨主机到 Linux 的注册、上报与读回、方案 C 双栈公共 CA 直拨 | 关闭官方 HTTPS Certificates 与 MagicDNS 的专门环境及 DNS-01 续期 |
 | `G06` | `IN_PROGRESS` | 状态机、崩溃恢复、9 动作白名单、`T80` 回退、同号 TCP/UDP 端口对齐 | 真实 Debian 13 公网主机：`derper` TCP/UDP `28454` + Let's Encrypt 异地 TLS 握手与 STUN 可达（实测后已停机） | Runner 自身 `--verify-clients`、ACME DNS-01 签发/热加载、九动作编排与 `T80` 回退（Phase 4 实现） |
-| `G07` | `IN_PROGRESS` | 信任边界、Origin 隔离、时钟估计、队列、私有入口原型，方案 C 拒绝降级及重开后重新验证证书 | IPv4 与 IPv6 本机 WhoIs 和 Windows 路由复核，方案 A 同机及跨主机 IPv4 入站身份校验、权限隔离、重放与服务重连、方案 C 双栈 HTTPS 重开验证 | [隔离网络四组实测](../test/phase2/TUNNEL-2026-12-14.md)已通过，待核对真实公网链路与移动端防回环 |
+| `G07` | `IN_PROGRESS` | 信任边界、Origin 隔离、时钟估计、队列、私有入口原型，方案 C 拒绝降级及重开后重新验证证书 | IPv4 与 IPv6 本机 WhoIs 和 Windows 路由复核，方案 A 同机及跨主机 IPv4 入站身份校验、权限隔离、重放与服务重连、方案 C 双栈 HTTPS 重开验证及[隔离网络四组和双域名 HTTPS 实测](../test/phase2/TUNNEL-2026-12-14.md) | 待核对专网直连、真实断网和移动端防回环 |
 | `G08` | `IN_PROGRESS` | SQLite WAL/`VACUUM INTO` 基线 | 无 | 三模式实机资源对照（依赖 G01–G03 集成） |
 
 ---
@@ -53,10 +53,10 @@
 
 已在 Windows x64 运行只读自检。还需补齐客户端并验证安装器与服务注册、GUI 与 Shell 集成、系统级 TUN/VPN 与 RDP 双向连通、`wintun.dll` 运行时加载、未签名应用的 SmartScreen 指引、能力表一致性及卸载。
 
-### 3.5 已解除 `G06` 节点宿主，仍缺 `G07` 域名联调与 Phase 4 Runner 能力
+### 3.5 已解除 `G06` 节点宿主，仍缺 `G07` 专网直连与 Phase 4 Runner 能力
 
 - `G06`：已在一台可公网入站可达的 Debian 13 主机上验证 `derper` TCP/UDP `28454` + Let's Encrypt 证书外部可达（测试后已停机）。剩余待办不再是“有无节点主机”，而是 Phase 4 Runner 实现自身：同 revision `tailscaled` + `--verify-clients` 成员校验、Runner 自管 DNS-01 签发/热加载、九动作编排与 `T80` 超时回退（`AT16`–`AT18`、`AT31`、`AT32`）。
-- `G07`：已取得临时 Tunnel 域名和独立授权，隔离网络与来源限制实测见 [Tunnel 记录](../test/phase2/TUNNEL-2026-12-14.md)。继续跟踪受限公网链路、连接器直连、断网与 Android 防回环（`AT13`、`AT23`、`AT24`）。
+- `G07`：[Tunnel 双域名实测](../test/phase2/TUNNEL-2026-12-14.md)已验证只读 Web、独立备用凭据、HTTPS ACK 与重放去重。继续跟踪连接器专网直连、真实断网与 Android 防回环（`AT13`、`AT23`、`AT24`）。
 
 ### 3.6 缺 Flutter SDK（阻塞 `G03` 的 APK 组装）
 
