@@ -19,7 +19,9 @@ Windows amd64。Linux ARM64 需在构建和校验命令上均追加 `-LinuxArch 
 首次构建需要 npm 仓库或完整缓存。按 ADR-0012，只有 Linux 程序包含面板与前端许可，
 使用 `ts_omit_logtail,observer_web` 标签。服务器不需要 Node.js 或独立静态文件服务。
 构建输出位于 `build/private-runtime/` 和 `build/observer-private-runtime.zip`。
-校验脚本只读比对归档成员、摘要、Go 构建信息和受限服务指令。私钥、机器凭据、
+打包程序在 Windows 和 Linux 上均将归档内的 `observer-server` 标记为普通文件 0755，
+其余文件为 0644。解压后的权限还会受 `umask` 限制。校验脚本只读比对归档成员、
+权限、摘要、Go 构建信息和受限服务指令。私钥、机器凭据、
 状态目录、数据库和 Talus 配置均不应进入构建目录。每次构建只包含一个 Linux 架构。
 
 ## Linux 首装

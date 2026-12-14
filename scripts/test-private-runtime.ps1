@@ -30,6 +30,11 @@ try {
         throw 'Unexpected or missing archive member'
     }
     foreach ($entry in $zip.Entries) {
+        # Unix regular file, 0755 for the Linux binary and 0644 for everything else.
+        $wantMode = if ($entry.FullName -ceq 'observer-server') { 0x81ed } else { 0x81a4 }
+        if ((($entry.ExternalAttributes -shr 16) -band 0xffff) -ne $wantMode) {
+            throw "Unexpected Unix file type or permissions: $($entry.FullName)"
+        }
         $stream = $entry.Open()
         try {
             $digest = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($stream))

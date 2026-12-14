@@ -78,8 +78,19 @@ try {
         (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() + '  ' + (Split-Path -Leaf $file)
     }
     [IO.File]::WriteAllText($manifest, ($lines -join "`n") + "`n", [Text.Encoding]::ASCII)
-    # Package only the allowlist. Never recursively zip a local work directory.
-    Compress-Archive -LiteralPath ($files + $manifest) -DestinationPath $archive -Force
+    # Run the ZIP writer on the build host after the two cross-compiles.
+    # It packages only the allowlist and preserves Linux executable permissions.
+    $env:GOOS = go env GOHOSTOS
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot determine build host OS' }
+    $env:GOARCH = go env GOHOSTARCH
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot determine build host architecture' }
+    Push-Location -LiteralPath $repo
+    try {
+        go run -mod=readonly ./scripts/packruntime
+        if ($LASTEXITCODE -ne 0) { throw 'Cannot package private runtime' }
+    } finally {
+        Pop-Location
+    }
     & (Join-Path $PSScriptRoot 'test-private-runtime.ps1') -LinuxArch $LinuxArch
     Get-FileHash -LiteralPath $archive -Algorithm SHA256
 } finally {
