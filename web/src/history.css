@@ -1,0 +1,89 @@
+.link-history { padding-bottom: 17px }
+.link-history > :not(.panel-head) { margin-inline: var(--pad) }
+.link-history .panel-head { flex-wrap: wrap; gap: 6px 12px }
+.link-history h2, .history-legend dt, .trend-values span, .history-events li > div,
+.history-endpoints, .history-endpoints svg, .history-notes summary { display: flex; gap: 8px; align-items: center }
+.link-history h2 svg { color: var(--green); width: 20px; height: 20px }
+.link-history h2 span, .history-events h3 span { color: var(--muted); font-size: 13px; font-weight: 400; margin-left: 4px }
+.history-context { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 8px; font-size: 12px; color: var(--muted) }
+.history-endpoints { overflow-wrap: anywhere; min-width: 0; gap: 5px }
+.history-endpoints svg, .history-events li svg { color: #829297; width: 15px; height: 15px }
+.history-context > :last-child { margin-left: auto }
+.history-message { margin-block: 16px 0; display: flex; gap: 10px; font-size: 13px; color: #865722; flex-wrap: wrap }
+.history-totals { display: grid; grid-template-columns: repeat(4, 1fr); padding: 17px 0; margin-block: 18px 6px; border-radius: 11px; background: #f6f9f9 }
+.history-totals > div { padding: 0 18px; min-width: 0; border-left: 1px solid var(--line) }
+.history-totals > div:first-child { border: none }
+.history-totals dt { color: #4e6269; font-size: 13px }
+.history-totals dd { font-size: 23px; font-weight: 640; letter-spacing: -.4px; margin-block: 2px }
+.history-totals span, .trend-axis, .trend-ticks, .trend-nav { font-size: 12px; color: var(--muted) }
+.history-empty { padding: 24px 0 8px; text-align: center; color: var(--muted) }
+.history-empty svg { display: block; margin: 0 auto 8px; width: 24px; height: 24px }
+.history-empty p { font-size: 13px; margin-top: 5px }
+.trend { padding-top: 13px }
+.trend-head, .event-head, .history-legend > div { display: flex; align-items: center; justify-content: space-between; gap: 8px }
+.trend-head, .event-head { flex-wrap: wrap }
+.trend-range { display: flex; padding: 3px; background: #f0f4f5; border-radius: 9px }
+.trend-range button { font-size: 12px; min-height: 30px; padding: 0 13px; border-radius: 7px; color: #5d7077 }
+.trend-range [aria-pressed=true] { color: var(--green); background: white; box-shadow: 0 1px 4px #1c382c1a; font-weight: 600 }
+.trend-layout { display: grid; grid-template-columns: auto minmax(0,1fr); margin-top: 22px; gap: 13px }
+.trend-ticks, .trend-axis { display: flex; justify-content: space-between; line-height: 1; font-size: 11px }
+.trend-axis { flex-direction: column; align-items: end; margin: -5px 0 17px }
+.trend-ticks { margin-top: 11px }
+.trend-ticks span:first-child, .trend-ticks span:last-child { flex: 0 1 auto }
+.trend-bars { display: flex; gap: clamp(1px,.22vw,4px); height: 136px; position: relative }
+.trend-bars::after { content: ""; position: absolute; inset: 50% 0 auto; border-top: 1px dashed #b2c2c660; pointer-events: none }
+.trend-bars button { min-width: 0; flex: 1; height: 100%; border-radius: 3px; overflow: hidden }
+.trend-bars button[aria-pressed=true] { box-shadow: 0 0 0 1.5px var(--green) }
+.trend-bars button:focus-visible { z-index: 1; outline-width: 2px }
+.trend-bars svg { width: 100%; height: 100%; display: block; pointer-events: none }
+.trend-focus, .trend-nav, .trend-values { display: flex; align-items: center; flex-wrap: wrap; gap: 2px }
+.trend-focus { margin-top: 16px; padding: 7px 10px 7px 2px; gap: 4px 12px; border: 1px solid var(--line); border-radius: 11px }
+.trend-nav { flex-shrink: 0 }
+.trend-nav strong { color: var(--ink); font-weight: 550 }
+.trend-values { font-size: 12px; gap: 4px 14px; padding-left: 12px; border-left: 1px solid var(--line); color: var(--muted) }
+.trend-values span { gap: 6px }
+.trend-values b { color: var(--ink) }
+.history-legend { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 4%; margin-block: 16px 19px; font-size: 13px }
+.history-legend > div { flex-wrap: wrap; gap: 2px 5px }
+.history-legend dt { color: #54676f }
+.history-legend dd { font-weight: 550 }
+.history-legend .unavailable { color: var(--muted); font-size: 12px; font-weight: 400 }
+.history-legend svg rect, .trend-values svg circle { stroke: #183b4122; stroke-width: 1 }
+.history-events, .history-notes { border-top: 1px solid var(--line); padding-top: 15px }
+.history-events { margin-bottom: 16px }
+.history-events h3 { margin: 0; font-size: 15px }
+.history-events li { display: grid; grid-template-columns: minmax(210px,1fr) minmax(220px,1fr) minmax(145px,.8fr); gap: 8px; padding: 11px 0; align-items: center; font-size: 13px; color: var(--muted) }
+.history-events li + li { border-top: 1px solid #eef2f3 }
+.history-events li > div { color: var(--ink) }
+.history-events .return-time { color: var(--green); font-weight: 550 }
+.history-events .hint { margin-top: 8px }
+.history-notes { color: var(--muted); font-size: 12px }
+.history-notes summary { display: inline-flex; cursor: pointer; font-weight: 500 }
+.history-notes summary::after { content: "＋" }
+.history-notes[open] summary::after { content: "−" }
+.history-notes p { margin-top: 6px; max-width: 85ch }
+@media (max-width: 1100px) {
+  .history-totals > div { padding-inline: 12px }
+  .history-legend { grid-template-columns: repeat(2,minmax(0,1fr)) }
+  .history-context > :last-child { margin-left: 0 }
+}
+@media (max-width: 760px) {
+  .history-totals { grid-template-columns: repeat(2,1fr); row-gap: 17px }
+  .history-totals > div:nth-child(odd) { border: none }
+  .trend-values { border: none; padding-bottom: 3px }
+  .history-events li { grid-template-columns: 1fr; gap: 4px }
+  .trend-bars { height: 108px; gap: 1px }
+  .trend-layout { gap: 7px }
+}
+@media (max-width: 540px) {
+  .history-totals > div { padding-inline: 9px }
+  .history-totals dt, .history-totals span { font-size: 11px }
+  .history-totals span span { display: block }
+  .history-totals dd { font-size: 20px }
+  .history-legend { font-size: 12px; grid-template-columns: minmax(0,1fr); gap: 7px }
+  .trend-range button { padding-inline: 10px }
+  .trend-nav .icon-button { width: 38px; height: 38px }
+  .trend-ticks, .trend-axis { font-size: 10px }
+  .trend-axis { margin-bottom: 16px }
+  .trend-bars button { border-radius: 1px }
+}

@@ -3,6 +3,7 @@ import App from './App.vue'
 import './style.css'
 import './layout.css'
 import './dashboard.css'
+import './history.css'
 import './access.css'
 
 createApp(App).mount('#app')

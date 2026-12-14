@@ -10,6 +10,7 @@ import (
 	"math"
 	"time"
 
+	"github.com/molicherry/Tailnet-Observer/internal/history"
 	"github.com/molicherry/Tailnet-Observer/pkg/protocol"
 )
 
@@ -22,6 +23,10 @@ func (s *Store) Ingest(ctx context.Context, b *protocol.TelemetryBatch) (protoco
 		return protocol.BatchAck{}, err
 	}
 	digest, err := checkBatch(b)
+	if err != nil {
+		return protocol.BatchAck{}, err
+	}
+	frame, err := prepareFrame(b, received)
 	if err != nil {
 		return protocol.BatchAck{}, err
 	}
@@ -89,7 +94,10 @@ func (s *Store) Ingest(ctx context.Context, b *protocol.TelemetryBatch) (protoco
 				ack.AcceptedCount++
 			}
 		}
-		if quarantined {
+		if err := recordFrame(ctx, tx, b, frame, received); err != nil {
+			return err
+		}
+		if quarantined || (frame != nil && observed.Sub(received) > history.MaxLead) {
 			// Preserve raw evidence and the receipt, but exclude an untrusted
 			// time from live state. Receipts never depend on the client clock.
 			return nil

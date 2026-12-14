@@ -21,7 +21,7 @@ func initLite(context.Context, string, fieldOptions) error {
 func initLiteAuto(context.Context, string, string, []string) error {
 	return errors.New("lite-auto requires Windows")
 }
-func runLite(context.Context, string, bool) error {
+func runLite(context.Context, string, string, string) error {
 	return errors.New("persistent Lite requires Windows")
 }
 func checkLite(context.Context, string) error {

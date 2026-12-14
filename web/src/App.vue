@@ -50,6 +50,12 @@ function clearSession() {
   document.title = 'Tailnet Observer'
 }
 
+function sessionRejected() {
+  if (!signedIn.value) return
+  clearSession()
+  void checkSession()
+}
+
 function accept(s: Session) {
   session.value = s
   remaining.value = s.expires_in
@@ -144,8 +150,7 @@ async function refresh() {
     if (epoch !== active) return
     const code = err instanceof ApiError ? err.status : 0
     if (code === 401 || code === 403) {
-      clearSession()
-      await checkSession()
+      sessionRejected()
       return
     }
     fetchError.value = code === 429 ? '请求频繁，请稍后重试。' : '无法刷新，请检查私网连接。'
@@ -239,7 +244,7 @@ onUnmounted(() => {
         <div v-if="view.warnings.length" class="notice" role="status"><AlertTriangle/><div><p v-for="msg in view.warnings" :key="msg">{{ msg }}</p></div></div>
         <Overview v-if="page === 'overview'" :view="view" :error="!!fetchError"/>
         <KeepAlive><Nodes v-if="page === 'nodes'" :view="view"/></KeepAlive>
-        <NodeDetail v-if="page === 'detail'" :view="view" :id="current"/>
+        <NodeDetail v-if="page === 'detail'" :view="view" :id="current" :refreshed="snapshot!.server_time" @unauthorized="sessionRejected"/>
       </template>
       <div v-else class="empty panel" role="status">
         <RefreshCw v-if="loading" class="spin"/><WifiOff v-else/>

@@ -128,31 +128,35 @@ func checkSnapshot(ctx context.Context, policy sdk.DialPolicyConfig, ns protocol
 // Every read uses a new connection and must pass the same route and identity
 // checks as the upload, including the negative authorization tests.
 func readCheckNodes(ctx context.Context, policy sdk.DialPolicyConfig, token string, want int) ([]storage.Node, bool) {
-	client, err := sdk.NewVerifiedHTTPClient(policy)
-	if err != nil {
+	var nodes []storage.Node
+	if !readPinnedJSON(ctx, policy, token, "api/v1/nodes", want, &nodes) {
 		return nil, false
 	}
-	defer client.CloseIdleConnections()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, client.BaseURL.JoinPath("api/v1/nodes").String(), nil)
+	return nodes, true
+}
+
+func readPinnedJSON(ctx context.Context, policy sdk.DialPolicyConfig, token, route string, want int, out any) bool {
+	client, err := sdk.NewVerifiedHTTPClient(policy)
 	if err != nil {
-		return nil, false
+		return false
+	}
+	defer client.CloseIdleConnections()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, client.BaseURL.JoinPath(route).String(), nil)
+	if err != nil {
+		return false
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	resp, err := client.HTTPClient.Do(req)
 	if err != nil {
-		return nil, false
+		return false
 	}
 	const limit = protocol.MaxUncompressedBatchBytes + 8192
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if closeErr := resp.Body.Close(); err != nil || closeErr != nil || len(raw) > limit || resp.StatusCode != want {
-		return nil, false
+		return false
 	}
 	if want == http.StatusUnauthorized {
-		return nil, resp.Header.Get("WWW-Authenticate") == "Bearer" && string(raw) == "unauthorized\n"
+		return resp.Header.Get("WWW-Authenticate") == "Bearer" && string(raw) == "unauthorized\n"
 	}
-	var nodes []storage.Node
-	if json.Unmarshal(raw, &nodes) != nil {
-		return nil, false
-	}
-	return nodes, true
+	return json.Unmarshal(raw, out) == nil
 }

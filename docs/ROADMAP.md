@@ -1,8 +1,9 @@
 # ROADMAP.md — 开发阶段与 Phase 0 执行计划
 
-> Phase 2 开发中。[本地验证](PHASE2-LOCAL.md)覆盖 Lite 被动快照、SQLite 入库、节点查询与本机 WhoIs 身份比对。方案 A 已通过 [Windows 同机双节点](../test/phase0/SCHEME-A-2026-12-12.md)及 [Windows Lite 到 Linux 跨主机](../test/phase0/SCHEME-A-CROSS-HOST-2026-12-12.md)实测。[私网面板](../web/README.md)覆盖最新快照概览、节点列表和详情。关闭官方 HTTPS Certificates 和 MagicDNS 的专门环境验证、方案 C、Tunnel、链路矩阵及历史仍待完成。外部设备与域名补测清单见 [退出评审](PHASE0-EXIT-REVIEW.md) 第 6 节。
+> Phase 2 开发中。[本地验证](PHASE2-LOCAL.md)覆盖 Lite 被动快照、SQLite 入库、节点查询与本机 WhoIs 身份比对。方案 A 已通过 [Windows 同机双节点](../test/phase0/SCHEME-A-2026-12-12.md)及 [Windows Lite 到 Linux 跨主机](../test/phase0/SCHEME-A-CROSS-HOST-2026-12-12.md)实测。[私网面板](../web/README.md)覆盖最新快照概览、节点列表、详情和 [24 小时单向历史](adr/0013-lite-link-history.md)。关闭官方 HTTPS Certificates 和 MagicDNS 的专门环境验证、方案 C、Tunnel、链路矩阵及长期汇总仍待完成。外部设备与域名补测清单见 [退出评审](PHASE0-EXIT-REVIEW.md) 第 6 节。
 > [常驻试用包](PRIVATE-RUNTIME.md)支持 Windows Lite 周期采集和离线补传。[Linux 服务](SYSTEMD.md)首装、手动配对与服务重启已通过[实机验证](../test/phase2/PRIVATE-RUNTIME-2026-12-13.md)。自动配对实网、两端整机重启和断网恢复仍待验证。[方案 C 测试工具](SCHEME-C-FIELD-TEST.md)支持双栈直拨与证书预检，公共 CA 实网验收待执行。
 > [私网面板验证记录](../test/phase2/PRIVATE-WEB-2026-12-14.md)覆盖方案 A 服务升级、既有采集器连续上报、首次建号和登录后的概览、清单、节点详情及自动刷新。
+> [历史验证记录](../test/phase2/LINK-HISTORY-2026-12-14.md)记录监控库升级、迟到数据重算、单向时长与切换区间验证。
 > 权威依据：[PRD.md](../PRD.md)（第 13.1、14 节）
 
 ---

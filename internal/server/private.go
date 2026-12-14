@@ -31,12 +31,13 @@ type PrivateConfig struct {
 }
 
 type privateAPI struct {
-	cfg        PrivateConfig
-	db         *storage.Store
-	mu         sync.Mutex
-	host       string
-	lastRefill time.Time
-	available  float64
+	cfg          PrivateConfig
+	db           *storage.Store
+	mu           sync.Mutex
+	host         string
+	lastRefill   time.Time
+	available    float64
+	historyLimit webBudget
 }
 
 // NewPrivateHandler builds only the private routes. It must never be mounted on
@@ -51,11 +52,12 @@ func NewPrivateHandler(db *storage.Store, cfg PrivateConfig) (http.Handler, erro
 		cfg.AgentDigest == empty || cfg.ReaderDigest == empty {
 		return nil, errors.New("invalid private listener configuration")
 	}
-	api := &privateAPI{cfg: cfg, db: db, host: target.Host, available: protocol.MaxAgentEventsPerSec}
+	api := &privateAPI{cfg: cfg, db: db, host: target.Host, available: protocol.MaxAgentEventsPerSec, historyLimit: historyBudget()}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/v1/agents/register", api.register)
 	mux.HandleFunc("POST /api/v1/telemetry/batch", api.ingest)
 	mux.HandleFunc("GET /api/v1/nodes", api.nodes)
+	mux.HandleFunc("GET /api/v1/links/{peer}/history", api.history)
 	return mux, nil
 }
 
@@ -219,6 +221,8 @@ func badBody(w http.ResponseWriter, err error) {
 
 func writeError(w http.ResponseWriter, err error) {
 	switch {
+	case errors.Is(err, storage.ErrLinkUnavailable):
+		http.Error(w, "link unavailable", http.StatusNotFound)
 	case errors.Is(err, storage.ErrUnregistered):
 		http.Error(w, "registration required", http.StatusForbidden)
 	case errors.Is(err, storage.ErrConflict):

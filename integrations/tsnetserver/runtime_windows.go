@@ -199,13 +199,17 @@ func showWebAddress(parent context.Context, root string) error {
 	return nil
 }
 
-func runLite(ctx context.Context, root string, status bool) (err error) {
+func runLite(ctx context.Context, root, command, peer string) (err error) {
 	if err := checkLiteDir(root, false); err != nil {
 		return err
 	}
-	role := "writer"
-	if status {
-		role = "reader"
+	role := "reader"
+	switch command {
+	case "lite-run":
+		role = "writer"
+	case "lite-status", "lite-history":
+	default:
+		return errProfile
 	}
 	c, err := loadCredential(ctx, root, role)
 	if err != nil {
@@ -226,9 +230,12 @@ func runLite(ctx context.Context, root string, status bool) (err error) {
 		}
 		return verify(ctx, ip, id)
 	}
-	if status {
+	if role == "reader" {
 		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
+		if command == "lite-history" {
+			return showLiteHistory(ctx, policy, c, peer)
+		}
 		return showLiteStatus(ctx, policy, c)
 	}
 	lock, err := lockLite(root)

@@ -3,8 +3,10 @@ import { computed } from 'vue'
 import { ArrowLeft, ArrowRight, ChevronRight, CircleHelp, Laptop, Monitor, Network, Radio, Server } from '@lucide/vue'
 import { activities, caches, nodeUrl, timeText, type View } from './model'
 import PathBadge from './PathBadge.vue'
+import LinkHistory from './LinkHistory.vue'
 
-const props = defineProps<{ view: View; id: string }>()
+const props = defineProps<{ view: View; id: string; refreshed: string }>()
+const emit = defineEmits<{ unauthorized: [] }>()
 const node = computed(() => props.view.nodes.find(n => n.id === props.id))
 const link = computed(() => node.value?.link)
 const c = computed(() => props.view.c)
@@ -66,6 +68,8 @@ const report = computed(() => ({ healthy: '近期有上报', unavailable: '采�
       </div>
       <p class="chart-note">采集端 → 可见对端，优先显示最多 5 条活跃业务链路。完整清单含监控对端。</p>
     </section>
+    <LinkHistory v-if="link" :key="node.id" :source="c.node_id" :source-name="view.collectorName"
+      :target-name="node.name" :link="link" :refreshed="refreshed" @unauthorized="emit('unauthorized')"/>
     <section class="panel limits">
       <h2>状态与可见范围</h2>
       <p>VPN 运行状态{{ !link && view.fresh && c.lifecycle === 'running' ? '在最近采样时为运行中。' : '未知。' }}

@@ -1,6 +1,6 @@
 # Observer Server 首次安装与恢复
 
-Phase 2 私有试用包，依据 PRD D06、D08、T17、T30、T40、T54、T73、AT01、AT14、AT24 和 ADR-0010。
+Phase 2 私有试用包，依据 PRD D06、D08、D09、T3、T17、T30、T40、T54、T73、AT01、AT14、AT24、ADR-0010 与 ADR-0013。
 Linux 以独立账号运行单个 Server，Windows Lite 绑定当前用户和现有客户端。配对与客户端操作见
 [常驻运行指南](PRIVATE-RUNTIME.md)。本包尚未签名，单元校验和文件摘要都不能证明发布者身份。
 
@@ -95,7 +95,7 @@ systemctl show observer-server.service -p User -p Group -p MainPID -p NRestarts 
 
 ## 更新、停止和恢复
 
-- 本次 Web 增量兼容原有配对、监控数据库和服务单元。先更新 Linux 程序，再按
+- 本次更新兼容原有配对和服务单元，监控数据库需从版本 1 升级到版本 2。先更新 Linux 程序，再按
   [私网监控面板](PRIVATE-RUNTIME.md#私网监控面板)验证。不要重新配对或运行首装脚本。
   服务会创建独立的 `web.sqlite`，仅限专用账号访问。它保存目标绑定、建号授权、
   用户名、随机盐与口令派生值，必须作为敏感状态单独保护。禁止放进遥测或诊断导出。
@@ -103,6 +103,14 @@ systemctl show observer-server.service -p User -p Group -p MainPID -p NRestarts 
 - 更新前核对协议、数据库和 tsnet 状态兼容性，保留已验证的原二进制和服务单元。
   先用 SQLite 原生在线备份或 `VACUUM INTO` 制作一致快照并验证可读性。停止服务后，
   单独备份完整私有状态和配置，保留所有者与权限。不能仅在运行时复制主数据库文件。
+- 预留备份、临时文件和后续历史数据的空间。新版 Server 在目录锁内首次打开版本 1 的
+  `private.sqlite` 时，用 SQLite `VACUUM INTO` 创建同目录 0600 的
+  `private.sqlite.before-v2-*.sqlite`。验证应用标识、版本、表结构与 `quick_check` 后才在事务中
+  迁移。失败时停止启动，不删除原库或备份。新库直接初始化为版本 2。自动备份仅含监控库，
+  不包含 `web.sqlite`、节点状态或配置，不能取代完整备份。禁止将备份放入安装包或诊断导出。
+- 启动后核对服务专用账号、原绑定身份、`lite-status` 和 `lite-web`。使用新版客户端的
+  `lite-history` 核对两次连续观察后样本及覆盖时长增加。升级不会从旧快照推造历史。
+  旧程序拒绝版本 2，禁止直接修改 `user_version` 或将旧主库与新 WAL、SHM 文件混用。
 - 需暂停时执行 `systemctl stop observer-server.service`。若同时取消开机启动，执行
   `systemctl disable observer-server.service`。停止后保留专用账号、私有目录、节点和数据。
 - 首装脚本不执行升级。维护窗口内确认旧进程已停，再由管理员更新经校验的程序及配套单元，
@@ -110,4 +118,4 @@ systemctl show observer-server.service -p User -p Group -p MainPID -p NRestarts 
 - 更新失败时先停止新服务。仅在确认状态兼容后恢复原程序和配套单元。若状态已迁移且旧版本
   无法读取，保留当前副本，在单独目录恢复与旧版匹配的完整备份，核对节点、证书和数据库后
   才能切换。任何时候仅允许一个进程写同一份状态，不能启动两个持有相同节点身份的副本。
-  未验证备份或身份不一致时保持停止，不强制降级。
+  恢复旧备份会缺少升级后新增的回执与观测，先保留新状态并核对差异。未验证备份或身份不一致时保持停止，不强制降级。

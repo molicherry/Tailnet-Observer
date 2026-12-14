@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/molicherry/Tailnet-Observer/internal/ingest"
 	"github.com/molicherry/Tailnet-Observer/internal/server"
 	"github.com/molicherry/Tailnet-Observer/internal/storage"
 	"github.com/molicherry/Tailnet-Observer/pkg/protocol"
@@ -76,6 +77,8 @@ func TestBrowser(t *testing.T) {
 		t.Fatal(err)
 	}
 	ts.Start()
+	start := time.Now().UTC().Truncate(time.Second).Add(-24 * time.Hour)
+	seedBrowser(t, db, cfg, start, false)
 	fingerprint := filepath.Join(dir, "browser.fingerprint")
 	cmd := exec.CommandContext(ctx, "node", "node_modules/@playwright/test/cli.js", "test", "--workers=1", "--reporter=line")
 	cmd.Env = append(os.Environ(), "OBSERVER_TEST_ORIGIN="+origin, "OBSERVER_TEST_FINGERPRINT="+fingerprint)
@@ -106,7 +109,7 @@ func TestBrowser(t *testing.T) {
 			if _, decodeErr := hex.DecodeString(string(raw)); err != nil || decodeErr != nil || len(raw) != 32 {
 				t.Fatal("invalid setup fingerprint")
 			}
-			seedBrowser(t, db, cfg)
+			seedBrowser(t, db, cfg, start, true)
 			if err := accounts.AuthorizeBrowser(ctx, strings.ToLower(string(raw)), time.Now()); err != nil {
 				t.Fatal(err)
 			}
@@ -115,7 +118,7 @@ func TestBrowser(t *testing.T) {
 	}
 }
 
-func seedBrowser(t *testing.T, db *storage.Store, cfg server.PrivateConfig) {
+func seedBrowser(t *testing.T, db *storage.Store, cfg server.PrivateConfig, start time.Time, latest bool) {
 	t.Helper()
 	now := time.Now().UTC()
 	ns := cfg.Namespace
@@ -155,7 +158,47 @@ func seedBrowser(t *testing.T, db *storage.Store, cfg server.PrivateConfig) {
 		}
 		batch.Node.Peers = append(batch.Node.Peers, peer)
 	}
-	if _, err := db.Ingest(t.Context(), batch); err != nil {
-		t.Fatal(err)
+	save := func(at time.Time, index int) {
+		t.Helper()
+		batch.BatchID = fmt.Sprintf("capture-%d", index)
+		batch.IdempotencyKey.Sequence = uint64(index + 1)
+		batch.SentAt = at
+		d := batch.Node.LatestDiagnostic
+		d.CapturedAt, d.MonotonicOffsetNS, d.SnapshotID = at, at.Sub(start).Nanoseconds(), batch.BatchID
+		if !ingest.ValidBatchForChannel(batch, ns.Channel) {
+			t.Fatal("invalid browser history fixture")
+		}
+		if _, err := db.Ingest(t.Context(), batch); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A separate synthetic day for the monitor and one business direction.
+	// All other peers appear only in the current, full 20-peer snapshot.
+	const perHour = 120
+	if latest {
+		save(now, 24*perHour)
+		return
+	}
+	batch.Node.Peers = batch.Node.Peers[:2]
+	active := batch.Node.Peers[1]
+	for i := range 24 * perHour {
+		if i >= 11*perHour+45 && i < 12*perHour+15 {
+			continue
+		}
+		at := start.Add(time.Duration(i) * 30 * time.Second)
+		batch.Node.Peers[0].LastSeenAt = at
+		p := active
+		p.LastSeenAt = at
+		h, m := i/perHour, i%perHour
+		switch {
+		case h == 2 || h == 3 || (h == 4 && m < 35) || (h == 18 && m > 70):
+			p = protocol.PeerLinkSample{PeerNodeID: active.PeerNodeID, Activity: protocol.ActivityIdle, PathType: protocol.PathTypeUnknown, Source: protocol.SourceUnknown, Confidence: protocol.ConfidenceUnknown}
+		case (h == 6 && m < 32) || (h == 8 && m > 80) || (h == 14 && m > 47) || (h == 23 && m >= 44 && m < 64):
+			p.PathType = protocol.PathTypePeerRelay
+		case h == 9 || h == 10 || h == 15 || h == 16 || (h == 23 && m < 44):
+			p.PathType = protocol.PathTypeDirectIPv6
+		}
+		batch.Node.Peers[1] = p
+		save(at, i)
 	}
 }

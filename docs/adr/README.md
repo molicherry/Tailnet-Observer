@@ -23,3 +23,4 @@
 - [0010-persistent-lite.md](0010-persistent-lite.md) — 单节点常驻服务与 Lite 被动快照
 - [0011-attended-service-pairing.md](0011-attended-service-pairing.md) — 常驻节点首次配对自动化
 - [0012-private-dashboard.md](0012-private-dashboard.md) — 私有 Web 会话与单侧快照视图
+- [0013-lite-link-history.md](0013-lite-link-history.md) — 常驻 Lite 单向链路历史、时间口径与 Server 数据升级

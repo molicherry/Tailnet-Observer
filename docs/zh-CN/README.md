@@ -4,7 +4,7 @@
 
 > **Phase 2 开发中。** [常驻试用包](../PRIVATE-RUNTIME.md)支持一个 Windows Lite 采集端与 [Linux systemd 服务](../SYSTEMD.md)配对。默认方案 A 仅通过已验证的 Tailnet 通道使用 HTTP。可选方案 C 使用自有域名和公共 CA 证书启用 HTTPS。[手动配对与服务重启](../../test/phase2/PRIVATE-RUNTIME-2026-12-13.md)已通过实测。方案 A 还支持使用 Talus Connect 0.5.0 完成首次配对。自动配对实网和长稳验证待完成。
 >
-> Linux 试用包内嵌[私网监控面板](../../web/README.md)。可在配对的读取节点登录，查看最新快照、搜索节点和核对单向观测证据。底层数据通道见[本地验证](../PHASE2-LOCAL.md)和[方案 A 跨主机实测](../../test/phase0/SCHEME-A-CROSS-HOST-2026-12-12.md)。历史查询、[方案 C 实网验证](../SCHEME-C-FIELD-TEST.md)及发布包仍待完成。
+> Linux 试用包内嵌[私网监控面板](../../web/README.md)。可在配对的读取节点登录，查看最新快照、搜索节点和核对最多 24 小时的 Lite 单向路径历史。历史自[数据库升级](../SYSTEMD.md#更新停止和恢复)后开始记录。底层数据通道见[本地验证](../PHASE2-LOCAL.md)和[方案 A 跨主机实测](../../test/phase0/SCHEME-A-CROSS-HOST-2026-12-12.md)。长期汇总、[方案 C 实网验证](../SCHEME-C-FIELD-TEST.md)及发布包仍待完成。
 >
 > 参见 [Phase 0 有条件准出评审](../PHASE0-EXIT-REVIEW.md)、[Phase 1 协议与 SDK](../adr/0003-phase1-protocol-sdk-freeze.md) 及[路线图](../ROADMAP.md)。
 

@@ -20,6 +20,9 @@ import (
 //go:embed server_v1.sql
 var serverV1 string
 
+//go:embed server_v2.sql
+var serverV2 string
+
 var (
 	ErrConflict     = errors.New("conflicting registration or telemetry")
 	ErrUnregistered = errors.New("agent is not registered")
@@ -27,7 +30,7 @@ var (
 )
 
 // Store owns the SQLite database of one Observer Server (PRD D09).
-type Store struct{ db *sql.DB }
+type Store struct{ db, reader *sql.DB }
 
 // Node describes one registered collector. Both pointers are nil until the
 // first usable snapshot. An absent collector is not evidence of a VPN outage.
@@ -46,10 +49,14 @@ func Open(ctx context.Context, path string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := initialize(ctx, db); err != nil {
+	if err := initialize(ctx, db, path); err != nil {
 		return nil, errors.Join(fmt.Errorf("initialize server database: %w", err), db.Close())
 	}
-	return &Store{db: db}, nil
+	reader, err := openHistoryReader(path)
+	if err != nil {
+		return nil, errors.Join(fmt.Errorf("open history reader: %w", err), db.Close())
+	}
+	return &Store{db: db, reader: reader}, nil
 }
 
 func openSQLite(ctx context.Context, path string) (*sql.DB, error) {
@@ -74,11 +81,7 @@ func openSQLite(ctx context.Context, path string) (*sql.DB, error) {
 		return nil, fmt.Errorf("close server file: %w", err)
 	}
 
-	// Use an escaped file URI, including the leading slash on Windows.
-	uri := url.URL{Scheme: "file", Path: filepath.ToSlash(abs)}
-	if !strings.HasPrefix(uri.Path, "/") {
-		uri.Path = "/" + uri.Path
-	}
+	uri := sqliteFile(abs)
 	uri.RawQuery = "_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=synchronous(FULL)&_txlock=immediate"
 	db, err := sql.Open("sqlite", uri.String())
 	if err != nil {
@@ -90,13 +93,22 @@ func openSQLite(ctx context.Context, path string) (*sql.DB, error) {
 	return db, nil
 }
 
-func initialize(ctx context.Context, db *sql.DB) error {
+// Use an escaped file URI, including the leading slash on Windows.
+func sqliteFile(abs string) url.URL {
+	uri := url.URL{Scheme: "file", Path: filepath.ToSlash(abs)}
+	if !strings.HasPrefix(uri.Path, "/") {
+		uri.Path = "/" + uri.Path
+	}
+	return uri
+}
+
+func initialize(ctx context.Context, db *sql.DB, path string) error {
 	var version, appID int
 	if err := db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 		return err
 	}
-	if version > 1 {
-		return fmt.Errorf("server schema %d is newer than version 1; upgrade the server or restore a compatible backup", version)
+	if version > 2 {
+		return fmt.Errorf("server schema %d is newer than version 2. Upgrade the server or restore a compatible backup", version)
 	}
 	if err := db.QueryRowContext(ctx, "PRAGMA application_id").Scan(&appID); err != nil {
 		return err
@@ -112,8 +124,17 @@ func initialize(ctx context.Context, db *sql.DB) error {
 		if _, err := db.ExecContext(ctx, "PRAGMA auto_vacuum=INCREMENTAL"); err != nil {
 			return err
 		}
-	} else if version != 1 || appID != 0x544F5356 {
+	} else if (version != 1 && version != 2) || appID != 0x544F5356 {
 		return errors.New("not an Observer Server database")
+	}
+	if version == 1 {
+		if err := backupV1(ctx, db, path); err != nil {
+			return fmt.Errorf("back up server before migration: %w", err)
+		}
+	} else if version == 2 {
+		if err := verifyServerSchema(ctx, db, version); err != nil {
+			return err
+		}
 	}
 	var journal string
 	if err := db.QueryRowContext(ctx, "PRAGMA journal_mode=WAL").Scan(&journal); err != nil {
@@ -122,16 +143,61 @@ func initialize(ctx context.Context, db *sql.DB) error {
 	if journal != "wal" {
 		return errors.New("server database requires SQLite WAL")
 	}
-	if version == 0 {
+	if version < 2 {
 		return transact(ctx, db, func(tx *sql.Tx) error {
-			_, err := tx.ExecContext(ctx, serverV1)
-			return err
+			if version == 0 {
+				if _, err := tx.ExecContext(ctx, serverV1); err != nil {
+					return fmt.Errorf("create server schema: %w", err)
+				}
+			}
+			if _, err := tx.ExecContext(ctx, serverV2); err != nil {
+				return fmt.Errorf("create history schema: %w", err)
+			}
+			return verifyServerSchema(ctx, tx, 2)
 		})
 	}
 	return nil
 }
 
-func (s *Store) Close() error { return s.db.Close() }
+// The application ID and version alone cannot establish that the required
+// tables, columns and triggers were installed. Prepare without reading rows.
+func verifyServerSchema(ctx context.Context, q interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}, version int) error {
+	checks := []string{
+		`SELECT id,control_url,tailnet_id,bound_ns FROM server_tailnet LIMIT 0`,
+		`SELECT agent_id,instance_id,node_id,registered_ns,snapshot,session_id,last_sequence,observed_ns,received_ns FROM agents LIMIT 0`,
+		`SELECT agent_id,session_id FROM retired_sessions LIMIT 0`,
+		`SELECT agent_id,session_id,sequence,digest,sent_at,received_ns FROM batches LIMIT 0`,
+		`SELECT agent_id,session_id,sequence,received_ns,quarantined,payload FROM events LIMIT 0`,
+	}
+	triggers := []string{"retire_old_session"}
+	if version == 2 {
+		checks = append(checks,
+			`SELECT states,digest FROM link_states LIMIT 0`,
+			`SELECT id,agent_id,namespace,session_id,sequence,boot_id,captured_ns,monotonic_ns,gap_before,state_digest,observed FROM link_frames LIMIT 0`)
+		triggers = append(triggers, "release_link_states")
+	}
+	for _, stmt := range checks {
+		rows, err := q.QueryContext(ctx, stmt)
+		if err != nil {
+			return fmt.Errorf("verify version %d schema: %w", version, err)
+		}
+		if err := rows.Close(); err != nil {
+			return err
+		}
+	}
+	for _, name := range triggers {
+		var found int
+		if err := q.QueryRowContext(ctx, `SELECT 1 FROM sqlite_schema WHERE type='trigger' AND name=?`, name).Scan(&found); err != nil {
+			return fmt.Errorf("verify server trigger %s: %w", name, err)
+		}
+	}
+	return nil
+}
+
+func (s *Store) Close() error { return errors.Join(s.reader.Close(), s.db.Close()) }
 
 func transact(ctx context.Context, db *sql.DB, fn func(*sql.Tx) error) (err error) {
 	tx, err := db.BeginTx(ctx, nil)

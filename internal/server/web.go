@@ -33,6 +33,7 @@ type dashboardAPI struct {
 	now                     func() time.Time
 	sessions                webSessions
 	apiLimit, passwordLimit webBudget
+	historyLimit            webBudget
 	passwordBusy            chan struct{}
 }
 
@@ -61,6 +62,7 @@ func NewPrivateDashboard(db *storage.Store, cfg PrivateConfig, accounts *storage
 		secure: cfg.Namespace.Channel == protocol.TransportModeSchemeCPublicDomainHTTPS,
 		now:    time.Now, passwordBusy: make(chan struct{}, 1),
 		apiLimit:      webBudget{max: 60, period: time.Minute},
+		historyLimit:  historyBudget(),
 		passwordLimit: webBudget{max: 5, period: time.Minute}}
 	if a.secure {
 		a.cookie = cookieHTTPS
@@ -116,24 +118,8 @@ func (a *dashboardAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		a.session(w, r, now)
 	case "POST " + webPrefix + "setup", "POST " + webPrefix + "login", "POST " + webPrefix + "logout":
 		a.authenticate(w, r, now)
-	case "GET " + webPrefix + "snapshot":
-		session, ok := a.current(r, now)
-		if !ok || session.username == "" {
-			http.Error(w, "login required", http.StatusUnauthorized)
-			return
-		}
-		data, err := a.snapshot(r.Context())
-		if err != nil {
-			writeError(w, err)
-			return
-		}
-		if !a.sessions.valid(session, a.now()) {
-			http.Error(w, "login required", http.StatusUnauthorized)
-			return
-		}
-		respond(w, data)
 	default:
-		http.NotFound(w, r)
+		a.read(w, r, now)
 	}
 }
 

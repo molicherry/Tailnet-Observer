@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/molicherry/Tailnet-Observer/internal/ingest"
 	"github.com/molicherry/Tailnet-Observer/internal/storage"
 )
 
@@ -58,8 +59,14 @@ func run(ctx context.Context, args []string) (err error) {
 				return initServer(ctx, args[1], opts)
 			}
 			return initLite(ctx, args[1], opts)
-		case "lite-run", "lite-status", "lite-check", "lite-web":
-			if len(args) != 2 || !localRoot(args[1]) {
+		case "lite-run", "lite-status", "lite-check", "lite-web", "lite-history":
+			peer := ""
+			if args[0] == "lite-history" && len(args) == 3 && ingest.ValidID(args[2]) {
+				peer = args[2]
+			} else if len(args) != 2 {
+				return errProfile
+			}
+			if !localRoot(args[1]) {
 				return errProfile
 			}
 			if err := checkEnvironment(); err != nil {
@@ -71,7 +78,7 @@ func run(ctx context.Context, args []string) (err error) {
 			if args[0] == "lite-web" {
 				return showWebAddress(ctx, args[1])
 			}
-			return runLite(ctx, args[1], args[0] == "lite-status")
+			return runLite(ctx, args[1], args[0], peer)
 		}
 	}
 	if len(args) != 0 && args[0] == "field-auto" {
@@ -112,7 +119,7 @@ func run(ctx context.Context, args []string) (err error) {
 		}
 	}
 	if len(args) != 2 || args[0] != "serve" {
-		return errors.New("usage: server-init or lite-init ABSOLUTE_DIR [--https DOMAIN [--ipv6]] | lite-auto ABSOLUTE_DIR PLUGIN_DIR SERVER_ID NAME SHA256 | serve or lite-run or lite-status or lite-check or lite-web ABSOLUTE_DIR | web-approve ABSOLUTE_DIR FINGERPRINT | live-check | field-host | field-cert-check DOMAIN | field-plan [--https DOMAIN [--ipv6]] | field-send [--https DOMAIN [--ipv6]] | field-auto PLUGIN_DIR SERVER_ID NAME REMOTE_FILE SHA256 [--https DOMAIN [--ipv6]]")
+		return errors.New("usage: server-init or lite-init ABSOLUTE_DIR [--https DOMAIN [--ipv6]] | lite-auto ABSOLUTE_DIR PLUGIN_DIR SERVER_ID NAME SHA256 | serve or lite-run or lite-status or lite-check or lite-web ABSOLUTE_DIR | lite-history ABSOLUTE_DIR [PEER_ID] | web-approve ABSOLUTE_DIR FINGERPRINT | live-check | field-host | field-cert-check DOMAIN | field-plan [--https DOMAIN [--ipv6]] | field-send [--https DOMAIN [--ipv6]] | field-auto PLUGIN_DIR SERVER_ID NAME REMOTE_FILE SHA256 [--https DOMAIN [--ipv6]]")
 	}
 	root := args[1]
 	cfg, err := loadConfig(root)

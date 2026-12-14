@@ -4,7 +4,7 @@
 
 > **Phase 2 is in progress.** The [private runtime](docs/PRIVATE-RUNTIME.md) pairs one Windows Lite collector with a [Linux systemd service](docs/SYSTEMD.md). It defaults to HTTP over a verified Tailnet path (Scheme A). Optional HTTPS (Scheme C) requires your own domain and a public CA certificate. [Manual pairing and a service restart](test/phase2/PRIVATE-RUNTIME-2026-12-13.md) passed on real hosts. Scheme A also supports first-time pairing through Talus Connect 0.5.0. Automated pairing on real hosts and long-term operation still need verification.
 >
-> The Linux kit embeds a [private dashboard](web/README.md) for the latest Windows Lite snapshot. Sign in from the paired reader to see the overview, searchable nodes and directional evidence. The [local walkthrough](docs/PHASE2-LOCAL.md) and [Scheme A field test](test/phase0/SCHEME-A-CROSS-HOST-2026-12-12.md) cover the underlying data path. History, [Scheme C field verification](docs/SCHEME-C-FIELD-TEST.md) and release packages are pending.
+> The Linux kit embeds a [private dashboard](web/README.md). Sign in from the paired reader to see the overview, searchable nodes and up to 24 hours of outbound Lite path observations. History starts at the [database upgrade](docs/SYSTEMD.md#更新停止和恢复). The [local walkthrough](docs/PHASE2-LOCAL.md) and [Scheme A field test](test/phase0/SCHEME-A-CROSS-HOST-2026-12-12.md) cover the underlying data path. Long-term rollups, [Scheme C field verification](docs/SCHEME-C-FIELD-TEST.md) and release packages are pending.
 >
 > See the [Phase 0 conditional exit](docs/PHASE0-EXIT-REVIEW.md), [Phase 1 protocol and SDK](docs/adr/0003-phase1-protocol-sdk-freeze.md) and [roadmap](docs/ROADMAP.md).
 

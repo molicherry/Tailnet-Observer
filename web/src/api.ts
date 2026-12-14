@@ -14,14 +14,17 @@ export class ApiError extends Error {
   }
 }
 
-export async function request<T>(route: 'session' | 'snapshot' | 'login' | 'setup' | 'logout',
-  csrf?: string, body?: object): Promise<T> {
+export async function request<T>(route: 'session' | 'snapshot' | 'login' | 'setup' | 'logout' | `links/${string}/history`,
+  csrf?: string, body?: object, signal?: AbortSignal): Promise<T> {
   const headers: Record<string, string> = { 'X-Observer-Web': '1' }
   if (body) {
     headers['Content-Type'] = 'application/json'
     headers['X-CSRF-Token'] = csrf ?? ''
   }
   const controller = new AbortController()
+  const cancel = () => controller.abort()
+  if (signal?.aborted) cancel()
+  signal?.addEventListener('abort', cancel, { once: true })
   const timeout = window.setTimeout(() => controller.abort(), 12000)
   try {
     const response = await fetch('/api/web/v1/' + route, {
@@ -33,5 +36,6 @@ export async function request<T>(route: 'session' | 'snapshot' | 'login' | 'setu
     return response.status === 204 ? undefined as T : await response.json()
   } finally {
     clearTimeout(timeout)
+    signal?.removeEventListener('abort', cancel)
   }
 }
