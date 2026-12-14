@@ -84,6 +84,13 @@ func TestBrowser(t *testing.T) {
 	if state, err := access.Request(ctx, ns, "node-02", digest, time.Now()); err != nil || state != "pending" {
 		t.Fatal("missing synthetic request")
 	}
+	// A verified applicant outside the current source's peer list must be
+	// distinguishable by stable ID and independently deniable.
+	otherDigest := sha256.Sum256([]byte(rand.Text()))
+	rejected, _ := ingest.CollectorIdentity(ns, "outside-view", otherDigest)
+	if state, err := access.Request(ctx, ns, "outside-view", otherDigest, time.Now()); err != nil || state != "pending" {
+		t.Fatal("missing second synthetic request")
+	}
 	assets, err := web.Assets()
 	if err != nil {
 		t.Fatal(err)
@@ -116,6 +123,20 @@ func TestBrowser(t *testing.T) {
 			}
 			if err := access.Check(ctx, extra, second.InstanceID, second.LocalNodeID, digest); !errors.Is(err, storage.ErrCollectorDenied) {
 				t.Fatal("browser did not revoke collector")
+			}
+			grants, err := access.List(ctx, time.Now(), true)
+			if err != nil || len(grants) != 2 {
+				t.Fatal("incomplete browser decision audit")
+			}
+			states := map[string]string{}
+			for _, grant := range grants {
+				states[grant.AgentID] = grant.State
+			}
+			if states[rejected] != "denied" || states[extra] != "revoked" {
+				t.Fatal("browser decision applied to wrong request")
+			}
+			if _, err := access.Request(ctx, ns, "outside-view", otherDigest, time.Now()); !errors.Is(err, storage.ErrCollectorDenied) {
+				t.Fatal("denied request became valid again")
 			}
 			return
 		case <-poll.C:

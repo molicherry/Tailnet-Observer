@@ -126,7 +126,10 @@ T15 按 [ADR-0015](adr/0015-lite-link-views.md) 检查单采集端到多个对�
 授权撤销与入库的顺序、反向缺失与独立过期。`integrations/tsnetserver` 中运行
 `go test -race -tags=ts_omit_logtail -mod=readonly ./...`，验证匿名目标核对失败时不会发送凭据，
 确认批准、只写上报与原读取端按来源读回。前端测试见[面板说明](../web/README.md)。
-实网用[接入步骤](PRIVATE-RUNTIME.md#多采集器接入)核对原读取端、第二台 Lite 和撤销结果。
+用 `go test -race -count=3 -run '^TestFullLiteRosterAndRotation$' ./internal/server`
+检查 50 个同名合成来源的独立写入和视角、受限可见性及满额时的实例轮换。
+实网用[接入步骤](PRIVATE-RUNTIME.md#多采集器接入)核对原读取端、第二台 Lite 和撤销结果，
+参见[方案 A 多采集器接入验证记录](../test/phase2/MULTI-COLLECTORS-2026-12-14.md)。
 多台 Lite 的通过记录不证明 Full、Embedded 同核心冲突仲裁、流量计数器去重或全量 AT05 通过。
 
 ### 5.3 模块覆盖率最低基线（自 Phase 1 生效）
