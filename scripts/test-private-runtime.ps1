@@ -52,7 +52,8 @@ foreach ($name in 'observer-server','observer-lite.exe') {
         $info -cnotcontains "`tpath`tgithub.com/molicherry/Tailnet-Observer/integrations/tsnetserver") {
         throw "Unexpected Go binary: $name"
     }
-    foreach ($setting in "GOOS=$platform", "GOARCH=$arch", 'CGO_ENABLED=0', '-tags=ts_omit_logtail') {
+    $tags = if ($platform -eq 'linux') { 'ts_omit_logtail,observer_web' } else { 'ts_omit_logtail' }
+    foreach ($setting in "GOOS=$platform", "GOARCH=$arch", 'CGO_ENABLED=0', "-tags=$tags") {
         if ($info -cnotcontains "`tbuild`t$setting") { throw "Incorrect $setting for $name" }
     }
 }

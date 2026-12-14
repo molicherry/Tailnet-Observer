@@ -33,6 +33,19 @@ foreach ($entry in Get-ChildItem -Force -LiteralPath $dest) {
     }
 }
 
+Push-Location -LiteralPath (Join-Path $repo 'web')
+try {
+    $npmCommand = if ($IsWindows) { 'npm.cmd' } else { 'npm' }
+    & $npmCommand ci --ignore-scripts --no-audit --no-fund --prefer-offline --cache (Join-Path $repo 'build/npm-cache')
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot install the locked dashboard dependencies' }
+    & $npmCommand test
+    if ($LASTEXITCODE -ne 0) { throw 'Dashboard tests failed' }
+    & $npmCommand run build
+    if ($LASTEXITCODE -ne 0) { throw 'Dashboard build failed' }
+} finally {
+    Pop-Location
+}
+
 $saved = @{}
 foreach ($name in 'GOOS','GOARCH','GOAMD64','GOARM64','CGO_ENABLED','GOWORK','GOTOOLCHAIN','GOFLAGS') {
     $saved[$name] = [Environment]::GetEnvironmentVariable($name)
@@ -51,7 +64,8 @@ try {
         $env:GOOS = if ($target -eq 'observer-server') { 'linux' } else { 'windows' }
         $env:GOARCH = if ($target -eq 'observer-server') { $LinuxArch.ToLowerInvariant() } else { 'amd64' }
         Write-Host "Building $target ($env:GOOS/$env:GOARCH)"
-        go build -trimpath -buildvcs=false -mod=readonly -tags=ts_omit_logtail -ldflags '-s -w' -o (Join-Path $dest $target) .
+        $tags = if ($target -eq 'observer-server') { 'ts_omit_logtail,observer_web' } else { 'ts_omit_logtail' }
+        go build -trimpath -buildvcs=false -mod=readonly "-tags=$tags" -ldflags '-s -w' -o (Join-Path $dest $target) .
         if ($LASTEXITCODE -ne 0) { throw "Build failed for $target" }
     }
     foreach ($source in $sources) {

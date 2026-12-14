@@ -10,6 +10,7 @@ Format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- Embedded a [private dashboard](web/README.md) in the Linux kit. The paired reader can initialize a password account with a time-limited browser approval and view the latest Lite snapshot, node list and directional evidence. Stale paths expire independently of collector contact. The machine API and monitoring database format are unchanged.
 - Added a [private runtime](docs/PRIVATE-RUNTIME.md) for one Windows Lite collector and a [Linux systemd service](docs/SYSTEMD.md). Lite samples every 30 seconds by default, buffers unsent batches in a bounded SQLite queue and retries with the original capture time. [Manual pairing and service restart](test/phase2/PRIVATE-RUNTIME-2026-12-13.md) passed on real hosts. Added an optional Scheme A pairing launcher for Talus Connect 0.5.0.
 - Added [Scheme C field checks](docs/SCHEME-C-FIELD-TEST.md) with Linux certificate preflight, explicit HTTPS pairing and direct Tailnet IPv4 or IPv6 dialing. Public CA field verification is pending.
 - Added [`field-auto` for Scheme A testing](docs/SCHEME-A-FIELD-TEST.md) with the optional Talus Connect SSH adapter. The [Windows Lite to Linux test](test/phase0/SCHEME-A-CROSS-HOST-2026-12-12.md) verified registration, snapshot upload and readback, access control, replay and cleanup. The snapshot persisted after the server reopened its listener and SQLite database.

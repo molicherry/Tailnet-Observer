@@ -159,6 +159,46 @@ func checkLite(ctx context.Context, root string) error {
 	return nil
 }
 
+// showWebAddress only prints the verified private origin. Don't transfer the
+// DPAPI reader token, any cookie or the bootstrap credential to the browser.
+func showWebAddress(parent context.Context, root string) error {
+	ctx, cancel := context.WithTimeout(parent, 20*time.Second)
+	defer cancel()
+	if err := checkLiteDir(root, false); err != nil {
+		return err
+	}
+	c, err := loadCredential(ctx, root, "reader")
+	if err != nil {
+		return err
+	}
+	c.Token = ""
+	client := new(local.Client)
+	current, err := installedNode(ctx, client, c.LocalIP.Is6())
+	if err != nil || !c.matches(current) {
+		return errIdentity
+	}
+	policy, err := livePolicy(client, c.Namespace, c.LocalIP, c.ServerIP)
+	if err != nil {
+		return errProfile
+	}
+	verified, err := sdk.NewVerifiedHTTPClient(policy)
+	if err != nil {
+		return errProfile
+	}
+	defer verified.CloseIdleConnections()
+	req, err := http.NewRequestWithContext(ctx, http.MethodHead, verified.BaseURL.String(), nil)
+	if err != nil {
+		return errProfile
+	}
+	res, err := verified.HTTPClient.Do(req)
+	if err != nil || res.Body.Close() != nil || res.StatusCode != http.StatusOK ||
+		res.Header.Get("Content-Type") != "text/html; charset=utf-8" || res.Header.Get("X-Frame-Options") != "DENY" {
+		return errors.New("cannot confirm the private dashboard on the paired server")
+	}
+	fmt.Println(c.Namespace.ServerURL)
+	return nil
+}
+
 func runLite(ctx context.Context, root string, status bool) (err error) {
 	if err := checkLiteDir(root, false); err != nil {
 		return err

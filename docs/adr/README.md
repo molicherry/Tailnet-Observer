@@ -22,3 +22,4 @@
 - [0009-scheme-c-field-check.md](0009-scheme-c-field-check.md) — 跨主机方案 C 的证书与配对
 - [0010-persistent-lite.md](0010-persistent-lite.md) — 单节点常驻服务与 Lite 被动快照
 - [0011-attended-service-pairing.md](0011-attended-service-pairing.md) — 常驻节点首次配对自动化
+- [0012-private-dashboard.md](0012-private-dashboard.md) — 私有 Web 会话与单侧快照视图

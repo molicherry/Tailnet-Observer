@@ -1,5 +1,7 @@
 # DEPLOYMENT.md — 部署拓扑、A/C 模式与 FlClash 接入指南
 
+> [私网监控面板](PRIVATE-RUNTIME.md#私网监控面板)随 Linux 常驻试用包构建，复用现有 tsnet 监听。面板只允许配对的读取节点访问，初次建号需通过本地授权。依据 D06、T1、T11、T54、T67、ADR-0012。
+
 > **Phase 2 常驻试用**可按 [Linux systemd 首装与恢复](SYSTEMD.md)和[私有运行指南](PRIVATE-RUNTIME.md)配对一个 Windows Lite。默认使用方案 A，启用方案 C 需自有域名及公共 CA 证书。[手动配对与服务重启](../test/phase2/PRIVATE-RUNTIME-2026-12-13.md)已通过实测。自动配对实网与长稳验证待完成。
 >
 > 单次验证见[本地快照](PHASE2-LOCAL.md)、[方案 A 跨主机测试](SCHEME-A-FIELD-TEST.md)及[方案 C 跨主机测试](SCHEME-C-FIELD-TEST.md)。下文为目标部署方式，尚未提供可直接部署的 Compose 服务。

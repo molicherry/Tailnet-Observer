@@ -1,7 +1,35 @@
-# web/ — Observer Web Dashboard
+# Tailnet Observer 私网监控面板
 
-> 当前阶段：Phase 0 占位（将于 Phase 2 启动开发）  
-> 推荐技术栈：Vue 3 + TypeScript + Vite + ECharts + Cytoscape.js（见 [PRD.md](../PRD.md) 4.4 节）
+Phase 2 首批页面使用 Vue 3、TypeScript、Vite 和 ECharts。依据 [PRD](../PRD.md)
+D06、T1、T11、T35、T37、T40、T54、T67、AT04、AT05、AT27、G07 及
+[ADR-0012](../docs/adr/0012-private-dashboard.md)。安装与首次登录见
+[私网监控面板](../docs/PRIVATE-RUNTIME.md#私网监控面板)。数据语义见[协议说明](../docs/PROTOCOL.md)。
+
+概览从最新 Lite 快照展示采集状态、可见节点数、当前业务链路与路径证据。
+节点清单支持按名称、稳定 ID、私网地址、接入类型及链路筛选，详情页明确标出方向与未观测项。
+当前仅有一个受管采集端，不能显示完整历史、双向矩阵或未提供的 RTT。页面没有演示数据回退。
+
+## 开发与测试
+
+在本目录使用 Node.js 24、npm 和根模块要求的 Go。Windows 可用 `npm.cmd`。
+
+```sh
+npm ci --ignore-scripts
+npm test
+npm run build
+npx --no-install playwright install chromium
+npm run test:browser
+```
+
+若已安装 Chrome，可跳过 Chromium 下载并为浏览器测试设置环境变量
+`OBSERVER_TEST_BROWSER=chrome`。集成测试在本机回环启动临时 Go 服务，使用测试专用的
+`observer.test` 名称、模拟的 WhoIs、临时 SQLite 和合成快照。只对独立测试浏览器设置
+域名映射。测试覆盖普通 HTTP、首次建号、登录、退出、可见范围、移动布局与暂停刷新时的过期。
+截图位于忽略的 `test-results/`。禁止使用真实配置或生产数据作为测试输入。
+
+打包请从仓库根目录执行 `./scripts/build-private-runtime.ps1`。构建脚本只在 Linux
+常驻程序中用 `observer_web` 嵌入 `dist/`，不提交编译产物。静态依赖随程序分发，
+前端许可与声明可在面板私网说明中查看。无需开发服务器、CDN 或额外宿主端口。
 
 ## 关键实现约束
 

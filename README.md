@@ -4,7 +4,7 @@
 
 > **Phase 2 is in progress.** The [private runtime](docs/PRIVATE-RUNTIME.md) pairs one Windows Lite collector with a [Linux systemd service](docs/SYSTEMD.md). It defaults to HTTP over a verified Tailnet path (Scheme A). Optional HTTPS (Scheme C) requires your own domain and a public CA certificate. [Manual pairing and a service restart](test/phase2/PRIVATE-RUNTIME-2026-12-13.md) passed on real hosts. Scheme A also supports first-time pairing through Talus Connect 0.5.0. Automated pairing on real hosts and long-term operation still need verification.
 >
-> The [local walkthrough](docs/PHASE2-LOCAL.md) covers a single snapshot and SQLite queries. Windows Lite passed a [Scheme A test](test/phase0/SCHEME-A-CROSS-HOST-2026-12-12.md) against an ephemeral Linux node. [Scheme C field verification](docs/SCHEME-C-FIELD-TEST.md), the dashboard and release packages are pending.
+> The Linux kit embeds a [private dashboard](web/README.md) for the latest Windows Lite snapshot. Sign in from the paired reader to see the overview, searchable nodes and directional evidence. The [local walkthrough](docs/PHASE2-LOCAL.md) and [Scheme A field test](test/phase0/SCHEME-A-CROSS-HOST-2026-12-12.md) cover the underlying data path. History, [Scheme C field verification](docs/SCHEME-C-FIELD-TEST.md) and release packages are pending.
 >
 > See the [Phase 0 conditional exit](docs/PHASE0-EXIT-REVIEW.md), [Phase 1 protocol and SDK](docs/adr/0003-phase1-protocol-sdk-freeze.md) and [roadmap](docs/ROADMAP.md).
 
@@ -64,7 +64,7 @@ Start with **1× `observer-server`**, then follow the Server Web UI (**Agents �
 ├── cmd/                      # Binary entrypoints (server, lite, full, manager, runner, cli)
 ├── pkg/                      # Shared protocol & non-blocking Observer SDK
 ├── internal/                 # Strictly isolated internal domains
-├── web/                      # Web Dashboard placeholder (Vue 3 + TypeScript + Vite)
+├── web/                      # Embedded private dashboard (Vue 3, TypeScript, Vite, ECharts)
 ├── desktop/                  # Windows Full client placeholder (Wails + signed wintun.dll)
 ├── upstream/                 # 4 isolated upstream patch tracks
 ├── deploy/                   # Docker Compose & systemd templates
@@ -78,7 +78,7 @@ Start with **1× `observer-server`**, then follow the Server Web UI (**Agents �
 ## Local Toolchain & Checks
 
 - The root module requires Go `1.26.1+`. The private runtime uses Go `1.27.4`.
-- **Node.js / pnpm**: `Node 22+` / `pnpm 11+` (for upcoming `web/` & `desktop/` frontend)
+- **Web** builds with Node.js 24 and npm. See the [dashboard guide](web/README.md).
 - **Git**: `2.40+`
 
 Run local verification before every commit:

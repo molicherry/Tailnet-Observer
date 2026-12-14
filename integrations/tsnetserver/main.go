@@ -17,7 +17,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/molicherry/Tailnet-Observer/internal/server"
 	"github.com/molicherry/Tailnet-Observer/internal/storage"
 )
 
@@ -37,6 +36,11 @@ func run(ctx context.Context, args []string) (err error) {
 	}
 	if len(args) >= 2 {
 		switch args[0] {
+		case "web-approve":
+			if len(args) != 3 || !localRoot(args[1]) {
+				return errors.New("usage: web-approve ABSOLUTE_DIR FINGERPRINT")
+			}
+			return approveBrowser(ctx, args[1], args[2])
 		case "server-init", "lite-init":
 			opts, err := parseFieldOptions(args[2:])
 			if err != nil {
@@ -54,7 +58,7 @@ func run(ctx context.Context, args []string) (err error) {
 				return initServer(ctx, args[1], opts)
 			}
 			return initLite(ctx, args[1], opts)
-		case "lite-run", "lite-status", "lite-check":
+		case "lite-run", "lite-status", "lite-check", "lite-web":
 			if len(args) != 2 || !localRoot(args[1]) {
 				return errProfile
 			}
@@ -63,6 +67,9 @@ func run(ctx context.Context, args []string) (err error) {
 			}
 			if args[0] == "lite-check" {
 				return checkLite(ctx, args[1])
+			}
+			if args[0] == "lite-web" {
+				return showWebAddress(ctx, args[1])
 			}
 			return runLite(ctx, args[1], args[0] == "lite-status")
 		}
@@ -105,7 +112,7 @@ func run(ctx context.Context, args []string) (err error) {
 		}
 	}
 	if len(args) != 2 || args[0] != "serve" {
-		return errors.New("usage: server-init or lite-init ABSOLUTE_DIR [--https DOMAIN [--ipv6]] | lite-auto ABSOLUTE_DIR PLUGIN_DIR SERVER_ID NAME SHA256 | serve or lite-run or lite-status or lite-check ABSOLUTE_DIR | live-check | field-host | field-cert-check DOMAIN | field-plan [--https DOMAIN [--ipv6]] | field-send [--https DOMAIN [--ipv6]] | field-auto PLUGIN_DIR SERVER_ID NAME REMOTE_FILE SHA256 [--https DOMAIN [--ipv6]]")
+		return errors.New("usage: server-init or lite-init ABSOLUTE_DIR [--https DOMAIN [--ipv6]] | lite-auto ABSOLUTE_DIR PLUGIN_DIR SERVER_ID NAME SHA256 | serve or lite-run or lite-status or lite-check or lite-web ABSOLUTE_DIR | web-approve ABSOLUTE_DIR FINGERPRINT | live-check | field-host | field-cert-check DOMAIN | field-plan [--https DOMAIN [--ipv6]] | field-send [--https DOMAIN [--ipv6]] | field-auto PLUGIN_DIR SERVER_ID NAME REMOTE_FILE SHA256 [--https DOMAIN [--ipv6]]")
 	}
 	root := args[1]
 	cfg, err := loadConfig(root)
@@ -136,9 +143,16 @@ func run(ctx context.Context, args []string) (err error) {
 			err = errors.Join(err, errors.New("database close failed"))
 		}
 	}()
-	handler, err := server.NewPrivateHandler(db, cfg.grant)
+	handler, accounts, err := serviceHandler(ctx, root, cfg, db)
 	if err != nil {
 		return err
+	}
+	if accounts != nil {
+		defer func() {
+			if accounts.Close() != nil {
+				err = errors.Join(err, errors.New("web account close failed"))
+			}
+		}()
 	}
 	if ctx.Err() != nil {
 		return ctx.Err()

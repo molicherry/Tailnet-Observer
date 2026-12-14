@@ -2,7 +2,8 @@
 
 依据 [PRD](../../PRD.md) D06、T40、T54、AT01、G05、G07 和
 [ADR-0005](../../docs/adr/0005-private-runtime-boundaries.md)。
-本模块只提供单个 Lite 实例的注册、快照上报和按 Tailnet 查询节点。
+本模块提供单个 Lite 实例的注册、快照上报和按 Tailnet 查询节点。Linux 常驻套件另含
+[私网监控面板](../../docs/PRIVATE-RUNTIME.md#私网监控面板)，遵循 [ADR-0012](../../docs/adr/0012-private-dashboard.md)。
 使用 Go 1.27.4 和官方 Tailscale v1.106.4，需在本目录单独构建。
 
 ## 单节点常驻试用
@@ -13,6 +14,11 @@
 `serve` 与 `lite-run`，`lite-check` 离线检查用户凭据，`lite-status` 从服务端读回最新快照。
 生成的配置额外固定 `server_tailnet_ip`，两端仅使用所选私有地址的 TCP 8080。
 Linux 服务运行期间独占状态目录。不能将临时测试身份、配对消息或运行目录用于常驻服务。
+
+新版 Windows 客户端的 `lite-web` 命令核对并显示已有私网入口。Linux 服务账号可运行
+`web-approve` 授权一个浏览器首次建号。该命令只访问独立认证库，不启动第二个网络实例。
+常驻套件的 Linux 构建使用 `-tags=ts_omit_logtail,observer_web`，依赖事先构建的
+`web/dist/`。下方未带 `observer_web` 的普通开发构建只包含原有机器接口。
 
 按 [ADR-0011](../../docs/adr/0011-attended-service-pairing.md)，首次安装方案 A 时也可运行
 `start-lite-auto.ps1`。Windows 的 `lite-auto` 与 Talus Connect 0.5.0 的专用终端自动交换

@@ -6,7 +6,7 @@ Linux 以独立账号运行单个 Server，Windows Lite 绑定当前用户和现
 
 ## 构建和传输
 
-在仓库根目录用 PowerShell 7.3+ 和 Go 1.27.4 执行。默认组合为 Linux amd64 与
+在仓库根目录用 PowerShell 7.3+、Go 1.27.4、Node.js 24 和 npm 执行。默认组合为 Linux amd64 与
 Windows amd64。Linux ARM64 需在构建和校验命令上均追加 `-LinuxArch arm64`。
 
 ```powershell
@@ -15,6 +15,9 @@ Windows amd64。Linux ARM64 需在构建和校验命令上均追加 `-LinuxArch 
 (Get-FileHash -LiteralPath ./build/observer-private-runtime.zip -Algorithm SHA256).Hash
 ```
 
+构建时按 `web/package-lock.json` 重新安装前端依赖并测试、类型检查和打包。
+首次构建需要 npm 仓库或完整缓存。按 ADR-0012，只有 Linux 程序包含面板与前端许可，
+使用 `ts_omit_logtail,observer_web` 标签。服务器不需要 Node.js 或独立静态文件服务。
 构建输出位于 `build/private-runtime/` 和 `build/observer-private-runtime.zip`。
 校验脚本只读比对归档成员、摘要、Go 构建信息和受限服务指令。私钥、机器凭据、
 状态目录、数据库和 Talus 配置均不应进入构建目录。每次构建只包含一个 Linux 架构。
@@ -92,6 +95,11 @@ systemctl show observer-server.service -p User -p Group -p MainPID -p NRestarts 
 
 ## 更新、停止和恢复
 
+- 本次 Web 增量兼容原有配对、监控数据库和服务单元。先更新 Linux 程序，再按
+  [私网监控面板](PRIVATE-RUNTIME.md#私网监控面板)验证。不要重新配对或运行首装脚本。
+  服务会创建独立的 `web.sqlite`，仅限专用账号访问。它保存目标绑定、建号授权、
+  用户名、随机盐与口令派生值，必须作为敏感状态单独保护。禁止放进遥测或诊断导出。
+  恢复时核对读取节点与目标绑定，勿以删除认证库的方式重置管理员。
 - 更新前核对协议、数据库和 tsnet 状态兼容性，保留已验证的原二进制和服务单元。
   先用 SQLite 原生在线备份或 `VACUUM INTO` 制作一致快照并验证可读性。停止服务后，
   单独备份完整私有状态和配置，保留所有者与权限。不能仅在运行时复制主数据库文件。

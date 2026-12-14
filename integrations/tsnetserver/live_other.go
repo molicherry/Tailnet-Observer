@@ -27,3 +27,6 @@ func runLite(context.Context, string, bool) error {
 func checkLite(context.Context, string) error {
 	return errors.New("persistent Lite requires Windows")
 }
+func showWebAddress(context.Context, string) error {
+	return errors.New("lite-web requires Windows")
+}

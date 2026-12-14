@@ -168,3 +168,34 @@
 不能据此推算时钟偏移或 VPN 在线状态。
 
 本地标准输入导入使用独立数据库，不能作为真实对端注册、远程上报或 A/C 验收的证据。
+
+### 8.2 常驻私网 Web 接口（T1、T11、T40、T53、T54、T67、AT04、G07）
+
+[ADR-0012](adr/0012-private-dashboard.md) 的面板使用独立的 `/api/web/v1/` 路径。
+仅面板构建在同一个私网 Listener 提供以下接口，拒绝 Bearer、查询串、Host / TLS 不符或
+WhoIs 不等于读取节点的请求。静态资源同样检查私网身份。Web Cookie 不能通过机器接口认证。
+
+| 请求 | 用途和限制 |
+|---|---|
+| `GET /api/web/v1/session` | 发放或检查短期 Cookie，返回状态、CSRF 令牌和有效秒数。未初始化时向对应浏览器显示引导指纹，状态为 waiting、setup、login 或 authenticated |
+| `POST /api/web/v1/setup` | 仅在本机授权对应指纹后提交用户名和密码，原子创建首个账户并消费授权 |
+| `POST /api/web/v1/login` | 验证用户名和密码。成功建号或登录时轮换 Cookie 和 CSRF 令牌 |
+| `POST /api/web/v1/logout` | 立即撤销当前会话并清除 Cookie |
+| `GET /api/web/v1/snapshot` | 仅登录后读取绑定实例的最新视图，返回服务端时间、采集端和单向链路白名单字段 |
+
+浏览器 API 要求 `X-Observer-Web: 1`，禁用跨源读取。POST 校验精确 Origin 和
+`X-CSRF-Token`。建号与登录只接受至多 2 KiB 的未压缩 JSON，字段为 `username`、`password`。
+当前单个读取节点的 Web API 每分钟至多 60 次，建号和登录共用每分钟 5 次的预算，超限返回
+429。每次只执行一次 Argon2id 计算，采用 16 字节随机盐、32 MiB、3 轮、并行度 1 和
+32 字节派生值。服务端不保存明文密码。认证库绑定命名空间和读取节点。
+
+引导凭据和登录会话分别最多保留 32 个，各自绝对有效期 15 与 30 分钟。引导授权最长 10 分钟。
+服务端内存保存会话。Cookie 为 Host-only、HttpOnly、SameSite=Strict，路径为 `/`。方案 A 使用
+`observer_private_a`，方案 C 使用带 Secure 的 `__Host-observer_private_c`。不自动续期。
+前端不将令牌或节点数据写入 Web Storage。Web 登录不授权 Manager、Runner、注册或控制面操作。
+
+视图使用 `sampled_at`、`received_at`、`observed_at` 分别标注采样、首次入库和路径证据时刻。
+`fresh_until` 取采样和接收时间的较早者加 60 秒，路径还受独立 `path_until` 限制。
+`reporting_until` 为接收时刻加 90 秒。缺少采样时间或超过有效期时不返回现行路径结论。
+无注册时 `collector` 为 null，`links` 为空数组。面板不显示未绑定采集器的记录、
+原始诊断、机器凭据、原始端点或控制面数据。

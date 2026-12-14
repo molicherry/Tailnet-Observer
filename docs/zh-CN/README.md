@@ -4,7 +4,7 @@
 
 > **Phase 2 开发中。** [常驻试用包](../PRIVATE-RUNTIME.md)支持一个 Windows Lite 采集端与 [Linux systemd 服务](../SYSTEMD.md)配对。默认方案 A 仅通过已验证的 Tailnet 通道使用 HTTP。可选方案 C 使用自有域名和公共 CA 证书启用 HTTPS。[手动配对与服务重启](../../test/phase2/PRIVATE-RUNTIME-2026-12-13.md)已通过实测。方案 A 还支持使用 Talus Connect 0.5.0 完成首次配对。自动配对实网和长稳验证待完成。
 >
-> [本地验证指南](../PHASE2-LOCAL.md)覆盖单次快照与 SQLite 查询。Windows Lite 已通过连接 Linux 临时节点的[方案 A 跨主机实测](../../test/phase0/SCHEME-A-CROSS-HOST-2026-12-12.md)。[方案 C 实网验证](../SCHEME-C-FIELD-TEST.md)、Web 后台及发布包仍待完成。
+> Linux 试用包内嵌[私网监控面板](../../web/README.md)。可在配对的读取节点登录，查看最新快照、搜索节点和核对单向观测证据。底层数据通道见[本地验证](../PHASE2-LOCAL.md)和[方案 A 跨主机实测](../../test/phase0/SCHEME-A-CROSS-HOST-2026-12-12.md)。历史查询、[方案 C 实网验证](../SCHEME-C-FIELD-TEST.md)及发布包仍待完成。
 >
 > 参见 [Phase 0 有条件准出评审](../PHASE0-EXIT-REVIEW.md)、[Phase 1 协议与 SDK](../adr/0003-phase1-protocol-sdk-freeze.md) 及[路线图](../ROADMAP.md)。
 
@@ -64,7 +64,7 @@ Tailnet Observer 是一个面向公众发布的开源、自托管、Tailnet 原�
 ├── cmd/                      # 可执行入口骨架（server、lite、full、manager、runner、cli）
 ├── pkg/                      # 公共协议与非阻塞 Observer SDK
 ├── internal/                 # 严格隔离的内部业务域
-├── web/                      # 前端 Dashboard 占位（Vue 3 + TypeScript + Vite）
+├── web/                      # 内嵌私网监控面板（Vue 3、TypeScript、Vite、ECharts）
 ├── desktop/                  # Windows 完整客户端占位（Wails + 上游签名 wintun.dll）
 ├── upstream/                 # 四条独立上游补丁链与固定 commit 管理
 ├── deploy/                   # Docker Compose 示例与 systemd 部署说明
@@ -78,7 +78,7 @@ Tailnet Observer 是一个面向公众发布的开源、自托管、Tailnet 原�
 ## 本地开发环境与自检
 
 - 根模块需要 Go `1.26.1+`，常驻试用包使用 Go `1.27.4`。
-- **Node.js / pnpm**：Node 22+ / pnpm 11+（后续用于 `web/` 与 `desktop/` 前端构建）
+- **Web** 使用 Node.js 24 和 npm 构建，详见[面板指南](../../web/README.md)。
 - **Git**：2.40+
 
 每次提交前请运行：

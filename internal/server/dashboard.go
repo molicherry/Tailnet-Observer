@@ -1,0 +1,119 @@
+package server
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/molicherry/Tailnet-Observer/pkg/protocol"
+)
+
+// The Web projection is an allowlist. In particular, new protocol fields,
+// diagnostic bodies and machine bindings are never serialized implicitly.
+type dashboardView struct {
+	ServerTime time.Time           `json:"server_time"`
+	Collector  *dashboardCollector `json:"collector"`
+	Links      []dashboardLink     `json:"links"`
+}
+
+type dashboardCollector struct {
+	AgentID        string                      `json:"agent_id"`
+	InstanceID     string                      `json:"instance_id"`
+	NodeID         string                      `json:"node_id"`
+	Hostname       string                      `json:"hostname"`
+	OS             string                      `json:"os"`
+	IPs            []string                    `json:"ips"`
+	ReceivedAt     *time.Time                  `json:"received_at"`
+	SampledAt      *time.Time                  `json:"sampled_at"`
+	FreshUntil     *time.Time                  `json:"fresh_until"`
+	ReportingUntil *time.Time                  `json:"reporting_until"`
+	Cache          protocol.OfflineCacheStatus `json:"cache"`
+	CanReadPath    bool                        `json:"can_read_path"`
+	Lifecycle      protocol.LifecycleState     `json:"lifecycle"`
+}
+
+type dashboardLink struct {
+	Target         string                    `json:"target"`
+	IPs            []string                  `json:"ips"`
+	ObserverServer bool                      `json:"observer_server"`
+	Activity       protocol.ActivityState    `json:"activity"`
+	Path           protocol.PathType         `json:"path"`
+	Source         protocol.EvidenceSource   `json:"source"`
+	Confidence     protocol.CausalConfidence `json:"confidence"`
+	ObservedAt     *time.Time                `json:"observed_at"`
+	PathUntil      *time.Time                `json:"path_until"`
+}
+
+const liteInterval = 30 * time.Second
+
+func (a *dashboardAPI) snapshot(ctx context.Context) (dashboardView, error) {
+	ns := a.cfg.Namespace
+	nodes, err := a.db.Nodes(ctx, ns.TailnetID)
+	if err != nil {
+		return dashboardView{}, err
+	}
+	now := a.now().UTC()
+	v := dashboardView{ServerTime: now, Links: []dashboardLink{}}
+	for _, n := range nodes {
+		if n.AgentID != a.cfg.AgentID || n.InstanceID != ns.InstanceID || n.NodeID != ns.LocalNodeID {
+			continue
+		}
+		c := &dashboardCollector{AgentID: n.AgentID, InstanceID: n.InstanceID, NodeID: n.NodeID, IPs: []string{}, Lifecycle: protocol.LifecycleUnknown}
+		v.Collector = c
+		s := n.Snapshot
+		if s == nil || n.ReceivedAt == nil {
+			break
+		}
+		if s.AgentMode != protocol.AgentModeLite || s.Binding.TailnetID != ns.TailnetID || s.Binding.NodeID != n.NodeID {
+			return dashboardView{}, errors.New("unexpected dashboard source")
+		}
+		c.Hostname, c.OS, c.ReceivedAt, c.CanReadPath = s.Hostname, s.OS, n.ReceivedAt, s.Capabilities.CanReadPathKind
+		for _, ip := range []string{s.Binding.TailnetIPv4, s.Binding.TailnetIPv6} {
+			if ip != "" {
+				c.IPs = append(c.IPs, ip)
+			}
+		}
+		// A recent delivery of an old offline sample only establishes contact.
+		reportingUntil := n.ReceivedAt.Add(3 * liteInterval)
+		c.ReportingUntil = &reportingUntil
+		d := s.LatestDiagnostic
+		if d != nil && d.NodeID == n.NodeID && d.TransportMode == ns.Channel && !d.CapturedAt.IsZero() {
+			c.SampledAt, c.Cache = &d.CapturedAt, d.OfflineCacheStatus
+			// A future timestamp must never extend the observation window.
+			until := windowEnd(d.CapturedAt, *n.ReceivedAt)
+			c.FreshUntil = &until
+			if now.Before(until) {
+				c.Lifecycle = s.Lifecycle
+			}
+		}
+		for _, p := range s.Peers {
+			l := dashboardLink{Target: p.PeerNodeID, IPs: append([]string{}, p.PeerTailnetIPs...),
+				ObserverServer: p.PeerNodeID == ns.ServerNodeID, Activity: protocol.ActivityUnknown,
+				Path: protocol.PathTypeUnknown, Source: protocol.SourceUnknown, Confidence: protocol.ConfidenceUnknown}
+			if c.FreshUntil != nil && now.Before(*c.FreshUntil) {
+				l.Activity = p.Activity
+				if p.Observed && p.Activity == protocol.ActivityActive && p.Source == protocol.SourceObserved &&
+					p.PathType != protocol.PathTypeUnknown && !p.LastSeenAt.IsZero() {
+					end := windowEnd(p.LastSeenAt, *n.ReceivedAt)
+					if c.FreshUntil.Before(end) {
+						end = *c.FreshUntil
+					}
+					if now.Before(end) {
+						l.Path, l.Source, l.Confidence = p.PathType, p.Source, p.Confidence
+						l.ObservedAt, l.PathUntil = &p.LastSeenAt, &end
+					}
+				}
+			}
+			v.Links = append(v.Links, l)
+		}
+		break
+	}
+	return v, nil
+}
+
+func windowEnd(observed, received time.Time) time.Time {
+	if observed.After(received) {
+		observed = received
+	}
+	return observed.Add(2 * liteInterval)
+}

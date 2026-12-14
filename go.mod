@@ -4,7 +4,8 @@ go 1.26.1
 
 require (
 	github.com/tailscale/hujson v0.0.0-20261208193648-91791f591629
-	golang.org/x/sys v0.49.0
+	golang.org/x/crypto v0.59.0
+	golang.org/x/sys v0.50.0
 	modernc.org/sqlite v1.64.0
 )
 

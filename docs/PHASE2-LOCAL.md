@@ -105,6 +105,8 @@ Windows 竞态测试需要启用 cgo 并准备兼容的 C 编译器。
 Server 授权独立节点并配对单个 Windows Lite。常驻模式使用专用状态与数据库，
 不能复用上述临时节点或本地导入库。Lite 默认每 30 秒被动采样，补传保留原始采样时间。
 
-[首装、手动配对和服务重启已通过实测](../test/phase2/PRIVATE-RUNTIME-2026-12-13.md)。自动配对实网、长稳、完整凭据轮换与撤销、方案 C 实网、Tunnel、Web 和通用 CLI 仍待验证或交付。继续按
+[首装、手动配对和服务重启已通过实测](../test/phase2/PRIVATE-RUNTIME-2026-12-13.md)。
+Linux 套件内嵌[私网面板](PRIVATE-RUNTIME.md#私网监控面板)，从已配对的读取节点查看最新快照。
+自动配对实网、长稳、完整凭据轮换与撤销、方案 C 实网、Tunnel、历史和通用 CLI 仍待验证或交付。继续按
 [Phase 0 退出评审](PHASE0-EXIT-REVIEW.md) 跟踪。Android 与 Windows 工具条件可用
 [只读清点脚本](../test/phase0/LOCAL-CHECK.md) 检查。

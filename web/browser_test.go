@@ -1,0 +1,161 @@
+//go:build integration && observer_web
+
+package web_test
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"net"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/molicherry/Tailnet-Observer/internal/server"
+	"github.com/molicherry/Tailnet-Observer/internal/storage"
+	"github.com/molicherry/Tailnet-Observer/pkg/protocol"
+	"github.com/molicherry/Tailnet-Observer/web"
+)
+
+// Use a loopback-only test server and an isolated browser. Chromium maps a
+// reserved .test name to loopback so this really is a non-secure HTTP origin.
+// The only test substitute at the HTTP boundary is the tsnet WhoIs callback.
+func TestBrowser(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+	dir := t.TempDir()
+	ts := httptest.NewUnstartedServer(nil)
+	defer ts.Close()
+	ip, port, err := net.SplitHostPort(ts.Listener.Addr().String())
+	if err != nil || !net.ParseIP(ip).IsLoopback() {
+		t.Fatal("loopback test listener required")
+	}
+	origin := "http://observer.test:" + port
+	ns := protocol.NamespaceBinding{ServerURL: origin, ServerNodeID: "srv-observer", LocalNodeID: "node-win", InstanceID: "lite-desktop",
+		TailnetID: "lab", Channel: protocol.TransportModeSchemeATailnetHTTP}
+	cfg := server.PrivateConfig{Namespace: ns, AgentID: "agent-test", ReaderNodeID: ns.LocalNodeID,
+		AgentDigest: sha256.Sum256([]byte(rand.Text())), ReaderDigest: sha256.Sum256([]byte(rand.Text())),
+		WhoIs: func(_ context.Context, remote string) (string, error) {
+			addr, _, err := net.SplitHostPort(remote)
+			if err != nil || addr != ip {
+				return "", errors.New("not test browser")
+			}
+			return ns.LocalNodeID, nil
+		}}
+	db, err := storage.Open(ctx, filepath.Join(dir, "private.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := db.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	accounts, err := storage.OpenWebAuth(ctx, filepath.Join(dir, "web.sqlite"), server.WebScope(cfg))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := accounts.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	assets, err := web.Assets()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts.Config.Handler, err = server.NewPrivateDashboard(db, cfg, accounts, assets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts.Start()
+	fingerprint := filepath.Join(dir, "browser.fingerprint")
+	cmd := exec.CommandContext(ctx, "node", "node_modules/@playwright/test/cli.js", "test", "--workers=1", "--reporter=line")
+	cmd.Env = append(os.Environ(), "OBSERVER_TEST_ORIGIN="+origin, "OBSERVER_TEST_FINGERPRINT="+fingerprint)
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	poll := time.NewTicker(100 * time.Millisecond)
+	defer poll.Stop()
+	approved := false
+	for {
+		select {
+		case err := <-done:
+			if err != nil || !approved {
+				t.Fatalf("browser check incomplete: %v", err)
+			}
+			return
+		case <-poll.C:
+			if approved {
+				continue
+			}
+			raw, err := os.ReadFile(fingerprint)
+			if errors.Is(err, os.ErrNotExist) || len(raw) == 0 {
+				continue
+			}
+			if _, decodeErr := hex.DecodeString(string(raw)); err != nil || decodeErr != nil || len(raw) != 32 {
+				t.Fatal("invalid setup fingerprint")
+			}
+			seedBrowser(t, db, cfg)
+			if err := accounts.AuthorizeBrowser(ctx, strings.ToLower(string(raw)), time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			approved = true
+		}
+	}
+}
+
+func seedBrowser(t *testing.T, db *storage.Store, cfg server.PrivateConfig) {
+	t.Helper()
+	now := time.Now().UTC()
+	ns := cfg.Namespace
+	binding := protocol.TailnetBinding{NodeID: ns.LocalNodeID, TailnetID: ns.TailnetID,
+		ControlURL: "https://controlplane.tailscale.com", TailnetIPv4: "100.64.0.1"}
+	if err := db.Register(t.Context(), cfg.AgentID, ns.InstanceID, binding); err != nil {
+		t.Fatal(err)
+	}
+	caps := protocol.Capabilities{CanReadPathKind: true}
+	batch := &protocol.TelemetryBatch{SchemaVersion: 1, BatchID: "snapshot", BootID: "boot", SentAt: now, TargetNamespaceKey: ns.Key(),
+		IdempotencyKey: protocol.IdempotencyKey{AgentID: cfg.AgentID, InstanceID: ns.InstanceID, SessionID: "test", Sequence: 1},
+		Node: protocol.NodeSnapshot{Binding: binding, Hostname: "studio-windows", OS: "Windows", AgentMode: protocol.AgentModeLite,
+			Lifecycle: protocol.LifecycleRunning, Reporting: protocol.ReportingUnknown, Capabilities: caps, ProbeMode: protocol.ProbeModePassive,
+			LatestDiagnostic: &protocol.DiagnosticSnapshot{NodeID: binding.NodeID, BootID: "boot", SnapshotID: "snapshot",
+				Capabilities: caps, CapturedAt: now, TransportMode: ns.Channel, OfflineCacheStatus: protocol.OfflineCacheEmpty,
+				Lifecycle: protocol.LifecycleRunning, Reporting: protocol.ReportingUnknown}}}
+	for i := 0; i < 20; i++ {
+		peer := protocol.PeerLinkSample{PeerNodeID: fmt.Sprintf("node-%02d", i+1), PeerTailnetIPs: []string{fmt.Sprintf("100.64.0.%d", i+2)},
+			PathType: protocol.PathTypeUnknown, Activity: protocol.ActivityIdle, Source: protocol.SourceUnknown, Confidence: protocol.ConfidenceUnknown}
+		if i == 0 {
+			peer.PeerNodeID = ns.ServerNodeID
+		}
+		if i < 9 {
+			peer.Activity = protocol.ActivityActive
+			if i < 7 {
+				peer.PathType = protocol.PathTypeDirectIPv4
+				if i == 5 {
+					peer.PathType = protocol.PathTypeDirectIPv6
+				}
+				if i == 6 {
+					peer.PathType = protocol.PathTypePeerRelay
+				}
+				peer.LastSeenAt = now
+				peer.Observed = true
+				peer.Source, peer.Confidence = protocol.SourceObserved, protocol.ConfidenceMedium
+			}
+		}
+		batch.Node.Peers = append(batch.Node.Peers, peer)
+	}
+	if _, err := db.Ingest(t.Context(), batch); err != nil {
+		t.Fatal(err)
+	}
+}

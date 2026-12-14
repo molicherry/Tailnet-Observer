@@ -1,0 +1,136 @@
+export type Activity = 'active' | 'idle' | 'unknown'
+export type PathKind = 'direct_ipv4' | 'direct_ipv6' | 'peer_relay' | 'unknown'
+export type Cache = 'empty' | 'buffering' | 'degraded_dropped' | ''
+
+export interface Collector {
+  agent_id: string
+  instance_id: string
+  node_id: string
+  hostname: string
+  os: string
+  ips: string[]
+  sampled_at: string | null
+  received_at: string | null
+  fresh_until: string | null
+  reporting_until: string | null
+  cache: Cache
+  can_read_path: boolean
+  lifecycle: 'running' | 'unknown'
+}
+
+export interface Link {
+  target: string
+  ips: string[]
+  observer_server: boolean
+  activity: Activity
+  path: PathKind
+  source: 'observed' | 'unknown'
+  confidence: 'medium' | 'unknown'
+  observed_at: string | null
+  path_until: string | null
+}
+
+export interface Snapshot {
+  server_time: string
+  collector: Collector | null
+  links: Link[]
+}
+
+export interface NodeRow {
+  id: string
+  name: string
+  ips: string[]
+  link: Link | null
+}
+
+export const paths = {
+  direct_ipv4: { label: '直连 IPv4', color: '#159668', tone: 'green' },
+  direct_ipv6: { label: '直连 IPv6', color: '#65bdac', tone: 'green' },
+  peer_relay: { label: 'Peer Relay', color: '#8466ce', tone: 'purple' },
+  unknown: { label: '未知路径', color: '#bbc8d1', tone: 'gray' },
+} as const
+
+export const activities = { active: '活跃', idle: '空闲', unknown: '未知' }
+export const caches = { empty: '空', buffering: '缓冲中', degraded_dropped: '有数据丢弃', '': '未上报' }
+
+export function timeText(iso?: string | null, full = false): string {
+  if (!iso) return '未观测'
+  const dt = new Date(iso)
+  const parts = [dt.getHours(), dt.getMinutes(), dt.getSeconds()].map(n => String(n).padStart(2, '0'))
+  return (full ? dt.toLocaleDateString('zh-CN') + ' ' : '') + parts.join(':')
+}
+
+export function age(iso: string | null, now: number): string {
+  if (!iso) return '未观测'
+  const seconds = Math.floor((now - Date.parse(iso)) / 1000)
+  if (seconds < -1) return '采样时间超前'
+  if (seconds < 1) return '刚刚'
+  if (seconds < 60) return seconds + ' 秒前'
+  if (seconds < 3600) return Math.floor(seconds / 60) + ' 分钟前'
+  if (seconds < 86400) return Math.floor(seconds / 3600) + ' 小时前'
+  return Math.floor(seconds / 86400) + ' 天前'
+}
+
+export function percent(n: number, total: number): string {
+  if (!total) return '—'
+  return (100 * n / total).toLocaleString('zh-CN', { maximumFractionDigits: 1 }) + '%'
+}
+
+export function nodeUrl(id: string): string {
+  return '#nodes/' + encodeURIComponent(id)
+}
+
+function current(until: string | null | undefined, now: number): boolean {
+  return !!until && Date.parse(until) > now
+}
+
+// No browser wall-clock assumptions. The caller supplies an advancing estimate
+// of server time. A paused or failed fetch cannot keep a path fresh.
+export function project(snapshot: Snapshot, now: number) {
+  const c = snapshot.collector
+  const fresh = current(c?.fresh_until, now)
+  const stale = !!c?.sampled_at && !fresh
+  const reporting = !c?.received_at ? 'unknown' : current(c.reporting_until, now) ? 'healthy' : 'unavailable'
+  const collectorName = c?.hostname || c?.node_id || '未接入'
+  const nodes: NodeRow[] = c ? [{ id: c.node_id, name: collectorName, ips: c.ips, link: null }] : []
+  const links = snapshot.links.map((link): Link => {
+    const active = fresh && link.activity === 'active'
+    if (active && link.source === 'observed' && current(link.path_until, now)) return link
+    return { ...link, activity: fresh ? link.activity : 'unknown', path: 'unknown', source: 'unknown',
+      confidence: 'unknown', observed_at: null, path_until: null }
+  })
+  for (const l of links) {
+    nodes.push({ id: l.target, name: l.observer_server ? 'Observer Server' : l.target, ips: l.ips, link: l })
+  }
+  const business = links.filter(l => !l.observer_server)
+  const active = business.filter(l => l.activity === 'active')
+  const known = active.filter(l => l.path !== 'unknown').length
+  const groups = (Object.keys(paths) as PathKind[]).map(key => ({
+    ...paths[key], key, count: active.filter(l => l.path === key).length,
+  }))
+  const priority = { active: 0, unknown: 1, idle: 2 }
+  const preview = nodes.slice(1).filter(n => !n.link?.observer_server)
+    .sort((a, b) => priority[a.link!.activity] - priority[b.link!.activity]).slice(0, 5)
+  const warnings: string[] = []
+  if (!c) warnings.push('还没有注册的 Lite 采集器。请在配对设备上启动采集。')
+  else if (!c.sampled_at) warnings.push('缺少有效采样时间，暂时无法判断当前链路。')
+  else if (stale) warnings.push('快照已过期，已停止统计当前路径。节点列表保留上次可见的设备。')
+  if (reporting === 'unavailable') warnings.push('90 秒未收到有效上报。采集器失联，VPN 状态未知。')
+  if (c?.cache === 'degraded_dropped') warnings.push('采样时缓存曾丢弃数据，可能存在观测缺口。')
+  if (c?.cache === 'buffering') warnings.push('采样时有待补传数据，请留意接收时间。')
+  return { c, nodes, links, business, active, known, groups, preview, warnings, collectorName, fresh, stale,
+    freshness: fresh ? '新鲜' : stale ? '已过期' : '缺失', reporting, now }
+}
+
+export type View = ReturnType<typeof project>
+
+export function filterNodes(nodes: NodeRow[], query: string, scope: string, kind: string) {
+  const term = query.toLowerCase().trim()
+  return nodes.filter(n => {
+    const l = n.link
+    if (scope === 'managed' && l || scope === 'peer' && !l) return false
+    if (kind === 'unknown' && l?.activity === 'idle') return false
+    if (kind && (!l || ![l.activity, l.path, l.observer_server ? 'monitor' : ''].includes(kind))) return false
+    return [n.name, n.id, ...n.ips].some(value => value.toLowerCase().includes(term))
+  })
+}

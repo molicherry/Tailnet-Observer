@@ -1,0 +1,37 @@
+export interface Session {
+  state: 'waiting' | 'setup' | 'login' | 'authenticated'
+  username?: string
+  csrf: string
+  fingerprint?: string
+  expires_in: number
+}
+
+export class ApiError extends Error {
+  status: number
+  constructor(status: number) {
+    super('Private request failed')
+    this.status = status
+  }
+}
+
+export async function request<T>(route: 'session' | 'snapshot' | 'login' | 'setup' | 'logout',
+  csrf?: string, body?: object): Promise<T> {
+  const headers: Record<string, string> = { 'X-Observer-Web': '1' }
+  if (body) {
+    headers['Content-Type'] = 'application/json'
+    headers['X-CSRF-Token'] = csrf ?? ''
+  }
+  const controller = new AbortController()
+  const timeout = window.setTimeout(() => controller.abort(), 12000)
+  try {
+    const response = await fetch('/api/web/v1/' + route, {
+      credentials: 'same-origin', mode: 'same-origin', cache: 'no-store', redirect: 'error',
+      method: body ? 'POST' : 'GET', headers, body: body ? JSON.stringify(body) : undefined,
+      signal: controller.signal,
+    })
+    if (!response.ok) throw new ApiError(response.status)
+    return response.status === 204 ? undefined as T : await response.json()
+  } finally {
+    clearTimeout(timeout)
+  }
+}

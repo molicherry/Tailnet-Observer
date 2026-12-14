@@ -10,6 +10,7 @@
 ## [Unreleased]
 
 ### 新增（Added）
+- Linux 试用包内嵌[私网监控面板](../../web/README.md)。配对读取节点通过限时浏览器授权创建独立账户，查看最新 Lite 快照、节点列表与单向观测证据。过期路径与采集器联系状态分开判断。机器接口和监控数据库格式不变。
 - 新增一个 Windows Lite 采集端与 [Linux systemd 服务](../SYSTEMD.md)配对的[常驻试用包](../PRIVATE-RUNTIME.md)。Lite 默认每 30 秒采样一次，用有界 SQLite 队列缓存待发送批次，补传时保留原始采样时间。[手动配对与服务重启](../../test/phase2/PRIVATE-RUNTIME-2026-12-13.md)已通过实测。新增可选的 Talus Connect 0.5.0 方案 A 配对脚本。
 - 新增[方案 C 跨主机测试](../SCHEME-C-FIELD-TEST.md)，支持 Linux 证书预检、显式 HTTPS 配对和指定 Tailnet IPv4 或 IPv6 直拨。公共 CA 实网验证待执行。
 - 新增[方案 A 测试命令 `field-auto`](../SCHEME-A-FIELD-TEST.md)，使用可选的 Talus Connect SSH 适配器。[Windows Lite 到 Linux 的跨主机实测](../../test/phase0/SCHEME-A-CROSS-HOST-2026-12-12.md)通过注册、快照上报与读回、权限隔离、重放及清理检查。服务端重开监听和 SQLite 数据库后，原快照仍可读。

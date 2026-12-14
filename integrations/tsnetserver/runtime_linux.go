@@ -72,20 +72,27 @@ func lockService(root string) (*os.File, error) {
 		}
 		return nil, errProfile
 	}
-	for _, name := range []string{"private.sqlite", "private.sqlite-shm", "private.sqlite-wal", "private.sqlite-journal"} {
+	if err := checkDatabaseFiles(dir, "private.sqlite"); err != nil {
+		if dir.Close() != nil {
+			return nil, errors.Join(err, errors.New("cannot release server directory"))
+		}
+		return nil, err
+	}
+	return dir, nil
+}
+
+func checkDatabaseFiles(dir *os.File, filename string) error {
+	for _, suffix := range []string{"", "-shm", "-wal", "-journal"} {
 		var db unix.Stat_t
-		err := unix.Fstatat(int(dir.Fd()), name, &db, unix.AT_SYMLINK_NOFOLLOW)
+		err := unix.Fstatat(int(dir.Fd()), filename+suffix, &db, unix.AT_SYMLINK_NOFOLLOW)
 		if errors.Is(err, unix.ENOENT) {
 			continue
 		}
-		if err != nil || db.Mode&unix.S_IFMT != unix.S_IFREG || db.Uid != st.Uid || db.Nlink != 1 || db.Mode&0077 != 0 {
-			if dir.Close() != nil {
-				return nil, errors.New("cannot release server directory")
-			}
-			return nil, errProfile
+		if err != nil || db.Mode&unix.S_IFMT != unix.S_IFREG || db.Uid != uint32(os.Geteuid()) || db.Nlink != 1 || db.Mode&0077 != 0 {
+			return errProfile
 		}
 	}
-	return dir, nil
+	return nil
 }
 
 func initServer(parent context.Context, root string, opts fieldOptions) (err error) {

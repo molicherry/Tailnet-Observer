@@ -42,6 +42,17 @@ type Node struct {
 // Open creates or reopens a disk-backed Server database. The parent directory
 // must be application-private. Never interpret a configured path as a DSN.
 func Open(ctx context.Context, path string) (*Store, error) {
+	db, err := openSQLite(ctx, path)
+	if err != nil {
+		return nil, err
+	}
+	if err := initialize(ctx, db); err != nil {
+		return nil, errors.Join(fmt.Errorf("initialize server database: %w", err), db.Close())
+	}
+	return &Store{db: db}, nil
+}
+
+func openSQLite(ctx context.Context, path string) (*sql.DB, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -76,10 +87,7 @@ func Open(ctx context.Context, path string) (*Store, error) {
 	// Transactions are short. Keep writes ordered even if multiple HTTP
 	// clients register or retry the same batch concurrently.
 	db.SetMaxOpenConns(1)
-	if err := initialize(ctx, db); err != nil {
-		return nil, errors.Join(fmt.Errorf("initialize server database: %w", err), db.Close())
-	}
-	return &Store{db: db}, nil
+	return db, nil
 }
 
 func initialize(ctx context.Context, db *sql.DB) error {
