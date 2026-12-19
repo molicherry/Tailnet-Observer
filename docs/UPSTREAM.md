@@ -14,7 +14,7 @@
 |---|---|---|---|
 | `upstream/tailscale` | `github.com/tailscale/tailscale` | `Agent Full` 系统核心与 `derper`/同 revision 验证 `tailscaled` | `v1.106.4` (`495fc46e0376ace00c2c941cafd9d43a7be01e73`) |
 | `upstream/metacubex-tailscale` | `github.com/metacubex/tailscale` | Mihomo 内置 `tsnet` 的最小路径与流量计数钩子 | `v0.0.0-20260821153257-ff0ecd818181` (`ff0ecd81818198276db45f60d6912b4ef518fac4`) |
-| `upstream/mihomo` | `github.com/MetaCubeX/mihomo` | `Agent Embedded` 订阅配置、生命周期、受限 Tailscale TCP 回环入站、引导、上报及有界探测（`0001` 至 `0007`，见 [ADR-0002](adr/0002-tailscale-inbound-forwarding.md) 和 [ADR-0023](adr/0023-embedded-private-writer.md)） | `v1.19.34` (`0455d0d28c4526937380505153e65a843d8612e8`) |
+| `upstream/mihomo` | `github.com/MetaCubeX/mihomo` | `Agent Embedded` 订阅配置、生命周期、受限 Tailscale TCP 回环入站、引导、上报、探测及临时出站重载（`0001` 至 `0009`，见 [ADR-0002](adr/0002-tailscale-inbound-forwarding.md)、[ADR-0023](adr/0023-embedded-private-writer.md) 和 [ADR-0043](adr/0043-ephemeral-outbound-reload.md)） | `v1.19.34` (`0455d0d28c4526937380505153e65a843d8612e8`) |
 | `upstream/flclash` | `github.com/chen08209/FlClash` | 仅必要非 UI 构建与内核配置传递集成（**严禁改动 Flutter UI**） | `v0.9.5` (`deba70d80d2af509171f9c6465de9d14719f0399`; `core/Clash.Meta` @ `fea29264f541cba170bb8b7dda84697aa1dbcc3b`) |
 | 驱动预编译二进制 | [Wintun](https://www.wintun.net/) | Windows Full 只接受固定架构、大小与摘要的上游原版，另核验系统信任 | `0.14.1`，发行前另核对驱动合规、吊销与实机加载 |
 

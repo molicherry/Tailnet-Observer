@@ -34,19 +34,30 @@ func (p *attendedPage) marker(n int) string {
 
 const maxReopens = 3
 
+// Check the coordinator's directory before waiting for login. The general
+// sign-in loop deliberately hides errors from the browser callback.
+func (p *attendedPage) checkReopenDir() error {
+	if p.dir == "" {
+		return nil
+	}
+	if checkLiteDir(p.dir, false) != nil {
+		return errors.New("use a local directory with a protected ACL for the current user only (-approval-reopen-dir)")
+	}
+	for i := 1; i <= maxReopens; i++ {
+		if _, err := os.Lstat(p.marker(i)); !errors.Is(err, os.ErrNotExist) {
+			return errors.New("approval reopen marker already exists or cannot be checked")
+		}
+	}
+	return nil
+}
+
 func (p *attendedPage) present(link string) error {
 	if !approvalURL.MatchString(link) {
 		return errors.New("unexpected approval destination")
 	}
-	if p.dir != "" {
-		if checkLiteDir(p.dir, false) != nil {
-			return errors.New("private approval directory required")
-		}
-		for i := 1; i <= maxReopens; i++ {
-			if _, err := os.Lstat(p.marker(i)); !errors.Is(err, os.ErrNotExist) {
-				return errors.New("stale approval request")
-			}
-		}
+	// A marker or permission change during login invalidates the preflight.
+	if err := p.checkReopenDir(); err != nil {
+		return err
 	}
 	if err := p.open(link); err != nil {
 		return errors.New("cannot open approval page")
@@ -89,6 +100,9 @@ func (p *attendedPage) poll(ctx context.Context, st *ipnstate.Status) {
 
 func awaitTestApproval(ctx context.Context, lc *local.Client, notice string) error {
 	page := attendedPage{dir: *approvalRepeatDir, open: openApproval, out: os.Stdout}
+	if err := page.checkReopenDir(); err != nil {
+		return err
+	}
 	return waitForApproval(ctx, func(ctx context.Context) (*ipnstate.Status, error) {
 		st, err := lc.StatusWithoutPeers(ctx)
 		if err == nil {

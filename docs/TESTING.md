@@ -29,7 +29,20 @@
 使用[同一套授权页检查](../integrations/tsnetserver/attended_approval_windows_test.go)。
 默认只打开一次。需要处理误关时，给本轮测试程序传入 `-approval-reopen-dir`，
 指向预先建立的独立本地目录。该目录须通过[当前用户独占检查](../integrations/tsnetserver/profile_windows.go)，
-与应用配置、节点状态及其他测试轮次分开。
+与应用配置、节点状态及其他测试轮次分开。子目录即使只继承了当前用户的权限，也不满足要求。
+目录本身须由当前用户拥有并显式保护 DACL，仅保留当前用户一条可向子目录和文件继承的允许规则。
+
+在新建节点前可以用同一测试程序离线检查。下例在 `integrations/tsnetserver` 执行，
+`$reopenDir` 是本轮专用目录的绝对路径。检查不会打开浏览器、生成节点或修改目录。
+
+```powershell
+if ([string]::IsNullOrWhiteSpace($reopenDir)) { throw '请指定本轮重开目录' }
+go test -v -count=1 -mod=readonly '-tags=e2e,ts_omit_logtail,migrationpeer' -run '^TestAttendedPagePreflight$' . -args "-approval-reopen-dir=$reopenDir"
+if ($LASTEXITCODE) { throw '目录预检未通过' }
+```
+
+配置目录时应看到 `approval reopen directory ready`。未传路径时重开功能关闭。
+实测还会在等待登录前和打开页面前各检查一次，目录或标记异常时停止。
 
 1. 看到本轮打开页面的提示后，如误关页面，协调程序可在上述目录新建空文件 `reopen-1.signal`。
    再次误关时依次使用 `reopen-2.signal` 和 `reopen-3.signal`。只创建文件，不写入任何内容。
@@ -45,7 +58,7 @@
 另用临时接收端转交手机登录请求，未实际触发同一页面的二次打开。
 
 ```powershell
-go test -race -count=3 -mod=readonly '-tags=e2e,ts_omit_logtail,migrationpeer' -run '^Test(AttendedPage|TemporaryLogout.*|Approval.*)$' .
+go test -race -count=3 -mod=readonly '-tags=e2e,ts_omit_logtail,migrationpeer' -run '^Test(AttendedPage.*|TemporaryLogout.*|Approval.*)$' .
 ```
 
 ### Linux 迁移的独立对端

@@ -15,6 +15,58 @@ import (
 	"tailscale.com/ipn/ipnstate"
 )
 
+// Coordinators can run this test alone with the intended directory before
+// starting a node. No LocalAPI, browser, or real approval request is needed.
+func TestAttendedPagePreflight(t *testing.T) {
+	page := attendedPage{dir: *approvalRepeatDir}
+	if err := page.checkReopenDir(); err != nil {
+		t.Fatal(err)
+	}
+	if page.dir == "" {
+		t.Log("approval reopening disabled")
+	} else {
+		t.Log("approval reopen directory ready")
+	}
+}
+
+func TestAttendedPageDirectory(t *testing.T) {
+	root, err := makeUserDirectory(filepath.Join(t.TempDir(), "private"))
+	if err != nil {
+		t.Fatal("cannot prepare test directory")
+	}
+	inherited := filepath.Join(root, "inherited")
+	if err := os.Mkdir(inherited, 0700); err != nil {
+		t.Fatal("cannot prepare inherited directory")
+	}
+	opened := false
+	page := attendedPage{dir: inherited, open: func(string) error {
+		opened = true
+		return nil
+	}}
+	if err := page.checkReopenDir(); err == nil || !strings.Contains(err.Error(), "protected ACL") || strings.Contains(err.Error(), root) {
+		t.Fatal("expected a redacted error for inherited permissions")
+	}
+	if page.present(exampleApproval) == nil || opened {
+		t.Fatal("inherited directory allowed presentation")
+	}
+	page.dir, err = makeUserDirectory(filepath.Join(root, "protected"))
+	if err != nil || page.checkReopenDir() != nil {
+		t.Fatal("protected child directory rejected")
+	}
+	// A stale marker added after preflight must still prevent presentation.
+	marker := page.marker(maxReopens)
+	if err := os.WriteFile(marker, []byte("private detail"), 0600); err != nil {
+		t.Fatal("cannot prepare stale marker")
+	}
+	if err := page.present(exampleApproval); err == nil || !strings.Contains(err.Error(), "marker") ||
+		strings.Contains(err.Error(), root) || strings.Contains(err.Error(), "private detail") || opened {
+		t.Fatal("stale marker was ignored or disclosed")
+	}
+	if b, err := os.ReadFile(marker); err != nil || string(b) != "private detail" {
+		t.Fatal("preflight changed a coordinator file")
+	}
+}
+
 func TestAttendedPage(t *testing.T) {
 	for _, scenario := range []string{
 		"repeat", "disabled", "stale", "changed", "approved", "expired",
