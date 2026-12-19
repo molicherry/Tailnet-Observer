@@ -153,6 +153,8 @@ Pop-Location
 `-flclash` 按固定提交另取 FlClash 的 Go 核心和其原始 `core/Clash.Meta` 子模块，
 不替换为独立的 Mihomo 发行版。Go 模块压缩包不包含 Flutter UI。外层补丁仅更新
 `core/go.mod` 和 `core/go.sum`，临时主模块另绑定已重放补丁的 MetaCubeX Tailscale 与本仓库。
+常规验证会在宿主机上运行日志层的并发、级别过滤和文本保真测试，需具备 Go 的 `-race` 构建环境。
+单独指定 `-stage-dir` 只准备源码。验证步骤及结果见[重载记录](../test/phase3b/ANDROID-RELOAD-2026-12-16.md)。
 构建 `core/mobile` 前先检查两种标签下实际依赖的包。启用时须同时包含 MetaCubeX 的
 `tsnet` 和 Embedded 写入器，禁用时两者均不可出现，禁止混入官方系统核心。
 
@@ -236,7 +238,7 @@ ADB 反向映射。工具不在 PATH 时，用 `-AdbTool` 指定受信任的 And
 
 该模式使用 `CGO_ENABLED=0`。附加 `-Race` 时只检查 Windows 调用端。无需 root，不安装 APK，
 不调用系统 VPN，也不使用个人账号。结果不涵盖 JNI、Flutter 界面、Android VpnService 或正式控制面。
-两次实测的逐端口耗时、清理结果及跨机未通过项见[手机核心重载记录](../test/phase3b/ANDROID-RELOAD-2026-12-16.md)。
+各次实测的逐端口耗时、清理结果及跨机未通过项见[手机核心重载记录](../test/phase3b/ANDROID-RELOAD-2026-12-16.md)。
 
 ### Android 离线验包
 

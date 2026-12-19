@@ -28,7 +28,7 @@ type track struct {
 
 var tracks = []track{
 	{"metacubex-tailscale", "github.com/metacubex/tailscale@v0.0.0-20260821153257-ff0ecd818181", "h1:hWsSSzuCHe+WvPV1zhoJ8gXTXbp/5nhpPKxtpqgIXu0=", []string{"0001-magicsock-observer-hooks.patch", "0002-embedded-journal.patch"}},
-	{"mihomo", "github.com/metacubex/mihomo@v1.19.34", "h1:+nkzw4xRehvk2ldLHMelXszd0ES1ysE/ArL92KPfQno=", []string{"0001-tailscale-observer-lifecycle.patch", "0002-tailscale-inbound-forwarding.patch", "0003-embedded-private-writer.patch", "0004-inbound-lifecycle.patch", "0005-inbound-profile-handoff.patch"}},
+	{"mihomo", "github.com/metacubex/mihomo@v1.19.34", "h1:+nkzw4xRehvk2ldLHMelXszd0ES1ysE/ArL92KPfQno=", []string{"0001-tailscale-observer-lifecycle.patch", "0002-tailscale-inbound-forwarding.patch", "0003-embedded-private-writer.patch", "0004-inbound-lifecycle.patch", "0005-inbound-profile-handoff.patch", "0006-synchronize-log-level.patch"}},
 }
 
 func main() {
@@ -183,7 +183,7 @@ func verify(ctx context.Context, dir string) error {
 	if err := command(ctx, dir, "go", "test", "-mod=readonly", "-count=1", "-race", "-tags=with_gvisor", "-run", "^TestObserver", "github.com/metacubex/tailscale/wgengine/magicsock").Run(); err != nil {
 		return fmt.Errorf("MetaCubeX observer: %w", err)
 	}
-	args := []string{"go", "test", "-mod=readonly", "-count=1", "-race", "-tags=with_gvisor", "-run", "^TestTailscale(Observer|Inbound)_", "./adapter", "./adapter/outbound", "./config", "./hub/executor"}
+	args := []string{"go", "test", "-mod=readonly", "-count=1", "-race", "-tags=with_gvisor", "-run", "^TestTailscale(Observer|Inbound)_", "./log", "./adapter", "./adapter/outbound", "./config", "./hub/executor"}
 	if err := command(ctx, dir, args...).Run(); err != nil {
 		return err
 	}

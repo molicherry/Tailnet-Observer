@@ -49,6 +49,9 @@
    [0005](../upstream/mihomo/0005-inbound-profile-handoff.patch) 在完整配置应用时交接符合
    [ADR-0035](adr/0035-inbound-profile-handoff.md) 条件的显式入站。只在适配器、配置解析及执行器中管理所有权。
    两个固定核心重放同一补丁，单独构造、动态提供者和冷启动的验证范围另列。
+   [0006](../upstream/mihomo/0006-synchronize-log-level.patch) 按 D04、T40、T45、T81 修复配置重载
+   与后台日志读取之间的竞态。两条构建路径都检查日志级别和过滤行为。Sing 传入的完整消息
+   按文本输出，保留其中的百分号。现有订阅分发和配置字段保持不变。
    仅在临时模块增加两条本地替换。Go 模块和校验和增量随 0003 固定。禁止将官方核心混入该分支。
 3. FlClash 以 [0001](../upstream/flclash/0001-embedded-core-dependencies.patch) 单独维护外层核心的依赖锁。
    `go run -mod=readonly ./scripts/build-embedded -flclash` 核验固定提交的

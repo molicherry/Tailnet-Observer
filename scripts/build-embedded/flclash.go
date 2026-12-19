@@ -41,6 +41,9 @@ func buildMobile(ctx context.Context, work, stageName, dest string) error {
 		}
 		return os.Rename(work, dest)
 	}
+	if err := command(ctx, core, "go", "test", "-mod=readonly", "-count=1", "-race", "-run", "^TestTailscaleInbound_Log", "github.com/metacubex/mihomo/log").Run(); err != nil {
+		return fmt.Errorf("FlClash log level during reload: %w", err)
+	}
 	for _, tags := range []string{"with_gvisor", "with_gvisor,no_tailscale"} {
 		env := []string{"CGO_ENABLED=0", "GOOS=android", "GOARCH=arm64"}
 		check := command(ctx, core, "go", "list", "-deps", "-mod=readonly", "-tags="+tags, "./mobile")

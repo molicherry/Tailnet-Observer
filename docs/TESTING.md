@@ -85,6 +85,8 @@ run_full_stream periodic-read
 从仓库根目录使用 Go 1.27.4 执行 `go run -mod=readonly ./scripts/build-embedded`。
 再运行 `go run -mod=readonly ./scripts/build-embedded -flclash`，核验独立子模块、
 移动核心的两种标签、八项订阅解析与合并，以及原版和增强版 Java、Go、JNI 绑定的一致性。
+两条构建路径均在宿主机用 `-race` 检查配置重载期间的日志级别读写、过滤和文本输出。
+即使回包全部正确，出现竞态也判定失败。见[重载对照记录](../test/phase3b/ANDROID-RELOAD-2026-12-16.md#日志竞态)。
 方案 C 用两个测试进程分别检查固定地址、Host、SNI、证书拒绝和临时 SQLite 入库。
 纯 Go 验证使用测试进程内的临时证书，不写系统信任库。
 在[拒绝路径复核](../test/phase3b/LOCAL-2026-12-15.md#拒绝路径复核)中，分别核实建连、
