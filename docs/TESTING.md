@@ -8,7 +8,11 @@
 使用[慢链路分包传输](PHASE3A-FULL.md#慢链路分包传输)时，构建命令增加 `-transfer-dir NAME`，
 集成测试命令末尾增加 `-args -full-transfer-dir NAME`。它会验证同一目录中整包的内容、每卷的
 长度和原始字节区间、摘要清单及多余文件。省略参数只检查默认整包。
-[本地记录](../test/phase3a/LOCAL-2026-12-14.md) 仅覆盖开发环境。AT01–AT06、AT12、AT14、AT24、AT30
+在 `integrations/tsnetserver` 下运行
+`go test -race -mod=readonly -tags=ts_omit_logtail -run '^TestCollectorJoinAndPinnedReadback$' .`，
+用内存网络和临时 SQLite 检查首次授权、过期基线、业务与监控分账、重传和撤销后读取。
+[本地记录](../test/phase3a/LOCAL-2026-12-14.md)和[隔离 Docker 记录](../test/phase3a/DOCKER-2026-12-14.md)
+分别描述合成数据与实机证据。AT01–AT06、AT12、AT14、AT24、AT30
 须按对应范围保留实机、对照、迁移和故障记录，继续使用下文第 3 节性能门槛。
 
 ## Phase 2 定向回归

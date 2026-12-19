@@ -2,7 +2,7 @@
 
 # Tailnet Observer
 
-> **Phase 3A development has started.** The [Linux amd64 Full kit](docs/PHASE3A-FULL.md) bundles a patched system VPN, its CLI and a separate, optional collector. The private dashboard can show selected paths, changes and encrypted bytes and packets by direction. [Local checks](test/phase3a/LOCAL-2026-12-14.md) cover synthetic telemetry and package contents. Linux and Docker networking, migration, rollback and performance still need field tests.
+> **Phase 3A development has started.** The [Linux amd64 Full kit](docs/PHASE3A-FULL.md) bundles a patched system VPN, its CLI and a separate, optional collector. The private dashboard can show selected paths, changes and encrypted bytes and packets by direction. [Local checks](test/phase3a/LOCAL-2026-12-14.md) cover synthetic telemetry and package contents. [Docker startup checks](test/phase3a/DOCKER-2026-12-14.md) verified the kernel TUN interface, separate state volumes and continued core operation after the unconfigured collector exited. Connectivity, migration, rollback and performance still need field tests.
 >
 > The [private runtime](docs/PRIVATE-RUNTIME.md) pairs one Windows Lite collector with a [Linux systemd service](docs/SYSTEMD.md). It defaults to HTTP over a verified Tailnet path (Scheme A). Optional HTTPS (Scheme C) requires your own domain and a public CA certificate. [Manual pairing and a service restart](test/phase2/PRIVATE-RUNTIME-2026-12-13.md) passed on real hosts. Scheme A also supports first-time pairing through Talus Connect 0.5.0. [Temporary Scheme C nodes](test/phase2/SCHEME-C-2026-12-14.md) passed IPv4 and IPv6 tests with Talus Connect 0.6.0. Initial automated pairing for a persistent node and long-term operation still need verification.
 >
