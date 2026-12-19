@@ -1,0 +1,197 @@
+package server
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/netip"
+	"strings"
+	"time"
+
+	"github.com/molicherry/Tailnet-Observer/internal/ingest"
+	"github.com/molicherry/Tailnet-Observer/internal/storage"
+	"github.com/molicherry/Tailnet-Observer/pkg/protocol"
+)
+
+type privateWriter struct {
+	ns     protocol.NamespaceBinding
+	agent  string
+	access *storage.CollectorAccess
+	digest [32]byte
+}
+
+func (p privateWriter) matches(b protocol.TailnetBinding, remote string) bool {
+	if b.NodeID != p.ns.LocalNodeID || b.TailnetID != p.ns.TailnetID {
+		return false
+	}
+	if p.access == nil {
+		return true
+	}
+	src, err := netip.ParseAddrPort(remote)
+	if err != nil || src.Port() == 0 {
+		return false
+	}
+	ip := src.Addr().Unmap().String()
+	return ip == b.TailnetIPv4 || ip == b.TailnetIPv6
+}
+
+func (p privateWriter) commit(ctx context.Context, fn func() error) error {
+	if p.access == nil {
+		return fn()
+	}
+	return p.access.WithWriter(ctx, p.agent, p.ns.InstanceID, p.ns.LocalNodeID, p.digest, fn)
+}
+
+func bearer(r *http.Request) ([32]byte, bool, bool) {
+	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if !ok || token == "" || len(r.Header.Values("Authorization")) != 1 {
+		return [32]byte{}, false, false
+	}
+	return sha256.Sum256([]byte(token)), true, isHex(token)
+}
+
+func isHex(v string) bool {
+	if len(v) != 64 || strings.ToLower(v) != v {
+		return false
+	}
+	var b [32]byte
+	_, err := hex.Decode(b[:], []byte(v))
+	clear(b[:])
+	return err == nil
+}
+
+func unauthorized(w http.ResponseWriter) {
+	w.Header().Set("WWW-Authenticate", "Bearer")
+	http.Error(w, "unauthorized", http.StatusUnauthorized)
+}
+
+func (a *privateAPI) reader(w http.ResponseWriter, r *http.Request) bool {
+	if !a.listenerOK(w, r) {
+		return false
+	}
+	hash, ok, _ := bearer(r)
+	if !ok || subtle.ConstantTimeCompare(hash[:], a.cfg.ReaderDigest[:]) != 1 {
+		unauthorized(w)
+		return false
+	}
+	node, err := a.cfg.WhoIs(r.Context(), r.RemoteAddr)
+	if err != nil || node != a.cfg.ReaderNodeID {
+		http.Error(w, "peer rejected", http.StatusForbidden)
+		return false
+	}
+	return true
+}
+
+func (a *privateAPI) writer(w http.ResponseWriter, r *http.Request) (privateWriter, bool) {
+	var denied privateWriter
+	if !a.listenerOK(w, r) {
+		return denied, false
+	}
+	hash, ok, formatOK := bearer(r)
+	primary := subtle.ConstantTimeCompare(hash[:], a.cfg.AgentDigest[:]) == 1
+	if !ok || (!primary && (!formatOK || a.cfg.Collectors == nil || hash == a.cfg.ReaderDigest)) {
+		unauthorized(w)
+		return denied, false
+	}
+	node, err := a.cfg.WhoIs(r.Context(), r.RemoteAddr)
+	if err != nil || !ingest.ValidID(node) || node == a.cfg.Namespace.ServerNodeID || primary != (node == a.cfg.Namespace.LocalNodeID) {
+		http.Error(w, "peer rejected", http.StatusForbidden)
+		return denied, false
+	}
+	if primary {
+		return privateWriter{ns: a.cfg.Namespace, agent: a.cfg.AgentID}, true
+	}
+	agent, ns := ingest.CollectorIdentity(a.cfg.Namespace, node, hash)
+	if err := a.cfg.Collectors.Check(r.Context(), agent, ns.InstanceID, node, hash); err != nil {
+		if errors.Is(err, storage.ErrCollectorDenied) {
+			unauthorized(w)
+		} else {
+			writeError(w, err)
+		}
+		return denied, false
+	}
+	return privateWriter{ns: ns, agent: agent, digest: hash, access: a.cfg.Collectors}, true
+}
+
+// Accept a single named string. A duplicate JSON key must never silently
+// redirect an administrator's decision to a different request.
+func singleValue(w http.ResponseWriter, r *http.Request, key string) (string, bool) {
+	data, ok := readJSON(w, r, 512, false)
+	if !ok {
+		return "", false
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	begin, err1 := dec.Token()
+	field, err2 := dec.Token()
+	var value string
+	err3 := dec.Decode(&value)
+	end, err4 := dec.Token()
+	if err1 != nil || err2 != nil || err3 != nil || err4 != nil || begin != json.Delim('{') || field != key ||
+		end != json.Delim('}') || dec.Decode(new(json.RawMessage)) != io.EOF {
+		http.Error(w, "invalid request", http.StatusBadRequest)
+		return "", false
+	}
+	return value, true
+}
+
+// Enrollment never takes an identity from JSON, URL parameters or forwarding
+// headers. Each route accepts one value, with disjoint headers and semantics.
+func (a *privateAPI) enroll(w http.ResponseWriter, r *http.Request) {
+	if !a.listenerOK(w, r) {
+		return
+	}
+	if r.URL.RawPath != "" || r.URL.ForceQuery || len(r.Header.Values("Cookie")) != 0 || len(r.Header.Values("Origin")) != 0 {
+		http.Error(w, "invalid collector request", http.StatusForbidden)
+		return
+	}
+	verify := r.URL.Path == "/api/v1/collectors/verify"
+	hash, ok, canonical := bearer(r)
+	if (verify && len(r.Header.Values("Authorization")) != 0) || (!verify && (!ok || !canonical || hash == a.cfg.AgentDigest || hash == a.cfg.ReaderDigest)) {
+		unauthorized(w)
+		return
+	}
+	value, ok := singleValue(w, r, "value")
+	if !ok {
+		return
+	}
+	if !isHex(value) {
+		http.Error(w, "invalid enrollment value", http.StatusBadRequest)
+		return
+	}
+	node, err := a.cfg.WhoIs(r.Context(), r.RemoteAddr)
+	ns := a.cfg.Namespace
+	if err != nil || !ingest.ValidID(node) || node == ns.ServerNodeID || node == ns.LocalNodeID || node == a.cfg.ReaderNodeID {
+		http.Error(w, "peer rejected", http.StatusForbidden)
+		return
+	}
+	if verify {
+		if !a.verifyLimit.allow(time.Now()) {
+			slowDown(w)
+			return
+		}
+		respond(w, map[string]string{"proof": ingest.CollectorProof(ns, node, value)})
+		return
+	}
+	agent, binding := ingest.CollectorIdentity(ns, node, hash)
+	if binding.Key() != value || agent == a.cfg.AgentID || binding.InstanceID == ns.InstanceID {
+		http.Error(w, "binding mismatch", http.StatusForbidden)
+		return
+	}
+	now := time.Now()
+	if !a.joinLimit.allow(now) {
+		slowDown(w)
+		return
+	}
+	state, err := a.cfg.Collectors.Request(r.Context(), ns, node, hash, now)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	respond(w, map[string]string{"state": state, "agent_id": agent})
+}

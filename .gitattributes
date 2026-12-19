@@ -1,0 +1,4 @@
+# Keep Go's formatter and module checks consistent with .editorconfig on Windows.
+*.go text eol=lf
+go.mod text eol=lf
+go.sum text eol=lf

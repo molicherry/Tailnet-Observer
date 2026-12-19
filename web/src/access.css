@@ -1,0 +1,60 @@
+.access { min-height: 100vh; display: grid; grid-template-columns: 1fr 1fr; background: white }
+.welcome {
+  position: relative;
+  background: radial-gradient(ellipse at 57% 42%, #224845 0%, transparent 69%), var(--deep);
+  display: flex;
+  flex-direction: column;
+  color: white;
+  padding: clamp(34px,5vw,86px);
+  justify-content: space-between;
+  overflow: hidden;
+}
+.welcome::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  opacity: .12;
+  background: radial-gradient(#e3ffed 1px, transparent 1px) 0 0 / 23px 23px;
+  mask-image: linear-gradient(transparent, #000 30%, #000 70%, transparent);
+}
+.welcome .brand { font-size: 22px }
+.welcome > * { position: relative }
+.map-art { width: min(100%, 610px); margin: 4vh auto; align-self: center }
+.map-art svg { display: block; width: 100% }
+.eyebrow { letter-spacing: .18em; font-size: 11px; font-weight: 600; color: var(--lime); gap: 11px }
+.welcome-copy h1 { font-size: clamp(25px,2.8vw,42px); margin: 20px 0 12px; letter-spacing: -.04em }
+.welcome-copy p { font-size: 15px; color: #bdcdcb; line-height: 1.8 }
+.access-panel { display: flex; justify-content: center; align-items: center; padding: 40px 26px; min-width: 0 }
+.access-card { width: min(100%,390px) }
+.access-card h2 { font-size: 26px; margin: 22px 0 8px }
+.access-card .subtle { line-height: 1.8 }
+.access-card .subtle svg.lucide { vertical-align: text-bottom; color: var(--green) }
+.access-card form, .fingerprint { margin-top: 26px }
+.access-card label { display: block; font-weight: 550; margin: 17px 0 7px }
+.access-card .input-shell { min-height: 47px; padding-inline: 14px }
+.access-card .input-shell input { font-size: 15px }
+.access-card .wide, .access-card .primary { width: 100%; margin-top: 23px; min-height: 46px }
+.access-card .primary { gap: 12px }
+.access-card .error { color: #a83c2e; margin-top: 15px; font-size: 13px }
+.access-notice { display: flex; gap: 9px; color: #54696b; font-size: 12px; padding: 22px 0 0; margin-top: 27px; border-top: 1px solid var(--line) }
+.access-notice > svg.lucide { color: var(--green); margin-top: 2px }
+.access-notice strong { display: block; font-size: 13px; margin-bottom: 4px }
+.access-notice p { color: var(--muted); line-height: 1.75 }
+.fingerprint { background: #eff7f2; padding: 17px; border-radius: 12px; color: #31534b; font-size: 12px }
+.fingerprint code { display: block; margin-top: 6px; font-size: 16px; color: #114d3d; letter-spacing: .6px; overflow-wrap: anywhere; user-select: all }
+.access-card details { margin-top: 16px; color: var(--muted); font-size: 13px }
+.access-card summary { cursor: pointer; color: var(--green); font-weight: 550 }
+.access-card details p { margin-top: 10px }
+.command { display: block; margin: 10px 0; width: 100%; min-height: 94px; padding: 8px 12px; background: var(--soft); border: 1px solid var(--line); border-radius: 6px; font: 12px/1.5 Consolas, monospace; word-break: break-all; color: var(--ink); resize: vertical }
+@media (max-width: 850px) {
+  .access { display: flex; flex-direction: column }
+  .welcome { padding: 25px; flex-direction: row; align-items: center }
+  .welcome .brand { font-size: 18px }
+  .welcome-copy { display: none }
+  .map-art { position: absolute; width: 195px; right: -25px; top: -10px; margin: 0 }
+  .access-panel { flex: 1; padding: 38px 24px }
+  .access-card h2 { margin-top: 17px; font-size: 23px }
+  .fingerprint code { font-size: 14px; letter-spacing: 0 }
+  .access-card .input-shell input { font-size: 16px }
+}
+@media (max-width: 380px) { .map-art { display: none } }

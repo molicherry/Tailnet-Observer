@@ -1,0 +1,306 @@
+// Command tsnetserver serves private Lite routes on a dedicated tsnet
+// instance. Separate, narrowly scoped container listeners require --origins.
+package main
+
+import (
+	"context"
+	"crypto/tls"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"syscall"
+	"time"
+
+	"github.com/molicherry/Tailnet-Observer/internal/ingest"
+	"github.com/molicherry/Tailnet-Observer/internal/server"
+	"github.com/molicherry/Tailnet-Observer/internal/storage"
+	"github.com/molicherry/Tailnet-Observer/pkg/protocol"
+)
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	err := run(ctx, os.Args[1:])
+	stop()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "tsnetserver:", err)
+		os.Exit(1)
+	}
+}
+
+func run(ctx context.Context, args []string) (err error) {
+	if len(args) > 0 && args[0] == "lite-auto" {
+		return autoLite(ctx, args[1:])
+	}
+	if len(args) >= 2 {
+		switch args[0] {
+		case "origin-web-init":
+			if len(args) != 4 || !localRoot(args[1]) {
+				return errors.New("usage: origin-web-init ABSOLUTE_DIR HOST USERNAME")
+			}
+			return initOriginWeb(ctx, args[1], args[2], args[3])
+		case "lite-join":
+			return joinLite(ctx, args[1], args[2:])
+		case "collector-list", "collector-target", "collector-approve", "collector-deny", "collector-revoke":
+			return manageCollectors(ctx, args)
+		case "web-approve":
+			if len(args) != 3 || !localRoot(args[1]) {
+				return errors.New("usage: web-approve ABSOLUTE_DIR FINGERPRINT")
+			}
+			return approveBrowser(ctx, args[1], args[2])
+		case "server-init", "lite-init":
+			opts, err := parseFieldOptions(args[2:])
+			if err != nil {
+				return err
+			}
+			if err := checkEnvironment(); err != nil {
+				return err
+			}
+			if !localRoot(args[1]) {
+				return errProfile
+			}
+			ctx, cancel := context.WithTimeout(ctx, 20*time.Minute)
+			defer cancel()
+			if args[0] == "server-init" {
+				return initServer(ctx, args[1], opts)
+			}
+			return initLite(ctx, args[1], opts)
+		case "lite-run", "lite-status", "lite-check", "lite-web", "lite-history", "lite-links", "lite-collectors", "doctor", "lite-diagnostics":
+			argument, source := "", ""
+			if args[0] == "lite-run" && len(args) == 4 && args[2] == "--public-fallback" && protocol.ValidTunnelHost(args[3]) {
+				argument = args[3]
+				args = args[:2]
+			}
+			if (args[0] == "lite-links" || args[0] == "lite-history" || args[0] == "lite-diagnostics") && len(args) >= 4 && args[len(args)-2] == "--source" {
+				source = args[len(args)-1]
+				if !ingest.ValidID(source) {
+					return errProfile
+				}
+				args = args[:len(args)-2]
+			}
+			var filter historyFilter
+			if args[0] == "lite-history" {
+				args, filter, err = parseHistoryFilter(args)
+				if err != nil {
+					return err
+				}
+			}
+			if len(args) == 3 && (args[0] == "doctor" && args[2] == "--browser-dns" || args[0] == "lite-history" && ingest.ValidID(args[2]) ||
+				(args[0] == "lite-links" || args[0] == "lite-collectors") && args[2] == "--list") {
+				argument = args[2]
+			} else if len(args) != 2 {
+				return errProfile
+			}
+			if !localRoot(args[1]) {
+				return errProfile
+			}
+			if err := checkEnvironment(); err != nil {
+				return err
+			}
+			if args[0] == "lite-run" || args[0] == "lite-check" || args[0] == "doctor" {
+				fallback := ""
+				if args[0] == "lite-run" {
+					fallback = argument
+				}
+				if handled, err := additionalLiteWithFallback(ctx, args[1], args[0], argument == "--browser-dns", fallback); handled {
+					return err
+				}
+			}
+			if args[0] == "lite-check" {
+				return checkLite(ctx, args[1])
+			}
+			if args[0] == "lite-web" {
+				return showWebAddress(ctx, args[1])
+			}
+			return runLite(ctx, args[1], args[0], argument, source, filter)
+		}
+	}
+	if len(args) != 0 && args[0] == "field-auto" {
+		return autoField(ctx, args[1:])
+	}
+	if len(args) != 0 && args[0] == "field-plan" {
+		opts, err := parseFieldOptions(args[1:])
+		if err != nil {
+			return err
+		}
+		fmt.Println(opts.summary())
+		if opts.domain != "" {
+			fmt.Println("Verify the Linux certificate separately with field-cert-check.")
+		}
+		return nil
+	}
+	if len(args) != 0 && args[0] == "field-send" {
+		opts, err := parseFieldOptions(args[1:])
+		if err != nil {
+			return err
+		}
+		return fieldSender(ctx, opts)
+	}
+	if len(args) == 2 && (args[0] == "field-cert-check" || args[0] == "field-cert-check-c") {
+		fmt.Println(fieldCTNotice)
+		if _, err := checkedFieldCertificate(ctx, args[1], args[0] == "field-cert-check-c"); err != nil {
+			return err
+		}
+		fmt.Println("Scheme C certificate, chain, hostname and private key verified locally. No network test performed.")
+		return nil
+	}
+	if len(args) == 1 {
+		switch args[0] {
+		case "live-check":
+			return runLive(ctx)
+		case "field-host", "field-host-c":
+			return fieldHost(ctx, args[0] == "field-host-c")
+		}
+	}
+	withOrigins := len(args) == 3 && args[2] == "--origins"
+	if len(args) == 0 || args[0] != "serve" || len(args) != 2 && !withOrigins {
+		return errors.New("usage: server-init or lite-init ABSOLUTE_DIR [--https DOMAIN [--ipv6]] | lite-auto ABSOLUTE_DIR PLUGIN_DIR SERVER_ID NAME SHA256 | " +
+			"serve ABSOLUTE_DIR [--origins] | origin-web-init ABSOLUTE_DIR HOST USERNAME | lite-run ABSOLUTE_DIR [--public-fallback HOST] | lite-status or lite-check or lite-web ABSOLUTE_DIR | lite-join ABSOLUTE_DIR SERVER_IP SERVER_NODE_ID TAILNET_ID [--https DOMAIN] | " +
+			"doctor ABSOLUTE_DIR [--browser-dns] | lite-diagnostics ABSOLUTE_DIR [--source AGENT_ID] | " +
+			"lite-collectors ABSOLUTE_DIR [--list] | lite-history ABSOLUTE_DIR [PEER_ID] [--week | --range FROM TO] [--source AGENT_ID] | lite-links ABSOLUTE_DIR [--list] [--source AGENT_ID] | " +
+			"collector-list or collector-target ABSOLUTE_DIR | collector-approve or collector-deny or collector-revoke ABSOLUTE_DIR COLLECTOR_ID | " +
+			"web-approve ABSOLUTE_DIR FINGERPRINT | live-check | field-host | field-host-c | field-cert-check DOMAIN | field-cert-check-c DOMAIN | field-plan [--https DOMAIN [--ipv6]] | " +
+			"field-send [--https DOMAIN [--ipv6]] | field-auto PLUGIN_DIR SERVER_ID NAME REMOTE_FILE SHA256 [--https DOMAIN [--ipv6]]")
+	}
+	root := args[1]
+	cfg, err := loadConfig(root)
+	if err != nil {
+		return err
+	}
+	lock, err := lockService(root)
+	if err != nil {
+		return err
+	}
+	if lock != nil {
+		defer func() {
+			if lock.Close() != nil {
+				err = errors.Join(err, errors.New("cannot release server directory"))
+			}
+		}()
+	}
+	s, err := existingServer(filepath.Join(root, "tsnet"), cfg.grant.Namespace.ServerNodeID)
+	if err != nil {
+		return err
+	}
+	db, err := storage.Open(ctx, filepath.Join(root, "private.sqlite"))
+	if err != nil {
+		return errors.New("cannot open private database")
+	}
+	defer func() {
+		if db.Close() != nil {
+			err = errors.Join(err, errors.New("database close failed"))
+		}
+	}()
+	if cfg.grant.ServerIP != "" {
+		access, openErr := collectorStore(ctx, root, cfg, false)
+		if openErr != nil {
+			return errors.New("cannot open private collector store")
+		}
+		if access != nil {
+			cfg.grant.Collectors = access
+			defer func() {
+				if access.Close() != nil {
+					err = errors.Join(err, errors.New("collector store close failed"))
+				}
+			}()
+		}
+	}
+	if withOrigins {
+		// The private issuer and the optional listener need the same capability.
+		// It remains inactive until a validated telemetry listener has bound.
+		cfg.grant.Fallback = server.NewFallbackAccess(db, cfg.grant)
+	}
+	handler, accounts, err := serviceHandler(ctx, root, cfg, db)
+	if err != nil {
+		return err
+	}
+	if accounts != nil {
+		defer func() {
+			if accounts.Close() != nil {
+				err = errors.Join(err, errors.New("web account close failed"))
+			}
+		}()
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	lc, err := s.LocalClient() // starts this tsnet instance only
+	if err != nil {
+		return errors.New("cannot start private tsnet instance")
+	}
+	defer func() {
+		if s.Close() != nil {
+			err = errors.Join(err, errors.New("tsnet close failed"))
+		}
+	}()
+	cfg.identity.client = lc
+	startup, cancel := context.WithTimeout(ctx, 45*time.Second)
+	st, err := s.Up(startup)
+	cancel()
+	if err != nil || !cfg.identity.validSelf(st) {
+		return errors.New("cannot confirm server identity and tailnet")
+	}
+	// Do not publish the previous identity's data during a failed startup.
+	// After this check neither origin uses the private listener or WhoIs.
+	if withOrigins {
+		stop, startErr := runOrigins(ctx, root, cfg, db)
+		if startErr != nil {
+			return startErr
+		}
+		defer func() { err = errors.Join(err, stop()) }()
+	}
+	network, address := cfg.listenAddress()
+	ln, err := s.Listen(network, address)
+	if err != nil {
+		return errors.New("cannot listen on tsnet")
+	}
+	if cfg.tls != nil {
+		ln = tls.NewListener(ln, cfg.tls)
+	}
+	worker, stopWorker := context.WithCancel(ctx)
+	drained := make(chan struct{})
+	go func() {
+		defer close(drained)
+		db.MaintainHistory(worker, func() { log.Print("link history maintenance delayed") })
+	}()
+	defer func() { stopWorker(); <-drained }()
+	return serve(ctx, ln, handler)
+}
+
+func serve(ctx context.Context, ln net.Listener, h http.Handler) error {
+	srv := &http.Server{
+		Handler: h, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second,
+		WriteTimeout: 20 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10,
+		ErrorLog:    log.New(io.Discard, "", 0),
+		BaseContext: func(net.Listener) context.Context { return ctx },
+	}
+	done := make(chan error, 1)
+	go func() { done <- srv.Serve(ln) }()
+	select {
+	case <-done:
+		return errors.Join(errors.New("private listener stopped"), closeServer(srv))
+	case <-ctx.Done():
+		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		var err error
+		if srv.Shutdown(shutdown) != nil {
+			err = errors.Join(errors.New("private listener shutdown failed"), closeServer(srv))
+		}
+		if !errors.Is(<-done, http.ErrServerClosed) {
+			err = errors.Join(err, errors.New("private listener failed"))
+		}
+		return err
+	}
+}
+
+func closeServer(srv *http.Server) error {
+	if srv.Close() != nil {
+		return errors.New("private listener close failed")
+	}
+	return nil
+}

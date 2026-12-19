@@ -562,14 +562,14 @@ func (q *BoundedQueue) flushDisk(allowSealed bool) error {
 	return nil
 }
 
-// writeSpoolAtomically writes lines to a 0600 temp file and renames it over path.
+// writeSpoolAtomically writes lines to an owner-only temp file and renames it over path.
 // Callers must hold spoolMu and must NOT hold the queue mu.
 func writeSpoolAtomically(path string, lines [][]byte) (written int64, err error) {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return 0, fmt.Errorf("create spool dir: %w", err)
 	}
-	tmp, err := os.CreateTemp(dir, ".spool-*.tmp")
+	tmp, err := createSpoolTemp(dir)
 	if err != nil {
 		return 0, fmt.Errorf("create spool temp file: %w", err)
 	}
@@ -589,8 +589,8 @@ func writeSpoolAtomically(path string, lines [][]byte) (written int64, err error
 		}
 	}()
 
-	if err := tmp.Chmod(0o600); err != nil {
-		return 0, fmt.Errorf("chmod spool temp file: %w", err)
+	if err := protectSpoolTemp(tmp); err != nil {
+		return 0, fmt.Errorf("protect spool temp file: %w", err)
 	}
 	for _, line := range lines {
 		n, wErr := tmp.Write(line)

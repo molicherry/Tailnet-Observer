@@ -1,4 +1,3 @@
-// Package storage implements independent SQLite WAL persistence, schema
-// migrations, online backups (VACUUM INTO / Backup API), and batched
-// retention cleanup for Server and Manager (PRD Section 8.7).
+// Package storage persists Observer Server registrations, telemetry receipts
+// and node snapshots in SQLite WAL. Manager uses a separate database (PRD 8.7).
 package storage

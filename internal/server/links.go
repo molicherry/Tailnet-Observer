@@ -1,0 +1,94 @@
+package server
+
+import (
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/molicherry/Tailnet-Observer/pkg/protocol"
+)
+
+// CurrentLinks is a single-source adjacency list. Only /topology includes
+// labels. An absent source means that the authorized collector has not registered.
+type CurrentLinks struct {
+	ServerTime time.Time      `json:"server_time"`
+	Source     string         `json:"source"`
+	SampledAt  *time.Time     `json:"sampled_at"`
+	FreshUntil *time.Time     `json:"fresh_until"`
+	Links      []DirectedLink `json:"links"`
+	Nodes      []LinkNode     `json:"nodes,omitempty"`
+}
+
+// DirectedLink is always outbound from CurrentLinks.Source. A visible target
+// does not imply a current path or an observation in the opposite direction.
+type DirectedLink struct {
+	Target         string                    `json:"target"`
+	ObserverServer bool                      `json:"observer_server"`
+	Activity       protocol.ActivityState    `json:"activity"`
+	Path           protocol.PathType         `json:"path"`
+	Evidence       protocol.EvidenceSource   `json:"evidence"`
+	Confidence     protocol.CausalConfidence `json:"confidence"`
+	ObservedAt     *time.Time                `json:"observed_at"`
+	PathUntil      *time.Time                `json:"path_until"`
+}
+
+// LinkNode is the allowlist of labels for one node in the topology.
+type LinkNode struct {
+	ID          string `json:"id"`
+	MachineName string `json:"machine_name,omitempty"`
+}
+
+func projectLinks(v dashboardView, topology bool) CurrentLinks {
+	out := CurrentLinks{ServerTime: v.ServerTime, Links: make([]DirectedLink, 0, len(v.Links))}
+	c := v.Collector
+	if c == nil {
+		return out
+	}
+	out.Source, out.SampledAt, out.FreshUntil = c.NodeID, c.SampledAt, c.FreshUntil
+	if topology {
+		name := c.MachineName
+		if name == "" {
+			name = c.Hostname
+		}
+		out.Nodes = make([]LinkNode, 0, len(v.Links)+1)
+		out.Nodes = append(out.Nodes, LinkNode{ID: c.NodeID, MachineName: name})
+	}
+	for _, link := range v.Links {
+		out.Links = append(out.Links, directed(link))
+		if topology {
+			out.Nodes = append(out.Nodes, LinkNode{ID: link.Target, MachineName: link.MachineName})
+		}
+	}
+	return out
+}
+
+func directed(link dashboardLink) DirectedLink {
+	return DirectedLink{Target: link.Target, ObserverServer: link.ObserverServer,
+		Activity: link.Activity, Path: link.Path, Evidence: link.Source, Confidence: link.Confidence,
+		ObservedAt: link.ObservedAt, PathUntil: link.PathUntil}
+}
+
+func (a *privateAPI) currentLinks(w http.ResponseWriter, r *http.Request) {
+	if !a.reader(w, r) {
+		return
+	}
+	if r.Method != http.MethodGet || r.URL.RawPath != "" || r.URL.ForceQuery {
+		http.NotFound(w, r)
+		return
+	}
+	cfg, err := resolveSource(r.Context(), a.cfg, r.PathValue("agent"), time.Now())
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	v, err := currentSnapshot(r.Context(), a.db, cfg, time.Now)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	if strings.HasSuffix(r.URL.Path, "/diagnostics") {
+		respond(w, v.Diagnostics)
+		return
+	}
+	respond(w, projectLinks(v, strings.HasSuffix(r.URL.Path, "/topology")))
+}

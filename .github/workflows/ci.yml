@@ -37,6 +37,37 @@ jobs:
       - name: Verify Go build
         run: go build ./...
 
+  private-dashboard:
+    name: Private Dashboard
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci --ignore-scripts
+      - run: npm test
+      - run: npm run build
+      - run: npx --no-install playwright install --with-deps chromium
+      - run: npm run test:browser
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: integrations/tsnetserver/go.mod
+          cache-dependency-path: integrations/tsnetserver/go.sum
+      - name: Linux private service and local approval
+        working-directory: integrations/tsnetserver
+        run: |
+          go vet -mod=readonly -tags=ts_omit_logtail,observer_web ./...
+          go test -race -mod=readonly -tags=ts_omit_logtail,observer_web ./...
+
   docs-check:
     name: Docs & PRD Integrity
     runs-on: ubuntu-latest

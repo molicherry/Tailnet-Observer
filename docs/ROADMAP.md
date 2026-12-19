@@ -1,6 +1,13 @@
 # ROADMAP.md — 开发阶段与 Phase 0 执行计划
 
-> 状态：Phase 1 已完成（`pkg/protocol` + `pkg/sdk` + Phase 0 基础件收敛，详见 [`ADR-0003`](adr/0003-phase1-protocol-sdk-freeze.md)），准备进入 Phase 2；外部设备与域名补测清单见 [`PHASE0-EXIT-REVIEW.md`](PHASE0-EXIT-REVIEW.md) 第 6 节  
+> Phase 2 开发中。[本地验证](PHASE2-LOCAL.md)覆盖 Lite 被动快照、SQLite 入库、节点查询与本机 WhoIs 身份比对。方案 A 已通过 [Windows 同机双节点](../test/phase0/SCHEME-A-2026-12-12.md)及 [Windows Lite 到 Linux 跨主机](../test/phase0/SCHEME-A-CROSS-HOST-2026-12-12.md)实测。[私网面板](../web/README.md)覆盖最新快照概览、节点列表、详情、[24 小时单向历史](adr/0013-lite-link-history.md)和 [T15 单采集端方向矩阵与拓扑](adr/0015-lite-link-views.md)。
+> [多采集器接入](PRIVATE-RUNTIME.md#多采集器接入)支持不同节点各自授权、切换视角和正反向独立展示。[诊断与自检](adr/0017-lite-diagnostics.md)支持密钥过期、反复退化及已配对通路自检。[监控库 v3](adr/0018-history-rollups.md)支持 7 天和自选时段、分钟与小时汇总。跨模式仲裁和计数器增量目前用合成观测验证。现有实时上报仅接收 Lite。[私网 v3 升级](../test/phase2/PRIVATE-UPGRADE-2026-12-14.md)和[Tunnel 隔离开关、只读 Web 与备用 HTTPS 实测](../test/phase2/TUNNEL-2026-12-14.md)已通过。公网仅用合成数据，私网故障信号由测试程序注入。按第 14 节，关闭官方 HTTPS Certificates 和 MagicDNS 的方案 A 专门环境仍待取证。外部设备与域名补测清单见 [退出评审](PHASE0-EXIT-REVIEW.md) 第 6 节。
+> [常驻试用包](PRIVATE-RUNTIME.md)支持 Windows Lite 周期采集和离线补传。[Linux 服务](SYSTEMD.md)首装、手动配对与服务重启已通过[实机验证](../test/phase2/PRIVATE-RUNTIME-2026-12-13.md)。自动配对实网、两端整机重启和断网恢复仍待验证。[方案 C 测试工具](SCHEME-C-FIELD-TEST.md)已通过[公共 CA 双栈实测](../test/phase2/SCHEME-C-2026-12-14.md)。DNS-01 签发与续期仍待验证。
+> [私网面板验证记录](../test/phase2/PRIVATE-WEB-2026-12-14.md)覆盖方案 A 服务升级、既有采集器连续上报、首次建号和登录后的概览、清单、节点详情及自动刷新。
+> [历史验证记录](../test/phase2/LINK-HISTORY-2026-12-14.md)覆盖方案 A 实网监控库升级、回执比对、监控和业务方向短窗口读回，以及两次直连地址族切换。24 小时分布、迟到重算及经中继恢复直连的耗时使用合成数据验证。
+> [节点状态验证记录](../test/phase2/NODE-PRESENCE-2026-12-14.md)覆盖 Tailscale 机器名、在线与离线状态、密钥过期标记和旧版兼容。
+> [链路视图验证记录](../test/phase2/LINK-VIEWS-2026-12-14.md)覆盖 T15 一对多可见方向、监控隔离及实网只读汇总与清单对照。该次测试只有一个来源，反向未观测。
+> [多采集器验证记录](../test/phase2/MULTI-COLLECTORS-2026-12-14.md)覆盖方案 A 下 Windows 和 Linux 两端的独立授权、双向实测、分来源历史与撤销。50 个来源的视角切换和实例轮换使用本地合成数据验证。
 > 权威依据：[PRD.md](../PRD.md)（第 13.1、14 节）
 
 ---
@@ -11,7 +18,7 @@
 |---|---|---|
 | **Phase 0 技术验证** | 高风险原型与 ADR 冻结 | `G01–G08` 均有可复现证据或明确解决计划（已 `CONDITIONAL_EXIT`） |
 | **Phase 1 SDK 与协议** | `pkg/protocol`、`pkg/sdk`、幂等/时钟/仲裁/凭据隔离 | 统一 SDK 单元、`-race`、覆盖率与 AST 边界全部通过（**已完成，`ADR-0003`**） |
-| **Phase 2 Server + Lite** | `observer-server`、`observer-agent-lite`、Web/CLI、方案 A/C | Server-only 与 A/C 通过验证；Tunnel 隔离通过 |
+| **Phase 2 Server + Lite** | `observer-server`、`observer-agent-lite`、Web/CLI、方案 A/C | [退出核对](PHASE2-EXIT-REVIEW.md)还需方案 A 在关闭官方 HTTPS 和 MagicDNS 的网络实测。Server-only、方案 C 和独立授权的 Tunnel 已通过本轮检查 |
 | **Phase 3A Full Linux/Docker** | `upstream/tailscale` 补丁、`observer-agent-full`、迁移工具 | Linux/Docker 系统级 VPN 与深度观测通过 |
 | **Phase 3B Mihomo / FlClash** | `upstream/mihomo` & `upstream/flclash`、订阅直配、Tailscale 入站转发（`T81`）、签名 APK | 未 root Android 实机测试、零 UI 变更核查与 `AT35` 通过 |
 | **Phase 3C Windows Full** | `desktop/`（Wails GUI + 服务 + `wintun.dll` 安装器） | Windows x64 完整验收门槛（`AT11`）通过 |

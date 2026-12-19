@@ -3,7 +3,7 @@
 - **Gate ID**：`G04`
 - **日期**：2026-12-11
 - **执行人**：Phase 0 Track 2（Windows Full / 发布物流）
-- **状态**：`IN_PROGRESS`（**离线可验证部分已完成**：Windows `amd64`/`arm64` 交叉编译链路、`wintun` 版本与上游锁定值核对、`wintun.dll` 数字签名独立验证、SHA-256 发布清单生成脚本（未签名 JSON，正式发布前需按 `A05` 叠加独立分离签名）；**`AT11` 全部实机项未执行**，且 `cmd/observer-agent-full` 当前仍为 12 行占位，尚未包含服务、GUI 与 TUN 能力）
+- **状态**：`IN_PROGRESS`。以下构建记录保留 12 月 11 日的基线。12 月 12 日已补 [Windows 服务宿主和自检](LOCAL-SERVICE.md)及[本机只读核验](../LOCAL-2026-12-12.md)。Full 后端、GUI、安装器和独立签名发布清单仍缺，`AT11` 未完成。
 - **关联 PRD ID**：`D03`, `T18`, `T19`, `T28`, `T55`, `T56`, `AT11`, `G04`
 
 > 本报告的作用是把 `G04` 从「没有任何记录」变为「有可复现证据 + 明确的实机验证计划」。它不宣称 Windows 客户端已可用。
@@ -27,7 +27,7 @@
 ## 2. 验证步骤与复现命令
 
 ```bash
-# 1. Windows 交叉编译（当前入口仍为 Phase 0 占位）
+# 1. Windows 交叉编译（当日入口为 Phase 0 占位）
 GOOS=windows GOARCH=amd64 go build -o /tmp/g04-artifacts/observer-agent-full.exe ./cmd/observer-agent-full
 GOOS=windows GOARCH=arm64 go build -o /tmp/g04-artifacts/observer-agent-full-arm64.exe ./cmd/observer-agent-full
 
@@ -59,7 +59,7 @@ BUILD_ARM64_OK
     2343936 bytes
 ```
 
-两个目标架构均可从 Linux 宿主直接产出 PE32+。**这只证明构建链路可用**：`cmd/observer-agent-full` 当前与仓库其余入口一样是 12 行占位（打印一行提示并 `os.Exit(2)`），不含服务、GUI、TUN 或 `wintun.dll` 加载逻辑，因此不能据此推断任何 `T18`/`T19`/`T28` 能力。
+两个目标架构均可从 Linux 宿主直接产出 PE32+。当日 `cmd/observer-agent-full` 为占位入口，此结果仅能证明构建链路可用。
 
 ### 3.2 `wintun` 版本锁定与发行包校验
 
@@ -136,5 +136,5 @@ Succeeded
   5. **未签名应用的 SmartScreen 指引**：`A05` 要求提供独立指引，当前文档未落地。
   6. **SBOM 与许可证义务**：`T55` 要求 SBOM、第三方声明与驱动分发义务核对，未启动。
   7. **能力表一致性**：`AT11` 要求 GUI/服务/能力表一致，需实机逐项比对。
-- **实机验证计划**：需一台 Windows 10/11 x64 真机（或具备嵌套虚拟化的 Windows VM），按上述七项逐条执行并归档脱敏证据；`AT11` 通过前，`Phase 3C` 不得启动。
+- **实机验证计划**：在 Windows 10/11 x64 按上述七项逐条执行并归档脱敏证据。按 [PRD §14](../../../PRD.md)，`AT11` 是 Phase 3C 的发布门槛。
 - **后续处理 / 关联 ADR**：[`docs/adr/0001-pin-upstream-commits.md`](../../../docs/adr/0001-pin-upstream-commits.md)、[`docs/UPSTREAM.md`](../../../docs/UPSTREAM.md)、[`docs/ROADMAP.md`](../../../docs/ROADMAP.md)、[`docs/TESTING.md`](../../../docs/TESTING.md)

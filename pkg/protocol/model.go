@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -821,9 +822,38 @@ func (s *RTTProbeSample) Sanitize() {
 	s.ErrorRedacted = clampAndRedact(s.ErrorRedacted)
 }
 
+// NodePresence describes the local Tailscale view at sample time. A short
+// display label is never an identity. Nil Online means no control-plane
+// observation, and a missing expiry does not establish a non-expiring key.
+type NodePresence struct {
+	MachineName string    `json:"machine_name,omitempty"`
+	Online      *bool     `json:"online,omitempty"`
+	KeyExpired  bool      `json:"key_expired,omitempty"`
+	KeyExpiry   time.Time `json:"key_expiry,omitzero"`
+}
+
+var machineLabel = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$`)
+
+// ValidMachineName accepts a single, non-sensitive DNS label.
+func ValidMachineName(name string) bool {
+	if !machineLabel.MatchString(name) {
+		return false
+	}
+	lower := strings.ToLower(name)
+	return RedactSecrets(lower) == lower
+}
+
+// IsValid restricts names and timestamps both before encoding and on receipt.
+func (p NodePresence) IsValid() bool {
+	_, offset := p.KeyExpiry.Zone()
+	return (p.MachineName == "" || ValidMachineName(p.MachineName)) && offset == 0 &&
+		(p.KeyExpiry.IsZero() || p.KeyExpiry.Year() > 1 && p.KeyExpiry.Year() <= 9999)
+}
+
 // PeerLinkSample summarizes current link status and traffic delta for a single peer.
 type PeerLinkSample struct {
 	PeerNodeID        string           `json:"peer_node_id"`
+	Presence          NodePresence     `json:"presence,omitzero"`
 	PeerDNSName       string           `json:"peer_dns_name,omitempty"`
 	PeerTailnetIPs    []string         `json:"peer_tailnet_ips,omitempty"`
 	PathType          PathType         `json:"path_type"`
@@ -933,6 +963,7 @@ func (d *DiagnosticSnapshot) Sanitize() {
 // NodeSnapshot captures a node's point-in-time capabilities, peer link state, and diagnostics.
 type NodeSnapshot struct {
 	Binding          TailnetBinding      `json:"binding"`
+	Presence         NodePresence        `json:"presence,omitzero"`
 	Hostname         string              `json:"hostname"`
 	OS               string              `json:"os"`
 	AgentMode        AgentMode           `json:"agent_mode"`
@@ -1104,6 +1135,14 @@ func (b *TelemetryBatch) Validate() error {
 	}
 	if err := b.Node.Binding.Validate(); err != nil {
 		return err
+	}
+	if !b.Node.Presence.IsValid() {
+		return fmt.Errorf("%w: invalid node presence", ErrInvalidBatchPayload)
+	}
+	for i := range b.Node.Peers {
+		if !b.Node.Peers[i].Presence.IsValid() {
+			return fmt.Errorf("%w: invalid peer presence", ErrInvalidBatchPayload)
+		}
 	}
 	if len(b.Events) > MaxBatchEvents {
 		return fmt.Errorf("%w: got %d, max %d", ErrBatchTooManyEvents, len(b.Events), MaxBatchEvents)

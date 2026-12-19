@@ -2,14 +2,24 @@
 
 # Tailnet Observer
 
-> **Current Stage: Phase 1 Complete — Protocol v1 & Observer SDK Frozen (Next: Phase 2)**  
-> Phase 0 reached conditional exit ([docs/PHASE0-EXIT-REVIEW.md](docs/PHASE0-EXIT-REVIEW.md)), and Phase 1 has frozen pure-stdlib `pkg/protocol` and non-blocking `pkg/sdk` ([ADR-0003](docs/adr/0003-phase1-protocol-sdk-freeze.md)). Phase 2 (`observer-server`, `observer-agent-lite`, Web UI, and CLI) is next; compiled binaries, Web UI, the Windows desktop client, and full release gates are not yet implemented or verified (see [PRD.md](PRD.md) and [docs/ROADMAP.md](docs/ROADMAP.md)).
+> **Phase 2 is in progress.** The [private runtime](docs/PRIVATE-RUNTIME.md) pairs one Windows Lite collector with a [Linux systemd service](docs/SYSTEMD.md). It defaults to HTTP over a verified Tailnet path (Scheme A). Optional HTTPS (Scheme C) requires your own domain and a public CA certificate. [Manual pairing and a service restart](test/phase2/PRIVATE-RUNTIME-2026-12-13.md) passed on real hosts. Scheme A also supports first-time pairing through Talus Connect 0.5.0. [Temporary Scheme C nodes](test/phase2/SCHEME-C-2026-12-14.md) passed IPv4 and IPv6 tests with Talus Connect 0.6.0. Initial automated pairing for a persistent node and long-term operation still need verification.
+>
+> The Linux kit embeds a [private dashboard](web/README.md). Sign in from the paired reader to search by Tailscale machine name, stable ID or IP. Filter online and offline nodes and check key expiry separately from link activity. Update the Server before Lite to receive [these fields](docs/adr/0014-lite-node-presence.md).
+> Open **采集器** to [add Windows or Linux Lite devices](docs/PRIVATE-RUNTIME.md#多采集器接入) to the existing service. Approve each writer separately. The paired reader can switch sources, compare the two directions in the [link matrix](docs/adr/0016-private-collectors.md) and open each source’s history. A missing reverse observation stays unknown. Use `lite-collectors` to check coverage and `lite-links` to read one source. Add `--list` to include names and IDs.
+>
+> Use [diagnostics and history](docs/PRIVATE-RUNTIME.md#基础诊断和自检) to check expired keys, review repeated relay transitions, and compare 24 hours, 7 days or custom time ranges. The [v3 upgrade](docs/SYSTEMD.md#更新停止和恢复) rolls up retained observations. Run `go run ./cmd/observer-cli doctor` for a local status check. The [Scheme A field test](test/phase0/SCHEME-A-CROSS-HOST-2026-12-12.md) covers the private data path. See [Scheme C verification](docs/SCHEME-C-FIELD-TEST.md) for public certificate requirements.
+>
+> [Read-only Web and fallback uploads](docs/TUNNEL.md) are separate opt-ins. Both default to off. The Linux Server needs isolated listeners. Windows and Linux Lite require a separate, short-lived grant before sending any batch through the public HTTPS route. The [public HTTPS test](test/phase2/TUNNEL-2026-12-14.md) used synthetic data and simulated private connection failures. The [v3 upgrade](test/phase2/PRIVATE-UPGRADE-2026-12-14.md) kept the live service private.
+>
+> The [Phase 2 checklist](docs/PHASE2-EXIT-REVIEW.md) still requires a Scheme A test on a Tailnet with both MagicDNS and HTTPS Certificates disabled.
+>
+> See the [Phase 0 conditional exit](docs/PHASE0-EXIT-REVIEW.md), [Phase 1 protocol and SDK](docs/adr/0003-phase1-protocol-sdk-freeze.md) and [roadmap](docs/ROADMAP.md).
 
 Tailnet Observer is an open-source, self-hosted, Tailnet-native network observability, fault diagnostics, and DERP infrastructure management platform. Version `v1.0` targets **official Tailscale** (with `ControlPlaneProvider` abstraction reserved for Headscale in `P1`), delivering three agent modes (**Agent Lite**, **Agent Full** including a Windows desktop client, and **Agent Embedded** for Mihomo / FlClash) alongside an optional standalone **DERP Manager / Runner**.
 
 ---
 
-## Quick Artifact Selection (Which Download Do I Need?)
+## Planned release artifacts
 
 Start with **1× `observer-server`**, then follow the Server Web UI (**Agents → Add Device** or **DERP → Add VPS**) for guided downloads and scoped tokens (full template in [.github/release-template.md](.github/release-template.md) and [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)):
 
@@ -56,11 +66,12 @@ Start with **1× `observer-server`**, then follow the Server Web UI (**Agents �
 ├── SECURITY.md               # Security boundaries & vulnerability SLA (English)
 ├── CHANGELOG.md              # Changelog (English)
 ├── .golangci.yml             # golangci-lint v2 rules
-├── go.mod                    # Go module root (minimal dependencies: hujson only; stdlib-only pkg/protocol & pkg/sdk)
+├── go.mod                    # Root Go module, including SQLite storage
+├── integrations/tsnetserver/ # Separate module for the private server and Windows Lite runtime
 ├── cmd/                      # Binary entrypoints (server, lite, full, manager, runner, cli)
 ├── pkg/                      # Shared protocol & non-blocking Observer SDK
 ├── internal/                 # Strictly isolated internal domains
-├── web/                      # Web Dashboard placeholder (Vue 3 + TypeScript + Vite)
+├── web/                      # Embedded private dashboard (Vue 3, TypeScript, Vite, ECharts)
 ├── desktop/                  # Windows Full client placeholder (Wails + signed wintun.dll)
 ├── upstream/                 # 4 isolated upstream patch tracks
 ├── deploy/                   # Docker Compose & systemd templates
@@ -73,8 +84,8 @@ Start with **1× `observer-server`**, then follow the Server Web UI (**Agents �
 
 ## Local Toolchain & Checks
 
-- **Go**: `1.26+` (verified on `go1.26.1`)
-- **Node.js / pnpm**: `Node 22+` / `pnpm 11+` (for upcoming `web/` & `desktop/` frontend)
+- The root module requires Go `1.26.1+`. The private runtime uses Go `1.27.4`.
+- **Web** builds with Node.js 24 and npm. See the [dashboard guide](web/README.md).
 - **Git**: `2.40+`
 
 Run local verification before every commit:
@@ -82,6 +93,7 @@ Run local verification before every commit:
 ```powershell
 gofmt -l .
 go vet ./...
+go test ./...
 go test -race ./...
 powershell -ExecutionPolicy Bypass -File scripts/check-docs.ps1
 ```

@@ -1,5 +1,21 @@
 # TESTING.md — 测试策略、性能基准与发布准入规范
 
+## Phase 2 定向回归
+
+T17、T40、T53、T76、AT13、AT23 的本机回归执行
+`go test -race ./pkg/sdk ./internal/lite ./internal/server`。其中
+`TestDeliverySwitchAndPrivateRecovery` 使用模拟私网故障和回环 TLS，验证排队、限流退避、
+幂等批次及私网恢复。隔离 Linux 容器另见 [Tunnel 实测步骤](../test/phase2/TUNNEL-2026-12-14.md)。
+只有在明确授权后才运行公网检查。常规 CI 不申请节点、签发证书或发布路由。
+
+按 T11、T37、T40、T54、T75、T77、T78、AT05、AT06、AT27、AT30，
+执行 `go test -race ./internal/diagnostics ./internal/history ./internal/storage ./internal/server ./internal/lite ./cmd/observer-cli`，
+再在 `integrations/tsnetserver` 中执行 `go test -race -tags=ts_omit_logtail ./...`。
+重点检查方向与凭据隔离、跨小时裁剪、迟到修订、汇总清理、失联与过期、计数器重叠和切换、新旧库升级。
+浏览器测试按 [Web 说明](../web/README.md) 验证首次建号、暂停刷新、基础诊断、7 天与自选窗口。
+[实网 C](SCHEME-C-FIELD-TEST.md) 须单独核对动态身份、证书、入网和清理。
+模拟数据与真实网络结果分开记录。
+
 > 状态：Phase 0 测试体系规划  
 > 权威依据：[PRD.md](../PRD.md)（第 12、13 节；`G01–G08`、`AT01–AT35`）
 
@@ -107,6 +123,30 @@
    - 凡涉及遥测、队列、日志、导出的包，必须包含构造含 `tskey-` / `token` / 私钥 / 业务载荷的测试输入并断言输出中零明文泄漏（`T40`）；
    - 凡涉及客户端切换目标或 TLS 校验的包，必须验证「换目标不复用旧凭据/队列」与「错误证书拒绝且不降级 HTTP」。
 4. **测试数据脱敏**：测试固件、黄金输出与示例日志严禁出现真实用户的 Auth Key、Agent Token、私钥、生产域名或真实公网 IP（使用 RFC 5737 / `.example.com` / 占位符）。
+
+私网面板测试见 [Web 指南](../web/README.md)。默认 Go 测试覆盖鉴权、原子建号、请求限额、
+时效与数据隔离。另行构建前端并使用 `integration,observer_web` 标签，在独立的非安全上下文
+测试完整浏览器流程。仅在测试进程中模拟 WhoIs。真实 tsnet 和方案 C 公共 CA 验收另行记录。
+
+节点名称和状态按 [ADR-0014](adr/0014-lite-node-presence.md) 验证。复测时同时核对
+本机和对端，按稳定 ID 对照 `tailscale status` 的机器名及 JSON 中的在线和密钥字段。
+需要区分在线且空闲、离线且密钥已过期、字段缺失和快照过期。只保留汇总。
+见[方案 A 节点名称与状态验证记录](../test/phase2/NODE-PRESENCE-2026-12-14.md)。
+
+T15 按 [ADR-0015](adr/0015-lite-link-views.md) 检查单采集端到多个对端的有向关系。
+监控与业务方向分开计数，只有单侧快照时反向保持未观测。切换视图、筛选和翻页不得批量读取历史或触发探测。
+实网与合成数据的验证范围见[方案 A 有向链路视图验证记录](../test/phase2/LINK-VIEWS-2026-12-14.md)。
+
+按 [ADR-0016](adr/0016-private-collectors.md) 检查 T1、T2、T35、T54、T67、T78 和 AT05 子集。
+根模块使用 `go test -race ./...` 覆盖不同节点同名、独立实例、并发申请、过期、重复提交、
+授权撤销与入库的顺序、反向缺失与独立过期。`integrations/tsnetserver` 中运行
+`go test -race -tags=ts_omit_logtail -mod=readonly ./...`，验证匿名目标核对失败时不会发送凭据，
+确认批准、只写上报与原读取端按来源读回。前端测试见[面板说明](../web/README.md)。
+用 `go test -race -count=3 -run '^TestFullLiteRosterAndRotation$' ./internal/server`
+检查 50 个同名合成来源的独立写入和视角、受限可见性及满额时的实例轮换。
+实网用[接入步骤](PRIVATE-RUNTIME.md#多采集器接入)核对原读取端、第二台 Lite 和撤销结果，
+参见[方案 A 多采集器接入验证记录](../test/phase2/MULTI-COLLECTORS-2026-12-14.md)。
+多台 Lite 的通过记录不证明 Full、Embedded 同核心冲突仲裁、流量计数器去重或全量 AT05 通过。
 
 ### 5.3 模块覆盖率最低基线（自 Phase 1 生效）
 

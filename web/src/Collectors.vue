@@ -1,0 +1,114 @@
+<script setup lang="ts">
+import { computed, ref } from 'vue'
+import { ArrowRight, Check, Clock3, Download, Laptop, Monitor, Plus, Radio, ShieldCheck, X } from '@lucide/vue'
+import { age, current, sourceState, timeText, type Source, type View } from './model'
+import { joinCommand } from './collectors'
+import type { Decision } from './api'
+
+const props = defineProps<{ view: View; selected?: string; busy: boolean; message: string }>()
+const emit = defineEmits<{ choose: [source: Source]; decide: [action: Decision, agent: string] }>()
+const windows = ref(true)
+const confirmID = ref('')
+const guide = ref(false)
+const roster = computed(() => props.view.roster)
+const sources = computed(() => roster.value?.sources ?? [])
+const names = computed(() => new Map(props.view.nodes.map(n => [n.id, n.name])))
+const fresh = computed(() => sources.value.filter(s => s.registered && current(s.fresh_until, props.view.now)).length)
+const command = computed(() => joinCommand(roster.value?.target, windows.value))
+function publish(decision: Decision, agent: string) {
+  confirmID.value = ''
+  emit('decide', decision, agent)
+}
+function minutes(iso: string) {
+  return Math.max(1, Math.ceil((Date.parse(iso) - props.view.now) / 60000))
+}
+</script>
+
+<template>
+  <section v-if="!roster" class="panel empty"><Radio/>此服务未启用多采集器接入</section>
+  <template v-else>
+    <section class="panel enroll">
+      <div class="enroll-intro">
+        <span class="icon-tile large"><Radio/></span>
+        <div><h2>接入其他设备</h2><p>复用设备上的 Tailscale。每台 Lite 独立上报，只能写入自己的数据。</p></div>
+        <button class="primary" :aria-expanded="guide" aria-controls="join-guide" @click="guide = !guide">
+          <X v-if="guide"/><Plus v-else/>{{ guide ? '收起步骤' : '添加采集器' }}
+        </button>
+      </div>
+      <div v-if="guide" id="join-guide">
+        <div class="platform" role="group" aria-label="新设备系统">
+          <button :aria-pressed="windows" @click="windows = true">Windows</button>
+          <button :aria-pressed="!windows" @click="windows = false">Linux</button>
+        </div>
+        <ol>
+          <li>在新设备上确认已登录同一 Tailnet，并解压可信的运行包。
+            {{ windows ? '在程序目录打开 PowerShell。' : '用独立的非 root 账号，在程序目录打开终端。需有可写的私有主目录和 tailscale0 接口。' }}</li>
+          <li>运行下方命令，保持窗口打开。命令只包含目标参数，凭据由新设备自行生成。
+            <template v-if="command">
+              <textarea class="command" rows="4" readonly aria-label="采集器接入命令" :value="command"></textarea>
+              <a class="text-link" :href="'data:text/plain;charset=utf-8,' + encodeURIComponent(command + '\n')"
+                :download="'observer-join-' + (windows ? 'windows' : 'linux') + '.txt'"><Download/>下载命令文本</a>
+            </template>
+            <p v-else class="error">目标参数不完整或格式异常，请检查服务端的私网配置。</p>
+          </li>
+          <li>在本页核对新设备和终端显示的完整申请 ID，10 分钟内批准。首次上报后即可切换视角。</li>
+        </ol>
+        <p class="hint">关闭终端会停止前台采集。原配对设备无需再次申请。更换设备或目标时需使用新目录。</p>
+      </div>
+    </section>
+    <div v-if="message" class="decision-message" role="status"><ShieldCheck/>{{ message }}</div>
+    <section class="panel requests" v-if="view.pending.length">
+      <div class="panel-head"><h2>待审批 · {{ view.pending.length }}</h2><span class="caption"><Clock3/>10 分钟有效</span></div>
+      <p>请核对完整申请 ID 和节点 ID。设备名仅供参考。</p>
+      <div class="request-row" v-for="item in view.pending" :key="item.agent_id">
+        <div class="source-identity">
+          <b>{{ names.get(item.node_id) || item.node_id }}</b>
+          <span>节点 ID <code>{{ item.node_id }}</code></span>
+          <span>申请 ID <code>{{ item.agent_id }}</code></span>
+          <span class="request-time">约 {{ minutes(item.expires_at) }} 分钟后失效 · {{ timeText(item.expires_at) }}</span>
+        </div>
+        <div class="source-actions">
+          <button class="outline" :disabled="busy" @click="publish('deny', item.agent_id)">拒绝</button>
+          <button class="primary" :disabled="busy" @click="publish('approve', item.agent_id)"><Check/>批准</button>
+        </div>
+      </div>
+    </section>
+    <section class="panel source-list">
+      <div class="panel-head">
+        <h2>已授权 · {{ sources.length }}</h2>
+        <span class="caption"><Radio/>{{ fresh }} 台有新鲜采样</span>
+      </div>
+      <div v-for="s in sources" :key="s.agent_id" class="source-row">
+        <span :class="['icon-tile', { blue: !s.primary }]"><Laptop v-if="s.primary"/><Monitor v-else/></span>
+        <div class="source-identity">
+          <div><b>{{ s.machine_name || names.get(s.node_id) || s.node_id }}</b>
+            <span v-if="s.primary" class="badge gray">主采集器</span>
+            <span v-if="s.agent_id === selected" class="current-source">当前视角</span>
+          </div>
+          <span>节点 ID <code>{{ s.node_id }}</code></span>
+          <details>
+            <summary>查看标识</summary>
+            <span>Agent ID <code>{{ s.agent_id }}</code></span>
+            <span>实例 ID <code>{{ s.instance_id }}</code></span>
+          </details>
+        </div>
+        <div class="source-last">
+          <span :class="['state', { late: s.reporting_until && !current(s.reporting_until, view.now) }]">
+            <i :class="{ active: current(s.fresh_until, view.now) }"></i>{{ sourceState(s, view.now) }}
+          </span>
+          <span class="hint" :title="timeText(s.sampled_at, true)">{{ s.sampled_at ? '采样于 ' + age(s.sampled_at, view.now) : '暂无采样' }}</span>
+        </div>
+        <div class="source-actions">
+          <button class="text-link" :disabled="busy" @click="emit('choose', s)">查看视角<ArrowRight/></button>
+          <button v-if="!s.primary" class="revoke" :disabled="busy" @click="confirmID = s.agent_id">撤销</button>
+        </div>
+        <div v-if="!s.primary && confirmID === s.agent_id" class="revoke-confirm">
+          <p>撤销后该凭据将永久失效，已有历史保留。重新接入需用新目录申请。</p>
+          <button class="text-link" @click="confirmID = ''">取消</button>
+          <button class="outline revoke" :disabled="busy" @click="publish('revoke', s.agent_id)">确认撤销</button>
+        </div>
+      </div>
+    </section>
+    <p class="hint">同一节点只允许一个生效的 Lite。采集器失联仅表示未收到上报，设备的 VPN 状态需查看节点列表。</p>
+  </template>
+</template>

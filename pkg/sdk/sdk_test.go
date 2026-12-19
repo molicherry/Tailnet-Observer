@@ -284,9 +284,12 @@ func TestBoundedQueuePrioritySpoolAndIsolation(t *testing.T) {
 	if err := q.FlushToDisk(); err != nil {
 		t.Fatalf("FlushToDisk failed: %v", err)
 	}
-	info, err := os.Stat(spoolPath)
-	if err != nil || info.Mode().Perm() != 0o600 {
-		t.Fatalf("expected spool permissions 0600, got mode=%v err=%v", info.Mode().Perm(), err)
+	spool, err := os.Open(spoolPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(checkSpoolPermissions(spool), spool.Close()); err != nil {
+		t.Fatalf("expected owner-only spool: %v", err)
 	}
 
 	// Inject corrupted line + foreign-namespace line into disk spool before recovery.

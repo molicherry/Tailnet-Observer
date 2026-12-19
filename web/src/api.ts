@@ -1,0 +1,52 @@
+export interface Session {
+  read_only?: boolean
+  state: 'waiting' | 'setup' | 'login' | 'authenticated'
+  username?: string
+  csrf: string
+  fingerprint?: string
+  expires_in: number
+}
+
+export class ApiError extends Error {
+  status: number
+  constructor(status: number) {
+    super('Private request failed')
+    this.status = status
+  }
+}
+
+export type Decision = 'approve' | 'deny' | 'revoke'
+type ViewRoute = 'snapshot' | `links/${string}/history` | `links/${string}/history/7d` | `links/${string}/history/range/${number}/${number}`
+type Route = 'session' | 'login' | 'setup' | 'logout' | ViewRoute | `collectors/${string}/${ViewRoute}` | `collectors/${Decision}`
+
+export function sourceRoute(agent: string, path: ViewRoute): Route {
+  if (!agent) return path
+  if (!/^lc-[0-9a-f]{32}$/.test(agent)) throw new ApiError(404)
+  return `collectors/${agent}/${path}`
+}
+
+export async function request<T>(route: Route,
+  csrf?: string, body?: object, signal?: AbortSignal): Promise<T> {
+  const headers: Record<string, string> = { 'X-Observer-Web': '1' }
+  if (body) {
+    headers['Content-Type'] = 'application/json'
+    headers['X-CSRF-Token'] = csrf ?? ''
+  }
+  const controller = new AbortController()
+  const cancel = () => controller.abort()
+  if (signal?.aborted) cancel()
+  signal?.addEventListener('abort', cancel, { once: true })
+  const timeout = window.setTimeout(() => controller.abort(), 12000)
+  try {
+    const response = await fetch('/api/web/v1/' + route, {
+      credentials: 'same-origin', mode: 'same-origin', cache: 'no-store', redirect: 'error',
+      method: body ? 'POST' : 'GET', headers, body: body ? JSON.stringify(body) : undefined,
+      signal: controller.signal,
+    })
+    if (!response.ok) throw new ApiError(response.status)
+    return response.status === 204 ? undefined as T : await response.json()
+  } finally {
+    clearTimeout(timeout)
+    signal?.removeEventListener('abort', cancel)
+  }
+}

@@ -1,0 +1,291 @@
+//go:build integration && observer_web
+
+package web_test
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"net"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/molicherry/Tailnet-Observer/internal/ingest"
+	"github.com/molicherry/Tailnet-Observer/internal/server"
+	"github.com/molicherry/Tailnet-Observer/internal/storage"
+	"github.com/molicherry/Tailnet-Observer/pkg/protocol"
+	"github.com/molicherry/Tailnet-Observer/web"
+)
+
+// Use a loopback-only test server and an isolated browser. Chromium maps a
+// reserved .test name to loopback so this really is a non-secure HTTP origin.
+// The only test substitute at the HTTP boundary is the tsnet WhoIs callback.
+func TestBrowser(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+	dir := t.TempDir()
+	ts := httptest.NewUnstartedServer(nil)
+	defer ts.Close()
+	ip, port, err := net.SplitHostPort(ts.Listener.Addr().String())
+	if err != nil || !net.ParseIP(ip).IsLoopback() {
+		t.Fatal("loopback test listener required")
+	}
+	origin := "http://observer.test:" + port
+	ns := protocol.NamespaceBinding{ServerURL: origin, ServerNodeID: "srv-observer", LocalNodeID: "node-win", InstanceID: "lite-desktop",
+		TailnetID: "lab", Channel: protocol.TransportModeSchemeATailnetHTTP}
+	cfg := server.PrivateConfig{Namespace: ns, AgentID: "agent-test", ReaderNodeID: ns.LocalNodeID,
+		AgentDigest: sha256.Sum256([]byte(rand.Text())), ReaderDigest: sha256.Sum256([]byte(rand.Text())),
+		WhoIs: func(_ context.Context, remote string) (string, error) {
+			addr, _, err := net.SplitHostPort(remote)
+			if err != nil || addr != ip {
+				return "", errors.New("not test browser")
+			}
+			return ns.LocalNodeID, nil
+		}}
+	db, err := storage.Open(ctx, filepath.Join(dir, "private.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := db.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	accounts, err := storage.OpenWebAuth(ctx, filepath.Join(dir, "web.sqlite"), server.WebScope(cfg))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := accounts.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	access, err := storage.OpenCollectorAccess(ctx, filepath.Join(dir, "collectors.sqlite"), server.WebScope(cfg))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := access.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	cfg.Collectors = access
+	cfg.ServerIP = "100.64.0.2"
+	digest := sha256.Sum256([]byte(rand.Text()))
+	extra, second := ingest.CollectorIdentity(ns, "node-02", digest)
+	if state, err := access.Request(ctx, ns, "node-02", digest, time.Now()); err != nil || state != "pending" {
+		t.Fatal("missing synthetic request")
+	}
+	// A verified applicant outside the current source's peer list must be
+	// distinguishable by stable ID and independently deniable.
+	otherDigest := sha256.Sum256([]byte(rand.Text()))
+	rejected, _ := ingest.CollectorIdentity(ns, "outside-view", otherDigest)
+	if state, err := access.Request(ctx, ns, "outside-view", otherDigest, time.Now()); err != nil || state != "pending" {
+		t.Fatal("missing second synthetic request")
+	}
+	assets, err := web.Assets()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts.Config.Handler, err = server.NewPrivateDashboard(db, cfg, accounts, assets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts.Start()
+	start := time.Now().UTC().Truncate(time.Second).Add(-24 * time.Hour)
+	seedBrowser(t, db, cfg, start, false)
+	fingerprint := filepath.Join(dir, "browser.fingerprint")
+	cmd := exec.CommandContext(ctx, "node", "node_modules/@playwright/test/cli.js", "test", "--workers=1", "--reporter=line")
+	cmd.Env = append(os.Environ(), "OBSERVER_TEST_ORIGIN="+origin, "OBSERVER_TEST_FINGERPRINT="+fingerprint)
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	poll := time.NewTicker(100 * time.Millisecond)
+	defer poll.Stop()
+	approved := false
+	reported := false
+	for {
+		select {
+		case err := <-done:
+			if err != nil || !approved || !reported {
+				t.Fatalf("browser check incomplete: %v", err)
+			}
+			if err := access.Check(ctx, extra, second.InstanceID, second.LocalNodeID, digest); !errors.Is(err, storage.ErrCollectorDenied) {
+				t.Fatal("browser did not revoke collector")
+			}
+			grants, err := access.List(ctx, time.Now(), true)
+			if err != nil || len(grants) != 2 {
+				t.Fatal("incomplete browser decision audit")
+			}
+			states := map[string]string{}
+			for _, grant := range grants {
+				states[grant.AgentID] = grant.State
+			}
+			if states[rejected] != "denied" || states[extra] != "revoked" {
+				t.Fatal("browser decision applied to wrong request")
+			}
+			if _, err := access.Request(ctx, ns, "outside-view", otherDigest, time.Now()); !errors.Is(err, storage.ErrCollectorDenied) {
+				t.Fatal("denied request became valid again")
+			}
+			return
+		case <-poll.C:
+			if approved && !reported {
+				if err := access.Check(ctx, extra, second.InstanceID, second.LocalNodeID, digest); err == nil {
+					seedReverse(t, db, extra, second, ns.LocalNodeID)
+					reported = true
+				} else if !errors.Is(err, storage.ErrCollectorDenied) {
+					t.Fatal(err)
+				}
+			}
+			if approved {
+				continue
+			}
+			raw, err := os.ReadFile(fingerprint)
+			if errors.Is(err, os.ErrNotExist) || len(raw) == 0 {
+				continue
+			}
+			if _, decodeErr := hex.DecodeString(string(raw)); err != nil || decodeErr != nil || len(raw) != 32 {
+				t.Fatal("invalid setup fingerprint")
+			}
+			seedBrowser(t, db, cfg, start, true)
+			if err := accounts.AuthorizeBrowser(ctx, strings.ToLower(string(raw)), time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			approved = true
+		}
+	}
+}
+
+func seedReverse(t *testing.T, db *storage.Store, id string, ns protocol.NamespaceBinding, peer string) {
+	t.Helper()
+	binding := protocol.TailnetBinding{NodeID: ns.LocalNodeID, TailnetID: ns.TailnetID, ControlURL: "https://controlplane.tailscale.com", TailnetIPv4: "100.64.0.3"}
+	if err := db.Register(t.Context(), id, ns.InstanceID, binding); err != nil {
+		t.Fatal(err)
+	}
+	caps := protocol.Capabilities{CanReadPathKind: true}
+	at := time.Now().UTC().Add(-time.Second)
+	b := &protocol.TelemetryBatch{SchemaVersion: 1, BatchID: "second-frame", BootID: "boot", SentAt: at, TargetNamespaceKey: ns.Key(),
+		IdempotencyKey: protocol.IdempotencyKey{AgentID: id, InstanceID: ns.InstanceID, SessionID: "test", Sequence: 1},
+		Node: protocol.NodeSnapshot{Binding: binding, Hostname: "design-mac", OS: "macOS", AgentMode: protocol.AgentModeLite, Presence: protocol.NodePresence{MachineName: "design-mac", Online: new(true)},
+			Lifecycle: protocol.LifecycleRunning, Reporting: protocol.ReportingUnknown, Capabilities: caps, ProbeMode: protocol.ProbeModePassive,
+			Peers: []protocol.PeerLinkSample{{PeerNodeID: peer, Presence: protocol.NodePresence{MachineName: "studio-windows", Online: new(true)},
+				Activity: protocol.ActivityActive, PathType: protocol.PathTypePeerRelay, Source: protocol.SourceObserved, Observed: true, Confidence: protocol.ConfidenceMedium, LastSeenAt: at}},
+			LatestDiagnostic: &protocol.DiagnosticSnapshot{NodeID: binding.NodeID, BootID: "boot", SnapshotID: "second-frame", Capabilities: caps, CapturedAt: at, TransportMode: ns.Channel,
+				OfflineCacheStatus: protocol.OfflineCacheEmpty, Lifecycle: protocol.LifecycleRunning, Reporting: protocol.ReportingUnknown}}}
+	if !ingest.ValidBatchForChannel(b, ns.Channel) {
+		t.Fatal("invalid second synthetic sample")
+	}
+	if _, err := db.Ingest(t.Context(), b); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func seedBrowser(t *testing.T, db *storage.Store, cfg server.PrivateConfig, start time.Time, latest bool) {
+	t.Helper()
+	now := time.Now().UTC()
+	ns := cfg.Namespace
+	binding := protocol.TailnetBinding{NodeID: ns.LocalNodeID, TailnetID: ns.TailnetID,
+		ControlURL: "https://controlplane.tailscale.com", TailnetIPv4: "100.64.0.1"}
+	if err := db.Register(t.Context(), cfg.AgentID, ns.InstanceID, binding); err != nil {
+		t.Fatal(err)
+	}
+	caps := protocol.Capabilities{CanReadPathKind: true}
+	batch := &protocol.TelemetryBatch{SchemaVersion: 1, BatchID: "snapshot", BootID: "boot", SentAt: now, TargetNamespaceKey: ns.Key(),
+		IdempotencyKey: protocol.IdempotencyKey{AgentID: cfg.AgentID, InstanceID: ns.InstanceID, SessionID: "test", Sequence: 1},
+		Node: protocol.NodeSnapshot{Binding: binding, Hostname: "DESKTOP-LAB", OS: "Windows", AgentMode: protocol.AgentModeLite,
+			Presence:  protocol.NodePresence{MachineName: "studio-windows", Online: new(true), KeyExpiry: now.Add(30 * 24 * time.Hour)},
+			Lifecycle: protocol.LifecycleRunning, Reporting: protocol.ReportingUnknown, Capabilities: caps, ProbeMode: protocol.ProbeModePassive,
+			LatestDiagnostic: &protocol.DiagnosticSnapshot{NodeID: binding.NodeID, BootID: "boot", SnapshotID: "snapshot",
+				Capabilities: caps, CapturedAt: now, TransportMode: ns.Channel, OfflineCacheStatus: protocol.OfflineCacheEmpty,
+				Lifecycle: protocol.LifecycleRunning, Reporting: protocol.ReportingUnknown}}}
+	names := []string{"observer-lab", "design-mac", "home-nas", "office-laptop", "backup-mini", "dev-linux",
+		"build-server", "tablet", "workstation", "reading-room", "notebook-1", "notebook-2", "media-pc",
+		"travel-phone", "living-room", "work-laptop", "test-vm", "remote-desktop", "archive-nas", "old-notebook"}
+	for i, name := range names {
+		peer := protocol.PeerLinkSample{PeerNodeID: fmt.Sprintf("node-%02d", i+1), PeerTailnetIPs: []string{fmt.Sprintf("100.64.0.%d", i+2)},
+			Presence: protocol.NodePresence{MachineName: name, Online: new(i < 10), KeyExpiry: now.Add(60 * 24 * time.Hour)},
+			PathType: protocol.PathTypeUnknown, Activity: protocol.ActivityIdle, Source: protocol.SourceUnknown, Confidence: protocol.ConfidenceUnknown}
+		if i == 10 || i == 19 {
+			peer.Presence.KeyExpired = true
+			peer.Presence.KeyExpiry = now.Add(-24 * time.Hour)
+			peer.Activity = protocol.ActivityUnknown
+		}
+		if i == 18 {
+			peer.Presence.Online = nil
+			peer.Presence.KeyExpiry = time.Time{}
+		}
+		if i == 0 {
+			peer.PeerNodeID = ns.ServerNodeID
+		}
+		if i < 9 {
+			peer.Activity = protocol.ActivityActive
+			if i < 7 {
+				peer.PathType = protocol.PathTypeDirectIPv4
+				if i == 5 {
+					peer.PathType = protocol.PathTypeDirectIPv6
+				}
+				if i == 6 {
+					peer.PathType = protocol.PathTypePeerRelay
+				}
+				peer.LastSeenAt = now
+				peer.Observed = true
+				peer.Source, peer.Confidence = protocol.SourceObserved, protocol.ConfidenceMedium
+			}
+		}
+		batch.Node.Peers = append(batch.Node.Peers, peer)
+	}
+	save := func(at time.Time, index int) {
+		t.Helper()
+		batch.BatchID = fmt.Sprintf("capture-%d", index)
+		batch.IdempotencyKey.Sequence = uint64(index + 1)
+		batch.SentAt = at
+		d := batch.Node.LatestDiagnostic
+		d.CapturedAt, d.MonotonicOffsetNS, d.SnapshotID = at, at.Sub(start).Nanoseconds(), batch.BatchID
+		if !ingest.ValidBatchForChannel(batch, ns.Channel) {
+			t.Fatal("invalid browser history fixture")
+		}
+		if _, err := db.Ingest(t.Context(), batch); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A separate synthetic day for the monitor and one business direction.
+	// All other peers appear only in the current, full 20-peer snapshot.
+	const perHour = 120
+	if latest {
+		save(now, 24*perHour)
+		return
+	}
+	batch.Node.Peers = batch.Node.Peers[:2]
+	active := batch.Node.Peers[1]
+	for i := range 24 * perHour {
+		if i >= 11*perHour+45 && i < 12*perHour+15 {
+			continue
+		}
+		at := start.Add(time.Duration(i) * 30 * time.Second)
+		batch.Node.Peers[0].LastSeenAt = at
+		p := active
+		p.LastSeenAt = at
+		h, m := i/perHour, i%perHour
+		switch {
+		case h == 2 || h == 3 || (h == 4 && m < 35) || (h == 18 && m > 70):
+			p = protocol.PeerLinkSample{PeerNodeID: active.PeerNodeID, Activity: protocol.ActivityIdle, PathType: protocol.PathTypeUnknown, Source: protocol.SourceUnknown, Confidence: protocol.ConfidenceUnknown}
+		case (h == 6 && m < 32) || (h == 8 && m > 80) || (h == 14 && m > 47) || (h == 23 && m >= 44 && m < 64):
+			p.PathType = protocol.PathTypePeerRelay
+		case h == 9 || h == 10 || h == 15 || h == 16 || (h == 23 && m < 44):
+			p.PathType = protocol.PathTypeDirectIPv6
+		}
+		batch.Node.Peers[1] = p
+		save(at, i)
+	}
+}

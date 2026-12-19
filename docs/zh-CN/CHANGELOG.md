@@ -10,6 +10,20 @@
 ## [Unreleased]
 
 ### 新增（Added）
+- 新增分别授权的[只读面板和备用批次 Tunnel 入口](../TUNNEL.md)，默认关闭。已注册的 Lite 在收到私网 ACK 后可申请独立授权，连续三次确认连接不可达才切换到 HTTPS 备用上报。参见[隔离验证](../../test/phase2/TUNNEL-2026-12-14.md)与[私网套件升级记录](../../test/phase2/PRIVATE-UPGRADE-2026-12-14.md)。
+- 新增[被动诊断](../adr/0017-lite-diagnostics.md)、不发送凭据的私网通路检查和本机 CLI。[监控库 v3](../adr/0018-history-rollups.md)支持 7 天和自选时段、分层保留及迟到重算。升级前请备份完整服务状态。[方案 C 实测](../adr/0019-transient-field-identity.md)可使用 Linux 临时专用身份。
+- 在 Windows 上构建的[私网试用包](../SYSTEMD.md)保留 Linux 程序的执行权限。离线校验同时检查归档内的 Unix 文件权限和内容摘要。
+- [私网 Linux 服务](../adr/0016-private-collectors.md)可接入多台 Windows 或 Linux 只写 Lite。原管理面板和服务账号可逐台批准、拒绝或撤销。读取端可以切换采集视角，对照正反向各自的观测。请将新增的 `collectors.sqlite` 授权库纳入私有状态备份。
+- 新增[单采集端拓扑和方向矩阵](../adr/0015-lite-link-views.md)、私网只读接口和 Windows `lite-links` 命令。监控与业务链路单独展示。升级 Server 后原采集端可继续上报。
+- 私网面板优先显示 [Tailscale 机器名](../adr/0014-lite-node-presence.md)。在线、离线、状态未知与链路活动分开显示，密钥已过期可独立标记和筛选。先升级 Server，再升级 Lite。旧快照保留原名称或 ID，在线状态显示未知。
+- 新增 [Lite 24 小时单向历史](../adr/0013-lite-link-history.md)、小时与分钟视图、覆盖率、路径切换记录及只读 `lite-history` 命令。[Server 数据库版本 2](../SYSTEMD.md) 迁移前备份版本 1，回退旧程序需要配套备份。Web 账户库不变。
+- Linux 试用包内嵌[私网监控面板](../../web/README.md)。配对读取节点通过限时浏览器授权创建独立账户，查看最新 Lite 快照、节点列表与单向观测证据。过期路径与采集器联系状态分开判断。
+- 新增一个 Windows Lite 采集端与 [Linux systemd 服务](../SYSTEMD.md)配对的[常驻试用包](../PRIVATE-RUNTIME.md)。Lite 默认每 30 秒采样一次，用有界 SQLite 队列缓存待发送批次，补传时保留原始采样时间。[手动配对与服务重启](../../test/phase2/PRIVATE-RUNTIME-2026-12-13.md)已通过实测。新增可选的 Talus Connect 0.5.0 方案 A 配对脚本。
+- 新增[方案 C 跨主机测试](../SCHEME-C-FIELD-TEST.md)，支持 Linux 证书预检、显式 HTTPS 配对和指定 Tailnet IPv4 或 IPv6 直拨。使用 HTTP-01 签发的证书已通过[双栈公共 CA 实测](../../test/phase2/SCHEME-C-2026-12-14.md)。DNS-01 续期待验证。
+- 新增[方案 A 测试命令 `field-auto`](../SCHEME-A-FIELD-TEST.md)，使用可选的 Talus Connect SSH 适配器。[Windows Lite 到 Linux 的跨主机实测](../../test/phase0/SCHEME-A-CROSS-HOST-2026-12-12.md)通过注册、快照上报与读回、权限隔离、重放及清理检查。服务端重开监听和 SQLite 数据库后，原快照仍可读。
+- 新增[私有 tsnet 服务原型](../../integrations/tsnetserver/README.md)、显式启用的本机 WhoIs 验证与 [Windows 服务宿主和自检](../../test/phase0/g04-windows-full/LOCAL-SERVICE.md)。Windows 的 `live-check` 命令可用临时 Server 节点和当前 Lite 客户端验证方案 A。Full VPN 后端仍待完成。
+- 启动 Phase 2，支持 [Lite 被动快照、本地 SQLite 导入与节点查询](../PHASE2-LOCAL.md)，并用模拟对端验证私有 HTTP 接口。新增 [Android 与 Windows 构建条件只读清点](../../test/phase0/LOCAL-CHECK.md)。
+- Windows SDK 缓存文件创建时设置仅当前用户可访问的 ACL，写入前读回核验。Unix 保留 `0600`。
 - 将 Phase 0 重复基础件（`T40` 敏感凭据脱敏、`T77` 单调/双向估计时钟、Tailnet IP / FakeIP 校验）收敛至纯标准库 `pkg/protocol`，并记录 [ADR-0003](../adr/0003-phase1-protocol-sdk-freeze.md)。
 - 在 `pkg/protocol` 中冻结协议 v1 数据模型、幂等批次帧格式、单 Tailnet 绑定契约，以及 `observer` 与 `proxies[].inbounds`（`T81`）解耦配置模型。
 - 实现只读非阻塞 `pkg/sdk`（`CoreObserverAdapter`、`SystemDial` 包装器、持锁零 I/O 的有界内存/磁盘缓冲队列、Fail-Closed 方案 A/C 校验拨号器、`HTTPUploader`、`ProbeGovernance` `T79`、`TargetIsolatedClient` `T73`），并扩展 [test/arch/boundary_test.go](../../test/arch/boundary_test.go) 禁止 `pkg/sdk` 非测试代码耦合 `(*tsnet.Server).Sys()`。

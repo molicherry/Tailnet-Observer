@@ -1,6 +1,7 @@
 # Phase 0 技术准入验证报告（G03：FlClash Android 零 UI 订阅直配与上报）
 
 - **Gate ID**：`G03`
+- **2026-12-12 补充**　[设备条件检查](../LOCAL-2026-12-12.md)识别到 Android 10 ARM64 目标，未确认符合未 root 条件。完整 APK 与真机验收仍待完成。
 - **日期**：2026-12-10（2026-12-11 增补 `T81` 入站端口转发叠加补丁验证）
 - **执行人**：Phase 0 Track 1（Core Hooks / Mihomo Lifecycle / FlClash Diff）
 - **状态**：`IN_PROGRESS`（`FlClash v0.9.5` 订阅透传源码链路核查、`core/Clash.Meta @ fea29264` 与 `mihomo v1.19.34` 关键文件零差异验证、[`0001-tailscale-observer-lifecycle.patch`](../../../upstream/mihomo/0001-tailscale-observer-lifecycle.patch) 与 [`0002-tailscale-inbound-forwarding.patch`](../../../upstream/mihomo/0002-tailscale-inbound-forwarding.patch) 叠加 `git apply --check`、`CGO_ENABLED=0 GOOS=android GOARCH=arm64 go build -tags with_gvisor` 与 `-tags "with_gvisor,no_tailscale"` `./adapter ./adapter/outbound` 交叉编译、**NDK r28c 下 `gomobile bind` 成功产出 45 MB `core.aar`（`jni/arm64-v8a/libgojni.so`）**以及 Go 工具链版本对齐核查已通过；因 NDK 验证机缺少 Flutter SDK 且无连接真实未 root Android 设备，完整 Flutter 层 APK 封装、Release Keystore 签名及真机实测含 `AT35` 入站仍待执行）

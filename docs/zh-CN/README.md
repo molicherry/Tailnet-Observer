@@ -2,14 +2,24 @@
 
 # Tailnet Observer（简体中文简介）
 
-> **当前阶段：Phase 1 已完成 — 协议 v1 与 Observer SDK 已冻结（下一步：Phase 2）**  
-> Phase 0 已达成条件准出（[PHASE0-EXIT-REVIEW.md](../PHASE0-EXIT-REVIEW.md)），Phase 1 已冻结纯标准库 `pkg/protocol` 与非阻塞 `pkg/sdk`（[ADR-0003](../adr/0003-phase1-protocol-sdk-freeze.md)），下一步进入 Phase 2（`observer-server`、`observer-agent-lite`、Web 与 CLI）。编译产物、Web 后台、Windows 桌面客户端与完整发布准入验证均尚未实现或验证（见 [PRD.md](../../PRD.md) 与 [docs/ROADMAP.md](../ROADMAP.md)）。
+> **Phase 2 开发中。** [常驻试用包](../PRIVATE-RUNTIME.md)支持一个 Windows Lite 采集端与 [Linux systemd 服务](../SYSTEMD.md)配对。默认方案 A 仅通过已验证的 Tailnet 通道使用 HTTP。可选方案 C 使用自有域名和公共 CA 证书启用 HTTPS。[手动配对与服务重启](../../test/phase2/PRIVATE-RUNTIME-2026-12-13.md)已通过实测。方案 A 还支持使用 Talus Connect 0.5.0 完成首次配对。[临时方案 C 节点](../../test/phase2/SCHEME-C-2026-12-14.md)已使用 Talus Connect 0.6.0 通过 IPv4 和 IPv6 实测。常驻节点首次自动配对和长稳验证待完成。
+>
+> Linux 试用包内嵌[私网监控面板](../../web/README.md)。在配对的读取节点登录后，可按 Tailscale 机器名、稳定 ID 或 IP 搜索，筛选在线和离线节点，分别查看密钥过期标记与链路活动。请先升级 Server，再升级 Lite 以获取[这些信息](../adr/0014-lite-node-presence.md)。
+> 在「采集器」页为现有服务[接入其他 Windows 或 Linux Lite](../PRIVATE-RUNTIME.md#多采集器接入)，逐台批准上报权限。原读取端可以切换采集视角，在[方向矩阵](../adr/0016-private-collectors.md)对照两个方向并查看各自的历史。缺少反向证据时显示未观测。Windows 命令 `lite-collectors` 查看采集情况，`lite-links` 读取一个来源，追加 `--list` 会显示名称和 ID。
+>
+> [诊断与历史](../PRIVATE-RUNTIME.md#基础诊断和自检)支持核对密钥过期、反复转中继及 24 小时、7 天和自定义单向记录。[监控库 v3 升级](../SYSTEMD.md#更新停止和恢复)会汇总仍保留的观测。用 `go run ./cmd/observer-cli doctor` 自检本机状态。私网链路见[方案 A 跨主机实测](../../test/phase0/SCHEME-A-CROSS-HOST-2026-12-12.md)。公共证书要求见[方案 C 验证](../SCHEME-C-FIELD-TEST.md)。
+>
+> [公网只读 Web 和备用上报](../TUNNEL.md)分别授权，默认关闭。Linux Server 需要独立的隔离监听器。Windows 和 Linux Lite 通过公网 HTTPS 上报前还需获得独立的短期授权。[公网 HTTPS 实测](../../test/phase2/TUNNEL-2026-12-14.md)使用合成数据，模拟私网连接失败。[v3 升级](../../test/phase2/PRIVATE-UPGRADE-2026-12-14.md)后的常驻服务仍只对私网开放。
+>
+> [Phase 2 验收清单](../PHASE2-EXIT-REVIEW.md)还缺一项实测。方案 A 需在同时关闭 MagicDNS 和 HTTPS Certificates 的 Tailnet 上验证。
+>
+> 参见 [Phase 0 有条件准出评审](../PHASE0-EXIT-REVIEW.md)、[Phase 1 协议与 SDK](../adr/0003-phase1-protocol-sdk-freeze.md) 及[路线图](../ROADMAP.md)。
 
 Tailnet Observer 是一个面向公众发布的开源、自托管、Tailnet 原生网络可观测性、故障诊断及 DERP 基础设施管理平台。`v1.0` 首版正式支持**官方 Tailscale**（并预留 `ControlPlaneProvider` 抽象以在 `P1` 兼容 Headscale），提供 **Agent Lite**、**Agent Full**（含 Windows 完整客户端）与 **Agent Embedded**（Mihomo / FlClash 内嵌）三种接入模式，以及可选独立部署的 **DERP Manager / Runner**。
 
 ---
 
-## 我该下载哪个产物？（按场景速查）
+## 计划发布的制品
 
 首次部署只需先启动 **1 台 `observer-server`**，后续其余客户端与 DERP 节点均由 Server Web 后台的「添加设备 / 添加 VPS」向导直接给出精准下载链接与配置（详见 [.github/release-template.md](../../.github/release-template.md) 与 [docs/DEPLOYMENT.md](../DEPLOYMENT.md)）：
 
@@ -56,11 +66,12 @@ Tailnet Observer 是一个面向公众发布的开源、自托管、Tailnet 原�
 ├── SECURITY.md               # 安全边界与漏洞响应 SLA（英文主入口）
 ├── CHANGELOG.md              # 变更日志（英文主入口）
 ├── .golangci.yml             # golangci-lint v2 代码检查配置
-├── go.mod                    # Go 模块根（极简外部依赖：仅 hujson；pkg/protocol 与 pkg/sdk 纯标准库实现）
+├── go.mod                    # 根 Go 模块，包含 SQLite 存储依赖
+├── integrations/tsnetserver/ # 私有 Server 与常驻 Windows Lite 独立模块
 ├── cmd/                      # 可执行入口骨架（server、lite、full、manager、runner、cli）
 ├── pkg/                      # 公共协议与非阻塞 Observer SDK
 ├── internal/                 # 严格隔离的内部业务域
-├── web/                      # 前端 Dashboard 占位（Vue 3 + TypeScript + Vite）
+├── web/                      # 内嵌私网监控面板（Vue 3、TypeScript、Vite、ECharts）
 ├── desktop/                  # Windows 完整客户端占位（Wails + 上游签名 wintun.dll）
 ├── upstream/                 # 四条独立上游补丁链与固定 commit 管理
 ├── deploy/                   # Docker Compose 示例与 systemd 部署说明
@@ -73,8 +84,8 @@ Tailnet Observer 是一个面向公众发布的开源、自托管、Tailnet 原�
 
 ## 本地开发环境与自检
 
-- **Go**：1.26+（当前验证基线 `go1.26.1`）
-- **Node.js / pnpm**：Node 22+ / pnpm 11+（后续用于 `web/` 与 `desktop/` 前端构建）
+- 根模块需要 Go `1.26.1+`，常驻试用包使用 Go `1.27.4`。
+- **Web** 使用 Node.js 24 和 npm 构建，详见[面板指南](../../web/README.md)。
 - **Git**：2.40+
 
 每次提交前请运行：
@@ -82,6 +93,7 @@ Tailnet Observer 是一个面向公众发布的开源、自托管、Tailnet 原�
 ```powershell
 gofmt -l .
 go vet ./...
+go test ./...
 go test -race ./...
 powershell -ExecutionPolicy Bypass -File scripts/check-docs.ps1
 ```

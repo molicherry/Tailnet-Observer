@@ -24,6 +24,18 @@ const (
 
 type fakeClock = protocol.FakeClock
 
+func TestLinuxManagedPathsIndependentOfHost(t *testing.T) {
+	root, err := validateManagedRoot("/srv/observer/")
+	if err != nil || root != "/srv/observer" || !isWithinRoot(root, "/srv/observer/certs") {
+		t.Fatalf("Linux target root was not preserved: %q, %v", root, err)
+	}
+	for _, target := range []string{"/srv/observer-other/key", "/srv/Observer/key", "/srv/observer/../private", "C:/srv/observer", "relative"} {
+		if isWithinRoot(root, target) {
+			t.Errorf("accepted path outside managed root: %q", target)
+		}
+	}
+}
+
 func newFakeClock(start time.Time) *fakeClock {
 	return protocol.NewFakeClock(start.UTC())
 }

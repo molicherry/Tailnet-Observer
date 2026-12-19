@@ -1,0 +1,152 @@
+package server
+
+import (
+	"context"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/molicherry/Tailnet-Observer/internal/diagnostics"
+	"github.com/molicherry/Tailnet-Observer/internal/history"
+	"github.com/molicherry/Tailnet-Observer/internal/ingest"
+	"github.com/molicherry/Tailnet-Observer/internal/storage"
+)
+
+// LinkHistory is the read-only view of one direction. It contains no agent,
+// session, boot, endpoint or account fields.
+type LinkHistory struct {
+	Source         string               `json:"source"`
+	Target         string               `json:"target"`
+	ObserverServer bool                 `json:"observer_server"`
+	Finding        *diagnostics.Finding `json:"finding,omitempty"`
+	history.Report
+}
+
+func historyBudget() webBudget { return webBudget{max: 12, period: time.Minute} }
+
+// Accept canonical paths only. URLs have no query string and never include
+// a credential. The server clock bounds all relative and custom ranges.
+func historyBounds(now time.Time, window string) (time.Time, time.Time, bool) {
+	switch window {
+	case "":
+		return now.Add(-history.Window), now, true
+	case "7d":
+		return now.Add(-history.Week), now, true
+	}
+	raw, ok := strings.CutPrefix(window, "range/")
+	a, b, found := strings.Cut(raw, "/")
+	if !ok || !found || len(a) > 11 || len(b) > 11 {
+		return time.Time{}, time.Time{}, false
+	}
+	first, e1 := strconv.ParseInt(a, 10, 64)
+	last, e2 := strconv.ParseInt(b, 10, 64)
+	if e1 != nil || e2 != nil || strconv.FormatInt(first, 10) != a || strconv.FormatInt(last, 10) != b ||
+		first <= 0 || last <= first || first%3600 != 0 || last%3600 != 0 {
+		return time.Time{}, time.Time{}, false
+	}
+	start, end := time.Unix(first, 0).UTC(), time.Unix(last, 0).UTC()
+	return start, end, !end.After(now) && end.Sub(start) <= history.Retention && !start.Before(now.Add(-history.Retention).Truncate(time.Hour))
+}
+
+func rangedHistory(ctx context.Context, db *storage.Store, cfg PrivateConfig, peer string, now time.Time, window string) (LinkHistory, error) {
+	start, end, ok := historyBounds(now, window)
+	if !ok {
+		return LinkHistory{}, storage.ErrLinkUnavailable
+	}
+	data, err := db.HistoryRange(ctx, cfg.Namespace, cfg.AgentID, peer, start, end, now)
+	if err != nil {
+		return LinkHistory{}, err
+	}
+	out := LinkHistory{Source: cfg.Namespace.LocalNodeID, Target: peer, ObserverServer: peer == cfg.Namespace.ServerNodeID, Report: data}
+	out.Finding = diagnostics.RepeatedFallback(out.Source, out.Target, out.ObserverServer, data)
+	return out, nil
+}
+
+func (a *privateAPI) history(w http.ResponseWriter, r *http.Request) {
+	if !a.reader(w, r) {
+		return
+	}
+	peer := r.PathValue("peer")
+	if r.Method != http.MethodGet || r.URL.RawPath != "" || r.URL.ForceQuery || !ingest.ValidID(peer) || strings.HasSuffix(r.URL.Path, "/") {
+		http.NotFound(w, r)
+		return
+	}
+	now := time.Now()
+	if !a.historyLimit.allow(now) {
+		slowDown(w)
+		return
+	}
+	cfg, err := resolveSource(r.Context(), a.cfg, r.PathValue("agent"), now)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	view, err := rangedHistory(r.Context(), a.db, cfg, peer, now, r.PathValue("window"))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	respond(w, view)
+}
+
+func historyPath(path string, now time.Time) (string, string, bool) {
+	id, ok := strings.CutPrefix(path, webPrefix+"links/")
+	if !ok || strings.HasSuffix(path, "/") {
+		return "", "", false
+	}
+	id, tail, found := strings.Cut(id, "/")
+	route, window, _ := strings.Cut(tail, "/")
+	_, _, valid := historyBounds(now, window)
+	return id, window, found && route == "history" && valid && ingest.ValidID(id)
+}
+
+// Check the browser session again on completion. A different tab may log
+// out during a database read, or the session may expire.
+func (a *dashboardAPI) read(w http.ResponseWriter, r *http.Request, now time.Time) {
+	path, agent := r.URL.Path, ""
+	if rest, ok := strings.CutPrefix(path, webPrefix+"collectors/"); ok {
+		id, route, found := strings.Cut(rest, "/")
+		if !found || a.cfg.Collectors == nil || !ingest.ValidID(id) {
+			http.NotFound(w, r)
+			return
+		}
+		path, agent = webPrefix+route, id
+	}
+	peer, window, historyRequest := historyPath(path, now)
+	if r.Method != http.MethodGet || (!historyRequest && path != webPrefix+"snapshot") {
+		http.NotFound(w, r)
+		return
+	}
+	session, ok := a.current(r, now)
+	if !ok || session.username == "" {
+		http.Error(w, "login required", http.StatusUnauthorized)
+		return
+	}
+	var data any
+	var err error
+	if historyRequest {
+		if !a.historyLimit.allow(now) {
+			slowDown(w)
+			return
+		}
+		var cfg PrivateConfig
+		cfg, err = resolveSource(r.Context(), a.cfg, agent, now)
+		if err == nil {
+			data, err = rangedHistory(r.Context(), a.db, cfg, peer, now, window)
+		}
+	} else if agent != "" {
+		data, err = sourceSnapshot(r.Context(), a.db, a.cfg, agent, a.now, !a.public)
+	} else {
+		data, err = a.snapshot(r.Context())
+	}
+	if !a.sessions.valid(session, a.now()) {
+		http.Error(w, "login required", http.StatusUnauthorized)
+		return
+	}
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	respond(w, data)
+}
