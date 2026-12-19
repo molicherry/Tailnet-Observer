@@ -251,6 +251,12 @@ T81 的本地 TCP 生命周期和双栈回环由 Mihomo 定向测试覆盖。另
 另测签名、原版保护和限时切换。按[本轮记录](../test/phase3c/MIGRATION-2026-12-16.md)
 核对试用入口、恢复服务约束、受保护备份与真实测试子进程中断。
 
+按 T40、T73 和 AT12 复核 Windows 路径时，在支持 8.3 短名的卷上用同一临时目录的长名和短名
+分别设置测试进程的 `TEMP` 和 `TMP`，用 `-count=1` 重跑 Windows Full、Embedded 及私有配置测试。
+[测试目录助手](../test/testutil/tempdir.go)只解析测试框架创建的目录。直接传给产品的非规范路径仍应被拒绝。
+两轮均须通过 `TestPassiveSmoke` 与 `TestRecoveryPipeline`，核对 Full 和 Embedded 的补传、历史和队列清空。
+若两种目录名相同，记录为未覆盖短名对照，无须改动系统卷设置。
+
 Windows x64 在仓库根目录单独运行下列[Windows 中断实验](../test/phase3c/LOCAL-2026-12-15.md#原版迁移预检与中断实验)。只授权测试程序中断自己拉起的子进程。
 [补充测试](../test/phase3c/LOCAL-2026-12-15.md#试用时限与最终决定)覆盖 17 个中断位置的两种启动策略和 13 个失败边界。
 

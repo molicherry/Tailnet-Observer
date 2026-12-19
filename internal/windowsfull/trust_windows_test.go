@@ -10,6 +10,7 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/molicherry/Tailnet-Observer/test/testutil"
 	"golang.org/x/sys/windows"
 )
 
@@ -39,7 +40,7 @@ func TestPackageDriverResult(t *testing.T) {
 }
 
 func TestUnsignedFileCannotPass(t *testing.T) {
-	dir := canonicalTempDir(t)
+	dir := testutil.TempDir(t)
 	data := []byte("synthetic, not a driver")
 	path := filepath.Join(dir, "wintun.dll")
 	if err := os.WriteFile(path, data, 0600); err != nil {

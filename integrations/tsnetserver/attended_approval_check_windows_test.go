@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/molicherry/Tailnet-Observer/test/testutil"
 	"tailscale.com/ipn/ipnstate"
 )
 
@@ -30,7 +31,7 @@ func TestAttendedPagePreflight(t *testing.T) {
 }
 
 func TestAttendedPageDirectory(t *testing.T) {
-	root, err := makeUserDirectory(filepath.Join(profileTempDir(t), "private"))
+	root, err := makeUserDirectory(filepath.Join(testutil.TempDir(t), "private"))
 	if err != nil {
 		t.Fatal("cannot prepare test directory")
 	}
@@ -73,7 +74,7 @@ func TestAttendedPage(t *testing.T) {
 		"nonempty", "directory", "invalid", "error", "missing-dir", "device-approval",
 	} {
 		t.Run(scenario, func(t *testing.T) {
-			dir, err := makeUserDirectory(filepath.Join(profileTempDir(t), "private"))
+			dir, err := makeUserDirectory(filepath.Join(testutil.TempDir(t), "private"))
 			if err != nil {
 				t.Fatal("cannot prepare test directory")
 			}

@@ -10,12 +10,13 @@ import (
 	"testing"
 
 	"github.com/molicherry/Tailnet-Observer/internal/ingest"
+	"github.com/molicherry/Tailnet-Observer/test/testutil"
 )
 
 // A Windows caller can supply a drive or directory in a different case.
 // A different filesystem object, alias or non-directory must still fail.
 func TestEmbeddedWindowsDirectorySpelling(t *testing.T) {
-	parent := t.TempDir()
+	parent := testutil.TempDir(t)
 	actual := filepath.Join(parent, "ObserverTestState")
 	alt := filepath.Join(parent, "oBSERVERtESTsTATE")
 	if err := os.Mkdir(actual, 0700); err != nil {

@@ -20,6 +20,7 @@ import (
 	"github.com/molicherry/Tailnet-Observer/internal/server"
 	"github.com/molicherry/Tailnet-Observer/internal/storage"
 	"github.com/molicherry/Tailnet-Observer/pkg/protocol"
+	"github.com/molicherry/Tailnet-Observer/test/testutil"
 )
 
 type invitationFixture struct {
@@ -40,7 +41,7 @@ func newInvitation(t *testing.T) *invitationFixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { token.Clear(); ticket.Bearer.Clear() })
-	f := &invitationFixture{host: &testCore{pin: "100.64.0.1"}, config: Config{Server: ns.ServerURL, ServerNodeID: ns.ServerNodeID, Self: "phone", StateDir: t.TempDir(), BootstrapToken: token}}
+	f := &invitationFixture{host: &testCore{pin: "100.64.0.1"}, config: Config{Server: ns.ServerURL, ServerNodeID: ns.ServerNodeID, Self: "phone", StateDir: testutil.TempDir(t), BootstrapToken: token}}
 	cfg := server.PrivateConfig{Namespace: ns, AgentID: "main", ReaderNodeID: "reader", AgentDigest: sha256.Sum256([]byte("test-writer")), ReaderDigest: sha256.Sum256([]byte("test-reader")), WhoIs: func(context.Context, string) (string, error) {
 		if f.wrongNode.Load() {
 			return "other", nil
@@ -196,7 +197,7 @@ func TestInvitationLostReceiptRestartAndRevocation(t *testing.T) {
 		t.Fatal(err)
 	}
 	lostFile := f.config
-	lostFile.StateDir = t.TempDir()
+	lostFile.StateDir = testutil.TempDir(t)
 	if _, err := resolveGrant(ctx, lostFile, f.host, time.Second); !errors.Is(err, ingest.ErrEmbeddedBinding) || f.claims.Load() != 1 {
 		t.Fatal("spent ticket replayed after file loss", err)
 	}

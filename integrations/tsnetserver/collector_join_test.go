@@ -26,6 +26,7 @@ import (
 	"github.com/molicherry/Tailnet-Observer/internal/storage"
 	"github.com/molicherry/Tailnet-Observer/pkg/protocol"
 	"github.com/molicherry/Tailnet-Observer/pkg/sdk"
+	"github.com/molicherry/Tailnet-Observer/test/testutil"
 	"tailscale.com/net/memnet"
 )
 
@@ -77,20 +78,9 @@ func TestCollectorJoinTarget(t *testing.T) {
 	}
 }
 
-// Resolve the temporary parent before creating private profiles. Windows
-// runners can refer to the same directory through a short (8.3) TEMP path.
-func profileTempDir(t *testing.T) string {
-	t.Helper()
-	dir, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	return dir
-}
-
 func TestCollectorProfileIsolation(t *testing.T) {
 	ctx := t.Context()
-	dir := filepath.Join(profileTempDir(t), "collector")
+	dir := filepath.Join(testutil.TempDir(t), "collector")
 	if runtime.GOOS == "linux" && (os.Geteuid() == 0 || os.Geteuid() == 65534) {
 		if checkLiteDir(dir, true) == nil {
 			t.Fatal("privileged/shared account allowed")

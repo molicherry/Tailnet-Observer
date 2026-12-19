@@ -27,6 +27,7 @@ import (
 	"github.com/molicherry/Tailnet-Observer/internal/server"
 	"github.com/molicherry/Tailnet-Observer/internal/storage"
 	"github.com/molicherry/Tailnet-Observer/pkg/protocol"
+	"github.com/molicherry/Tailnet-Observer/test/testutil"
 )
 
 // One real HTTP listener per simulated source. Each rewrites only its own
@@ -47,7 +48,7 @@ func newParticipant(t *testing.T, cfg server.PrivateConfig, handler http.Handler
 
 func newParticipantOn(t *testing.T, cfg server.PrivateConfig, handler http.Handler, mode protocol.AgentMode, i int, smoke bool, pipe net.Listener) *participant {
 	t.Helper()
-	p := &participant{in: setup{Index: i, Mode: mode, Smoke: smoke}, scratch: t.TempDir()}
+	p := &participant{in: setup{Index: i, Mode: mode, Smoke: smoke}, scratch: testutil.TempDir(t)}
 	self := node(i)
 	var digest [32]byte
 	if mode == protocol.AgentModeEmbedded {

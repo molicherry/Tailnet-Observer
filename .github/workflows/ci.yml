@@ -188,11 +188,13 @@ jobs:
         run: go test -race -count=1 -mod=readonly '-tags=integration,msisearchfixture' -timeout=2m -run '^TestMSINative(Search|Maintenance)$' ./scripts/internal/winmsi
       - name: Exercise migration interruption in an isolated Windows fixture
         run: go test -race -count=1 -timeout=3m -mod=readonly '-tags=integration,migrationlab' -run '^TestWindowsMigration(Interrupt|FailureBoundaries)$' ./cmd/observer-migrate
+      - name: Check Embedded state directories and queue isolation on Windows
+        run: go test -race -count=1 -mod=readonly ./integrations/embedded
       - name: Validate isolated Full and Embedded measurement pipelines
         run: go test -race -count=1 -mod=readonly '-tags=integration,resourcelab,soaklab' -run '^Test(PassiveSmoke|RecoveryPipeline)$' ./test/phase3
       - name: Check Windows Full entry points
         working-directory: integrations/tsnetserver
-        run: go test -race -mod=readonly '-tags=ts_omit_logtail,observer_windows_full' -run '^Test(WindowsFullCLI|DesktopFull|DesktopMonitor|CollectorJoinAndPinnedReadback)' .
+        run: go test -race -mod=readonly '-tags=ts_omit_logtail,observer_windows_full' -run '^Test(WindowsFullCLI|DesktopFull|DesktopMonitor|CollectorJoinAndPinnedReadback|CollectorProfileIsolation|AttendedPage|LiteAutoProtectsExistingProfile|LiteDPAPIAndWriterLock)' .
       - name: Build and test desktop assets
         working-directory: desktop/frontend
         run: |

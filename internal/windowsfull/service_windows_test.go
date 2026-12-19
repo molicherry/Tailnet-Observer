@@ -7,23 +7,13 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/molicherry/Tailnet-Observer/test/testutil"
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/svc/mgr"
 )
 
-// Windows runners may supply an 8.3 alias in TEMP. Only resolve the test
-// harness's directory, never an image path passed to the production checks.
-func canonicalTempDir(t *testing.T) string {
-	t.Helper()
-	dir, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	return dir
-}
-
 func TestServiceLocation(t *testing.T) {
-	parent := canonicalTempDir(t)
+	parent := testutil.TempDir(t)
 	dir := filepath.Join(parent, "test directory")
 	if err := os.Mkdir(dir, 0700); err != nil {
 		t.Fatal(err)

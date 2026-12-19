@@ -6,6 +6,8 @@ import (
 	"net"
 	"net/netip"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -42,6 +44,14 @@ func TestEmbeddedFallbackPolicyAndIsolation(t *testing.T) {
 	}
 	wantDir := filepath.Join(real, "observer-private")
 	agent := "ec-0123456789abcdef0123456789abcdef"
+	// Unlike a case-only spelling, an 8.3 alias must not be accepted as
+	// a writer's state directory. Check that boundary before testing routing.
+	if runtime.GOOS == "windows" && !strings.EqualFold(dir, real) {
+		if got, err := queueForHost(dir, agent, host); !errors.Is(err, ingest.ErrEmbeddedBinding) || got != "" {
+			t.Fatal("noncanonical state directory accepted")
+		}
+		dir = real
+	}
 	seen := map[string]bool{}
 	for _, h := range []string{"", host, "changed.example.com"} {
 		path, err := queueForHost(dir, agent, h)

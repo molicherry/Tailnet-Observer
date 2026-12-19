@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/molicherry/Tailnet-Observer/internal/ingest"
+	"github.com/molicherry/Tailnet-Observer/test/testutil"
 )
 
 func TestWindowsFullCLI(t *testing.T) {
@@ -20,7 +21,7 @@ func TestWindowsFullCLI(t *testing.T) {
 			t.Fatal("unsafe action or diagnostic")
 		}
 	}
-	dir := filepath.Join(profileTempDir(t), "windows-full")
+	dir := filepath.Join(testutil.TempDir(t), "windows-full")
 	if err := checkLiteDir(dir, true); err != nil {
 		t.Fatal(err)
 	}

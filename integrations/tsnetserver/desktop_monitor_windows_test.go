@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/molicherry/Tailnet-Observer/internal/windowsfull"
+	"github.com/molicherry/Tailnet-Observer/test/testutil"
 )
 
 func TestDesktopFullCannotRunDirectly(t *testing.T) {
@@ -32,7 +33,7 @@ func TestDesktopFullCannotRunDirectly(t *testing.T) {
 }
 
 func TestDesktopMonitorOnlyPairedFull(t *testing.T) {
-	root := filepath.Join(profileTempDir(t), "private")
+	root := filepath.Join(testutil.TempDir(t), "private")
 	if _, err := monitorProfile(t.Context(), root); err == nil {
 		t.Fatal("missing profile accepted")
 	}
@@ -40,7 +41,7 @@ func TestDesktopMonitorOnlyPairedFull(t *testing.T) {
 		t.Fatal("created unapproved directory")
 	}
 	for _, full := range []bool{false, true} {
-		dir := filepath.Join(profileTempDir(t), "writer")
+		dir := filepath.Join(testutil.TempDir(t), "writer")
 		if err := checkLiteDir(dir, true); err != nil {
 			t.Fatal("ACL")
 		}

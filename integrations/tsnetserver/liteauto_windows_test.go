@@ -5,10 +5,12 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/molicherry/Tailnet-Observer/test/testutil"
 )
 
 func TestLiteAutoProtectsExistingProfile(t *testing.T) {
-	parent := profileTempDir(t)
+	parent := testutil.TempDir(t)
 	root := filepath.Join(parent, "private")
 	if err := checkLiteDir(root, true); err != nil {
 		t.Fatal(err)

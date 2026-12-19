@@ -27,6 +27,7 @@ import (
 	"github.com/molicherry/Tailnet-Observer/internal/lite"
 	"github.com/molicherry/Tailnet-Observer/pkg/protocol"
 	"github.com/molicherry/Tailnet-Observer/pkg/sdk"
+	"github.com/molicherry/Tailnet-Observer/test/testutil"
 )
 
 const (
@@ -288,7 +289,7 @@ func runWorker(t *testing.T) {
 	if in.Smoke {
 		a.onConnect = connections.connected
 	}
-	dir := t.TempDir()
+	dir := testutil.TempDir(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Minute)
 	defer cancel()
 	wait := func(d time.Duration, exited <-chan struct{}) {

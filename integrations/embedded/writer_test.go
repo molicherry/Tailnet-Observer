@@ -25,6 +25,7 @@ import (
 	"github.com/molicherry/Tailnet-Observer/internal/storage"
 	"github.com/molicherry/Tailnet-Observer/pkg/protocol"
 	"github.com/molicherry/Tailnet-Observer/pkg/sdk"
+	"github.com/molicherry/Tailnet-Observer/test/testutil"
 )
 
 type testCore struct {
@@ -136,7 +137,7 @@ func exerciseWriter(t *testing.T, pin string, secure bool) {
 	}
 	defer token.Clear()
 	defer g.Bearer.Clear()
-	cfg := Config{Server: ns.ServerURL, ServerNodeID: "server", StateDir: t.TempDir(), Self: "phone", Token: token}
+	cfg := Config{Server: ns.ServerURL, ServerNodeID: "server", StateDir: testutil.TempDir(t), Self: "phone", Token: token}
 	host := &testCore{pin: pin}
 	if secure {
 		cfg.ServerTailnetIP = pin

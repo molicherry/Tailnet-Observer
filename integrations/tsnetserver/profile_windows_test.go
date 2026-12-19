@@ -6,10 +6,12 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/molicherry/Tailnet-Observer/test/testutil"
 )
 
 func TestLiteDPAPIAndWriterLock(t *testing.T) {
-	parent := profileTempDir(t)
+	parent := testutil.TempDir(t)
 	root := filepath.Join(parent, "new profile")
 	if err := checkLiteDir(root, false); err == nil {
 		t.Fatal("missing directory accepted")

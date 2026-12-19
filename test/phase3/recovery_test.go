@@ -105,8 +105,7 @@ func exerciseRecovery(t *testing.T, mode protocol.AgentMode, offlineFor time.Dur
 	p := newParticipant(t, cfg, capture, mode, 0, false)
 	a := newInstrument(t, p.in)
 	a.offline.Store(true)
-	dir := t.TempDir()
-	queue := openQueueReader(t, p, dir)
+	queue := openQueueReader(t, p, p.scratch)
 	defer func() {
 		if err := queue.Close(); err != nil {
 			t.Error("close temporary reader")
@@ -116,7 +115,7 @@ func exerciseRecovery(t *testing.T, mode protocol.AgentMode, offlineFor time.Dur
 	done := make(chan struct{})
 	var runErr error
 	started := time.Now()
-	go func() { defer close(done); runErr = a.run(run, p.in, dir) }()
+	go func() { defer close(done); runErr = a.run(run, p.in, p.scratch) }()
 	defer func() {
 		cancel()
 		<-done
