@@ -12,6 +12,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -147,7 +148,7 @@ func runDelivery(t *testing.T, device deviceCommand) {
 		t.Fatal("staged launch")
 	}
 	// Never forward process output, command arguments, or invitation data.
-	marks := make(chan string, 5)
+	marks := make(chan string, 7)
 	exited := make(chan error, 1)
 	go func() {
 		sc := bufio.NewScanner(output)
@@ -158,7 +159,7 @@ func runDelivery(t *testing.T, device deviceCommand) {
 				continue
 			}
 			switch stage {
-			case "joined", "verified", "replayed", "resumed", "revoked":
+			case "joined", "verified", "replayed", "resumed", "isolated", "drained", "revoked":
 				select {
 				case marks <- stage:
 				default:
@@ -269,59 +270,85 @@ func runDelivery(t *testing.T, device deviceCommand) {
 	if phoneID() != phone {
 		t.Fatal("test identity changed")
 	}
-	grant := lab.check(ctx, false)
+	grant := lab.check(ctx, "resumed")
 	ns.LocalNodeID, ns.InstanceID = phone, grant.InstanceID
-	nodes, err := db.Nodes(ctx, ns.TailnetID)
-	if err != nil || len(nodes) != 1 || nodes[0].NodeID != phone || nodes[0].AgentID != grant.AgentID || nodes[0].Snapshot == nil || nodes[0].Snapshot.AgentMode != protocol.AgentModeEmbedded {
-		t.Fatal("missing Embedded snapshot")
-	}
-	latest, received := nodes[0].Snapshot.LatestDiagnostic, nodes[0].ReceivedAt
-	if latest == nil || received == nil || latest.CapturedAt.IsZero() || latest.CapturedAt.Sub(*received) > history.MaxLead {
-		t.Fatal("missing timestamp or clock lead outside history policy")
-	}
-	readHistory := func() history.Report {
+	checkHistory := func(samples, breaks int) (uint64, uint64) {
 		t.Helper()
-		report, err := db.LinkHistory(ctx, ns, grant.AgentID, focus.id, time.Now())
-		if err != nil || report.Traffic == nil || report.Limited || report.ProbesLimited || report.Excluded != 0 {
-			t.Fatal("incomplete or excluded link history")
+		nodes, err := db.Nodes(ctx, ns.TailnetID)
+		if err != nil || len(nodes) != 1 || nodes[0].NodeID != phone || nodes[0].AgentID != grant.AgentID || nodes[0].Snapshot == nil || nodes[0].Snapshot.AgentMode != protocol.AgentModeEmbedded {
+			t.Fatal("missing Embedded snapshot")
 		}
-		return report
-	}
-	report := readHistory()
-	fmt.Printf("DELIVERY immediate_samples=%d intervals=%d breaks=%d probes=%d capture_minus_receive_ms=%d capture_minus_window_ms=%d\n", report.Samples, report.Traffic.Intervals, report.Traffic.Breaks, len(report.Probes), latest.CapturedAt.Sub(*received).Milliseconds(), latest.CapturedAt.Sub(report.End).Milliseconds())
-	// HistoryRange retains the UTC bounds and excludes future captures.
-	// Allow until the next millisecond for scheduling precision, only if
-	// the stored capture is ahead. Don't advance either clock or retry
-	// based on the number of samples we would like to see.
-	if latest.CapturedAt.After(report.End) {
-		wait := time.Until(latest.CapturedAt.Truncate(time.Millisecond).Add(time.Millisecond))
-		if wait > history.MaxLead+time.Millisecond {
-			t.Fatal("capture beyond the history wait bound")
+		latest, received := nodes[0].Snapshot.LatestDiagnostic, nodes[0].ReceivedAt
+		if latest == nil || received == nil || latest.CapturedAt.IsZero() || latest.CapturedAt.Sub(*received) > history.MaxLead {
+			t.Fatal("missing timestamp or clock lead outside history policy")
 		}
-		if wait > 0 {
-			select {
-			case <-ctx.Done():
-				t.Fatal("clock wait canceled")
-			case <-time.After(wait):
+		readHistory := func() history.Report {
+			t.Helper()
+			report, err := db.LinkHistory(ctx, ns, grant.AgentID, focus.id, time.Now())
+			if err != nil || report.Traffic == nil || report.Limited || report.ProbesLimited || report.Excluded != 0 {
+				t.Fatal("incomplete or excluded link history")
+			}
+			return report
+		}
+		report := readHistory()
+		fmt.Printf("DELIVERY immediate_samples=%d intervals=%d breaks=%d probes=%d capture_minus_receive_ms=%d capture_minus_window_ms=%d\n", report.Samples, report.Traffic.Intervals, report.Traffic.Breaks, len(report.Probes), latest.CapturedAt.Sub(*received).Milliseconds(), latest.CapturedAt.Sub(report.End).Milliseconds())
+		// HistoryRange retains the UTC bounds and excludes future captures.
+		// Allow until the next millisecond for scheduling precision, only if
+		// the stored capture is ahead. Don't advance either clock or retry
+		// based on the number of samples we would like to see.
+		if latest.CapturedAt.After(report.End) {
+			wait := time.Until(latest.CapturedAt.Truncate(time.Millisecond).Add(time.Millisecond))
+			if wait > history.MaxLead+time.Millisecond {
+				t.Fatal("capture beyond the history wait bound")
+			}
+			if wait > 0 {
+				select {
+				case <-ctx.Done():
+					t.Fatal("clock wait canceled")
+				case <-time.After(wait):
+				}
+			}
+			report = readHistory()
+			if latest.CapturedAt.After(report.End) {
+				t.Fatal("latest capture still outside actual window")
 			}
 		}
-		report = readHistory()
-		if latest.CapturedAt.After(report.End) {
-			t.Fatal("latest capture still outside actual window")
+		var tx, rx uint64
+		for _, row := range report.Traffic.Paths {
+			tx += row.TxBytes
+			rx += row.RxBytes
 		}
+		fmt.Printf("DELIVERY samples=%d intervals=%d breaks=%d probes=%d tx=%d rx=%d\n", report.Samples, report.Traffic.Intervals, report.Traffic.Breaks, len(report.Probes), tx, rx)
+		if report.Samples != samples || report.Traffic.Intervals != 2 || report.Traffic.Breaks != breaks || report.Traffic.Resets != 0 || tx < 4096 || rx < 4096 || len(report.Probes) != 1 {
+			t.Fatal("incorrect history, traffic or probe count")
+		}
+		p := report.Probes[0]
+		if p.Outcome != ingest.ProbeReceived || p.Trigger != ingest.ProbeReasonFocus || p.Method != "disco" || p.RTTMs == nil || *p.RTTMs <= 0 || p.Attempt != 1 || p.HourlySession != 1 {
+			t.Fatal("focus probe missing or unsuccessful")
+		}
+		return tx, rx
 	}
-	var tx, rx uint64
-	for _, row := range report.Traffic.Paths {
-		tx += row.TxBytes
-		rx += row.RxBytes
+	tx, rx := checkHistory(4, 1)
+	if _, err := fmt.Fprintln(input, "interrupt"); err != nil {
+		t.Fatal("pending interruption handoff")
 	}
-	fmt.Printf("DELIVERY samples=%d intervals=%d breaks=%d probes=%d tx=%d rx=%d\n", report.Samples, report.Traffic.Intervals, report.Traffic.Breaks, len(report.Probes), tx, rx)
-	if report.Samples != 4 || report.Traffic.Intervals != 2 || report.Traffic.Breaks != 1 || tx < 4096 || rx < 4096 || len(report.Probes) != 1 {
-		t.Fatal("incorrect history, traffic or probe count")
+	expect("isolated")
+	if lab.check(ctx, "isolated").AgentID != grant.AgentID {
+		t.Fatal("grant changed during interruption")
 	}
-	p := report.Probes[0]
-	if p.Outcome != ingest.ProbeReceived || p.Trigger != ingest.ProbeReasonFocus || p.Method != "disco" || p.RTTMs == nil || *p.RTTMs <= 0 || p.Attempt != 1 || p.HourlySession != 1 {
-		t.Fatal("focus probe missing or unsuccessful")
+	uncommitted, err := db.LinkHistory(ctx, ns, grant.AgentID, focus.id, time.Now())
+	if err != nil || uncommitted.Limited || uncommitted.Samples != 4 {
+		t.Fatal("pending snapshot unexpectedly stored")
+	}
+	if _, err := fmt.Fprintln(input, "drain"); err != nil {
+		t.Fatal("pending recovery handoff")
+	}
+	expect("drained")
+	if lab.check(ctx, "drained").AgentID != grant.AgentID || phoneID() != phone {
+		t.Fatal("identity changed after draining pending snapshots")
+	}
+	if afterTx, afterRx := checkHistory(6, 3); afterTx != tx || afterRx != rx {
+		t.Fatal("traffic attributed across writer restarts")
 	}
 	if access.Decide(ctx, grant.AgentID, "revoke", time.Now()) != nil {
 		t.Fatal("revoke test grant")
@@ -330,10 +357,10 @@ func runDelivery(t *testing.T, device deviceCommand) {
 		t.Fatal("revocation handoff")
 	}
 	expect("revoked")
-	if lab.check(ctx, true).AgentID != grant.AgentID {
+	if lab.check(ctx, "revoked").AgentID != grant.AgentID {
 		t.Fatal("grant changed")
 	}
-	fmt.Println("DELIVERY claims=1 unavailable=1 replayed=1 acknowledged=4 focus=1 revoked=1")
+	fmt.Println("DELIVERY claims=1 precommit_503=2 postcommit_503=1 replayed=3 acknowledged=6 isolated=4 focus=1 revoked=1")
 }
 
 func startFocusEcho(t *testing.T, ctx context.Context, p labPeer, phone string) func() {
@@ -393,6 +420,8 @@ type deliveryLab struct {
 	mu                                                   sync.Mutex
 	claims, checks, rejected, registered, attempts, acks int
 	retry                                                string
+	committed                                            protocol.BatchAck
+	replayChecked                                        bool
 }
 
 func (l *deliveryLab) start(t *testing.T, ctx context.Context, p labPeer) {
@@ -412,15 +441,26 @@ func (l *deliveryLab) start(t *testing.T, ctx context.Context, p labPeer) {
 	})
 }
 
-func (l *deliveryLab) check(ctx context.Context, revoked bool) storage.CollectorGrant {
+func (l *deliveryLab) check(ctx context.Context, stage string) storage.CollectorGrant {
 	l.t.Helper()
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	state, denied := "active", 0
-	if revoked {
+	var queries, uploads, acks int
+	switch stage {
+	case "resumed":
+		queries, uploads, acks = 3, 6, 4
+	case "isolated":
+		queries, uploads, acks = 4, 7, 4
+	case "revoked":
 		state, denied = "revoked", 1
+		fallthrough
+	case "drained":
+		queries, uploads, acks = 5, 9, 6
+	default:
+		l.t.Fatal("unknown receiver checkpoint")
 	}
-	if l.claims != 1 || l.checks != 3 || l.rejected != denied || l.registered != 5 || l.attempts != 5 || l.acks != 4 {
+	if l.claims != 1 || l.checks != queries || l.rejected != denied || l.registered != uploads || l.attempts != uploads || l.acks != acks || !l.replayChecked {
 		l.t.Fatalf("claims=%d checks=%d denied=%d registrations=%d attempts=%d accepted=%d", l.claims, l.checks, l.rejected, l.registered, l.attempts, l.acks)
 	}
 	grants, err := l.access.List(ctx, time.Now(), true)
@@ -451,14 +491,15 @@ func (l *deliveryLab) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		l.attempts++
-		if l.attempts == 1 {
-			l.retry = sum
-			w.WriteHeader(http.StatusServiceUnavailable)
+		replay := l.attempts == 2 || l.attempts == 4 || l.attempts == 8
+		if replay != (sum == l.retry) {
+			l.t.Error("unexpected pending snapshot or replay order")
+			w.WriteHeader(http.StatusConflict)
 			return
 		}
-		if l.attempts == 2 && sum != l.retry {
-			l.t.Error("changed pending snapshot")
-			w.WriteHeader(http.StatusConflict)
+		l.retry = sum
+		if l.attempts == 1 || l.attempts == 7 {
+			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}
 	}
@@ -483,6 +524,34 @@ func (l *deliveryLab) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		case query:
 			l.checks++
 		case batch:
+			if l.attempts == 3 || l.attempts == 4 {
+				// The production receiver has already returned success. Withhold
+				// that receipt once and pass the retry to the same handler.
+				var ack protocol.BatchAck
+				if err := json.Unmarshal(rec.Body.Bytes(), &ack); err != nil || ack.SchemaVersion != protocol.CurrentSchemaVersion || ack.BatchID == "" ||
+					ack.IdempotencyKey.Validate() != nil || ack.ConflictCount != 0 || ack.QuarantinedCount != 0 ||
+					ack.AckedThroughSeq != ack.IdempotencyKey.Sequence {
+					l.t.Error("invalid committed receipt")
+					w.WriteHeader(http.StatusConflict)
+					return
+				}
+				if l.attempts == 3 {
+					if ack.AcceptedCount < 0 || ack.DuplicateCount != 0 {
+						l.t.Error("first commit was not new")
+						w.WriteHeader(http.StatusConflict)
+						return
+					}
+					l.committed = ack
+					w.WriteHeader(http.StatusServiceUnavailable)
+					return
+				}
+				if !matchesReplay(l.committed, ack) {
+					l.t.Error("replay stored new data or acknowledged a different batch")
+					w.WriteHeader(http.StatusConflict)
+					return
+				}
+				l.replayChecked = true
+			}
 			l.acks++
 		}
 	}
@@ -495,6 +564,14 @@ func (l *deliveryLab) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if _, err := io.Copy(w, rec.Body); err != nil {
 		l.t.Error("receiver write")
 	}
+}
+
+func matchesReplay(first, retry protocol.BatchAck) bool {
+	// Heartbeats may have no events. The history query independently
+	// checks the number of persisted samples.
+	return first.BatchID == retry.BatchID && first.IdempotencyKey == retry.IdempotencyKey &&
+		first.AckedThroughSeq == retry.AckedThroughSeq && retry.AcceptedCount == 0 &&
+		retry.DuplicateCount == first.AcceptedCount
 }
 
 func snapshotDigest(r *http.Request) (string, error) {
@@ -554,6 +631,25 @@ func TestMobileDeliveryGuards(t *testing.T) {
 		r := httptest.NewRequest(http.MethodPost, "/", bytes.NewReader(raw))
 		r.Header.Set("Content-Encoding", encoding)
 		return r
+	}
+	committed := protocol.BatchAck{BatchID: b.BatchID, IdempotencyKey: b.IdempotencyKey, AckedThroughSeq: 1, AcceptedCount: 2}
+	retry := committed
+	retry.AcceptedCount, retry.DuplicateCount = 0, 2
+	if !matchesReplay(committed, retry) {
+		t.Fatal("valid replay rejected")
+	}
+	for _, change := range []func(*protocol.BatchAck){
+		func(a *protocol.BatchAck) { a.BatchID = "new" },
+		func(a *protocol.BatchAck) { a.IdempotencyKey.SessionID = "new" },
+		func(a *protocol.BatchAck) { a.AckedThroughSeq++ },
+		func(a *protocol.BatchAck) { a.AcceptedCount++ },
+		func(a *protocol.BatchAck) { a.DuplicateCount-- },
+	} {
+		bad := retry
+		change(&bad)
+		if matchesReplay(committed, bad) {
+			t.Fatal("invalid repeated receipt accepted")
+		}
 	}
 	first, err := snapshotDigest(request(b, ""))
 	if err != nil || len(first) != 64 {

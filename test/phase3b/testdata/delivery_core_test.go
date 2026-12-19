@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/netip"
 	"os"
 	"strings"
@@ -181,6 +182,51 @@ func (a *deliveryAdapter) profile(t *testing.T, proof, ref string) embedded.Conf
 	return cfg
 }
 
+// These configurations must fail before the writer consults any peer.
+// Count attempts as failures even when a transport would also reject them.
+type noContact struct {
+	*deliveryAdapter
+	calls atomic.Int32
+}
+
+func (g *noContact) Verify(context.Context, string, netip.Addr, string) error {
+	g.calls.Add(1)
+	return errObserverNode
+}
+
+func (g *noContact) Dial(context.Context, string, string) (net.Conn, error) {
+	g.calls.Add(1)
+	return nil, errObserverNode
+}
+
+func (a *deliveryAdapter) checkPendingBinding(t *testing.T, ctx context.Context, state, ref string) {
+	t.Helper()
+	base := a.profile(t, "", ref)
+	// The new server is also a valid lab peer. Do not leave it in the
+	// focus list, where it would be rejected before the grant is checked.
+	base.Self, base.StateDir, base.FocusPeers = a.node, state, nil
+	for _, change := range []func(*embedded.Config){
+		func(c *embedded.Config) { c.Self = a.focus },
+		func(c *embedded.Config) { c.ServerNodeID = a.focus },
+		func(c *embedded.Config) { c.ServerTailnetIP = a.probe.String() },
+		func(c *embedded.Config) {
+			c.ServerNodeID, c.ServerTailnetIP = a.focus, a.probe.String()
+			c.Server = "http://" + a.probe.String() + ":8080"
+		},
+	} {
+		cfg := base
+		change(&cfg)
+		guard := &noContact{deliveryAdapter: a}
+		check, stop := context.WithTimeout(ctx, 5*time.Second)
+		err := embedded.Run(check, cfg, guard)
+		expired := check.Err()
+		stop()
+		if err == nil || expired != nil || guard.calls.Load() != 0 {
+			t.Fatal("pending writer followed a changed binding")
+		}
+	}
+}
+
 func TestObserverLabDelivery(t *testing.T) {
 	log.SetLevel(log.SILENT)
 	home := C.Path.HomeDir()
@@ -271,7 +317,7 @@ func TestObserverLabDelivery(t *testing.T) {
 		t.Fatal("initial focus echo")
 	}
 	state := t.TempDir()
-	run := func(cfg embedded.Config, want int) {
+	run := func(cfg embedded.Config, want, failures int) {
 		t.Helper()
 		defer cfg.BootstrapToken.Clear()
 		cfg.Self, cfg.StateDir = a.node, state
@@ -294,6 +340,9 @@ func TestObserverLabDelivery(t *testing.T) {
 				}
 			case "Embedded delivery delayed: pending snapshots retained":
 				delayed++
+				if want == 0 {
+					cancel()
+				}
 			default:
 				if strings.Contains(s, "paused") || strings.Contains(s, "gap") || strings.Contains(s, "disabled") {
 					t.Error("unexpected writer stop or gap")
@@ -302,23 +351,41 @@ func TestObserverLabDelivery(t *testing.T) {
 			}
 		}
 		err := embedded.Run(attempt, cfg, a)
-		if !errors.Is(err, context.Canceled) || ctx.Err() != nil || acked != want || want == 3 && delayed != 1 || want == 1 && delayed != 0 {
+		if !errors.Is(err, context.Canceled) || ctx.Err() != nil || acked != want || delayed != failures {
 			t.Fatal("unexpected delivery result")
 		}
 	}
 	invite := a.profile(t, proof, "")
 	proof = ""
-	run(invite, 3)
+	run(invite, 3, 2)
 	invite.BootstrapToken.Clear()
 	if a.pings.Load() != 1 {
 		t.Fatal("expected one focus probe")
 	}
 	receipt("replayed")
-	run(a.profile(t, "", ref), 1)
+	run(a.profile(t, "", ref), 1, 0)
 	if a.pings.Load() != 1 {
 		t.Fatal("focus repeated on reload")
 	}
 	receipt("resumed")
+	if line() != "interrupt" {
+		t.Fatal("pending test order")
+	}
+	// Stop the writer with one unacknowledged snapshot. A fresh writer
+	// must deliver the old snapshot before its new startup sample.
+	pending := a.profile(t, "", ref)
+	pending.FocusPeers = nil
+	run(pending, 0, 1)
+	a.checkPendingBinding(t, ctx, state, ref)
+	receipt("isolated")
+	if line() != "drain" {
+		t.Fatal("pending recovery order")
+	}
+	run(a.profile(t, "", ref), 2, 0)
+	if a.pings.Load() != 1 {
+		t.Fatal("focus repeated on pending recovery")
+	}
+	receipt("drained")
 	if line() != "revoked" {
 		t.Fatal("revocation order")
 	}

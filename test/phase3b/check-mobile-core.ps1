@@ -152,9 +152,10 @@ try {
             }
             $stages = @($result -cmatch '^DELIVERY stage=')
             if ($code -ne 0 -or @($result -cmatch "^--- PASS: $case ").Count -ne 1 -or
-                ($stages -join ',') -cne 'DELIVERY stage=joined,DELIVERY stage=verified,DELIVERY stage=replayed,DELIVERY stage=resumed,DELIVERY stage=revoked' -or
+                ($stages -join ',') -cne 'DELIVERY stage=joined,DELIVERY stage=verified,DELIVERY stage=replayed,DELIVERY stage=resumed,DELIVERY stage=isolated,DELIVERY stage=drained,DELIVERY stage=revoked' -or
                 @($result -cmatch '^DELIVERY samples=4 intervals=2 breaks=1 probes=1 tx=[1-9][0-9]* rx=[1-9][0-9]*$').Count -ne 1 -or
-                $result -cnotcontains 'DELIVERY claims=1 unavailable=1 replayed=1 acknowledged=4 focus=1 revoked=1') {
+                @($result -cmatch '^DELIVERY samples=6 intervals=2 breaks=3 probes=1 tx=[1-9][0-9]* rx=[1-9][0-9]*$').Count -ne 1 -or
+                $result -cnotcontains 'DELIVERY claims=1 precommit_503=2 postcommit_503=1 replayed=3 acknowledged=6 isolated=4 focus=1 revoked=1') {
                 throw 'Delivery check did not confirm every required stage'
             }
             continue

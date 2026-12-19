@@ -290,10 +290,12 @@ if ($LASTEXITCODE) { throw 'readback failed' }
 [Windows CI](../.github/workflows/ci.yml) 用合成文件执行 `TestReadbackEnvelope`，
 再以[一次性测试库](../scripts/internal/winmsi/search_fixture_windows_test.go)执行系统搜索。
 后者只包含无可执行内容的占位文件，使用系统目录与不存在的随机路径代表目录有无。
-不查找实际 VPN 服务，不生成发行签名，不安装驱动或注册服务。在 Windows x64 执行
+另在[受限维护测试](../scripts/internal/winmsi/maintenance_fixture_windows_test.go)中先验证原生搜索结果，再设置合成的已安装和移除属性。
+逐条检查安装表内的服务归属、维护限制、服务动作条件。只对表达式求值，不运行安装序列。
+两项测试都不查找实际 VPN 服务，不生成发行签名，不安装驱动或注册服务。在 Windows x64 执行
 
 ```powershell
-go test -race -count=1 -mod=readonly '-tags=integration,msisearchfixture' -timeout=2m -run '^TestMSINativeSearch$' ./scripts/internal/winmsi
+go test -race -count=1 -mod=readonly '-tags=integration,msisearchfixture' -timeout=2m -run '^TestMSINative(Search|Maintenance)$' ./scripts/internal/winmsi
 ```
 
 若另需在已有标准原版客户端的机器上确认拒绝覆盖，须事先取得只读核验许可。
