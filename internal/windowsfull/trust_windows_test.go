@@ -39,7 +39,7 @@ func TestPackageDriverResult(t *testing.T) {
 }
 
 func TestUnsignedFileCannotPass(t *testing.T) {
-	dir := t.TempDir()
+	dir := canonicalTempDir(t)
 	data := []byte("synthetic, not a driver")
 	path := filepath.Join(dir, "wintun.dll")
 	if err := os.WriteFile(path, data, 0600); err != nil {
@@ -49,6 +49,9 @@ func TestUnsignedFileCannotPass(t *testing.T) {
 	pin := dllPin{int64(len(data)), hex.EncodeToString(sum[:])}
 	if d, s, err := verifyPinned(t.Context(), dir, pin); err != nil || d != "match" || s != "untrusted" {
 		t.Fatal("unsigned file", d, s, err)
+	}
+	if d, s, err := verifyPinned(t.Context(), dir+`\.`, pin); err != nil || d != "unreadable" || s != "not_checked" {
+		t.Fatal("noncanonical driver directory reached WinTrust", d, s, err)
 	}
 	if d, s, err := inspectDriver(t.Context(), dir, "amd64"); err != nil || d != "mismatch" || s != "not_checked" {
 		t.Fatal("unexpected file reached WinTrust")

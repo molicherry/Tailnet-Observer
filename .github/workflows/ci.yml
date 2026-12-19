@@ -93,11 +93,13 @@ jobs:
       - name: Compare upstream and patched userspace transport in an isolated namespace
         run: |
           go run -mod=readonly ./scripts/build-linux-full -lab-dir ci-lab
+          # The builder owns the mode-0700 test directory. Keep /lab private to the same user.
           docker run --rm --network=none --read-only --cap-drop=ALL --security-opt=no-new-privileges:true \
-            --pids-limit=96 --memory=384m --cpus=1 --tmpfs /lab:rw,exec,nosuid,nodev,mode=0700,size=144m \
+            --user "$(id -u):$(id -g)" --pids-limit=96 --memory=384m --cpus=1 \
+            --tmpfs "/lab:rw,exec,nosuid,nodev,mode=0700,uid=$(id -u),gid=$(id -g),size=144m" \
             --mount type=bind,src="$PWD/build/ci-lab",dst=/tests,readonly \
             --mount type=bind,src="$PWD/test/phase3a/offline.sh",dst=/offline.sh,readonly \
-            alpine:3.20 /bin/sh -ec 'cd /lab && cp /tests/*.test . && chmod 0700 ./*.test && exec sh /offline.sh all'
+            alpine:3.20 /bin/sh -ec 'cd /lab && cp /tests/stock.test /tests/full.test /tests/replay.test . && chmod 0500 ./*.test && exec sh /offline.sh all'
       - name: Exercise the migration journal and recovery in an offline container
         run: |
           CGO_ENABLED=0 go test -c -mod=readonly -trimpath -buildvcs=false -tags=integration,migrationlab -o build/migration.test ./cmd/observer-migrate
@@ -152,7 +154,8 @@ jobs:
           go run -mod=readonly ./scripts/build-embedded -inbound-lab -out inbound-ci
           for mode in profile profile-held profile-target profile-switch profile-repeat; do
             docker run --rm --network=none --read-only --cap-drop=ALL --security-opt=no-new-privileges:true \
-              --pids-limit=96 --memory=384m --cpus=1 --tmpfs /lab:rw,exec,nosuid,nodev,mode=0700,size=160m \
+              --user "$(id -u):$(id -g)" --pids-limit=96 --memory=384m --cpus=1 \
+              --tmpfs "/lab:rw,exec,nosuid,nodev,mode=0700,uid=$(id -u),gid=$(id -g),size=160m" \
               --mount type=bind,src="$PWD/build/inbound-ci",dst=/tests,readonly \
               --mount type=bind,src="$PWD/test/phase3b/inbound.sh",dst=/check.sh,readonly \
               alpine:3.20 sh -ec 'cd /lab && cp /tests/caller.test /tests/inbound.test . && chmod 0500 ./*.test && exec sh /check.sh "$1"' sh "$mode"

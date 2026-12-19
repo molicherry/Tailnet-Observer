@@ -77,9 +77,20 @@ func TestCollectorJoinTarget(t *testing.T) {
 	}
 }
 
+// Resolve the temporary parent before creating private profiles. Windows
+// runners can refer to the same directory through a short (8.3) TEMP path.
+func profileTempDir(t *testing.T) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
 func TestCollectorProfileIsolation(t *testing.T) {
 	ctx := t.Context()
-	dir := filepath.Join(t.TempDir(), "collector")
+	dir := filepath.Join(profileTempDir(t), "collector")
 	if runtime.GOOS == "linux" && (os.Geteuid() == 0 || os.Geteuid() == 65534) {
 		if checkLiteDir(dir, true) == nil {
 			t.Fatal("privileged/shared account allowed")

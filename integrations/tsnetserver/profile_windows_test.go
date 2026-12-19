@@ -9,10 +9,7 @@ import (
 )
 
 func TestLiteDPAPIAndWriterLock(t *testing.T) {
-	parent, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
+	parent := profileTempDir(t)
 	root := filepath.Join(parent, "new profile")
 	if err := checkLiteDir(root, false); err == nil {
 		t.Fatal("missing directory accepted")

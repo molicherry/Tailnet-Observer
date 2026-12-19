@@ -8,10 +8,7 @@ import (
 )
 
 func TestLiteAutoProtectsExistingProfile(t *testing.T) {
-	parent, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
+	parent := profileTempDir(t)
 	root := filepath.Join(parent, "private")
 	if err := checkLiteDir(root, true); err != nil {
 		t.Fatal(err)
@@ -27,7 +24,7 @@ func TestLiteAutoProtectsExistingProfile(t *testing.T) {
 		t.Fatal("nonempty profile reached setup")
 		return nil
 	}
-	err = withNewLite(ctx, root, false, unexpected)
+	err := withNewLite(ctx, root, false, unexpected)
 	if !errors.Is(err, errWriteProfile) {
 		t.Fatal("existing pairing was not recognized")
 	}

@@ -20,7 +20,7 @@ func TestWindowsFullCLI(t *testing.T) {
 			t.Fatal("unsafe action or diagnostic")
 		}
 	}
-	dir := filepath.Join(t.TempDir(), "windows-full")
+	dir := filepath.Join(profileTempDir(t), "windows-full")
 	if err := checkLiteDir(dir, true); err != nil {
 		t.Fatal(err)
 	}

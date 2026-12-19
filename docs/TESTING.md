@@ -114,6 +114,9 @@ Invoke-ObserverMigrationPeer -Suffix $suffix -Command STOP
 在根目录运行 `go test -race -mod=readonly -tags=integration -count=1 -run '^TestFullOffline' ./internal/lite`。
 Go 1.27.4 另执行 `go run -mod=readonly ./scripts/build-linux-full -lab-dir ci-lab` 生成三个测试程序。
 按 [CI 中的隔离容器命令](../.github/workflows/ci.yml)在仅回环网络里运行。
+构建工具将测试目录权限设为 `0700`。在使用宿主 UID/GID 的 Linux Docker 环境中，
+用构建账号运行下列命令，使容器能读取只读挂载，且只有同一用户可以访问内存盘 `/lab`。
+断网迁移测试另有独立的用户和目录要求。
 见[五轮记录与限制](../test/phase3a/RECOVERY-2026-12-15.md)。不在宿主机运行测试控制服务。
 
 按 T26、T45、AT25 使用同一对测试程序进行[持续传输对照](../test/phase3a/STREAM-2026-12-15.md)。
@@ -132,7 +135,8 @@ run_full_stream() {
   esac
   docker run --rm --pull=never --network none --read-only --cap-drop ALL \
     --security-opt no-new-privileges:true --pids-limit 96 --cpus "$cpu" --memory 384m \
-    --tmpfs /lab:rw,exec,nosuid,nodev,mode=0700,size=128m \
+    --user "$(id -u):$(id -g)" \
+    --tmpfs "/lab:rw,exec,nosuid,nodev,mode=0700,uid=$(id -u),gid=$(id -g),size=128m" \
     --mount "type=bind,src=$PWD/build/ci-lab,dst=/tests,readonly" \
     --mount "type=bind,src=$PWD/test/phase3a/stream.sh,dst=/stream.sh,readonly" \
     alpine:3.20 sh -eu -c 'cd /lab && cp /tests/stock.test /tests/full.test . && chmod 0500 ./*.test && exec sh /stream.sh "$1"' lab "$1"

@@ -32,7 +32,7 @@ func TestDesktopFullCannotRunDirectly(t *testing.T) {
 }
 
 func TestDesktopMonitorOnlyPairedFull(t *testing.T) {
-	root := filepath.Join(t.TempDir(), "private")
+	root := filepath.Join(profileTempDir(t), "private")
 	if _, err := monitorProfile(t.Context(), root); err == nil {
 		t.Fatal("missing profile accepted")
 	}
@@ -40,7 +40,7 @@ func TestDesktopMonitorOnlyPairedFull(t *testing.T) {
 		t.Fatal("created unapproved directory")
 	}
 	for _, full := range []bool{false, true} {
-		dir := filepath.Join(t.TempDir(), "writer")
+		dir := filepath.Join(profileTempDir(t), "writer")
 		if err := checkLiteDir(dir, true); err != nil {
 			t.Fatal("ACL")
 		}

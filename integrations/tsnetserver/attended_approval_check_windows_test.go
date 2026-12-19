@@ -30,7 +30,7 @@ func TestAttendedPagePreflight(t *testing.T) {
 }
 
 func TestAttendedPageDirectory(t *testing.T) {
-	root, err := makeUserDirectory(filepath.Join(t.TempDir(), "private"))
+	root, err := makeUserDirectory(filepath.Join(profileTempDir(t), "private"))
 	if err != nil {
 		t.Fatal("cannot prepare test directory")
 	}
@@ -73,7 +73,7 @@ func TestAttendedPage(t *testing.T) {
 		"nonempty", "directory", "invalid", "error", "missing-dir", "device-approval",
 	} {
 		t.Run(scenario, func(t *testing.T) {
-			dir, err := makeUserDirectory(filepath.Join(t.TempDir(), "private"))
+			dir, err := makeUserDirectory(filepath.Join(profileTempDir(t), "private"))
 			if err != nil {
 				t.Fatal("cannot prepare test directory")
 			}

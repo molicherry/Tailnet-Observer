@@ -72,12 +72,15 @@ T32、T38、T44、T73、T81。顶层 `proxies` 中显式声明入站的 Tailscal
 此测试不连接现有 Tailnet，不使用外部身份，也不把测试控制服务加入可信上报目标。
 
 在已具备 Go 1.27.4 与 Docker 的 Linux amd64 测试机，从根目录构建。仅使用已准备好的镜像。
+测试目录权限为 `0700`。下例假定 Docker 沿用宿主 UID/GID，使用同一账号构建和运行，
+让测试进程只读挂载构建目录并独占内存盘 `/lab`。
 
 ```sh
 go run -mod=readonly ./scripts/build-embedded -inbound-lab -out inbound-lab
 docker run --rm --pull=never --network none --read-only --cap-drop ALL \
   --security-opt no-new-privileges:true --pids-limit 96 --cpus 1 --memory 384m \
-  --tmpfs /lab:rw,exec,nosuid,nodev,mode=0700,size=160m \
+  --user "$(id -u):$(id -g)" \
+  --tmpfs "/lab:rw,exec,nosuid,nodev,mode=0700,uid=$(id -u),gid=$(id -g),size=160m" \
   --mount "type=bind,src=$PWD/build/inbound-lab,dst=/tests,readonly" \
   --mount "type=bind,src=$PWD/test/phase3b/inbound.sh,dst=/check.sh,readonly" \
   alpine:3.20 sh -eu -c 'cp /tests/caller.test /tests/inbound.test /tests/meta.test /tests/hook.test /lab/ && chmod 0500 /lab/*.test && sh /check.sh'
