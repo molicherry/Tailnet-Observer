@@ -73,5 +73,5 @@ ok  	github.com/molicherry/Tailnet-Observer/test/phase0/g08-benchmarks	2.657s
 - **已验证基线**：单核/双核环境下 `modernc.org/sqlite` 在 WAL 模式下可稳定支撑 `14,303–18,690 rows/s` 批量写入（远超 50 节点 × 100 活跃链路基线需求），并完整验证并发长读零 `SQLITE_BUSY`、`VACUUM INTO` 一致在线热备、500 行分批留存清理与磁盘预算保护（`AT26`）。
 - **尚未完成的 `G08` 正式退出项（阻塞 `G08` 标记为 `PASS`）**：
   1. `Agent Lite`、`Agent Full`、`Agent Embedded`（开启 vs 关闭 SDK 对照组）在受控负载下的常驻内存（`≤ 30 MiB` / `≤ 15 MiB`）、稳态 CPU（`≤ 1%`）与加密隧道吞吐损耗（`≤ 3%`）实测（依赖 `G01–G03` 运行时补丁集成）；
-  2. 未 root Android 实机 `FlClash` 前后台与息屏省电心跳功耗对照测量；
+  2. 在同一台 Android 真机上以普通应用权限运行 `FlClash`，对照测量前后台与息屏省电心跳功耗；
   3. 正式数据库引擎最终选型（`modernc.org/sqlite` vs `mattn/go-sqlite3` 等）及 `PRD 12.1` 量化基线仍待通过独立 ADR（`A10`）正式冻结。

@@ -16,7 +16,7 @@
 | `tailscale` | | | |
 | `mihomo` / `metacubex-tailscale` | | | |
 | `FlClash` | | | |
-| 测试硬件 / OS / 网络环境 | （如 CPU/RAM、Linux 内核、Android 机型与系统版本、是否未 root、Windows 版本） | | |
+| 测试硬件 / OS / 网络环境 | （如 CPU/RAM、Linux 内核、Android 机型与系统版本、设备 root 状态、安装与清理是否借助 root、应用运行身份、Windows 版本） | | |
 
 ---
 

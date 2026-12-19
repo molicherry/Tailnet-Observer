@@ -26,7 +26,7 @@
 |---|---|---|---|---|
 | `G01` | `IN_PROGRESS` | 双上游补丁、单测、`0 allocs/op` 基准、历史全包回归、Windows 定向复验 | 真实 Tailnet 跨节点归因，`tcpdump` 在 Direct IPv4 上字节零误差（`AT02`） | Peer Relay 拓扑、WAN 劣化构造 |
 | `G02` | `IN_PROGRESS` | 解析/脱敏/惰性/重载去重、`0002` 入站 20 项拒绝矩阵 | 真实控制平面入网（2.1 s）、三对端连通、`observer` 负向对照、**真实 Tailnet 反向入站（`AT35` 非 Android 侧，HTTP 200）** | `Observer Server` 上报端到端（依赖 Phase 1）；Android 真机侧（`AT09`/`AT10`/`AT33`/`AT35`） |
-| `G03` | `IN_PROGRESS` | 源码链路核查、`0001`+`0002` 应用、历史 `gomobile bind` 产出 45 MB `core.aar` | ADB 只读核对 Android 10 ARM64 环境 | 未 root 真机、APK 构建签名及 `AT09`/`AT10`/`AT33`/`AT35` |
+| `G03` | `IN_PROGRESS` | 源码链路核查、`0001`+`0002` 应用、历史 `gomobile bind` 产出 45 MB `core.aar` | Android 10 ARM64 已 root 真机完成开发包启动、双端口收发及[专用测试包方案 A 复测](../test/phase3b/ANDROID-FOREGROUND-2026-12-16.md#第九次入网尝试) | 发布签名、常规 APK 同机原版对照及 `AT09`/`AT10`/`AT33`/`AT35` 剩余场景 |
 | `G04` | `IN_PROGRESS` | 交叉编译、Wintun 锁定与验签、SHA-256 清单脚本、服务宿主竞态测试 | Windows x64 自检未就绪，独立核对已安装客户端的 DLL | Full 后端、GUI、安装器与完整 `AT11` 验收 |
 | `G05` | `IN_PROGRESS` | HuJSON/ETag/412/OAuth 原型全绿（含 HTTP/1.1 锁定与空体拦截），方案 C 域名绑定、证书预检与双栈 HTTPS 往返 | 官方 API 最小三 scope、ETag 条件写入、412 冲突中止、HuJSON 注释保留与回滚，另有 Windows Lite 方案 A 同机及跨主机到 Linux 的注册、上报与读回、方案 C 双栈公共 CA 直拨 | 关闭官方 HTTPS Certificates 与 MagicDNS 的专门环境及 DNS-01 续期 |
 | `G06` | `IN_PROGRESS` | 状态机、崩溃恢复、9 动作白名单、`T80` 回退、同号 TCP/UDP 端口对齐 | 真实 Debian 13 公网主机：`derper` TCP/UDP `28454` + Let's Encrypt 异地 TLS 握手与 STUN 可达（实测后已停机） | Runner 自身 `--verify-clients`、ACME DNS-01 签发/热加载、九动作编排与 `T80` 回退（Phase 4 实现） |
@@ -45,9 +45,10 @@
 
 真实 `api.tailscale.com` 实测已确认，仅授予 `policy_file`、`devices:core:read`、`devices:posture_attributes` 三项最小 scope 即可获取 `ETag`、`If-Match` 写入、触发 `412` 冲突中止、保留 HuJSON 首行注释与自定义 `derpMap`/`tagOwners` 并逐字节回滚。`G05` 不再缺控制平面凭据。方案 A 已有同机与跨主机实网证据，剩余条件见第 2 节。
 
-### 3.3 缺已确认未 root 的 Android 验收机（阻塞 `G03` 与 `AT35`）
+### 3.3 Android 真机已具备，待补测常规 APK（`G03` 与 `AT35`）
 
-需要一台未 root 的 Android 设备。缺失导致无法验证：订阅导入后 `tsnet` 真实上报（`AT09`）、方案 A/C 含 `server_tailnet_ip` 绕过 FakeIP/DNS Rebinding（`AT10`）、`proxies[].inbounds` 反向访问手机回环服务且绕过 TUN（`AT35`）、息屏/Doze 保活与断连降级、换订阅后凭据队列隔离（`AT33`）。
+2026-12-17 更新。按 [ADR-0042](adr/0042-android-device-eligibility.md)，现有已 root 真机满足设备条件。
+常规 APK 仍需以普通应用权限验证订阅导入后 `tsnet` 真实上报（`AT09`）、方案 A/C 含 `server_tailnet_ip` 绕过 FakeIP/DNS Rebinding（`AT10`）、`proxies[].inbounds` 反向访问手机回环服务且绕过 TUN（`AT35`）、息屏/Doze 保活与断连降级、换订阅后凭据队列隔离（`AT33`）。
 
 ### 3.4 Windows x64 宿主可用，缺完整客户端（阻塞 `G04` 与 `AT11`）
 
@@ -58,9 +59,9 @@
 - `G06`：已在一台可公网入站可达的 Debian 13 主机上验证 `derper` TCP/UDP `28454` + Let's Encrypt 证书外部可达（测试后已停机）。剩余待办不再是“有无节点主机”，而是 Phase 4 Runner 实现自身：同 revision `tailscaled` + `--verify-clients` 成员校验、Runner 自管 DNS-01 签发/热加载、九动作编排与 `T80` 超时回退（`AT16`–`AT18`、`AT31`、`AT32`）。
 - `G07`：[Tunnel 双域名实测](../test/phase2/TUNNEL-2026-12-14.md)已验证只读 Web、独立备用凭据、HTTPS ACK 与重放去重。继续跟踪连接器专网直连、真实断网与 Android 防回环（`AT13`、`AT23`、`AT24`）。
 
-### 3.6 缺 Flutter SDK（阻塞 `G03` 的 APK 组装）
+### 3.6 APK 组装与签名（`G03`）
 
-Go 内核已可通过 `gomobile bind` 产出 `core.aar`，但组装完整 `FlClash-Observer-arm64.apk` 需要 Flutter SDK 与 Gradle。此项**不阻塞真机验收的逻辑**，但决定 `AT35` 能否在真实 FlClash 上执行。
+原评审环境缺少 Flutter SDK。后续已完成 [ARM64 开发 APK 组装和独立开发签名检查](../test/phase3b/ANDROID-2026-12-16.md)。发布签名仍需单独核验。
 
 ### 3.7 缺拓扑条件（阻塞 `G01` 的 Peer Relay）
 
@@ -99,7 +100,7 @@ Phase 1（`pkg/protocol` + `pkg/sdk`）不依赖第 3 节列出的任何外部�
 
 | 资源 / 条件到位 | 立即执行 |
 |---|---|
-| Android 真机 | `G03`：侧载 APK → 订阅导入 → `tsnet` 上报 → `AT10` 方案 A/C → `AT35` 反向入站 → Doze 保活 → 换订阅隔离 |
+| Android 真机（现有已 root 设备可用） | `G03`：侧载 APK → 订阅导入 → `tsnet` 上报 → `AT10` 方案 A/C → `AT35` 反向入站 → Doze 保活 → 换订阅隔离 |
 | Windows Full 安装包与验收机 | `G04`：安装 → 服务注册 → GUI/能力表比对 → TUN/RDP → 卸载残留 → SmartScreen 指引核对 |
 | VPS（Phase 4 Runner 就绪） | `G06`：`derper --verify-clients` 同 revision 成员校验 → Runner 自管 DNS-01 签发/热加载 → 九动作编排 → `T80` 5 分钟超时回退 |
 | 专用 Tunnel 及独立授权 | `G07`：`cloudflared` 接入 `observer-origin` → 路由过滤 → 越权与降级测试 |

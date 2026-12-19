@@ -52,3 +52,4 @@
 - [0039-windows-migration-trial.md](0039-windows-migration-trial.md) — Windows Full 独立状态、限时试用与本机恢复
 - [0040-embedded-sample-clock.md](0040-embedded-sample-clock.md) — Embedded 事件采样时刻与原始历史边界
 - [0041-embedded-android-app-directory.md](0041-embedded-android-app-directory.md) — Android 主用户的应用私有目录与系统别名
+- [0042-android-device-eligibility.md](0042-android-device-eligibility.md) — Android 真机验收与应用权限

@@ -660,7 +660,11 @@ T17、T40、T53、T76、AT13、AT23 的本机回归执行
 - **测试分层**：
   1. **单元测试**：协议编解码、4 时间戳时钟估计（`T77`）、多采集器仲裁与同源计数器去重（`T78`）、HuJSON 局部保留与 ETag 冲突检测、状态机转换（`T80`）、敏感字段白名单（`T40`）、Tailscale 回环入站边界（`T81`）。
   2. **故障注入测试**：队列满载溢出、磁盘缓慢/满载、Server/Manager 失联、Tunnel Origin 越权请求、伪造代理头、TLS 降级拦截、HTTP 412 并发编辑冲突、`T80` 确认超时与进程重启恢复。
-  3. **多端联调与真机实测**：Linux/Docker/Windows x64 完整客户端、未 root Android 实机增强版 FlClash APK、真实官方 Tailscale 控制平面与 VPS `derper` + 同机 `tailscaled` 验证。
+  3. **多端联调与真机实测**：Linux/Docker/Windows x64 完整客户端、Android 实机增强版 FlClash APK、真实官方 Tailscale 控制平面与 VPS `derper` + 同机 `tailscaled` 验证。
+
+**Android 真机验收**按 [ADR-0042](adr/0042-android-device-eligibility.md) 执行。已 root 和未 root 真机任选其一，
+原版与增强版在同一台手机上以普通应用权限运行。记录设备状态、安装与清理方式、应用身份及受测构建。
+单独核心、专用测试包和常规 APK 的结果分开记录。
 
 ---
 
@@ -670,7 +674,7 @@ T17、T40、T53、T76、AT13、AT23 的本机回归执行
 |---|---|---|
 | `G01` | 官方核心与 MetaCubeX 分支实测选路归因与逐对端逐路径计数 | `test/phase0/g01-core-hooks/` |
 | `G02` | Mihomo 代理拨号、UDP、多出站、懒启动、重载生命周期与 `T81` 回环入站转发 | `test/phase0/g02-mihomo-lifecycle/` |
-| `G03` | 未 root Android 实机无 UI 订阅直配、tsnet 上报、防回环、`T81` 反向访问、省电、A/C 验证 | `test/phase0/g03-android-flclash/` |
+| `G03` | Android 实机无 UI 订阅直配、tsnet 上报、防回环、`T81` 反向访问、省电、A/C 验证 | `test/phase0/g03-android-flclash/` |
 | `G04` | Windows x64 服务、官方签名 `wintun.dll`、RDP、无人值守、卸载与签名清单 | `test/phase0/g04-windows-full/` |
 | `G05` | 官方 Tailscale 控制平面登录、A/C（关闭官方 HTTPS/MagicDNS）、OAuth scope、HuJSON/ETag | `test/phase0/g05-controlplane/` |
 | `G06` | Runner 最小权限、同 revision `tailscaled`、DNS-01/自定义端口、`T80` 自动回退 | `test/phase0/g06-derp-runner/` |
@@ -704,7 +708,7 @@ T17、T40、T53、T76、AT13、AT23 的本机回归执行
 | `AT06` | P0 | 单元 / 故障注入 | `pkg/protocol`、`internal/diagnostics` | 合并探测协议、超时当 RTT、离线误判为时钟偏差 |
 | `AT07` | P0 | 集成 / 真机实测 | `internal/diagnostics`、`pkg/sdk` | MTU 黑洞或 MagicDNS/FakeIP 冲突未展示真实证据 |
 | `AT08` | P0 | 集成 | `upstream/mihomo`、`pkg/sdk` | 多出站共享 `tsnet` 生成重复逻辑节点 |
-| `AT09` | P0 | 真机 E2E（未 root Android） | `test/phase0/g03-android-flclash/` | 改动 FlClash UI、任务泄漏、TUN 递归回环 |
+| `AT09` | P0 | 真机 E2E（Android 普通应用权限） | `test/phase0/g03-android-flclash/` | 改动 FlClash UI、任务泄漏、TUN 递归回环 |
 | `AT10` | P0 | 集成 / 安全测试 | `pkg/sdk`、`internal/server` | 换目标自动转发旧凭据/历史队列、未授权公网备用、日志泄漏凭据 |
 | `AT11` | P0 | 真机 E2E（Win10/11 x64） | `test/phase0/g04-windows-full/`、`desktop/` | 服务/驱动/`wintun.dll` 失败、要求关闭防护、清单验签失败 |
 | `AT12` | P0 | 集成 / 实机 | `cmd/observer-migrate`、`cmd/observer-agent-full`、`desktop/` | 迁移失败未恢复旧服务或强行合并不同节点历史 |
@@ -728,7 +732,7 @@ T17、T40、T53、T76、AT13、AT23 的本机回归执行
 | `AT30` | P0 | 单元 / 并发压测 | `internal/diagnostics`、`pkg/protocol` | 同源计数器重复累加或冲突未标记 |
 | `AT31` | P0 | 单元 / 集成 | `pkg/sdk`、`internal/server` | Passive 发探测、Survey 无预算上限或未取消 |
 | `AT32` | P0 | 状态机 / 故障注入 | `internal/runner`、`internal/manager` | 首次无旧版伪造回退、人工 Patch 误触发回滚 |
-| `AT33` | P0 | 真机 E2E（未 root Android） | `test/phase0/g03-android-flclash/` | 原 UI 改动、订阅直配失效、未隔离目标凭据 |
+| `AT33` | P0 | 真机 E2E（Android 普通应用权限） | `test/phase0/g03-android-flclash/` | 原 UI 改动、订阅直配失效、未隔离目标凭据 |
 | `AT34` | P0 / P1 | 安全审计 / 集成 | `internal/manager`、`internal/server` | 复用审批会话、明文审批、P1 Webhook SSRF 未拦截 |
 | `AT35` | P0 | 单元 / 真机 E2E（Mihomo/FlClash） | `upstream/mihomo/`、`test/phase0/g02-mihomo-lifecycle/`、`test/phase0/g03-android-flclash/` | 新建第二节点、放行非回环/域名/`allow-lan`/Funnel、TUN 递归回环、关闭 `observer` 中断转发、重载句柄泄漏 |
 
@@ -742,7 +746,7 @@ T17、T40、T53、T76、AT13、AT23 的本机回归执行
 |---|---|---|---|
 | **默认本地 / CI 测试** | 无标签 | `go test -race ./...` | 纯单元测试、Go AST 边界守卫（`test/arch`）、基于 `httptest` / 内存队列 / 临时目录的快速确定性测试 |
 | **集成测试** | `//go:build integration` | `go test -tags=integration -race ./...` | Docker Compose 拓扑、受控本地 `tailscaled`、SQLite 并发压测与真实控制平面沙盒联调 |
-| **真机端到端测试** | `//go:build e2e` | `go test -tags=e2e ./...` | 未 root Android 实机 FlClash APK、Windows x64 实机驱动/服务安装、VPS 真实 DERP 部署演练 |
+| **真机端到端测试** | `//go:build e2e` | `go test -tags=e2e ./...` | Android 实机 FlClash APK、Windows x64 实机驱动/服务安装、VPS 真实 DERP 部署演练 |
 
 > **红线**：不带标签的 `go test ./...` 严禁依赖外网、Tailscale 真实账号、Docker Daemon 或人工交互，必须离线秒级完成。
 

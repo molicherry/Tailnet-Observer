@@ -22,7 +22,7 @@
 | **Phase 1 SDK 与协议** | `pkg/protocol`、`pkg/sdk`、幂等/时钟/仲裁/凭据隔离 | 统一 SDK 单元、`-race`、覆盖率与 AST 边界全部通过（**已完成，`ADR-0003`**） |
 | **Phase 2 Server + Lite** | `observer-server`、`observer-agent-lite`、Web/CLI、方案 A/C | [退出核对](PHASE2-EXIT-REVIEW.md)还需方案 A 在关闭官方 HTTPS 和 MagicDNS 的网络实测。Server-only、方案 C 和独立授权的 Tunnel 已通过本轮检查 |
 | **Phase 3A Full Linux/Docker** | `upstream/tailscale` 补丁、`observer-agent-full`、迁移工具 | [本地验证](PHASE3A-FULL.md)覆盖开发包与合成私网上报。[Docker 实测](../test/phase3a/DOCKER-2026-12-14.md)已验证私网上报、双链路历史、IPv4 直连和 DERP 计数，部分探测超时。[迁移工具](../deploy/full/MIGRATION.md)支持独立目录重登和限时回退。[断网回放及传输对照](../test/phase3a/RECOVERY-2026-12-15.md)和[迁移故障演练](../test/phase3a/MIGRATION-2026-12-15.md)已完成。[Ubuntu 实网](../test/phase3a/LIVE-2026-12-16.md)已测重新登录、确认后重启、主动撤回和两次故障自动回退。IPv6 直连、Peer Relay、原生产业务对照与完整性能预算仍待实测 |
-| **Phase 3B Mihomo / FlClash** | `upstream/mihomo` & `upstream/flclash`、订阅直配、Tailscale 入站转发（`T81`）、签名 APK | [定向验证](../test/phase3b/LOCAL-2026-12-15.md)覆盖分支补丁、私网写入、三平台 Mihomo 及 Android ARM64 核心。[隔离入站测试](../test/phase3b/INBOUND-2026-12-15.md)在单端重载后首次拨号有超时。[移动端开发包](../test/phase3b/ANDROID-2026-12-15.md)已验证 ARM64 库、独立开发签名、启动、Windows 核心及已 root 手机上的双端口收发。原版功能对照和未 root 手机实测（含 `AT35`）仍待完成 |
+| **Phase 3B Mihomo / FlClash** | `upstream/mihomo` & `upstream/flclash`、订阅直配、Tailscale 入站转发（`T81`）、签名 APK | [定向验证](../test/phase3b/LOCAL-2026-12-15.md)覆盖分支补丁、私网写入、三平台 Mihomo 及 Android ARM64 核心。[隔离入站测试](../test/phase3b/INBOUND-2026-12-15.md)在单端重载后首次拨号有超时。[移动端开发包](../test/phase3b/ANDROID-2026-12-15.md)已验证 ARM64 库、独立开发签名、启动、Windows 核心及已 root 手机上的双端口收发。[方案 A 实网复测](../test/phase3b/ANDROID-FOREGROUND-2026-12-16.md#第九次入网尝试)通过。按 [ADR-0042](adr/0042-android-device-eligibility.md) 沿用该机补测常规 APK、同机原版对照和 `AT35` |
 | **Phase 3C Windows Full** | `desktop/`（Wails GUI + 服务 + `wintun.dll` 安装器） | [离线验证](../test/phase3c/LOCAL-2026-12-15.md)覆盖核心构建、桌面本机操作、路径统计、监控开关、托盘消息、[版本和启动状态](../test/phase3c/LOCAL-2026-12-15.md#版本和启动状态复核)、驱动文件、MSI 回读与[签名发行目录和解包文件的核对](../test/phase3c/LOCAL-2026-12-15.md#签名发行目录与程序文件的核对)。已补充[原版只读预检和模拟服务中断恢复](../test/phase3c/LOCAL-2026-12-15.md#原版迁移预检与中断实验)。实际操作、可信发布、Windows 10/11 安装与真实迁移、无人值守及卸载（`AT11`、`AT12`）仍待完成 |
 | **Phase 4 DERP** | Survey、`observer-derp-manager`、`observer-derp-runner`、`T80` 回退 | `AT15–AT22`（`AT19` 留作 P1）、`AT31`、`AT32` 通过 |
 | **Phase 5 深化诊断与长期运行** | `R01–R15` 关联、长期稳定性、SQLite 压测、收益评估 | P0 全量诊断与长期运行达标 |
@@ -35,7 +35,7 @@
 1. **Step P0-1（`G01` + `G02`）：核心观测钩子与 Mihomo 生命周期/入站原型**
    - 固定官方 `tailscale` 与 `mihomo` / `metacubex-tailscale` 测试 commit；
    - 验证从 Magicsock/DERP/Peer Relay 获取实际选路与逐对端逐路径字节计数的最小非阻塞钩子，确认不修改路由决策且不与 Mihomo 重载/懒启动冲突，同时验证复用同一 `tsnet` 实例的字面回环 Tailscale TCP 入站转发（`T81`）。
-2. **Step P0-2（`G03`）：未 root Android FlClash 订阅直配、入站转发与上报原型**
+2. **Step P0-2（`G03`）：Android 真机 FlClash 订阅直配、入站转发与上报原型**
    - 验证在完全不修改 Flutter UI 的前提下，现有订阅 YAML 中的 `proxies[].observer` 与 `proxies[].inbounds` 字段可无损透传进入 Go 内核；
    - 验证复用出站 `tsnet` 拨号、`server_tailnet_ip` 绕过 FakeIP/DNS Rebinding、方案 A/C 通信、独立公网备用防回环、入站回环拨号防 TUN 递归回环以及更换目标后的凭据/队列隔离。
 3. **Step P0-3（`G05` + `G06`）：官方控制平面 HuJSON/ETag 与 DERP Runner 原型**

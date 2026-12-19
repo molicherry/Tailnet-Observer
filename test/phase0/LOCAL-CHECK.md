@@ -15,7 +15,7 @@
 
 ## 下一步
 
-1. **G03** 按 [ADR-0001](../../docs/adr/0001-pin-upstream-commits.md) 核对 FlClash、Clash.Meta 子模块和 MetaCubeX Tailscale 的固定版本。按 [G03 报告 §2、§3.3](g03-android-flclash/REPORT.md) 准备 G01 和 Mihomo 两个补丁、核对 `core/go.mod` 的本地替换，使用 Go ≥ 1.27、NDK r28c 复现 ARM64 AAR。再用 Flutter、JDK 和 Gradle Wrapper 组装独立签名 APK，保持原 UI。未 root 实机另验订阅上报、A/C、防回环、反向入站、Doze 与换目标隔离（AT09、AT10、AT33、AT35）。
+1. **G03** 按 [ADR-0001](../../docs/adr/0001-pin-upstream-commits.md) 核对 FlClash、Clash.Meta 子模块和 MetaCubeX Tailscale 的固定版本。按 [G03 报告 §2、§3.3](g03-android-flclash/REPORT.md) 准备 G01 和 Mihomo 两个补丁、核对 `core/go.mod` 的本地替换，使用 Go ≥ 1.27、NDK r28c 复现 ARM64 AAR。再用 Flutter、JDK 和 Gradle Wrapper 组装独立签名 APK，保持原 UI。按 [ADR-0042](../../docs/adr/0042-android-device-eligibility.md) 在 Android 真机上另验订阅上报、A/C、防回环、反向入站、Doze 与换目标隔离（AT09、AT10、AT33、AT35）。
 2. **G04** 有 Windows x64 宿主也须先具备 Full 服务、GUI 和安装器。按 [G04 报告 §3–4](g04-windows-full/REPORT.md) 核对上游 Wintun 0.14.1 原始驱动的哈希与签名、独立签名发布清单及许可证。再在 Windows 10/11 x64 验证安装、驱动加载、开机自启、无人值守、TUN、双向 RDP、能力表一致性和卸载残留（AT11）。
 
 补齐缺项后用相同参数复查。实际验收结果及脱敏证据按 [验证模板](TEMPLATE.md) 归档。
