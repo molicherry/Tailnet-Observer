@@ -11,11 +11,13 @@
 
 ### 修复（Fixed）
 
+- 修复 [Mihomo 和 FlClash 重载配置](../adr/0043-ephemeral-outbound-reload.md)时，旧配置释放导致已交接的临时 Tailscale 出站被注销的问题。未配置入站规则时也能保留该节点。[Android 方案 A 实测](../../test/phase3b/ANDROID-SUBSCRIPTION-2026-12-17.md#0009-常规-apk-方案-a-实网复测)中，两次 HTTP 503 后重试成功，3 个样本全部入库且无重复。
 - [Embedded 探测和链路历史](../adr/0040-embedded-sample-clock.md)使用同一采样时刻为探测和选路变化排序，避免采集过程中的延迟导致有效探测被遗漏。服务端和仪表盘保留查询边界的小数毫秒精度，使样本数与流量统计一致。
 - [Windows Full 驱动检查](../../test/phase3c/MSI-READBACK-2026-12-16.md)现在分别提示文件缺失或摘要不符、签名不受信任、缺少吊销信息等情况。仍须同时通过文件摘要与本机缓存签名验证。
 
 ### 变更（Changed）
 
+- [Android 真机验收](../adr/0042-android-device-eligibility.md)可使用已 root 或未 root 的设备。原版和增强版均须在同一台设备上以普通应用权限运行，报告分别记录安装方式和运行权限。
 - [Mihomo 和 FlClash 重载配置](../adr/0035-inbound-profile-handoff.md)时，身份、网络设置和受信根证书相同的直连 Tailscale 出站可保留已就绪的节点和未变更的 TCP 监听。更改规则会关闭原有转发。完全重启仍需重新建立连接。
 
 ### 新增（Added）

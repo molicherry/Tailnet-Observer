@@ -11,11 +11,13 @@ Format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- [Mihomo and FlClash profile reloads](docs/adr/0043-ephemeral-outbound-reload.md) no longer sign out a matching ephemeral Tailscale outbound when the old profile is released, even without inbound rules. In a [Scheme A Android field test](test/phase3b/ANDROID-SUBSCRIPTION-2026-12-17.md#0009-常规-apk-方案-a-实网复测), retries after two HTTP 503 responses preserved all three samples without duplicates.
 - [Embedded probes and link history](docs/adr/0040-embedded-sample-clock.md) now use a common sampling time when ordering probes and path changes. This prevents valid probes from disappearing during collection. The server and dashboard also preserve sub-millisecond query boundaries so sample counts and traffic totals agree.
 - [Windows Full driver checks](test/phase3c/MSI-READBACK-2026-12-16.md) now distinguish a missing or mismatched file from an untrusted signature or unavailable revocation information. Verification still requires both the expected file hash and a trusted signature in the local cache.
 
 ### Changed
 
+- [Android field validation](docs/adr/0042-android-device-eligibility.md) accepts rooted and unrooted devices. Both the original and enhanced apps must run with ordinary app privileges on the same device. Test reports record how each build was installed and which privileges it used.
 - [Mihomo and FlClash profile reloads](docs/adr/0035-inbound-profile-handoff.md) can keep a ready, direct Tailscale outbound and its unchanged TCP listeners when the identity, network settings and trust roots match. Changing the rules closes prior forwards. A full restart still requires a fresh connection.
 
 ### Added
