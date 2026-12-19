@@ -73,32 +73,24 @@ func TestDockerFullRecovery(t *testing.T) {
 			fmt.Println("DISPOSED LOCAL TEST DATABASES")
 		}
 	}()
-	s := &tsnet.Server{Dir: dir, Store: new(mem.Store), Hostname: "observer-full-check", Ephemeral: true, ControlURL: ipn.DefaultControlURL, Logf: discardLog, UserLogf: discardLog, SystemDial: (&net.Dialer{Timeout: 20 * time.Second}).DialContext}
+	var exitTrace temporaryLogoutTrace
+	s := &tsnet.Server{Dir: dir, Store: new(mem.Store), Hostname: "observer-full-check", Ephemeral: true, ControlURL: ipn.DefaultControlURL, Logf: exitTrace.logf, UserLogf: discardLog, SystemDial: (&net.Dialer{Timeout: 20 * time.Second}).DialContext}
 	lc, err := s.LocalClient()
 	if err != nil {
 		t.Fatal("cannot start ephemeral node")
 	}
 	defer func() {
-		off, stop := context.WithTimeout(context.Background(), 12*time.Second)
-		defer stop()
-		if lc.Logout(off) != nil {
-			t.Error("temporary logout not acknowledged")
-		} else {
-			fmt.Println("EPHEMERAL LOGOUT ACKNOWLEDGED")
+		summary, clean := exitTrace.finish(lc, s.Close, 12*time.Second)
+		t.Logf("temporary receiver exit %s", summary)
+		if !clean {
+			t.Error("temporary receiver logout or shutdown unconfirmed")
+			return
 		}
-		if s.Close() != nil {
-			t.Error("ephemeral node shutdown failed")
-		}
+		fmt.Println("EPHEMERAL LOGOUT ACKNOWLEDGED")
 	}()
 	wait, stop := context.WithTimeout(ctx, 8*time.Minute)
 	defer stop()
-	if err := awaitApprovalWith(wait, lc, func(link string) error {
-		if err := openApproval(link); err != nil {
-			return err
-		}
-		fmt.Println("BROWSER OPENED FOR TEMPORARY OBSERVER-FULL-CHECK")
-		return nil
-	}); err != nil {
+	if err := awaitTestApproval(wait, lc, "BROWSER OPENED FOR TEMPORARY OBSERVER-FULL-CHECK"); err != nil {
 		t.Fatal("temporary official login incomplete", err)
 	}
 	st, err := s.Up(wait)

@@ -248,32 +248,24 @@ func TestAttendedInboundReload(t *testing.T) {
 			t.Error("temporary directory cleanup failed")
 		}
 	}()
-	caller := &tsnet.Server{Hostname: "observer-reload-caller", Dir: dir, Store: new(mem.Store), Ephemeral: true, ControlURL: ipn.DefaultControlURL, Logf: discardLog, UserLogf: discardLog, SystemDial: (&net.Dialer{Timeout: 20 * time.Second}).DialContext}
+	var exitTrace temporaryLogoutTrace
+	caller := &tsnet.Server{Hostname: "observer-reload-caller", Dir: dir, Store: new(mem.Store), Ephemeral: true, ControlURL: ipn.DefaultControlURL, Logf: exitTrace.logf, UserLogf: discardLog, SystemDial: (&net.Dialer{Timeout: 20 * time.Second}).DialContext}
 	lc, err := caller.LocalClient()
 	if err != nil {
 		t.Fatal("cannot start private caller")
 	}
 	defer func() {
-		off, stop := context.WithTimeout(context.Background(), 14*time.Second)
-		defer stop()
-		if err := lc.Logout(off); err != nil {
-			t.Error("caller logout unconfirmed")
-		} else {
-			fmt.Println("FIELD CALLER LOGOUT")
+		summary, clean := exitTrace.finish(lc, caller.Close, 14*time.Second)
+		t.Logf("caller exit %s", summary)
+		if !clean {
+			t.Error("caller logout or shutdown unconfirmed")
+			return
 		}
-		if err := caller.Close(); err != nil {
-			t.Error("caller shutdown")
-		}
+		fmt.Println("FIELD CALLER LOGOUT")
 	}()
 	auth, stop := context.WithTimeout(ctx, 8*time.Minute)
 	defer stop()
-	if err := awaitApprovalWith(auth, lc, func(link string) error {
-		if err := openApproval(link); err != nil {
-			return err
-		}
-		fmt.Println("FIELD CALLER APPROVAL")
-		return nil
-	}); err != nil {
+	if err := awaitTestApproval(auth, lc, "FIELD CALLER APPROVAL"); err != nil {
 		t.Fatal("caller approval incomplete", err)
 	}
 	st, err := caller.Up(auth)

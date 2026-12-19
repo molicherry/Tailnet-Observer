@@ -23,6 +23,31 @@
 设备待批、启动、读取失败、取消与脱敏。测试不打开浏览器或申请真实节点。
 实网仍须单独确认同一网络、目标身份、实际收发和注销。
 
+### Windows 实网测试时重新打开授权页
+
+依据 T40、AT12、AT33 和 AT35，Windows 上的 Full 恢复、入站重载调用端及迁移对端
+使用[同一套授权页检查](../integrations/tsnetserver/attended_approval_windows_test.go)。
+默认只打开一次。需要处理误关时，给本轮测试程序传入 `-approval-reopen-dir`，
+指向预先建立的独立本地目录。该目录须通过[当前用户独占检查](../integrations/tsnetserver/profile_windows.go)，
+与应用配置、节点状态及其他测试轮次分开。
+
+1. 看到本轮打开页面的提示后，如误关页面，协调程序可在上述目录新建空文件 `reopen-1.signal`。
+   再次误关时依次使用 `reopen-2.signal` 和 `reopen-3.signal`。只创建文件，不写入任何内容。
+2. 程序仅在仍待登录、当前官方请求与首次请求一致时重新交付。每个文件最多触发一次。
+   已存在的旧标记、目录、非空文件或已变化的请求不能触发重开。测试不延长登录时限。
+   `accepted=true` 只表示系统接受了打开请求，是否入网仍以客户端状态和身份核对为准。
+3. 程序退出后，由创建标记的协调程序核对并回收本轮目录。不要记录登录链接、私钥或凭据。
+   [临时节点退出检查](../integrations/tsnetserver/temporary_logout_windows_test.go)分别核对主动注销、
+   无地址的待登录状态和关闭结果。自动注销成功不能覆盖主动注销失败。
+
+在 `integrations/tsnetserver` 运行以下模拟测试，不打开真实浏览器。
+[手机第九次实测](../test/phase3b/ANDROID-FOREGROUND-2026-12-16.md#第九次入网尝试)
+另用临时接收端转交手机登录请求，未实际触发同一页面的二次打开。
+
+```powershell
+go test -race -count=3 -mod=readonly '-tags=e2e,ts_omit_logtail,migrationpeer' -run '^Test(AttendedPage|TemporaryLogout.*|Approval.*)$' .
+```
+
 ### Linux 迁移的独立对端
 
 按 T22、T30、T40、T42 和 AT12，先做[断网试用到期检查](../test/phase3a/DEADLINE-2026-12-16.md)，

@@ -473,32 +473,24 @@ func TestAttendedMigrationPeer(t *testing.T) {
 			fmt.Println("TEMPORARY DIRECTORY REMOVED")
 		}
 	}()
-	s := &tsnet.Server{Dir: dir, Store: new(mem.Store), Hostname: "observer-migrate-peer", Ephemeral: true, ControlURL: ipn.DefaultControlURL, Logf: discardLog, UserLogf: discardLog, SystemDial: (&net.Dialer{Timeout: 20 * time.Second}).DialContext}
+	var exitTrace temporaryLogoutTrace
+	s := &tsnet.Server{Dir: dir, Store: new(mem.Store), Hostname: "observer-migrate-peer", Ephemeral: true, ControlURL: ipn.DefaultControlURL, Logf: exitTrace.logf, UserLogf: discardLog, SystemDial: (&net.Dialer{Timeout: 20 * time.Second}).DialContext}
 	lc, err := s.LocalClient()
 	if err != nil {
 		t.Fatal("ephemeral client unavailable")
 	}
 	defer func() {
-		off, done := context.WithTimeout(context.Background(), 15*time.Second)
-		defer done()
-		if lc.Logout(off) != nil {
-			t.Error("temporary logout not confirmed")
-		} else {
-			fmt.Println("PEER LOGOUT CONFIRMED")
+		summary, clean := exitTrace.finish(lc, s.Close, 15*time.Second)
+		t.Logf("peer exit %s", summary)
+		if !clean {
+			t.Error("peer logout or shutdown unconfirmed")
+			return
 		}
-		if s.Close() != nil {
-			t.Error("peer close failed")
-		}
+		fmt.Println("PEER LOGOUT CONFIRMED")
 	}()
 	wait, end := context.WithTimeout(ctx, 8*time.Minute)
 	defer end()
-	if err := awaitApprovalWith(wait, lc, func(link string) error {
-		if err := openApproval(link); err != nil {
-			return err
-		}
-		fmt.Println("BROWSER OPENED FOR OBSERVER-MIGRATE-PEER")
-		return nil
-	}); err != nil {
+	if err := awaitTestApproval(wait, lc, "BROWSER OPENED FOR OBSERVER-MIGRATE-PEER"); err != nil {
 		t.Fatal("operator login not completed", err)
 	}
 	st, err := s.Up(wait)
