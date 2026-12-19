@@ -15,6 +15,45 @@
 分别描述合成数据与实机证据。AT01–AT06、AT12、AT14、AT24、AT30
 须按对应范围保留实机、对照、迁移和故障记录，继续使用下文第 3 节性能门槛。
 
+### Linux 迁移的独立对端
+
+按 T22、T30、T40、T42 和 AT12，先做[断网试用到期检查](../test/phase3a/DEADLINE-2026-12-16.md)，
+再按[实网步骤](../test/phase3a/LIVE-2026-12-16.md)另备可恢复主机和测试对端。前者覆盖到期后
+自动恢复，后者覆盖原版登录、Full 重新登录、确认重启及主动撤回，两项结果分别核算。
+
+Windows 对端使用 Go 1.27.4。进入 `integrations/tsnetserver`，先运行不登录的协议、取消和本机管道测试。
+取消时要同时检查监听、仅收发了一个字节的连接和未发完的控制命令能否及时结束。
+
+```powershell
+go test -race -count=3 -mod=readonly '-tags=e2e,ts_omit_logtail,migrationpeer' -run '^TestMigration(PeerProtocol|RoundCancel|LocalPipe)$' .
+```
+
+[实网对端](../integrations/tsnetserver/migration_peer_windows_test.go)只用于已经授权并有人值守的测试。
+使用同一组标签单独编译测试程序，生产网络不执行整个 `e2e` 集合。
+本地协调程序生成一次性 32 位小写十六进制管道后缀，以 `-migration-pipe` 传入，
+只运行 `^TestAttendedMigrationPeer$`，测试超时须大于 65 分钟。由操作人在官方页面批准临时节点。
+命名管道仅允许当前用户在本机连接。客机的 IPv4 与稳定 ID 必须来自独立核验的客机控制台，
+不以名称代替身份。管道交互仅在内存中进行，不在命令行、日志或回执传递节点信息。
+
+在仓库根目录用 PowerShell 7.3 以上加载[本机协调函数](../test/phase3a/migration-peer.ps1)。
+以下各行按阶段分别调用。客机信息从受保护的控制通道传入，只在内存中使用返回的
+`$peer.IP`、`$peer.ID`。未核实身份时停止该轮并查明原因，不使用猜测值。
+
+```powershell
+. ./test/phase3a/migration-peer.ps1
+Invoke-ObserverMigrationPeer -Suffix $suffix -Command STATUS
+$peer = Invoke-ObserverMigrationPeer -Suffix $suffix -GuestIP $guestIP -GuestID $guestID
+# After the last round or when abandoning the test
+Invoke-ObserverMigrationPeer -Suffix $suffix -Command STOP
+```
+
+每轮发送一行 `PAIR <IPv4> <稳定ID>`，行尾为 LF。通过在线状态与 WhoIs 后，
+返回 `OK <对端IPv4> <对端稳定ID>`。客机须独立核实返回身份。登记有效期为 150 秒，
+仅在 Tailnet 内的 TCP 46281 运行一次双向挑战。客机先准备监听，再连接测试对端。每条连接
+发送 `O3A1`、一个空格、32 个随机小写十六进制字符与 LF，共 38 字节，双方分别验证回显。
+`STATUS` 返回尝试和成功数。四轮均有双向回执后发 `STOP`，核对注销、临时目录清理与退出状态。
+若任一步失败，同样执行退出和回收，保留失败轮次。
+
 ### 在授权的 Tailnet 内停用测试接收端
 
 按 T26、T40、T45、AT06、AT14、AT30 和[现场步骤及实测记录](../test/phase3a/RECOVERY-FIELD-2026-12-15.md)
@@ -245,8 +284,43 @@ if ($LASTEXITCODE) { throw 'readback failed' }
 本地签名不受信任或查验失败均应停止。见[跨机回读记录](../test/phase3c/MSI-READBACK-2026-12-16.md)。
 本实验只读核对已知构建，不能用于处理陌生安装包、导入发行信任或执行安装。
 
-[Windows CI](../.github/workflows/ci.yml) 仅用合成文件执行 `TestReadbackEnvelope`，不生成测试签名或安装器。
-普通 CI 无需驱动和系统账户。真实登录、安装、切换、重启和无人值守仍按
+### Windows 安装条件
+
+按 D03、T28、T56、G04、AT11 和 AT12，分别核对文件完整性、系统搜索与真实安装。
+[Windows CI](../.github/workflows/ci.yml) 用合成文件执行 `TestReadbackEnvelope`，
+再以[一次性测试库](../scripts/internal/winmsi/search_fixture_windows_test.go)执行系统搜索。
+后者只包含无可执行内容的占位文件，使用系统目录与不存在的随机路径代表目录有无。
+不查找实际 VPN 服务，不生成发行签名，不安装驱动或注册服务。在 Windows x64 执行
+
+```powershell
+go test -race -count=1 -mod=readonly '-tags=integration,msisearchfixture' -timeout=2m -run '^TestMSINativeSearch$' ./scripts/internal/winmsi
+```
+
+若另需在已有标准原版客户端的机器上确认拒绝覆盖，须事先取得只读核验许可。
+Windows Installer 服务可能按需启动。`stock-workstation` 用于 Windows 10/11 x64，
+`stock-server` 用于非域控制器的 Windows Server x64。主机应有运行中的原服务、标准目录和状态目录，
+没有安装过此 Full 包。下例在已有原版的工作站构建并先自检。
+
+```powershell
+./scripts/build-windows-readback-lab.ps1 -Kit win-msi -Name msi-host-lab -HostCase stock-workstation
+```
+
+输出为 `observer-msi-host-check.exe`、`test-only.zip` 和本轮测试公钥。
+只在本机检查通过后传输前两项。目标机按上文独立核对可信来源、文件大小和摘要，另行取得
+本轮测试公钥。下例在已核对的测试目录用 `$key` 表示该公钥，对端为已有原版的服务器。
+
+```powershell
+$archive = (Resolve-Path -LiteralPath ./test-only.zip).Path
+& ./observer-msi-host-check.exe '-test.run=^Test(SignedMSIReadback|WindowsHostGate)$' '-test.timeout=160s' '-test.count=1' '-test.v' "-readback-zip=$archive" "-readback-key=$key" '-host-case=stock-server'
+if ($LASTEXITCODE) { throw 'host check failed' }
+```
+
+`TestWindowsHostGate` 和前述回读用例应全部通过且无跳过。
+[受限的原生搜索](../scripts/internal/winmsi/search_windows_test.go)只运行目录解析和 `AppSearch`，
+以新装上下文求值实际条件，不执行安装序列或自定义动作。禁止通过预填搜索结果、忽略平台条件或
+启动安装来替代该检查。预期两类原版主机均不满足空环境要求，服务器还不满足工作站条件。
+[本轮实测](../test/phase3c/HOST-GATE-2026-12-16.md)记录缺表、对照复现、修复和限制。
+真实登录、安装、切换、重启和无人值守仍按
 [AT11、AT12 补测步骤](../test/phase3c/LOCAL-2026-12-15.md)执行。
 
 另可从原版压缩包离线核对 amd64 和 arm64 两个文件。此项无需已安装的客户端。

@@ -181,6 +181,8 @@ jobs:
         run: go test -race -mod=readonly ./internal/windowsfull ./cmd/observer-agent-full ./cmd/observer-migrate ./internal/release ./cmd/observer-verify ./scripts/...
       - name: Check the MSI readback envelope with synthetic files
         run: go test -race -count=1 -mod=readonly '-tags=integration,msireadback,msiprepare' -run '^TestReadbackEnvelope$' ./scripts/internal/winmsi
+      - name: Exercise restricted MSI searches with synthetic locations
+        run: go test -race -count=1 -mod=readonly '-tags=integration,msisearchfixture' -timeout=2m -run '^TestMSINativeSearch$' ./scripts/internal/winmsi
       - name: Exercise migration interruption in an isolated Windows fixture
         run: go test -race -count=1 -timeout=3m -mod=readonly '-tags=integration,migrationlab' -run '^TestWindowsMigration(Interrupt|FailureBoundaries)$' ./cmd/observer-migrate
       - name: Validate isolated Full and Embedded measurement pipelines

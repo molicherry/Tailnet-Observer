@@ -6,7 +6,10 @@ param(
     [ValidatePattern('^[a-zA-Z0-9][a-zA-Z0-9_-]{0,60}$')]
     [string] $Kit,
     [ValidatePattern('^[a-zA-Z0-9][a-zA-Z0-9_-]{0,60}$')]
-    [string] $Name = 'msi-readback'
+    [string] $Name = 'msi-readback',
+    # Opt in only on a host with a running, standard original client.
+    [ValidateSet('stock-workstation','stock-server', IgnoreCase = $false)]
+    [string] $HostCase
 )
 
 $ErrorActionPreference = 'Stop'
@@ -48,7 +51,21 @@ try {
     # The builder generates an ephemeral test key and signs only a scratch copy.
     go test -race -count=1 -timeout=3m -mod=readonly $tags -run '^Test(ReadbackEnvelope|PrepareMSIReadback)$' $pkg -args "-unsigned-msi-dir=$source" "-msi-test-out=$dest" | Out-Host
     if ($LASTEXITCODE) { throw 'Test preparation failed.' }
-    $exe = Join-Path $dest 'observer-msi-check.exe'
+    $checker = 'observer-msi-check.exe'
+    $readerTags = '-tags=integration,msireadback'
+    $selection = '-test.run=^TestSignedMSIReadback$'
+    $required = @('TestSignedMSIReadback','TestSignedMSIReadback/PayloadChange','TestSignedMSIReadback/CachedDriverTrust')
+    $options = @()
+    if ($HostCase) {
+        $checker = 'observer-msi-host-check.exe'
+        $readerTags += ',msihostlab'
+        $selection = '-test.run=^Test(SignedMSIReadback|WindowsHostGate)$'
+        $required += 'TestWindowsHostGate'
+        $options += "-host-case=$HostCase"
+        go vet -mod=readonly $readerTags $pkg | Out-Host
+        if ($LASTEXITCODE) { throw 'Host check source verification failed.' }
+    }
+    $exe = Join-Path $dest $checker
     $zip = Join-Path $dest 'test-only.zip'
     $public = [IO.File]::ReadAllText((Join-Path $dest 'test-public.hex'))
     if ($public -cnotmatch '\A[0-9a-f]{64}\z' -or (Test-Path -LiteralPath $exe)) {
@@ -56,20 +73,27 @@ try {
     }
 
     # The second build must not include the signing test or the MSI builder.
-    go test -c -mod=readonly -trimpath -buildvcs=false '-tags=integration,msireadback' -o $exe $pkg | Out-Host
+    go test -c -mod=readonly -trimpath -buildvcs=false $readerTags -o $exe $pkg | Out-Host
     if ($LASTEXITCODE) { throw 'Readback checker build failed.' }
-    $symbols = @(go tool nm $exe | Select-String -Pattern 'winmsi\.(TestSignedMSIReadback|TestPrepareMSIReadback|writeDatabase|Build)$')
-    if ($LASTEXITCODE -or $symbols.Count -ne 1 -or $symbols[0].Line -cnotmatch '\.TestSignedMSIReadback$') {
+    $symbols = @(go tool nm $exe | Select-String -Pattern 'winmsi\.(TestSignedMSIReadback|TestWindowsHostGate|TestPrepareMSIReadback|writeDatabase|Build)$')
+    $expected = @($required | Where-Object { $_ -notmatch '/' })
+    if ($LASTEXITCODE -or $symbols.Count -ne $expected.Count) {
         throw 'Unexpected reader entry points.'
     }
+    foreach ($test in $expected) {
+        $pattern = '\.' + [regex]::Escape($test) + '$'
+        if (@($symbols | Where-Object { $_.Line -cmatch $pattern }).Count -ne 1) {
+            throw "Missing checker entry point $test"
+        }
+    }
 
-    $output = @(& $exe '-test.run=^TestSignedMSIReadback$' '-test.count=1' '-test.timeout=160s' '-test.v' "-readback-zip=$zip" "-readback-key=$public")
+    $output = @(& $exe $selection '-test.count=1' '-test.timeout=160s' '-test.v' "-readback-zip=$zip" "-readback-key=$public" @options)
     $result = $LASTEXITCODE
     $output | Write-Host
     if ($result -ne 0 -or $output[-1] -cne 'PASS' -or ($output -match '^\s*--- (FAIL|SKIP):')) {
         throw 'Readback failed. Do not transfer these files.'
     }
-    foreach ($test in 'TestSignedMSIReadback','TestSignedMSIReadback/PayloadChange','TestSignedMSIReadback/CachedDriverTrust') {
+    foreach ($test in $required) {
         $pattern = '^\s*--- PASS: ' + [regex]::Escape($test) + ' \('
         if (@($output -cmatch $pattern).Count -ne 1) { throw "Missing result for $test" }
     }

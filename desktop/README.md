@@ -84,6 +84,10 @@ go run -mod=readonly ./scripts/build-windows-full -desktop -arch arm64 -out win-
 go run -mod=readonly ./scripts/build-windows-full -desktop -arch amd64 -out win-msi -msi-wintun build/wintun-0.14.1.zip
 ```
 
+开发包的安装前提需要单独做[原生搜索检查](../docs/TESTING.md#windows-安装条件)。
+已知早先的 16 表版本在 `AppSearch` 阶段报错 2228，应从修正后的源码重建。
+详情见[复现记录](../test/phase3c/HOST-GATE-2026-12-16.md)。不可手工更改已验签的安装包。
+
 按 [ADR-0032](../docs/adr/0032-windows-installer-inventory.md)，成功打包后在 MSI 旁生成
 `Observer-Setup-x64.cdx.json`。先核对最终 MSI 中的表和内嵌 CAB，再记录 15 个成员的文件名、
 文件编号、未压缩长度和 SHA-256。安装器摘要取自本次完成的 MSI，驱动另标出原始压缩包摘要。

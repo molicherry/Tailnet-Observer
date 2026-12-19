@@ -75,6 +75,11 @@ func testPlan(t *testing.T) map[string]table {
 
 func TestIsolatedInstallation(t *testing.T) {
 	plan := testPlan(t)
+	sig, present := plan["Signature"]
+	if !present || sig.Keys != "Signature" || len(sig.Rows) != 0 ||
+		sig.Columns != "Signature FileName MinVersion MaxVersion MinSize MaxSize MinDate MaxDate Languages" {
+		t.Fatal("raw registry and directory searches require the empty MSI Signature table")
+	}
 	if len(plan["LaunchCondition"].Rows) != 3 || !strings.Contains(plan["LaunchCondition"].Rows[0][0], platform) {
 		t.Fatal("missing Windows 10/11 x64 check")
 	}

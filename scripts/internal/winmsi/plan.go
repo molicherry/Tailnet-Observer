@@ -1,5 +1,6 @@
 // Package winmsi describes an isolated, clean-host Windows developer MSI.
-// Building or validating the installer does not execute any installer action.
+// Building the installer and reading it back do not start an install session.
+// An opt-in Windows test checks AppSearch with a restricted MSI handle.
 package winmsi
 
 import (
@@ -142,6 +143,10 @@ func tables(files []file) []table {
 		{"ServiceControl", "ServiceControl Name Event Arguments Wait Component_", "s72 l255 i2 L255 I2 s72", "ServiceControl", [][]string{
 			{"VPN", "Tailscale", "161", "", "1", daemon},
 		}},
+		// AppSearch queries Signature even for raw registry values and
+		// directories. It needs the table, with no file signatures for
+		// these locators. Omitting it causes MSI error 2228.
+		{"Signature", "Signature FileName MinVersion MaxVersion MinSize MaxSize MinDate MaxDate Languages", "s72 s255 S20 S20 I4 I4 I4 I4 S255", "Signature", nil},
 		{"RegLocator", "Signature_ Root Key Name Type", "s72 i2 s255 S255 I2", "Signature_", [][]string{
 			{"ExistingPath", "2", `SYSTEM\CurrentControlSet\Services\Tailscale`, "ImagePath", "18"},
 			{"ServiceType", "2", `SYSTEM\CurrentControlSet\Services\Tailscale`, "Type", "18"},
