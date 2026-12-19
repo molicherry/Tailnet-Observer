@@ -23,13 +23,19 @@ import (
 	"github.com/molicherry/Tailnet-Observer/pkg/sdk"
 )
 
-type unreachableTestDialer struct{ calls atomic.Int32 }
+type unreachableTestDialer struct {
+	calls atomic.Int32
+	cause error
+}
 
 func (d *unreachableTestDialer) DialContext(_ context.Context, _ string, address string) (net.Conn, error) {
 	if address != "100.64.0.1:8080" {
 		return nil, sdk.ErrUntrustedTransport
 	}
 	d.calls.Add(1)
+	if d.cause != nil {
+		return nil, d.cause
+	}
 	return nil, sdk.ErrTailnetUnreachable
 }
 

@@ -49,19 +49,31 @@ func grantServer(t *testing.T, cfg *ContinuousConfig, change func(*ingest.Fallba
 }
 
 func TestLocalFallbackRequiresExactBoundApproval(t *testing.T) {
-	for _, fn := range []func(*ingest.FallbackGrant){
-		func(g *ingest.FallbackGrant) { g.Host = "other.example.test" },
-		func(g *ingest.FallbackGrant) { g.Agent = "other" },
-		func(g *ingest.FallbackGrant) { g.Namespace = "unrelated" },
-		func(g *ingest.FallbackGrant) { g.Token = strings.Repeat("0", 64) },
-		func(g *ingest.FallbackGrant) { g.Token = strings.Repeat("X", 64) },
+	for _, tc := range []struct {
+		name   string
+		change func(*ingest.FallbackGrant)
+	}{
+		{"host", func(g *ingest.FallbackGrant) { g.Host = "other.example.test" }},
+		{"agent", func(g *ingest.FallbackGrant) { g.Agent = "other" }},
+		{"namespace", func(g *ingest.FallbackGrant) { g.Namespace = "unrelated" }},
+		{"zero", func(g *ingest.FallbackGrant) { g.Token = strings.Repeat("0", 64) }},
+		{"encoding", func(g *ingest.FallbackGrant) { g.Token = strings.Repeat("X", 64) }},
 	} {
-		c, _ := continuousFixture(t)
-		c.FallbackHost = "upload.example.test"
-		issued := grantServer(t, &c, fn)
-		if token, err := requestGrant(t.Context(), &c); !errors.Is(err, errGrant) || token.IsSet() || issued.Load() != 1 {
-			t.Fatal("invalid grant accepted or not verified")
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			c, _ := continuousFixture(t)
+			c.FallbackHost = "upload.example.test"
+			issued := grantServer(t, &c, tc.change)
+			dials := &testDialStats{dialer: c.Policy.TailnetDialer}
+			c.Policy.TailnetDialer = dials
+			token, err := requestGrant(t.Context(), &c)
+			if !errors.Is(err, errGrant) || token.IsSet() {
+				t.Error("invalid grant not rejected")
+			}
+			if dials.attempts.Load() != 1 || dials.failed.Load() != 0 || issued.Load() != 1 {
+				t.Errorf("invalid grant test did not complete one exchange (dials=%d failed=%d timeouts=%d issued=%d)",
+					dials.attempts.Load(), dials.failed.Load(), dials.timeout.Load(), issued.Load())
+			}
+		})
 	}
 	c, _ := continuousFixture(t)
 	for _, host := range []string{"https://upload.example.test", "invalid", "*", "100.64.0.5", "x.ts.net", "foo.example.test:443"} {

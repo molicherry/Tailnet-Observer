@@ -402,6 +402,17 @@ Windows 还分别核对两份桌面联合清单。带原版驱动的安装器清
 
 ## Phase 3 本机回环对照
 
+依据 T17、T40、T77 和 AT06，区分注册前连接失败和服务端返回拒绝。
+[Lite 发送端](../internal/lite/continuous_test.go)的用例会主动取消以结束本轮。
+检查拨号次数、失败次数、超时次数与处理器收件次数。模拟不可达与超时均须保留原目标首批，
+HTTP 拒绝用例必须成功建连一次且收到一次注册。重放比较要求初始入库时间非零。
+备用授权的每个拒绝场景都要求模拟服务签发一次，同时确认客户端拒绝。
+详见[本轮记录](../test/phase3/LOOPBACK-2026-12-16.md#android-目录修复后的全仓复核)。
+
+```powershell
+go test -race -count=5 -timeout=2m -run '^(TestContinuousUnreachableBeforeRegistration|TestContinuousRejectionAndBackoff|TestReportPersistsAndRejectsConflictingReplay|TestLocalFallbackRequiresExactBoundApproval)$' ./internal/lite
+```
+
 Windows 上遇到回环连接超时，可从根目录单独运行以下用例。只传这两个标签。
 每次请求使用同一进程持有的独立临时监听器，不连接运行中的 Observer 或外部服务器。
 出现失败时保留结果，与[本机回归记录](../test/phase3/CHECKS-2026-12-15.md)按环境区分。
