@@ -3,6 +3,7 @@ module github.com/molicherry/Tailnet-Observer
 go 1.26.1
 
 require (
+	github.com/tailscale/go-winio v0.0.0-20231025203758-c4f33415bf55
 	github.com/tailscale/hujson v0.0.0-20261208193648-91791f591629
 	golang.org/x/crypto v0.59.0
 	golang.org/x/sys v0.50.0

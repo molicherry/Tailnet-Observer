@@ -21,6 +21,8 @@ Linux 的 [Full 开发包](../../docs/PHASE3A-FULL.md) 另带固定补丁的系�
 普通命令行不能使用该参数。详见 [ADR-0029](../../docs/adr/0029-windows-desktop-monitor.md)。
 [Embedded](../../docs/PHASE3B-EMBEDDED.md) 使用 Linux Server 的
 `embedded-issue ABSOLUTE_DIR NODE_ID` 本机签发，待审批的 `ec-` 身份与 Lite、Full 分开。
+另可用 `embedded-bootstrap ABSOLUTE_DIR NODE_ID` 签发十分钟一次性邀请，
+用 `embedded-cancel ABSOLUTE_DIR INVITATION_ID` 取消尚未兑换的邀请。兑换后按 `ec-` 申请批准、拒绝或撤销。
 配置只写入专用目录的私有文件，不能作为网页下载内容或日志。只读用户可在批准后选择该来源。
 
 按 [T53/T76 的独立授权说明](../../docs/TUNNEL.md)，Linux `observer_web` 构建可选
@@ -59,7 +61,7 @@ Linux 服务账号可运行 `collector-target`、`collector-list` 和 `collector
 可追加 `--week` 或 `--range FROM TO`，起止时间用 RFC3339 整点，`--source AGENT_ID` 放在最后。
 `doctor ABSOLUTE_DIR` 校验实际通路，方案 C 可显式加 `--browser-dns`。`lite-diagnostics ABSOLUTE_DIR`
 汇总当前诊断，详见[运行手册](../../docs/PRIVATE-RUNTIME.md#基础诊断和自检)。
-旧版常驻采集器可以继续上报。新版 Server 首次启动时将旧监控库备份至原版本并升级至 v4，采集授权库独立备份并升级至 v2。回退需要
+旧版常驻采集器可以继续上报。新版 Server 首次启动时将旧监控库备份至原版本并升级至 v4，采集授权库独立备份并升级至 v3。回退需要
 [一致状态备份](../../docs/SYSTEMD.md#更新停止和恢复)。
 
 按 [ADR-0011](../../docs/adr/0011-attended-service-pairing.md)，首次安装方案 A 时也可运行

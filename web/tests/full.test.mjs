@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { project, modeName } from '../src/model.ts'
 import { sourceRoute } from '../src/api.ts'
 import { joinCommand } from '../src/collectors.ts'
-import { validReport, metrics, countText, day, hour, minute } from '../src/history.ts'
+import { validReport, metrics, countText, rttText, day, hour, minute } from '../src/history.ts'
 
 const source = 'fc-' + 'f'.repeat(32)
 const lite = 'lc-' + 'c'.repeat(32)
@@ -71,6 +71,22 @@ test('Full traffic enforces source, bounded windows, exact integers and observed
     limited: false, change_count: 0, changes: [], traffic, totals_ms: { gap: day },
     hours_ms: Array.from({ length: 24 }, () => ({ gap: hour })), minutes_ms: Array.from({ length: 60 }, () => ({ gap: minute })) }
   assert.equal(validReport(r, 'collector', link), true)
+  const probe = { at: at(3000), method: 'disco', trigger: 'direct_to_derp', outcome: 'received',
+    path: 'derp', attempt: 2, hourly_session: 3, rtt_ms: 12.5 }
+  const timeout = { ...probe, at: at(1000), attempt: 1, outcome: 'timeout', path: 'unknown', rtt_ms: null }
+  const observed = { ...r, probes: [timeout, probe] }
+  assert.equal(validReport(observed, 'collector', link), false)
+  assert.equal(validReport(observed, 'collector', link, day, undefined, true), true)
+  assert.equal(rttText(0.004), '<0.1 ms')
+  assert.equal(rttText(12.54), '12.5 ms')
+  assert.equal(rttText(null), '—')
+  assert.equal(rttText(0), '—')
+  for (const wrong of [
+    [probe, timeout], Array(257).fill(probe), [{ ...probe, path: 'untrusted' }],
+    [{ ...probe, trigger: 'constructor' }], [{ ...probe, rtt_ms: 0 }], [{ ...probe, rtt_ms: Infinity }],
+    [{ ...probe, at: at(day + 1) }], [{ ...probe, hourly_session: 13 }], [{ ...probe, trigger: 'focus' }],
+    [{ ...timeout, path: 'direct_ipv4' }], [{ ...timeout, rtt_ms: 0 }], [{ ...probe, address: 'unexpected' }],
+  ]) assert.equal(validReport({ ...observed, probes: wrong }, 'collector', link, day, undefined, true), false)
   assert.equal(validReport(r, 'collector', { ...link, core: false }), false)
   assert.equal(countText('18446744073709551615'), '18,446,744,073,709,551,615')
   assert.equal(countText('0'), '0')

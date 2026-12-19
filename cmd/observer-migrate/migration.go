@@ -55,6 +55,7 @@ func (s stamp) live(now stamp) bool {
 
 type policy struct {
 	DNS, Routes, SSH, Shields, MagicDNS bool
+	Unattended                          bool `json:",omitempty"`
 }
 
 // IDs are only compared locally. Neither the journal nor the status command

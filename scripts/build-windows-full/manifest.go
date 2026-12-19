@@ -20,9 +20,13 @@ const devVersion = release.WindowsDevelopment
 
 // Only artifacts selected in code enter this local development directory.
 // Never bundle a profile, host driver, signing identity or installed service.
-func recordBuild(ctx context.Context, src, out, arch string, desktop bool) error {
+func recordBuild(ctx context.Context, src, out, arch string, desktop bool, programs []component, migration bool) error {
 	var record strings.Builder
-	fmt.Fprintf(&record, "Tailnet Observer Windows Full %s %s\nPrivate development build. Unsigned. No driver, installer or release approval.\n", arch, devVersion)
+	version, detail := devVersion, "No driver, installer or release approval."
+	if migration {
+		version, detail = release.WindowsMigration, "Isolated migration candidate. Verified Wintun 0.14.1. No installer or release approval."
+	}
+	fmt.Fprintf(&record, "Tailnet Observer Windows Full %s %s\nPrivate development build. Unsigned. %s\n", arch, version, detail)
 	fmt.Fprintf(&record, "Toolchain %s\nUpstream %s\nRevision %s\nModule %s\n", pinned.OfficialGo, pinned.OfficialModule, pinned.OfficialRevision, pinned.OfficialSum)
 	fmt.Fprintf(&record, "Core and CLI %s (%s)\n", release.WindowsCoreLong, release.WindowsCoreShort)
 	for _, name := range pinned.OfficialPatches() {
@@ -32,7 +36,7 @@ func recordBuild(ctx context.Context, src, out, arch string, desktop bool) error
 		}
 		fmt.Fprintf(&record, "Patch %x  %s\n", sha256.Sum256(bytes.ReplaceAll(raw, []byte("\r\n"), []byte("\n"))), name)
 	}
-	for _, c := range components(src, desktop) {
+	for _, c := range programs {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -79,5 +83,5 @@ func recordBuild(ctx context.Context, src, out, arch string, desktop bool) error
 			return err
 		}
 	}
-	return release.Prepare(ctx, out, release.Target{Version: devVersion, Arch: arch})
+	return release.Prepare(ctx, out, release.Target{Version: version, Arch: arch})
 }

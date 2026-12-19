@@ -1,0 +1,84 @@
+diff --git a/core/lib.go b/core/lib.go
+index d70f76e..bae92d4 100644
+--- a/core/lib.go
++++ b/core/lib.go
+@@ -3,12 +3,14 @@
+ package core
+ 
+ import (
++	"context"
+ 	"core/platform"
+ 	t "core/tun"
+ 	"encoding/json"
+ 	"errors"
+ 	"fmt"
+ 	"net"
++	"net/netip"
+ 	"strings"
+ 	"sync"
+ 	"sync/atomic"
+@@ -118,6 +120,7 @@ var (
+ // interface-name, routing-mark and tfo, as it always has under CMFA.
+ // A refused protect never fails the dial: the socket waits for the next VPN.
+ func init() {
++	dialer.ObserverProtectedUnderlay = observerProtectedUnderlay
+ 	dialer.DefaultSocketHook = func(network, address string, conn syscall.RawConn) error {
+ 		if platform.ShouldBlockConnection() {
+ 			return errBlocked
+@@ -204,8 +207,41 @@ func handleStartTun(callbacks TunCallbacks, fd int, stack, address, dns, options
+ var (
+ 	dnsUpdateMu  sync.Mutex
+ 	dnsUpdateSeq atomic.Uint64
++	observerDNS  atomic.Pointer[observerResolver]
+ )
+ 
++type observerResolver struct {
++	seq uint64
++	ip  netip.Addr
++}
++
++// The normal hook may defer a rejected socket until the next activation.
++// Observer must instead fail the connect unless this very socket is protected
++// now, by the same active host, before the cached network has changed.
++func observerProtectedUnderlay(ctx context.Context) (netip.Addr, func(syscall.RawConn) error) {
++	th, dns := activeTunHandler.Load(), observerDNS.Load()
++	if ctx.Err() != nil || th == nil || dns == nil || !dns.ip.IsValid() || !th.mu.TryRLock() {
++		return netip.Addr{}, nil
++	}
++	cb, started := th.callbacks, th.listener != nil
++	th.mu.RUnlock()
++	if cb == nil || !started {
++		return netip.Addr{}, nil
++	}
++	current := func() bool {
++		return ctx.Err() == nil && activeTunHandler.Load() == th && dns.seq == dnsUpdateSeq.Load() && observerDNS.Load() == dns
++	}
++	if !current() {
++		return netip.Addr{}, nil
++	}
++	return dns.ip, func(raw syscall.RawConn) error {
++		if !current() || platform.ShouldBlockConnection() || protectSocket(raw, cb.Protect) != socketProtected || !current() {
++			return errBlocked
++		}
++		return nil
++	}
++}
++
+ func handleUpdateDns(value string) {
+ 	// mihomo turns the [""] that Split returns for no servers into a "udp://:"
+ 	// nameserver, which keeps the system resolver off its default fallback.
+@@ -220,6 +256,14 @@ func handleUpdateDns(value string) {
+ 		if seq != dnsUpdateSeq.Load() {
+ 			return
+ 		}
++		endpoint := &observerResolver{seq: seq}
++		for _, value := range addr {
++			if ip, err := netip.ParseAddr(strings.TrimSpace(value)); err == nil && ip.IsGlobalUnicast() && !ip.Is4In6() && ip.Zone() == "" {
++				endpoint.ip = ip
++				break
++			}
++		}
++		observerDNS.Store(endpoint)
+ 		log.Infoln("[DNS] updateDns %s", value)
+ 		dns.UpdateSystemDNS(addr)
+ 		dns.FlushCacheWithDefaultResolver()

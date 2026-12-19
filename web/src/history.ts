@@ -41,6 +41,46 @@ export interface Traffic {
   event_gaps: number
 }
 
+export const triggers = { direct_to_derp: '直连转为持续 DERP', high_rtt: '连续延迟升高', focus: '重点链路采样' } as const
+export const outcomes = { received: '收到回应', timeout: '超时', unavailable: '无法测量', canceled: '已取消' } as const
+export interface Probe {
+  at: string
+  method: 'disco'
+  trigger: keyof typeof triggers
+  outcome: keyof typeof outcomes
+  path: PathKind
+  attempt: number
+  hourly_session: number
+  rtt_ms: number | null
+}
+
+export function rttText(ms: number | null) {
+  if (ms === null || !Number.isFinite(ms) || ms <= 0 || ms > 3000) return '—'
+  return ms < 0.1 ? '<0.1 ms' : +(ms.toFixed(1)) + ' ms'
+}
+
+function validProbes(r: HistoryReport, allowed: boolean) {
+  if (r.probes === undefined) return r.probes_limited === undefined
+  if (!allowed || r.observer_server || r.aggregated || !r.traffic ||
+      !Array.isArray(r.probes) || !r.probes.length || r.probes.length > 256 ||
+      (r.probes_limited !== undefined && (typeof r.probes_limited !== 'boolean' || r.probes_limited && r.probes.length !== 256))) return false
+  let last = Date.parse(r.start)
+  const end = Date.parse(r.end)
+  return r.probes.every(p => {
+    if (!p || Object.keys(p).length !== 8 || typeof p.at !== 'string' || p.method !== 'disco' ||
+        typeof p.trigger !== 'string' || !Object.hasOwn(triggers, p.trigger) ||
+        typeof p.outcome !== 'string' || !Object.hasOwn(outcomes, p.outcome) ||
+        !Number.isInteger(p.attempt) || p.attempt < 1 || p.attempt > (p.trigger === 'focus' ? 1 : 3) ||
+        !Number.isInteger(p.hourly_session) || p.hourly_session < 1 || p.hourly_session > 12) return false
+    const at = Date.parse(p.at)
+    if (!Number.isFinite(at) || at < last || at > end) return false
+    last = at
+    if (p.outcome !== 'received') return p.path === 'unknown' && p.rtt_ms === null
+    return (p.path === 'unknown' || transports.includes(p.path)) &&
+      typeof p.rtt_ms === 'number' && Number.isFinite(p.rtt_ms) && p.rtt_ms > 0 && p.rtt_ms <= 3000
+  })
+}
+
 function validCount(value: string) {
   return typeof value === 'string' && /^(0|[1-9][0-9]{0,19})$/.test(value) && BigInt(value) <= 18446744073709551615n
 }
@@ -74,6 +114,8 @@ function validTraffic(t: Traffic, start: number, end: number, limit: number) {
 
 export interface HistoryReport {
   traffic?: Traffic
+  probes?: Probe[]
+  probes_limited?: boolean
   aggregated?: boolean
   finding?: import('./model').Finding
   source: string
@@ -145,9 +187,9 @@ function validBucket(d: Durations, width: number) {
 }
 
 // Late responses or a partial response must never populate a different direction.
-export function validReport(r: HistoryReport, source: string, link: Link, width = day, start?: number) {
+export function validReport(r: HistoryReport, source: string, link: Link, width = day, start?: number, embedded = false) {
   const hours = width / hour
-  if (!Number.isInteger(hours) || hours < 1 || hours > 365 * 24 || !r) return false
+  if (!Number.isInteger(hours) || hours < 1 || hours > 365 * 24 || !r || !validProbes(r, embedded)) return false
   const max = r.aggregated ? 512 * hours : hours > 24 ? 24576 : 4096
   if (link.core && !r.aggregated) {
     if (!r.traffic || !validTraffic(r.traffic, Date.parse(r.start), Date.parse(r.end), max)) return false

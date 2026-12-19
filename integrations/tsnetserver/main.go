@@ -53,7 +53,7 @@ func run(ctx context.Context, args []string) (err error) {
 			return joinLite(ctx, args[1], args[2:])
 		case "full-join", "full-run", "full-check", "full-inspect":
 			return fullCommand(ctx, args)
-		case "collector-list", "collector-target", "collector-approve", "collector-deny", "collector-revoke", "embedded-issue":
+		case "collector-list", "collector-target", "collector-approve", "collector-deny", "collector-revoke", "embedded-issue", "embedded-bootstrap", "embedded-cancel":
 			return manageCollectors(ctx, args)
 		case "web-approve":
 			if len(args) != 3 || !localRoot(args[1]) {
@@ -174,7 +174,7 @@ func run(ctx context.Context, args []string) (err error) {
 			"Linux full-join ABSOLUTE_DIR SERVER_IP SERVER_NODE_ID TAILNET_ID [--https DOMAIN] | full-run or full-check ABSOLUTE_DIR | full-inspect NODE_ID TAILNET_ID | " +
 			"doctor ABSOLUTE_DIR [--browser-dns] | lite-diagnostics ABSOLUTE_DIR [--source AGENT_ID] | " +
 			"lite-collectors ABSOLUTE_DIR [--list] | lite-history ABSOLUTE_DIR [PEER_ID] [--week | --range FROM TO] [--source AGENT_ID] | lite-links ABSOLUTE_DIR [--list] [--source AGENT_ID] | " +
-			"collector-list or collector-target ABSOLUTE_DIR | collector-approve or collector-deny or collector-revoke ABSOLUTE_DIR COLLECTOR_ID | embedded-issue ABSOLUTE_DIR NODE_ID | " +
+			"collector-list or collector-target ABSOLUTE_DIR | collector-approve or collector-deny or collector-revoke ABSOLUTE_DIR COLLECTOR_ID | embedded-issue or embedded-bootstrap ABSOLUTE_DIR NODE_ID | embedded-cancel ABSOLUTE_DIR INVITATION_ID | " +
 			"web-approve ABSOLUTE_DIR FINGERPRINT | live-check | field-host | field-host-c | field-cert-check DOMAIN | field-cert-check-c DOMAIN | field-plan [--https DOMAIN [--ipv6]] | " +
 			"field-send [--https DOMAIN [--ipv6]] | field-auto PLUGIN_DIR SERVER_ID NAME REMOTE_FILE SHA256 [--https DOMAIN [--ipv6]]")
 	}

@@ -1,6 +1,7 @@
 // Command observer-migrate switches a supported Linux host from the original
-// system service to an independently enrolled Full core. On Windows it only
-// checks the source installation. No SDK, collector or server can invoke it.
+// system service to an independently enrolled Full core. Standard Windows
+// builds only inventory the source. The dedicated trial build registers an
+// explicit local entry point. No SDK, collector or server can invoke it.
 package main
 
 import (
@@ -21,6 +22,8 @@ import (
 const windowsUsage = "observer-migrate.exe check-original (Windows read-only inventory, exit 3 means migration is blocked)"
 
 var errReadOnly = errors.New("migration blocked, read-only inventory only")
+
+var windowsTrialEntry func([]string, io.Writer) error
 
 const usage = `observer-migrate (Linux amd64, local administrator only)
   check-original  (read-only, before staging)
@@ -74,6 +77,13 @@ func platformCommand(goos string, args []string) (command, bool) {
 }
 
 func main() {
+	if windowsTrialEntry != nil && len(os.Args) > 1 && os.Args[1] == "windows" {
+		if err := windowsTrialEntry(os.Args[2:], os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, "observer-migrate:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	help := usage
 	if runtime.GOOS == "windows" {
 		help = windowsUsage

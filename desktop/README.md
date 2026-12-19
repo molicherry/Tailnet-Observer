@@ -111,10 +111,12 @@ if ($LASTEXITCODE) { throw 'build failed' }
 ```
 
 退出码 3 表示已完成检查，迁移仍受阻。1 表示检查或报告失败，2 表示命令不支持。
-Windows 版只开放 `check-original`。报告区分服务配置、运行进程、磁盘程序的固定版本与缓存签名、
+普通 Windows 构建只开放 `check-original`。报告区分服务配置、运行进程、磁盘程序的固定版本与缓存签名、
 原版状态文件属性、Full 目录冲突。访问被拒绝和未找到分开报告，程序绝不读取或解封原版状态。
 版本处于支持范围不能证明当前进程与文件一致，也不能用于放行安装或保留身份。
-本版尚无可用于宿主机的 Windows 自动迁移执行器。已有原版的机器应保持原状。
+隔离验证可使用[离线测试包](../deploy/full/WINDOWS-MIGRATION.md#windows-server-可执行的检查)。
+[独立迁移构建](../deploy/full/WINDOWS-MIGRATION.md)另提供限时切换与本地恢复。
+它不与 MSI 混用。尚缺正式签名及 Windows 10/11 x64 实机验证。已有原版的业务机器保持原状。
 
 ## 私网接入
 

@@ -80,6 +80,8 @@ func NewPrivateHandler(db *storage.Store, cfg PrivateConfig) (http.Handler, erro
 		mux.HandleFunc("POST /api/v1/collectors/full/verify", api.enroll)
 		mux.HandleFunc("POST /api/v1/collectors/full/request", api.enroll)
 		mux.HandleFunc("POST /api/v1/collectors/embedded/verify", api.enroll)
+		mux.HandleFunc("POST /api/v1/collectors/embedded/bootstrap", api.embeddedEnrollment)
+		mux.HandleFunc("POST /api/v1/collectors/embedded/bootstrap-state", api.embeddedEnrollment)
 		mux.HandleFunc("GET /api/v1/collectors", api.collectors)
 		mux.HandleFunc("GET /api/v1/collectors/{agent}/links", api.currentLinks)
 		mux.HandleFunc("GET /api/v1/collectors/{agent}/topology", api.currentLinks)
@@ -240,9 +242,17 @@ func submitSnapshot(w http.ResponseWriter, r *http.Request, db *storage.Store, l
 		writeError(w, storage.ErrConflict)
 		return
 	}
-	if !ingest.ValidBatchForChannel(b, ns.Channel) || ((ingest.CoreCollector(writer.agent) || b.Node.CoreRef != "") && (writer.access == nil || authorized != nil)) {
+	core := ingest.CoreCollector(writer.agent) || b.Node.CoreRef != ""
+	if !ingest.ValidBatchForChannel(b, ns.Channel) || core && (writer.access == nil ||
+		authorized != nil && (!ingest.EmbeddedCollector(writer.agent) || b.Node.AgentMode != protocol.AgentModeEmbedded)) {
 		http.Error(w, "invalid collector snapshot", http.StatusBadRequest)
 		return
+	}
+	for _, event := range b.Events {
+		if event.Event == protocol.EventProbeCompleted && event.TargetNodeID == ns.ServerNodeID {
+			http.Error(w, "invalid diagnostic target", http.StatusBadRequest)
+			return
+		}
 	}
 	if len(b.Events) > 1 && !limit.consume(writer.agent, time.Now(), len(b.Events)-1) {
 		w.Header().Set("Retry-After", "1")

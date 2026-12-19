@@ -26,13 +26,15 @@ func main() {
 	arch := flag.String("arch", "amd64", "windows arch: amd64 or arm64")
 	gui := flag.Bool("desktop", false, "also compile the prepared local desktop frontend")
 	driver := flag.String("msi-wintun", "", "build a clean-host test MSI using the pinned original Wintun 0.14.1 zip")
+	trial := flag.String("migration-wintun", "", "build separate x64 trial and recovery directories with the pinned Wintun zip (no MSI)")
+	public := flag.String("migration-pub", "", "optional Ed25519 PUBLIC KEY PEM file for recovery, omission disables live trials")
 	flag.Parse()
 	if flag.NArg() != 0 || *name == "" {
 		flag.Usage()
 		os.Exit(2)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-	err := build(ctx, *name, *arch, *gui, *driver)
+	err := buildWindows(ctx, *name, *arch, *gui, *driver, *trial, *public)
 	stop()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "build Windows Full:", err)
@@ -118,6 +120,17 @@ func target(name, arch string) (string, error) {
 }
 
 func build(parent context.Context, name, arch string, desktop bool, driver string) (err error) {
+	return buildWindows(parent, name, arch, desktop, driver, "", "")
+}
+
+func buildWindows(parent context.Context, name, arch string, desktop bool, driver, trial, public string) (err error) {
+	if public != "" && trial == "" || trial != "" && (driver != "" || arch != "amd64" || !desktop || runtime.GOOS != "windows" || runtime.GOARCH != "amd64") {
+		return errors.New("migration requires a separate Windows x64 desktop build, without MSI")
+	}
+	key, err := readReleasePublicKey(public)
+	if err != nil {
+		return err
+	}
 	if driver != "" && (arch != "amd64" || !desktop || runtime.GOOS != "windows" || runtime.GOARCH != "amd64") {
 		return errors.New("MSI requires -desktop, an x64 target and a native Windows x64 build host")
 	}
@@ -159,7 +172,19 @@ func build(parent context.Context, name, arch string, desktop bool, driver strin
 		return err
 	}
 	env := []string{"GOOS=windows", "GOARCH=" + arch, "GOAMD64=v1", "GOARM64=v8.0", "CGO_ENABLED=0"}
-	for _, c := range components(src, desktop) {
+	root := out
+	programs := components(src, desktop)
+	if trial != "" {
+		out = filepath.Join(root, "Full")
+		if err := os.Mkdir(out, 0755); err != nil {
+			return err
+		}
+		programs[0].tags = release.WindowsTrialTags
+		if err := pinned.Run(ctx, src, env, nil, os.Stdout, "go", "test", "-mod=readonly", "-tags="+release.WindowsTrialTags, "-count=1", "-run", "^TestObserverWindowsTrial$", "./cmd/tailscaled"); err != nil {
+			return err
+		}
+	}
+	for _, c := range programs {
 		fmt.Println("Building Windows", arch, c.file)
 		file := filepath.Join(out, c.file)
 		ld := linkerFlags(c)
@@ -170,8 +195,19 @@ func build(parent context.Context, name, arch string, desktop bool, driver strin
 			return fmt.Errorf("%s: %w", c.file, err)
 		}
 	}
-	if err := recordBuild(ctx, src, out, arch, desktop); err != nil {
+	if trial != "" {
+		if err := winmsi.StageDriver(ctx, trial, out); err != nil {
+			return err
+		}
+		if err := buildRecovery(ctx, root, key, env); err != nil {
+			return err
+		}
+	}
+	if err := recordBuild(ctx, src, out, arch, desktop, programs, trial != ""); err != nil {
 		return err
+	}
+	if trial != "" {
+		out = root
 	}
 	if driver != "" {
 		msi := filepath.Join(filepath.Dir(out), "installer")

@@ -298,6 +298,9 @@ func seedCore(t *testing.T, db *storage.Store, id string, ns protocol.NamespaceB
 		if err := cursor.Attach(b, f); err != nil {
 			t.Fatal(err)
 		}
+		if ingest.EmbeddedCollector(id) && i == 2 {
+			seedProbeHistory(t, b, peer)
+		}
 		if _, err := db.Ingest(t.Context(), b); err != nil {
 			t.Fatal(err)
 		}
@@ -306,6 +309,40 @@ func seedCore(t *testing.T, db *storage.Store, id string, ns protocol.NamespaceB
 		save(i, start.Add(time.Duration(i)*30*time.Second))
 	}
 	return func() { save(3, time.Now().UTC()) }
+}
+
+func seedProbeHistory(t *testing.T, b *protocol.TelemetryBatch, peer string) {
+	t.Helper()
+	n, k := &b.Node, &b.IdempotencyKey
+	n.ProbeMode = protocol.ProbeModeAdaptive
+	n.Capabilities.CanRunActiveRTTProbe = true
+	d := n.LatestDiagnostic
+	d.Capabilities = n.Capabilities
+	if len(b.Events) != 0 {
+		t.Fatal("browser probe fixture collided with a path change")
+	}
+	for i, outcome := range []string{ingest.ProbeTimeout, ingest.ProbeReceived} {
+		if i > 0 {
+			k.Sequence++
+		}
+		age := time.Duration(5-i*4) * time.Second
+		e := protocol.Event{
+			SchemaVersion: b.SchemaVersion, AgentID: k.AgentID, InstanceID: k.InstanceID, SessionID: k.SessionID, Sequence: k.Sequence,
+			TailnetID: n.Binding.TailnetID, SourceNodeID: n.Binding.NodeID, TargetNodeID: peer, CounterSourceID: n.Core.SourceID,
+			ObservedAt: d.CapturedAt.Add(-age), MonotonicOffsetNS: d.MonotonicOffsetNS - age.Nanoseconds(), Event: protocol.EventProbeCompleted,
+			Severity: protocol.SeverityInfo, Source: protocol.SourceProbed, Confidence: protocol.ConfidenceHigh, ReasonCode: ingest.ProbeReasonDERP,
+			Attributes: map[string]string{"method": "disco", "attempt": fmt.Sprint(i + 1), "hourly_session": "3", "path": string(protocol.PathTypeUnknown), "outcome": outcome},
+		}
+		if outcome == ingest.ProbeReceived {
+			ms := 17.25
+			e.RTTMs = &ms
+			e.Attributes["path"] = string(protocol.PathTypeDirectIPv4)
+		}
+		b.Events = append(b.Events, e)
+	}
+	if !ingest.ValidBatchForChannel(b, d.TransportMode) {
+		t.Fatal("invalid Embedded browser diagnostic batch")
+	}
 }
 
 func seedBrowser(t *testing.T, db *storage.Store, cfg server.PrivateConfig, start time.Time, liveSequence int) {

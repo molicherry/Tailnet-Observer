@@ -18,8 +18,8 @@ import (
 	"github.com/molicherry/Tailnet-Observer/pkg/sdk"
 )
 
-func validFallback(host, private string) bool {
-	return (runtime.GOOS == "windows" || runtime.GOOS == "linux") && protocol.ValidTunnelHost(host) && !strings.EqualFold(host, private)
+func validFallback(host, private string, protected bool) bool {
+	return (protected || runtime.GOOS == "windows" || runtime.GOOS == "linux") && protocol.ValidTunnelHost(host) && !strings.EqualFold(host, private)
 }
 
 var errGrant = errors.New("private fallback authorization unavailable")
@@ -35,8 +35,9 @@ type deliveryState struct {
 	now                         func() time.Time
 }
 type deliveryResult struct {
-	err    error
-	notice string
+	private bool
+	err     error
+	notice  string
 }
 
 func newDelivery(session string) *deliveryState {
@@ -72,7 +73,11 @@ func requestGrant(ctx context.Context, c *ContinuousConfig) (protocol.SecretStri
 		return empty, errGrant
 	}
 	defer client.CloseIdleConnections()
-	body, err := json.Marshal(map[string]string{"host": c.FallbackHost})
+	field := "host"
+	if ingest.EmbeddedCollector(c.AgentID) {
+		field = "embedded_host"
+	}
+	body, err := json.Marshal(map[string]string{field: c.FallbackHost})
 	if err != nil {
 		return empty, errGrant
 	}
@@ -113,7 +118,7 @@ func eventAt(now time.Time, msg string) string { return now.UTC().Format(time.RF
 
 func (s *deliveryState) onPrivate(ctx context.Context, c *ContinuousConfig) deliveryResult {
 	now := s.now()
-	var result deliveryResult
+	result := deliveryResult{private: true}
 	if s.controller != nil {
 		if s.controller.ActiveChannel() == sdk.ChannelAuthorizedPublicFallback {
 			result.notice = eventAt(now, "Lite private Tailnet delivery recovered")
@@ -163,9 +168,9 @@ func (s *deliveryState) deliver(ctx context.Context, c *ContinuousConfig, b prot
 		s.scrub()
 	}
 	_, err := Report(ctx, c.Policy, c.Token, b)
-	if b.Node.AgentMode == protocol.AgentModeFull || b.Node.AgentMode == protocol.AgentModeEmbedded || b.Node.CoreRef != "" {
+	if !eligibleMode(c, b) {
 		s.scrub()
-		return deliveryResult{err: err}
+		return deliveryResult{err: err, private: err == nil}
 	}
 	if err == nil {
 		return s.onPrivate(ctx, c)
@@ -174,7 +179,14 @@ func (s *deliveryState) deliver(ctx context.Context, c *ContinuousConfig, b prot
 	if d.Channel != sdk.ChannelAuthorizedPublicFallback {
 		return deliveryResult{err: err}
 	}
-	return s.upload(ctx, b, d, send)
+	return s.upload(ctx, c, b, d, send)
+}
+
+func eligibleMode(c *ContinuousConfig, b protocol.TelemetryBatch) bool {
+	if ingest.EmbeddedCollector(c.AgentID) {
+		return b.Node.AgentMode == protocol.AgentModeEmbedded && c.EmbeddedNetwork != nil && c.FallbackHost != ""
+	}
+	return !ingest.FullCollector(c.AgentID) && b.Node.AgentMode == protocol.AgentModeLite && b.Node.CoreRef == ""
 }
 
 func (s *deliveryState) afterFailure(ctx context.Context, c *ContinuousConfig, b protocol.TelemetryBatch, err error) sdk.FallbackDecision {
@@ -196,7 +208,7 @@ func (s *deliveryState) afterFailure(ctx context.Context, c *ContinuousConfig, b
 	return s.controller.RecordTailnetFailure(sdk.FailureNetworkUnreach)
 }
 
-func (s *deliveryState) upload(ctx context.Context, b protocol.TelemetryBatch, d sdk.FallbackDecision, send batchSubmitter) deliveryResult {
+func (s *deliveryState) upload(ctx context.Context, c *ContinuousConfig, b protocol.TelemetryBatch, d sdk.FallbackDecision, send batchSubmitter) deliveryResult {
 	var result deliveryResult
 	now := s.now()
 	if d.SwitchedToFallback {
@@ -204,8 +216,21 @@ func (s *deliveryState) upload(ctx context.Context, b protocol.TelemetryBatch, d
 	}
 	limited, cancel := context.WithDeadline(ctx, s.expires)
 	defer cancel()
-	public, err := sdk.NewVerifiedHTTPClient(sdk.DialPolicyConfig{TransportMode: protocol.TransportModeTunnelPublicFallback,
-		ServerBaseURL: "https://" + s.host, PublicFallback: s.controller, TailnetDialer: &net.Dialer{Timeout: 10 * time.Second}, Timeout: 15 * time.Second})
+	if !eligibleMode(c, b) || !s.authorized(c, b, now) || d.Channel != sdk.ChannelAuthorizedPublicFallback || limited.Err() != nil {
+		return deliveryResult{err: errBackupDelivery}
+	}
+	policy := sdk.DialPolicyConfig{TransportMode: protocol.TransportModeTunnelPublicFallback,
+		ServerBaseURL: "https://" + s.host, PublicFallback: s.controller, Timeout: 15 * time.Second}
+	if ingest.EmbeddedCollector(c.AgentID) {
+		dialer, resolve, err := c.EmbeddedNetwork(limited)
+		if err != nil || dialer == nil || resolve == nil || limited.Err() != nil {
+			return deliveryResult{err: errBackupDelivery, notice: eventAt(now, "Lite protected fallback unavailable. Retaining queue for private retry")}
+		}
+		policy.TailnetDialer, policy.ResolveHost = dialer, resolve
+	} else {
+		policy.TailnetDialer = &net.Dialer{Timeout: 10 * time.Second}
+	}
+	public, err := sdk.NewVerifiedHTTPClient(policy)
 	if err == nil {
 		defer public.CloseIdleConnections()
 		_, err = send(limited, public, s.token, b)

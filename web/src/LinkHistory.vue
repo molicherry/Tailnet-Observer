@@ -6,6 +6,7 @@ import { day, hour, duration, label, metrics, series, validReport, type HistoryR
 import { modeName, timeText, type Link } from './model'
 import HistoryTrend from './HistoryTrend.vue'
 import CoreTraffic from './CoreTraffic.vue'
+import ProbeHistory from './ProbeHistory.vue'
 
 const props = defineProps<{ source: string; agent: string; sourceName: string; targetName: string; link: Link; refreshed: string }>()
 const mode = computed(() => props.link.core ? modeName({ agent_id: props.agent }) : 'Lite')
@@ -78,7 +79,7 @@ async function refresh() {
         : `links/${target}/history/range/${selected.from / 1000}/${selected.until / 1000}`)
     const data = await request<HistoryReport>(route, undefined, undefined, controller.signal)
     if (controller.signal.aborted) return
-    if (!validReport(data, props.source, props.link, width.value, typeof selected === 'string' ? undefined : selected.from)) throw new ApiError(502)
+    if (!validReport(data, props.source, props.link, width.value, typeof selected === 'string' ? undefined : selected.from, mode.value === 'Embedded')) throw new ApiError(502)
     report.value = data
     if (page.value >= pages.value) page.value = 0
     message.value = ''
@@ -164,6 +165,7 @@ onUnmounted(() => {
         </div>
       </dl>
       <CoreTraffic v-if="report.traffic" :key="report.start" :mode="mode" :traffic="report.traffic" :monitor="link.observer_server"/>
+      <ProbeHistory v-if="mode === 'Embedded' && !link.observer_server && !report.aggregated" :samples="report.probes ?? []" :limited="report.probes_limited"/>
       <p v-else-if="link.core && report.aggregated" class="history-message">小时汇总只保留选路时长。查看分路径流量和核心事件，请选择最近 7 天内的原始记录。</p>
       <div class="history-events">
         <div class="event-head">

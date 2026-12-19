@@ -5,9 +5,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"encoding/json"
-	"errors"
-	"io"
 	"net"
 	"net/http"
 	"net/netip"
@@ -16,11 +13,8 @@ import (
 	"time"
 
 	"github.com/molicherry/Tailnet-Observer/internal/full"
-	"github.com/molicherry/Tailnet-Observer/pkg/protocol"
 	"golang.org/x/sys/unix"
 )
-
-var errLocal = errors.New("the expected local daemon or its read-only API is unavailable")
 
 func verifyProcess(u unit, patched bool, port string) error {
 	path := oldBinary
@@ -74,31 +68,6 @@ func connectLocal(ctx context.Context, path string, pid int) (net.Conn, error) {
 		return nil, errIdentity
 	}
 	return conn, nil
-}
-
-// RoundTrip never follows a redirect. The dial target is always the verified
-// systemd process over the one fixed Unix socket. No environment proxies.
-func readLocal(ctx context.Context, rt http.RoundTripper, path string, target any) error {
-	switch path {
-	case "status?peers=false", "prefs", "observer/full":
-	default:
-		return errLocal
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://local-tailscaled.sock/localapi/v0/"+path, nil)
-	if err != nil {
-		return errLocal
-	}
-	resp, err := rt.RoundTrip(req)
-	if err != nil {
-		return errLocal
-	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, protocol.MaxUncompressedBatchBytes+1))
-	defer clear(data)
-	if resp.Body.Close() != nil || err != nil || resp.StatusCode != http.StatusOK ||
-		len(data) > protocol.MaxUncompressedBatchBytes || ctx.Err() != nil || json.Unmarshal(data, target) != nil {
-		return errLocal
-	}
-	return nil
 }
 
 func observe(parent context.Context, u unit, patched bool, port string) (identity, string, error) {

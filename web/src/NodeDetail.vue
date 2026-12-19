@@ -73,7 +73,7 @@ const report = computed(() => ({ healthy: '近期有上报', unavailable: '采�
         <span>反向采样 {{ timeText(node.source.sampled_at, true) }} · {{ node.sourceFresh ? '路径观测 ' + timeText(link.reverse.observed_at) : '快照已过期' }}</span>
         <button class="text-link" @click="emit('reverse', node.source, c.node_id)">查看反向历史<ArrowRight/></button>
       </div>
-      <p class="chart-note"><CircleHelp/>两个方向按各自的观测时间显示。选定路径无法确认实际业务流量。被动 RTT 缺失，未发起可达性测试。</p>
+      <p class="chart-note"><CircleHelp/>两个方向按各自的观测时间显示。选定路径无法确认实际业务流量。没有被动 RTT 样本时，延迟留空。主动测量在链路历史中单独显示。</p>
     </section>
     <section v-else class="panel evidence">
       <div class="panel-head"><h2>关联链路 · {{ view.links.length }}</h2><a class="text-link" href="#links">链路视图<ArrowRight/></a></div>

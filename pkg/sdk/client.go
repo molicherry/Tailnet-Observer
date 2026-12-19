@@ -420,8 +420,19 @@ func (g *ProbeGovernance) SetMode(mode protocol.ProbeMode) error {
 	return nil
 }
 
-// AllowProbe determines if a probe targeting peerNodeID may run now.
+// CheckProbe previews the local decision without charging a session. It is
+// useful before reserving a durable budget. A positive preview is never a
+// permit: the caller must still use AllowProbe before launching the request.
+func (g *ProbeGovernance) CheckProbe(peerNodeID string, manual bool) ProbeDecision {
+	return g.decide(peerNodeID, manual, false)
+}
+
+// AllowProbe checks and charges a session atomically.
 func (g *ProbeGovernance) AllowProbe(peerNodeID string, manual bool) ProbeDecision {
+	return g.decide(peerNodeID, manual, true)
+}
+
+func (g *ProbeGovernance) decide(peerNodeID string, manual, charge bool) ProbeDecision {
 	now := g.policy.Clock.Now()
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -453,16 +464,21 @@ func (g *ProbeGovernance) AllowProbe(peerNodeID string, manual bool) ProbeDecisi
 		maxProbes = g.policy.SurveyMaxProbesPerWindow
 	}
 
-	// Prune timestamps older than the sliding rate window.
+	// A short Survey window cannot erase the longer Adaptive budget.
+	retain := max(g.policy.AdaptiveWindow, g.policy.SurveyWindow)
 	kept := g.windowStamps[:0]
+	active := 0
 	for _, ts := range g.windowStamps {
-		if now.Sub(ts) < win {
+		if now.Sub(ts) < retain {
 			kept = append(kept, ts)
+		}
+		if now.Sub(ts) < win {
+			active++
 		}
 	}
 	g.windowStamps = kept
 
-	if len(g.windowStamps) >= maxProbes {
+	if active >= maxProbes {
 		return ProbeDecision{
 			Allowed:        false,
 			EffectiveMode:  g.mode,
@@ -471,8 +487,15 @@ func (g *ProbeGovernance) AllowProbe(peerNodeID string, manual bool) ProbeDecisi
 		}
 	}
 
-	g.peerLastProbe[peerNodeID] = now
-	g.windowStamps = append(g.windowStamps, now)
+	if charge {
+		for peer, last := range g.peerLastProbe {
+			if now.Sub(last) >= g.policy.PeerCooldown {
+				delete(g.peerLastProbe, peer)
+			}
+		}
+		g.peerLastProbe[peerNodeID] = now
+		g.windowStamps = append(g.windowStamps, now)
+	}
 	return ProbeDecision{
 		Allowed:        true,
 		EffectiveMode:  g.mode,

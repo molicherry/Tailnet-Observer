@@ -46,3 +46,7 @@
 - [0033-windows-build-status.md](0033-windows-build-status.md) — Windows Full 开发版标识、服务启动方式与本机升级状态
 - [0034-windows-payload-check.md](0034-windows-payload-check.md) — Windows Full 签名发行目录与解包文件核对
 - [0035-inbound-profile-handoff.md](0035-inbound-profile-handoff.md) — 完整配置重载时交接同一入站节点、监听与采集任务
+- [0036-embedded-enrollment.md](0036-embedded-enrollment.md) — Embedded 一次性引导、机器凭据和审批恢复
+- [0037-embedded-protected-fallback.md](0037-embedded-protected-fallback.md) — Embedded 备用上报与宿主保护
+- [0038-embedded-adaptive.md](0038-embedded-adaptive.md) — Embedded 有界自适应诊断
+- [0039-windows-migration-trial.md](0039-windows-migration-trial.md) — Windows Full 独立状态、限时试用与本机恢复

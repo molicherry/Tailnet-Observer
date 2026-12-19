@@ -176,6 +176,8 @@ func (s *Store) HistoryRange(parent context.Context, ns protocol.NamespaceBindin
 	var samples []history.Sample
 	var limited bool
 	var events []history.CoreChange
+	var probes []ingest.ProbeFields
+	var probesLimited bool
 	if readErr == nil {
 		if archive {
 			report, readErr = readArchive(ctx, tx, ns.Key(), agent, peer, start, end, now)
@@ -183,6 +185,9 @@ func (s *Store) HistoryRange(parent context.Context, ns protocol.NamespaceBindin
 			samples, limited, readErr = loadFrames(ctx, tx, ns, agent, peer, start, end)
 			if readErr == nil && ingest.CoreCollector(agent) {
 				events, readErr = loadCoreEvents(ctx, tx, ns.Key(), agent, peer, start, end)
+			}
+			if readErr == nil && ingest.EmbeddedCollector(agent) {
+				probes, probesLimited, readErr = loadProbes(ctx, tx, ns.Key(), agent, peer, start, end)
 			}
 		}
 	}
@@ -197,6 +202,7 @@ func (s *Store) HistoryRange(parent context.Context, ns protocol.NamespaceBindin
 		return report, nil
 	}
 	report, err = history.BuildWindow(ctx, samples, start, end, limited, false)
+	report.Probes, report.ProbesLimited = probes, probesLimited
 	if err == nil && ingest.CoreCollector(agent) {
 		report.Traffic, err = history.CoreTraffic(ctx, samples, events, start, end, limited)
 	}

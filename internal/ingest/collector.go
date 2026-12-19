@@ -67,7 +67,7 @@ func EmbeddedCollector(id string) bool {
 }
 
 // CoreCollector rejects Lite and the primary writer. Both core modes
-// require independent grants and are excluded from the public origin.
+// require independent grants. Neither appears in the public Web view.
 func CoreCollector(id string) bool {
 	return ValidCollectorID(id) && (id[0] == 'f' || id[0] == 'e')
 }

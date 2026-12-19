@@ -20,7 +20,9 @@ import (
 func packCounters(core *protocol.CoreSnapshot, events []protocol.Event) (string, error) {
 	changes := make(map[string]uint64)
 	for _, e := range events {
-		changes[e.TargetNodeID]++
+		if e.Event != protocol.EventProbeCompleted {
+			changes[e.TargetNodeID]++
+		}
 	}
 	out := make(map[string][18]uint64, len(core.Peers))
 	for id, p := range core.Peers {
@@ -63,6 +65,7 @@ func loadCoreEvents(ctx context.Context, tx *sql.Tx, namespace, agent, peer stri
 			AND f.captured_ns>=? AND f.captured_ns<=? AND f.captured_ns-b.received_ns<=?
 			AND e.core_observed_ns BETWEEN ? AND ?
 			AND e.quarantined=0 AND json_extract(e.payload,'$.target_node_id')=?
+			AND json_extract(e.payload,'$.event')<>'probe.completed'
 		ORDER BY e.core_observed_ns DESC,f.id DESC,e.sequence DESC LIMIT ?`,
 		agent, namespace, start.UnixNano(), end.Add(ingest.MaxCoreEventAge).UnixNano(), history.MaxLead.Nanoseconds(),
 		start.UnixNano(), end.UnixNano(), peer, history.MaxChanges+1)

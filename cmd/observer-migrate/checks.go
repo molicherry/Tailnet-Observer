@@ -98,6 +98,7 @@ type localStatus struct {
 type preferences struct {
 	ControlURL, ExitNodeID, AutoExitNode, ExitNodeIP, OperatorUser string
 	WantRunning, LoggedOut, CorpDNS, RouteAll, RunSSH, ShieldsUp   bool
+	ForceDaemon                                                    bool
 	RunWebClient, RemoteConfig, NoSNAT, ExitNodeAllowLANAccess     bool
 	NetfilterMode                                                  int
 	AdvertiseTags, AdvertiseRoutes, AdvertiseServices, DriveShares []opaqueEntry

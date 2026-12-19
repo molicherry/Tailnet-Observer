@@ -99,3 +99,68 @@ func TestEmbeddedIssueLocal(t *testing.T) {
 		t.Fatal("revocation")
 	}
 }
+
+func TestEmbeddedInvitationFile(t *testing.T) {
+	_, s := fixture()
+	cfg := server.PrivateConfig{Namespace: s.Namespace, AgentID: s.AgentID, ReaderNodeID: s.ReaderNodeID, ServerIP: "100.64.0.1"}
+	ctx := t.Context()
+	access, err := storage.OpenCollectorAccess(ctx, filepath.Join(t.TempDir(), "access.sqlite"), server.WebScope(cfg))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := access.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	dir := t.TempDir()
+	if issueInvitation(ctx, access, cfg, filepath.Join(dir, "missing"), "phone") == nil {
+		t.Fatal("issued before durable private file")
+	}
+	if err := issueInvitation(ctx, access, cfg, dir, "phone"); err != nil {
+		t.Fatal(err)
+	}
+	if issueInvitation(ctx, access, cfg, dir, "phone") == nil {
+		t.Fatal("second outstanding invitation")
+	}
+	files, err := os.ReadDir(dir)
+	if err != nil || len(files) != 1 {
+		t.Fatal("extra file after rollback", err)
+	}
+	info, err := files[0].Info()
+	if err != nil || !info.Mode().IsRegular() || runtime.GOOS != "windows" && info.Mode().Perm() != 0600 {
+		t.Fatal("unexpected private file mode")
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, info.Name()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer clear(raw)
+	var doc struct {
+		Observer struct {
+			Bootstrap string `json:"bootstrap_token"`
+			Token     string
+			Ref       string `json:"token_ref"`
+		}
+	}
+	if json.Unmarshal(raw, &doc) != nil || doc.Observer.Token != "" || doc.Observer.Ref != "" {
+		t.Fatal("mixed credentials")
+	}
+	token := protocol.NewSecretString(doc.Observer.Bootstrap)
+	defer token.Clear()
+	g, err := ingest.BindInvitation(token, cfg.Namespace.ServerURL, cfg.Namespace.ServerNodeID, cfg.ServerIP, "phone")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer g.Bearer.Clear()
+	id := ingest.InvitationID(cfg.Namespace, "phone", sha256.Sum256([]byte(g.Bearer.Value())))
+	if info.Name() != "private-"+id+".json" {
+		t.Fatal("unrelated fragment")
+	}
+	if rows, err := access.List(ctx, time.Now(), true); err != nil || len(rows) != 0 {
+		t.Fatal("unredeemed proof created a writer")
+	}
+	if err := access.CancelInvitation(ctx, id, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -213,3 +213,65 @@ func (a *privateAPI) enroll(w http.ResponseWriter, r *http.Request) {
 	}
 	respond(w, map[string]string{"state": state, "agent_id": agent})
 }
+
+// Invitations are neither regular writers nor a way to choose an identity.
+// The state endpoint can only see the machine's own pending enrollment.
+func (a *privateAPI) embeddedEnrollment(w http.ResponseWriter, r *http.Request) {
+	if !a.listenerOK(w, r) {
+		return
+	}
+	if r.URL.RawPath != "" || r.URL.ForceQuery || len(r.Header.Values("Cookie")) != 0 || len(r.Header.Values("Origin")) != 0 {
+		http.Error(w, "invalid collector request", http.StatusForbidden)
+		return
+	}
+	digest, ok, canonical := bearer(r)
+	if !ok || !canonical || digest == a.cfg.AgentDigest || digest == a.cfg.ReaderDigest {
+		unauthorized(w)
+		return
+	}
+	query := r.URL.Path == "/api/v1/collectors/embedded/bootstrap-state"
+	if query && !a.verifyLimit.allow(time.Now()) || !query && !a.joinLimit.allow(time.Now()) {
+		slowDown(w)
+		return
+	}
+	value, ok := singleValue(w, r, "value")
+	if !ok {
+		return
+	}
+	key, invitation, split := strings.Cut(value, ".")
+	if !isHex(key) || query != split || query && !ingest.ValidInvitation(invitation) {
+		http.Error(w, "invalid enrollment value", http.StatusBadRequest)
+		return
+	}
+	ns := a.cfg.Namespace
+	node, err := a.cfg.WhoIs(r.Context(), r.RemoteAddr)
+	if err != nil || !ingest.ValidID(node) || node == ns.ServerNodeID {
+		http.Error(w, "peer rejected", http.StatusForbidden)
+		return
+	}
+	if query {
+		agent, binding := ingest.IdentityForMode(ns, node, digest, protocol.AgentModeEmbedded)
+		if key != binding.Key() {
+			unauthorized(w)
+			return
+		}
+		state, err := a.cfg.Collectors.EmbeddedState(r.Context(), ns, node, invitation, digest, time.Now())
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		respond(w, map[string]string{"agent_id": agent, "state": state})
+		return
+	}
+	var machine [32]byte
+	if _, err := hex.Decode(machine[:], []byte(value)); err != nil || machine == a.cfg.AgentDigest || machine == a.cfg.ReaderDigest {
+		unauthorized(w)
+		return
+	}
+	agent, err := a.cfg.Collectors.RedeemEmbedded(r.Context(), ns, node, digest, machine, time.Now())
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	respond(w, map[string]string{"agent_id": agent, "state": "pending"})
+}

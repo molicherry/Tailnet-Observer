@@ -11,7 +11,9 @@ upstream/mihomo/0003-*.patch text eol=lf whitespace=-space-before-tab,-blank-at-
 upstream/mihomo/0004-*.patch text eol=lf whitespace=-space-before-tab,-blank-at-eol
 upstream/mihomo/0005-*.patch text eol=lf whitespace=-space-before-tab,-blank-at-eol
 upstream/mihomo/0006-*.patch text eol=lf whitespace=-space-before-tab,-blank-at-eol
+upstream/mihomo/0007-*.patch text eol=lf whitespace=-space-before-tab,-blank-at-eol
 upstream/flclash/0001-*.patch text eol=lf whitespace=-space-before-tab,-blank-at-eol
+upstream/flclash/0002-*.patch text eol=lf whitespace=-space-before-tab,-blank-at-eol
 deploy/full/** text eol=lf
 test/phase3a/*.sh text eol=lf
 test/phase3b/*.sh text eol=lf

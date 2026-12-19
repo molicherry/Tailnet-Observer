@@ -44,13 +44,41 @@ func issueEmbedded(ctx context.Context, access *storage.CollectorAccess, target 
 }
 
 func writeEmbedded(ctx context.Context, path string, token protocol.SecretString, g ingest.EmbeddedGrant) error {
+	return writeEmbeddedFragment(ctx, path, "token", token, g)
+}
+
+func issueInvitation(ctx context.Context, access *storage.CollectorAccess, target server.PrivateConfig, root, node string) error {
+	token, g, err := ingest.IssueInvitation(target.Namespace, target.ServerIP, node)
+	if err != nil {
+		return err
+	}
+	defer token.Clear()
+	defer g.Bearer.Clear()
+	proof := sha256.Sum256([]byte(g.Bearer.Value()))
+	id := ingest.InvitationID(target.Namespace, node, proof)
+	name := "private-" + id + ".json"
+	path := filepath.Join(root, name)
+	if err := writeEmbeddedFragment(ctx, path, "bootstrap_token", token, g); err != nil {
+		return errors.New("cannot create private invitation file")
+	}
+	if _, err := access.InviteEmbedded(ctx, target.Namespace, node, proof, time.Now()); err != nil {
+		if os.Remove(path) != nil {
+			return errors.New("cannot issue invitation, review private file " + name)
+		}
+		return errors.New("cannot issue invitation, check existing requests")
+	}
+	_, err = fmt.Printf("Invitation %s for %s expires in %s. Private fragment in %s. After redemption check the pending writer and approve its node.\n", id, node, storage.CollectorRequestTTL, name)
+	return err
+}
+
+func writeEmbeddedFragment(ctx context.Context, path, key string, token protocol.SecretString, g ingest.EmbeddedGrant) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	raw, err := json.Marshal(map[string]any{"observer": map[string]any{
 		"enabled": true, "mode": "passive", "transport": "tailnet",
 		"server": g.Namespace.ServerURL, "server_node_id": g.Namespace.ServerNodeID,
-		"server_tailnet_ip": g.Address, "token": token.Value(),
+		"server_tailnet_ip": g.Address, key: token.Value(),
 	}})
 	if err != nil {
 		return errProfile

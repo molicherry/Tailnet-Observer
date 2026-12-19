@@ -28,7 +28,7 @@ func TestObserverPrivateProfile(t *testing.T) {
 			join = "-"
 		}
 		path := filepath.Join(t.TempDir(), "fixture.yaml")
-		for _, mode := range []string{"enabled", "rotated", "disabled", "removed"} {
+		for _, mode := range []string{"enabled", "rotated", "bootstrap", "reference", "disabled", "removed"} {
 			t.Run(style+"/"+mode, func(t *testing.T) {
 				endpoint := "100.64.0.2"
 				marker := prefix + "-first"
@@ -37,6 +37,19 @@ func TestObserverPrivateProfile(t *testing.T) {
 					marker = prefix + "-next"
 				}
 				obs := map[string]any{"enabled": mode != "disabled", "mode": "passive", "transport": "tailnet", "server": "http://" + endpoint + ":8080", "server" + join + "node" + join + "id": "test-server", "server" + join + "tailnet" + join + "ip": endpoint, "token": marker}
+				if mode == "bootstrap" || mode == "reference" {
+					delete(obs, "token")
+					if mode == "bootstrap" {
+						obs["bootstrap"+join+"token"] = marker
+					} else {
+						obs["token"+join+"ref"] = "eb-0123456789abcdef0123456789abcdef"
+					}
+					obs["mode"] = "adaptive"
+					obs["focus"+join+"peer"+join+"ids"] = "one,two"
+					obs["derp"+join+"after"+join+"seconds"] = 60
+					obs["public"+join+"fallback"+join+"enabled"] = true
+					obs["public"+join+"fallback"+join+"url"] = "https://upload.example.com"
+				}
 				rule := map[string]any{"name": "fixture", "network": "tcp", "listen": ":19090", "target": "127.0.0.1:18080", "max" + join + "connections": 2, "idle" + join + "timeout": 9}
 				proxy := map[string]any{"type": "tailscale", "name": "synthetic-outbound", "inbounds": []any{rule}}
 				if mode != "removed" {
@@ -87,8 +100,15 @@ func TestObserverPrivateProfile(t *testing.T) {
 					if o != nil {
 						t.Fatal("removed observer restored")
 					}
-				} else if o == nil || o.Enabled != (mode != "disabled") || o.Mode != "passive" || o.Transport != "tailnet" || o.Server != obs["server"] || o.ServerTailnetIP != endpoint || o.ServerNodeID != "test-server" || o.Token != marker || o.Validate() != nil {
+				} else if o == nil || o.Enabled != (mode != "disabled") || o.Mode != obs["mode"] || o.Transport != "tailnet" || o.Server != obs["server"] || o.ServerTailnetIP != endpoint || o.ServerNodeID != "test-server" || o.Validate() != nil {
 					t.Fatal("observer options were lost")
+				} else if mode == "bootstrap" || mode == "reference" {
+					if o.Token != "" || mode == "bootstrap" && (o.BootstrapToken != marker || o.TokenRef != "") || mode == "reference" && (o.TokenRef != "eb-0123456789abcdef0123456789abcdef" || o.BootstrapToken != "") ||
+						o.FocusPeerIDs != "one,two" || o.DERPAfterSeconds != 60 || !o.PublicFallbackEnabled || o.PublicFallbackURL != "https://upload.example.com" {
+						t.Fatal("private policy changed during profile merge")
+					}
+				} else if o.Token != marker || o.BootstrapToken != "" || o.TokenRef != "" || o.PublicFallbackEnabled {
+					t.Fatal("direct profile changed")
 				}
 				after, err := os.ReadFile(path)
 				if err != nil || !bytes.Equal(after, profile) {

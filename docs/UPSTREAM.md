@@ -14,7 +14,7 @@
 |---|---|---|---|
 | `upstream/tailscale` | `github.com/tailscale/tailscale` | `Agent Full` 系统核心与 `derper`/同 revision 验证 `tailscaled` | `v1.106.4` (`495fc46e0376ace00c2c941cafd9d43a7be01e73`) |
 | `upstream/metacubex-tailscale` | `github.com/metacubex/tailscale` | Mihomo 内置 `tsnet` 的最小路径与流量计数钩子 | `v0.0.0-20260821153257-ff0ecd818181` (`ff0ecd81818198276db45f60d6912b4ef518fac4`) |
-| `upstream/mihomo` | `github.com/MetaCubeX/mihomo` | `Agent Embedded` 订阅配置、生命周期、受限 Tailscale TCP 回环入站及被动写入（`0001` 至 `0004`，见 [ADR-0002](adr/0002-tailscale-inbound-forwarding.md) 和 [ADR-0023](adr/0023-embedded-private-writer.md)） | `v1.19.34` (`0455d0d28c4526937380505153e65a843d8612e8`) |
+| `upstream/mihomo` | `github.com/MetaCubeX/mihomo` | `Agent Embedded` 订阅配置、生命周期、受限 Tailscale TCP 回环入站、引导、上报及有界探测（`0001` 至 `0007`，见 [ADR-0002](adr/0002-tailscale-inbound-forwarding.md) 和 [ADR-0023](adr/0023-embedded-private-writer.md)） | `v1.19.34` (`0455d0d28c4526937380505153e65a843d8612e8`) |
 | `upstream/flclash` | `github.com/chen08209/FlClash` | 仅必要非 UI 构建与内核配置传递集成（**严禁改动 Flutter UI**） | `v0.9.5` (`deba70d80d2af509171f9c6465de9d14719f0399`; `core/Clash.Meta` @ `fea29264f541cba170bb8b7dda84697aa1dbcc3b`) |
 | 驱动预编译二进制 | [Wintun](https://www.wintun.net/) | Windows Full 只接受固定架构、大小与摘要的上游原版，另核验系统信任 | `0.14.1`，发行前另核对驱动合规、吊销与实机加载 |
 
@@ -24,8 +24,10 @@
 
 [构建器](../scripts/build-linux-full/main.go) 核对 `tailscale.com@v1.106.4` 的 Go 模块内容摘要，
 在一次性目录依次检查并应用 [0001](../upstream/tailscale/0001-magicsock-observer-hooks.patch) 和
-[0002](../upstream/tailscale/0002-linux-full-localapi.patch)。0001 计数 MagicSock 收发，
+[0002](../upstream/tailscale/0002-linux-full-localapi.patch)，再应用
+[0003](../upstream/tailscale/0003-windows-isolated-migration.patch)。0001 计数 MagicSock 收发，
 0002 增加按实例隔离的选路日志，只有 `observer_full` 构建才注册本机只读投影。
+0003 的独立状态路径仅由 Windows 迁移候选启用，普通安装与 Linux 保持原行为。
 不向 MetaCubeX、Mihomo 或 FlClash 补丁链传播。更新上游时须同步核对真实 revision、模块摘要、
 构建版本、协议允许列表及测试。重放和退回步骤见 [Phase 3A](PHASE3A-FULL.md)。
 开发包附上游许可、专利声明、Go 许可和组件清单，正式发行前须另行完成第三方分发审核。
@@ -52,8 +54,12 @@
    [0006](../upstream/mihomo/0006-synchronize-log-level.patch) 按 D04、T40、T45、T81 修复配置重载
    与后台日志读取之间的竞态。两条构建路径都检查日志级别和过滤行为。Sing 传入的完整消息
    按文本输出，保留其中的百分号。现有订阅分发和配置字段保持不变。
+   [0007](../upstream/mihomo/0007-embedded-enrollment-and-probes.patch) 接入独立凭据、当前出站的
+   Disco Ping 及宿主保护接口。见 [Embedded 说明](PHASE3B-EMBEDDED.md)。
    仅在临时模块增加两条本地替换。Go 模块和校验和增量随 0003 固定。禁止将官方核心混入该分支。
 3. FlClash 以 [0001](../upstream/flclash/0001-embedded-core-dependencies.patch) 单独维护外层核心的依赖锁。
+   [0002](../upstream/flclash/0002-protected-observer-network.patch) 从当前 Go 宿主取得底层 DNS 与
+   连接保护回执，供显式授权的 Embedded 备用投递使用。
    `go run -mod=readonly ./scripts/build-embedded -flclash` 核验固定提交的
    `github.com/chen08209/FlClash/core@v0.0.0-20261126075533-deba70d80d2a` 和
    `github.com/chen08209/Clash.Meta@v1.11.9-0.20261121052809-fea29264f541`。
@@ -68,7 +74,7 @@
 沿用现有状态接口和私网采集程序，没有增加核心补丁或控制平面权限。
 [Wintun 原始压缩包](https://www.wintun.net/builds/wintun-0.14.1.zip)的 SHA-256 为
 `07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51`。
-只有 Windows x64 的离线测试安装器使用其中的 amd64 DLL 与许可。开发目录、交叉编译和
+Windows x64 离线测试安装器和[单独构建的迁移候选](../deploy/full/WINDOWS-MIGRATION.md)使用其中的 amd64 DLL 与许可。开发目录、交叉编译和
 CI 不从本机已安装的 VPN 提取驱动。更新时须同步审查[驱动检查](../internal/windowsfull/trust_windows.go)、
 [打包规则](../scripts/internal/winmsi/package_windows.go)和 [G04 证据](../test/phase0/g04-windows-full/REPORT.md)。
 

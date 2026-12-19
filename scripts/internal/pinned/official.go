@@ -22,7 +22,7 @@ const (
 )
 
 func OfficialPatches() []string {
-	return []string{"0001-magicsock-observer-hooks.patch", "0002-linux-full-localapi.patch"}
+	return []string{"0001-magicsock-observer-hooks.patch", "0002-linux-full-localapi.patch", "0003-windows-isolated-migration.patch"}
 }
 
 func Run(ctx context.Context, dir string, env []string, stdin io.Reader, output io.Writer, program string, args ...string) error {
@@ -69,7 +69,8 @@ func PatchOfficial(ctx context.Context, src string) error {
 	var files bytes.Buffer
 	if err := Run(ctx, src, nil, nil, &files, "gofmt", "-l", "wgengine/magicsock/derp.go", "wgengine/magicsock/endpoint.go",
 		"wgengine/magicsock/magicsock.go", "wgengine/magicsock/observer.go", "wgengine/magicsock/observer_test.go",
-		"wgengine/magicsock/observer_journal.go", "wgengine/magicsock/observer_journal_test.go", "ipn/localapi/observer_full.go", "ipn/localapi/observer_full_test.go"); err != nil {
+		"wgengine/magicsock/observer_journal.go", "wgengine/magicsock/observer_journal_test.go", "ipn/localapi/observer_full.go", "ipn/localapi/observer_full_test.go",
+		"cmd/tailscaled/tailscaled.go", "cmd/tailscaled/observer_trial_windows.go", "cmd/tailscaled/observer_trial_windows_test.go"); err != nil {
 		return err
 	}
 	if files.Len() != 0 {

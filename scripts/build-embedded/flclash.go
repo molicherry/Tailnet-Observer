@@ -15,7 +15,7 @@ import (
 // The app module excludes Flutter and the nested gitlink in its Go archive.
 // Use the exact two revisions in ADR-0001. A similarly named standalone
 // Mihomo build is not a substitute for the pinned FlClash submodule.
-var appCore = track{"flclash", "github.com/chen08209/FlClash/core@v0.0.0-20261126075533-deba70d80d2a", "h1:F/MoNHS2F0Bp91HbziSsYGMqAdvB+7Y47zxSHC5t0qI=", []string{"0001-embedded-core-dependencies.patch"}}
+var appCore = track{"flclash", "github.com/chen08209/FlClash/core@v0.0.0-20261126075533-deba70d80d2a", "h1:F/MoNHS2F0Bp91HbziSsYGMqAdvB+7Y47zxSHC5t0qI=", []string{"0001-embedded-core-dependencies.patch", "0002-protected-observer-network.patch"}}
 var appProxy = track{"mihomo", "github.com/chen08209/Clash.Meta@v1.11.9-0.20261121052809-fea29264f541", "h1:4BSAapT7vtyWFBdmKjoa5W0i+L+rlIVVBA6iwWaK3bM=", tracks[1].patches}
 
 func buildMobile(ctx context.Context, work, stageName, dest string) error {
@@ -104,9 +104,14 @@ func verifyProfile(ctx context.Context, work, core string) error {
 	if err := checkProfileResults(&results); err != nil {
 		return err
 	}
-	fmt.Println("FlClash subscription parsing and merging passed all 8 host cases")
+	fmt.Printf("FlClash subscription parsing and merging passed all %d host cases\n", len(profileStyles)*len(profileModes))
 	return nil
 }
+
+var (
+	profileStyles = [...]string{"snake", "kebab"}
+	profileModes  = [...]string{"enabled", "rotated", "bootstrap", "reference", "disabled", "removed"}
+)
 
 func checkProfileResults(r io.Reader) error {
 	passed := map[string]bool{}
@@ -118,12 +123,21 @@ func checkProfileResults(r io.Reader) error {
 		} else if err != nil {
 			return errors.New("invalid profile test output")
 		}
-		if event.Package == "core" && event.Action == "pass" {
+		if event.Package != "core" || !strings.HasPrefix(event.Test, "TestObserverPrivateProfile/") {
+			continue
+		}
+		switch event.Action {
+		case "pass":
+			if passed[event.Test] {
+				return errors.New("duplicate profile test result")
+			}
 			passed[event.Test] = true
+		case "fail", "skip":
+			return errors.New("profile test failed or skipped")
 		}
 	}
-	for _, style := range []string{"snake", "kebab"} {
-		for _, mode := range []string{"enabled", "rotated", "disabled", "removed"} {
+	for _, style := range profileStyles {
+		for _, mode := range profileModes {
 			if !passed["TestObserverPrivateProfile/"+style+"/"+mode] {
 				return fmt.Errorf("missing passing profile test for %s/%s", style, mode)
 			}

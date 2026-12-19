@@ -321,13 +321,16 @@ Tailnet 内的一致性检查，不能替代双方的 WhoIs、路由和方案 C 
 快照的 `links[].reverse` 只在目标有生效采集器且该实例可见当前源时存在。对象使用 8.4 节的
 出向字段，`target` 指回当前源。独立校验采样和路径时效，不能按名称合并、相加时长或对称补齐。
 查询时只保留所选来源的完整邻接表及其余各来源指回该节点的记录。历史帧仍共享全库上限。
-撤销后旧实例退出视图，不删除原始数据。Lite 与 Full 的共存见 8.7。Embedded 的直接授权见 8.8。
+撤销后旧实例退出视图，不删除原始数据。Lite 与 Full 的共存见 8.7。Embedded 的直接授权和一次性引导见 8.8。
 
 ### 8.6 私网授权与受限 Tunnel（T17、T39、T40、T53、T54、T76、AT13、AT23、AT29）
 
 适用 [ADR-0020](adr/0020-tunnel-origins.md)。私网 `POST /api/v1/telemetry/fallback`
 仅在服务进程显式允许加载 Origin 配置时注册。要求已登记的写身份、匹配的 WhoIs 和
-当前启用的上报域名。请求为不超过 512 字节、不压缩、仅有一个 `host` 字段的 JSON。
+当前启用的上报域名。请求为不超过 512 字节、不压缩、仅有一个字段的 JSON。
+普通 Lite 发送 `host`。按 [ADR-0037](adr/0037-embedded-protected-fallback.md)，
+Embedded 仅可发送 `embedded_host`，且必须有独立授权和宿主保护。两种键不能混用。
+Full 和有核心关联的 Lite 不允许经公网写入。
 值为客户端指定的规范 DNS 名称，不接受 URL、端口、重定向或路径。拒绝 Cookie 与跨源请求。
 每分钟最多处理 120 个签发请求。
 
@@ -382,19 +385,41 @@ Lite 的 `lc-`、`li-` 保持不变。管理接口按模式接受相应标识，
 按 [ADR-0023](adr/0023-embedded-private-writer.md)，先升级读取端和私网服务端。服务端本机
 `embedded-issue` 生成独立的私有配置和待批记录。授权库仅保存派生上报凭据的摘要。
 沿用 8.5 的逐条批准、拒绝、撤销，Agent、实例为 `ec-`、`ei-` 加 32 位小写十六进制。
-公开只读来源及备用上报均排除 Embedded。不得把私有文件、直接令牌、摘要或内部标识做成网页下载。
+公网只读 Web 排除 Embedded，备用上报独立按 8.6 授权。不得把私有文件、直接令牌、摘要或内部标识做成网页下载。
 
 - `POST /api/v1/collectors/embedded/verify` 仅允许私网无凭据随机挑战，单一 `value` 字段。
   应答 `proof` 按当前服务端、WhoIs 来源节点与 Embedded 域计算，详见
-  [身份派生](../internal/ingest/collector.go)。无 HTTP Embedded 申请接口。令牌校验及密钥分离
+  [身份派生](../internal/ingest/collector.go)。直接签发仅限本机。令牌校验及密钥分离
   见[直接绑定](../internal/ingest/embedded.go)。使用原出站核对稳定身份、IP 与挑战，凭据只经
   已核对连接发送给指定目标，A/C 不互相回退。
+- [ADR-0036](adr/0036-embedded-enrollment.md) 的两条私网 POST 均先核对挑战、WhoIs 和目标，
+  沿用 8.5 的单字段 `value`、大小与速率限制。`embedded-bootstrap` 签发的邀请绑定节点，十分钟内可用一次。
+  `/api/v1/collectors/embedded/bootstrap` 使用引导证明作为 Bearer，`value` 为设备新生成的
+  上报凭据 SHA-256 小写十六进制摘要。事务同时消费邀请并创建待批记录，拒绝重复兑换。
+  `/api/v1/collectors/embedded/bootstrap-state` 用机器凭据作为 Bearer，
+  `value` 为机器命名空间键、一个点和原邀请 ID（`eb-` 加 32 位小写十六进制）。
+  成功只返回 `agent_id` 和 `state`。兑换响应为 `pending`，查询为 `missing`、`pending` 或 `active`。
+  仅 `active` 可以上报。丢失回执时先查询，失去凭据时撤销旧申请后重新签发，禁止从公网申请或查询。
 - 仅接收已授权的 `agent-embedded`、`embedded-1` 和固定 MetaCubeX revision。允许 Android、
-  Linux 和 Windows 的被动采样。核心计数与切换使用 8.7 的字段。另要求 `node.underlay`
+  Linux 和 Windows 的被动采样及自适应诊断。核心计数与切换使用 8.7 的字段。另要求 `node.underlay`
   仅含与快照同一时刻的 `sampled_at`、累计 `total_dials` 及其子集 `failed_dials`。拒绝原始
   拨号记录、错时计数、其他模式的实例和超出声明的能力。拨号数与业务包、RTT、丢包率分开。
 - 私网快照仅在新鲜窗口提供 `collector.underlay`。反向边的 `mode: agent-embedded`
   使同节点上不同来源独立过期。没有新鲜证据时不借用其他采集器的心跳。
+
+#### 主动测量（D05、T65、T79、AT31）
+
+依据 [ADR-0038](adr/0038-embedded-adaptive.md)，`probe.completed` 仅随声明主动 RTT 能力的
+Adaptive Embedded 核心批次上送。目标须属于当前观测，不得指向采集器自身或 Observer Server。
+沿用来源、会话、核心、观测时间和递增序号校验。事件来源 `probed`，不携带路径切换对象、地址、报错或自由文本。
+
+- `reason_code` 限 `direct_to_derp`、`high_rtt` 和 `focus`。`attributes` 恰好五个字符串。
+  `method` 固定为 `disco`，`attempt` 为 1 到 3（重点测量只能为 1），`hourly_session` 为 1 到 12，
+  `path` 表示测量路径，`outcome` 限 `received`、`timeout`、`unavailable`、`canceled`。
+- 仅收到回包时可报告正数且不超过 3000 的 `rtt_ms`。无结果时路径未知、延迟缺失。
+  链路历史以 `probes` 返回选定来源和方向最多 256 条最近原始尝试，按时间升序，
+  截断时 `probes_limited` 为真。历史中无延迟显示为空，超时不填 0。
+  不据此生成业务选路、持续时间、流量、反向证据或聚合归档 RTT。
 
 ### 8.9 Windows Full（D03、T18、T25、T28、T36、T40、T54、T66、T78）
 

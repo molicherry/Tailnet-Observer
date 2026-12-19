@@ -80,11 +80,13 @@ run_full_stream periodic-read
 ## Phase 3B Embedded 定向回归
 
 遵循 [ADR-0023](adr/0023-embedded-private-writer.md) 和 [验证说明](PHASE3B-EMBEDDED.md)。
-执行 `go test -race -count=1 -run '^TestEmbedded' ./internal/ingest ./internal/server ./integrations/embedded`，
-在私网服务端独立模块执行 `go test -race -mod=readonly -tags=ts_omit_logtail -run '^TestEmbeddedIssueLocal$' .`。
+执行 `go test -race -count=1 ./internal/ingest ./internal/server ./internal/lite ./internal/storage ./integrations/embedded ./pkg/sdk`，
+覆盖一次性引导、并发批准、丢失回执、预算争用、探测取消、按来源展示、受保护投递与私网恢复。
+参见[本轮边界与复现](../test/phase3b/EMBEDDED-2026-12-16.md)。
+在私网服务端独立模块执行 `go test -race -mod=readonly -tags=ts_omit_logtail -run '^TestEmbedded' .`。
 从仓库根目录使用 Go 1.27.4 执行 `go run -mod=readonly ./scripts/build-embedded`。
 再运行 `go run -mod=readonly ./scripts/build-embedded -flclash`，核验独立子模块、
-移动核心的两种标签、八项订阅解析与合并，以及原版和增强版 Java、Go、JNI 绑定的一致性。
+移动核心的两种标签、12 项订阅解析与合并，以及原版和增强版 Java、Go、JNI 绑定的一致性。
 两条构建路径均在宿主机用 `-race` 检查配置重载期间的日志级别读写、过滤和文本输出。
 即使回包全部正确，出现竞态也判定失败。见[重载对照记录](../test/phase3b/ANDROID-RELOAD-2026-12-16.md#日志竞态)。
 方案 C 用两个测试进程分别检查固定地址、Host、SNI、证书拒绝和临时 SQLite 入库。
@@ -135,13 +137,23 @@ T81 的本地 TCP 生命周期和双栈回环由 Mihomo 定向测试覆盖。另
 按 [Windows 预检设计](adr/0030-windows-migration-preflight.md) 核对 T22、T42 和 AT12。
 根目录下 `go test -race -count=1 ./internal/windowsfull ./cmd/observer-migrate`
 覆盖系统类型、路径属性、服务变更、版本范围、拒绝访问、参数和输出白名单。
-[只读入口](../desktop/README.md#已有原版客户端时)单独执行，Windows 不接受任何服务变更参数。
+[只读入口](../desktop/README.md#已有原版客户端时)单独执行，Windows 常规构建不接受任何服务变更参数。
+[独立迁移构建](../deploy/full/WINDOWS-MIGRATION.md)依据 [ADR-0039](adr/0039-windows-migration-trial.md)
+另测签名、原版保护和限时切换。按[本轮记录](../test/phase3c/MIGRATION-2026-12-16.md)
+核对试用入口、恢复服务约束、受保护备份与真实测试子进程中断。
 
 Windows x64 在仓库根目录单独运行下列[Windows 中断实验](../test/phase3c/LOCAL-2026-12-15.md#原版迁移预检与中断实验)。只授权测试程序中断自己拉起的子进程。
 [补充测试](../test/phase3c/LOCAL-2026-12-15.md#试用时限与最终决定)覆盖 17 个中断位置的两种启动策略和 13 个失败边界。
 
 ```powershell
 go test -race -count=1 -timeout=3m -mod=readonly '-tags=integration,migrationlab' -run '^TestWindowsMigration(Interrupt|FailureBoundaries)$' ./cmd/observer-migrate
+```
+
+额外使用 Windows x64 执行新版服务切换模拟，测试不会安装或切换服务。
+
+```powershell
+go test -race -count=1 -timeout=3m -mod=readonly '-tags=observer_migration,integration,migrationlab' ./cmd/observer-migrate
+./scripts/build-windows-migration-lab.ps1 -Name migrationlab01 -IncludeInventory
 ```
 
 核对以上两种启动策略下的全部中断点及边界场景。必须看到进程独占、

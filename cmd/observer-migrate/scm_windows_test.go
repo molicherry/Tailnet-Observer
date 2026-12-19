@@ -1,0 +1,181 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/netip"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/molicherry/Tailnet-Observer/internal/ingest"
+	kitrelease "github.com/molicherry/Tailnet-Observer/internal/release"
+	"github.com/molicherry/Tailnet-Observer/internal/windowsfull"
+	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/svc/mgr"
+)
+
+func TestWinServiceScope(t *testing.T) {
+	p := windowsfull.TrialPaths{Original: `C:\Program Files\Tailscale\tailscaled.exe`, FullDir: `C:\Program Files\Tailnet Observer Full`}
+	c := mgr.Config{ServiceType: windows.SERVICE_WIN32_OWN_PROCESS, ServiceStartName: "LocalSystem", StartType: windows.SERVICE_AUTO_START,
+		BinaryPathName: `"` + p.Original + `"`, DisplayName: "Tailscale"}
+	orig, err := fixedUnit(p, c)
+	if err != nil || !orig.valid() || orig.full || !orig.automatic {
+		t.Fatal(err)
+	}
+	for _, edit := range []func(*mgr.Config){
+		func(c *mgr.Config) { c.ServiceType = windows.SERVICE_WIN32_SHARE_PROCESS },
+		func(c *mgr.Config) { c.BinaryPathName += " --state=other" },
+		func(c *mgr.Config) { c.ServiceStartName = "LocalService" },
+		func(c *mgr.Config) { c.DisplayName = windowsfull.TrialName },
+		func(c *mgr.Config) { c.StartType = windows.SERVICE_DISABLED },
+		func(c *mgr.Config) { c.DelayedAutoStart = true },
+		func(c *mgr.Config) { c.BinaryPathName = p.Original },
+	} {
+		other := c
+		edit(&other)
+		if _, err := fixedUnit(p, other); err == nil {
+			t.Fatal("accepted a different service")
+		}
+	}
+	c.DisplayName = windowsfull.TrialName
+	c.BinaryPathName = `"` + p.Core(true) + `"`
+	c.StartType = windows.SERVICE_DEMAND_START
+	trial, err := fixedUnit(p, c)
+	if err != nil || !trial.full || trial.automatic || orig.layout != trial.layout {
+		t.Fatal("isolated layout", err)
+	}
+	c.Dependencies = []string{"another"}
+	altered, err := fixedUnit(p, c)
+	if err != nil || orig.layout == altered.layout {
+		t.Fatal("missed service change", err)
+	}
+	for _, bad := range []struct {
+		from winUnit
+		op   winChange
+		auto bool
+	}{
+		{orig, stageCore, true}, {orig, commitCore, true}, {orig, originalCore, true}, {trial, stageCore, false},
+		{trial, startCore, true}, {orig, startCore, false}, {trial, stopCore, false}, {trial, commitCore, true}, {orig, winChange(255), false},
+	} {
+		if _, _, err := targetUnit(bad.from, bad.op, bad.auto); err == nil {
+			t.Fatal("forbidden change", bad.op)
+		}
+	}
+	trial.running = true
+	trial.instance = demoRun
+	if _, _, err := targetUnit(trial, originalCore, false); err == nil {
+		t.Fatal("switched a running core")
+	}
+}
+
+func TestWinGuardScope(t *testing.T) {
+	path := `C:\Program Files\Tailnet Observer Recovery\observer-migrate.exe`
+	c := mgr.Config{ServiceType: windows.SERVICE_WIN32_OWN_PROCESS, ServiceStartName: "LocalSystem", StartType: windows.SERVICE_AUTO_START,
+		BinaryPathName: `"` + path + `" windows guard`}
+	actions := []mgr.RecoveryAction{{Type: mgr.ServiceRestart, Delay: 3 * time.Second}}
+	if !reliableRecovery(c, actions, path) || reliableRecovery(c, nil, path) || reliableRecovery(c, actions, path+"x") {
+		t.Fatal("invalid guard class")
+	}
+	for _, a := range []mgr.RecoveryAction{{Type: mgr.ComputerReboot}, {Type: mgr.ServiceRestart, Delay: time.Minute}, {Type: mgr.RunCommand}, {Type: mgr.NoAction}} {
+		if reliableRecovery(c, append(actions, a), path) {
+			t.Fatal("unsafe guard action")
+		}
+	}
+	c.Dependencies = []string{"Tailscale"}
+	if reliableRecovery(c, actions, path) {
+		t.Fatal("guard depends on VPN")
+	}
+}
+
+type fixtureAPI func(*http.Request) (*http.Response, error)
+
+func (f fixtureAPI) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestWinObservation(t *testing.T) {
+	for _, test := range []string{"original", "candidate", "pending", "wrong build", "wrong frame", "stale", "user changed", "tunnel gone", "missing prefs", "redirect", "custom"} {
+		t.Run(test, func(t *testing.T) {
+			trial := test != "original"
+			status := testStatus
+			if trial && test != "wrong build" {
+				status = strings.Replace(status, "1.106.4", kitrelease.WindowsCoreLong, 1)
+			}
+			if test == "pending" {
+				status = strings.Replace(status, "Running", "NeedsLogin", 1)
+			}
+			prefs := `{"WantRunning":true,"ForceDaemon":true,"NetfilterMode":2}`
+			count := map[string]int{}
+			rt := fixtureAPI(func(r *http.Request) (*http.Response, error) {
+				if r.Method != "GET" || r.Host != "local-tailscaled.sock" || r.Body != nil || len(r.Header) != 0 {
+					t.Fatal("unexpected API request")
+				}
+				path := r.URL.RequestURI()
+				count[path]++
+				var b string
+				code := 200
+				switch path {
+				case "/localapi/v0/status?peers=false":
+					b = status
+					if test == "redirect" {
+						code = 302
+					}
+					if count[path] > 1 && test == "stale" {
+						b = strings.Replace(b, "client-a", "client-b", 1)
+					}
+				case "/localapi/v0/prefs":
+					b = prefs
+					if test == "missing prefs" {
+						b = "{}"
+					}
+					if count[path] > 1 && test == "user changed" {
+						b = strings.Replace(b, `"ForceDaemon":true`, `"ForceDaemon":false`, 1)
+					}
+					if test == "custom" {
+						b = strings.Replace(b, "{", `{"RunSSH":true,`, 1)
+					}
+				case "/localapi/v0/observer/full":
+					if !trial {
+						t.Fatal("queried original for Full data")
+					}
+					b = fmt.Sprintf(`{"Revision":"%s","Self":"client-a","Source":"mc-%s","Peers":{}}`, ingest.FullRevision, demoRun)
+					if test == "wrong frame" {
+						b = strings.Replace(b, "client-a", "another", 1)
+					}
+				default:
+					t.Fatal("non-whitelisted API request")
+				}
+				return &http.Response{StatusCode: code, Body: io.NopCloser(strings.NewReader(b))}, nil
+			})
+			id, v, err := observeWindows(t.Context(), rt, trial, func() ([]netip.Addr, error) {
+				if test == "tunnel gone" {
+					return nil, errIdentity
+				}
+				return []netip.Addr{netip.MustParseAddr("100.64.0.10")}, nil
+			})
+			switch test {
+			case "candidate", "original":
+				if err != nil || id.Node != hash([]byte("client-a")) || !id.Policy.Unattended || v == "" {
+					t.Fatal("identity not verified", err)
+				}
+			case "pending":
+				if !errors.Is(err, errPending) || len(count) != 1 {
+					t.Fatal("unexpected pending behavior", err)
+				}
+			default:
+				if err == nil || id != (identity{}) || v != "" {
+					t.Fatal("accepted changed evidence")
+				}
+			}
+		})
+	}
+	// Invalid ownership cannot trigger even a local named pipe open.
+	tr := windowsTransport(winUnit{})
+	if _, err := tr.DialContext(t.Context(), "tcp", "local-tailscaled.sock:80"); !errors.Is(err, errLocal) {
+		t.Fatal("no owner")
+	}
+	if _, err := tr.DialContext(t.Context(), "tcp", "example.invalid:80"); !errors.Is(err, errLocal) {
+		t.Fatal("wrong endpoint")
+	}
+}

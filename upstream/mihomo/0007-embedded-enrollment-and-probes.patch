@@ -1,0 +1,332 @@
+diff --git a/adapter/outbound/tailscale_observer.go b/adapter/outbound/tailscale_observer.go
+index 9a19694..15e4db7 100644
+--- a/adapter/outbound/tailscale_observer.go
++++ b/adapter/outbound/tailscale_observer.go
+@@ -33,6 +33,8 @@ type TailscaleObserverOption struct {
+ 	BootstrapToken        string `proxy:"bootstrap-token,omitempty"`
+ 	TokenRef              string `proxy:"token-ref,omitempty"`
+ 	Mode                  string `proxy:"mode,omitempty"`
++	FocusPeerIDs          string `proxy:"focus-peer-ids,omitempty"`
++	DERPAfterSeconds      int    `proxy:"derp-after-seconds,omitempty"`
+ 	Transport             string `proxy:"transport,omitempty"`
+ 	PublicBackupURL       string `proxy:"public-backup-url,omitempty"`
+ 	PublicFallbackEnabled bool   `proxy:"public-fallback-enabled,omitempty"`
+@@ -183,7 +185,7 @@ func (o *TailscaleObserverOption) Validate() error {
+ 	switch strings.ToLower(strings.TrimSpace(o.Mode)) {
+ 	case "", "adaptive", "passive", "active":
+ 	default:
+-		return fmt.Errorf("observer: unsupported mode %q", o.Mode)
++		return errors.New("observer: unsupported mode")
+ 	}
+ 
+ 	switch strings.ToLower(strings.TrimSpace(o.Transport)) {
+diff --git a/adapter/outbound/tailscale_observer_writer.go b/adapter/outbound/tailscale_observer_writer.go
+index 07a7e49..1a7def1 100644
+--- a/adapter/outbound/tailscale_observer_writer.go
++++ b/adapter/outbound/tailscale_observer_writer.go
+@@ -10,16 +10,20 @@ import (
+ 	"net/netip"
+ 	"runtime"
+ 	"strings"
++	"syscall"
+ 	"time"
+ 
++	"github.com/metacubex/mihomo/component/dialer"
+ 	"github.com/metacubex/mihomo/log"
+ 	"github.com/metacubex/tailscale/client/local"
+ 	"github.com/metacubex/tailscale/ipn"
+ 	"github.com/metacubex/tailscale/ipn/ipnstate"
++	"github.com/metacubex/tailscale/tailcfg"
+ 	"github.com/metacubex/tailscale/tsnet"
+ 	"github.com/metacubex/tailscale/wgengine/magicsock"
+ 	"github.com/molicherry/Tailnet-Observer/integrations/embedded"
+ 	"github.com/molicherry/Tailnet-Observer/pkg/protocol"
++	"github.com/molicherry/Tailnet-Observer/pkg/sdk"
+ )
+ 
+ var errObserverNode = errors.New("observer: unavailable outbound identity")
+@@ -37,11 +41,13 @@ func (r *tailscaleObserverRuntime) stream(ctx context.Context, srv *tsnet.Server
+ 	if opt == nil || !opt.Enabled || ctx.Err() != nil {
+ 		return
+ 	}
+-	if opt.Token == "" || opt.TokenRef != "" || opt.BootstrapToken != "" || opt.ServerNodeID == "" || opt.PublicFallbackEnabled || opt.effectiveBackupURL() != "" ||
+-		opt.Mode != "" && !strings.EqualFold(opt.Mode, "passive") {
+-		log.Warnln("observer: this build requires passive mode and a private direct token")
++	cfg, err := observerWriterConfig(opt)
++	if err != nil {
++		log.Warnln("observer: invalid private credentials, target or diagnostics policy")
+ 		return
+ 	}
++	defer cfg.Token.Clear()
++	defer cfg.BootstrapToken.Clear()
+ 	lc, err := srv.LocalClient()
+ 	if err != nil || lc == nil {
+ 		return
+@@ -67,12 +73,67 @@ func (r *tailscaleObserverRuntime) stream(ctx context.Context, srv *tsnet.Server
+ 		case <-ticker.C:
+ 		}
+ 	}
+-	cfg := embedded.Config{Self: core.node, StateDir: r.stateDir, Server: opt.Server, ServerNodeID: opt.ServerNodeID, ServerTailnetIP: opt.ServerTailnetIP, Token: protocol.NewSecretString(opt.Token)}
++	cfg.Self, cfg.StateDir = core.node, r.stateDir
+ 	if err := embedded.Run(ctx, cfg, core); err != nil && ctx.Err() == nil {
+ 		log.Warnln("observer: private reporting stopped. Check the selected node, token and storage")
+ 	}
+ }
+ 
++func observerWriterConfig(opt *TailscaleObserverOption) (embedded.Config, error) {
++	var empty embedded.Config
++	if opt == nil || !opt.Enabled || opt.Validate() != nil || opt.credentialKind() == "none" || opt.ServerNodeID == "" ||
++		opt.DERPAfterSeconds != 0 && (opt.DERPAfterSeconds < 30 || opt.DERPAfterSeconds > 3600) ||
++		opt.PublicFallbackEnabled != (opt.effectiveBackupURL() != "") {
++		return empty, errObserverNode
++	}
++	var ids []string
++	if opt.FocusPeerIDs != "" {
++		if len(opt.FocusPeerIDs) > 12*129 {
++			return empty, errObserverNode
++		}
++		ids = strings.Split(opt.FocusPeerIDs, ",")
++		if len(ids) > 12 {
++			return empty, errObserverNode
++		}
++		for i, id := range ids {
++			ids[i] = strings.TrimSpace(id)
++			if ids[i] == "" || ids[i] == opt.ServerNodeID {
++				return empty, errObserverNode
++			}
++			for _, earlier := range ids[:i] {
++				if earlier == ids[i] {
++					return empty, errObserverNode
++				}
++			}
++		}
++	}
++	mode := protocol.ProbeModeAdaptive
++	switch strings.ToLower(strings.TrimSpace(opt.Mode)) {
++	case "", "adaptive":
++	case "passive":
++		if len(ids) != 0 {
++			return empty, errObserverNode
++		}
++		mode = protocol.ProbeModePassive
++	case "active":
++		// Never reinterpret this spelling as permission to ping the network.
++		if len(ids) == 0 {
++			return empty, errObserverNode
++		}
++	default:
++		return empty, errObserverNode
++	}
++	return embedded.Config{Server: opt.Server, ServerNodeID: opt.ServerNodeID, ServerTailnetIP: opt.ServerTailnetIP,
++		Token: protocol.NewSecretString(opt.Token), BootstrapToken: protocol.NewSecretString(opt.BootstrapToken), TokenRef: opt.TokenRef,
++		Mode: mode, FocusPeers: ids, DERPAfter: time.Duration(opt.DERPAfterSeconds) * time.Second,
++		PublicFallbackEnabled: opt.PublicFallbackEnabled, PublicFallbackURL: opt.effectiveBackupURL(), Underlay: dialer.ObserverProtectedUnderlay,
++		Notify: func(status string) {
++			if strings.Contains(status, "fallback") || strings.Contains(status, "recovered") || strings.Contains(status, "unavailable") || strings.Contains(status, "paused") || strings.Contains(status, "disabled") {
++				log.Warnln("observer: %s", status)
++			}
++		}}, nil
++}
++
+ func (c *observerBoundCore) live(ctx context.Context) (*ipnstate.Status, error) {
+ 	prefs, err := c.client.GetPrefs(ctx)
+ 	if err != nil || prefs == nil || prefs.ControlURL != "" && !ipn.IsLoginServerSynonym(prefs.ControlURL) {
+@@ -141,13 +202,77 @@ func (c *observerBoundCore) Dial(ctx context.Context, network, addr string) (net
+ 	if !protocol.IsTailnetIP(src) || src.BitLen() != dst.Addr().BitLen() {
+ 		return nil, errObserverNode
+ 	}
+-	conn, err := stack.DialContextTCPWithBind(ctx, src, dst)
++	attempt, cancel := context.WithTimeout(ctx, 6*time.Second)
++	defer cancel()
++	conn, err := stack.DialContextTCPWithBind(attempt, src, dst)
+ 	if err != nil {
++		if ctx.Err() == nil && (attempt.Err() == context.DeadlineExceeded && errors.Is(err, context.DeadlineExceeded) ||
++			errors.Is(err, syscall.ENETUNREACH) || errors.Is(err, syscall.EHOSTUNREACH)) {
++			return nil, sdk.ErrTailnetUnreachable
++		}
+ 		return nil, errObserverNode
+ 	}
+ 	return conn, nil
+ }
+ 
++func observerPingTarget(st *ipnstate.Status, id string) (netip.Addr, error) {
++	if st == nil || st.Self == nil || id == "" || id == string(st.Self.ID) {
++		return netip.Addr{}, errObserverNode
++	}
++	var dst netip.Addr
++	for _, p := range st.Peer {
++		if p == nil || string(p.ID) != id {
++			continue
++		}
++		if dst.IsValid() || !p.Online || expiredObserverPeer(p) || p.ShareeNode || p.AltSharerUserID != 0 || len(p.TailscaleIPs) == 0 {
++			return netip.Addr{}, errObserverNode
++		}
++		dst = p.TailscaleIPs[0]
++	}
++	if !verifiedObserverPeer(st, dst, id) {
++		return netip.Addr{}, errObserverNode
++	}
++	return dst, nil
++}
++
++func observedPingResult(r *ipnstate.PingResult, ip netip.Addr) (protocol.PathType, time.Duration, error) {
++	const unknown = protocol.PathTypeUnknown
++	if r == nil || r.Err != "" || r.IP != ip.String() || r.NodeIP != ip.String() || !(r.LatencySeconds > 0 && r.LatencySeconds <= 3) {
++		return unknown, 0, errObserverNode
++	}
++	elapsed := time.Duration(r.LatencySeconds * float64(time.Second))
++	switch {
++	case r.DERPRegionID > 0 && r.PeerRelay == "" && r.Endpoint == "":
++		return protocol.PathTypeDERP, elapsed, nil
++	case r.DERPRegionID == 0 && r.PeerRelay != "" && r.Endpoint == "":
++		return protocol.PathTypePeerRelay, elapsed, nil
++	case r.DERPRegionID == 0 && r.PeerRelay == "" && r.Endpoint != "":
++		if addr, err := netip.ParseAddrPort(r.Endpoint); err == nil && addr.Port() != 0 {
++			if addr.Addr().Unmap().Is4() {
++				return protocol.PathTypeDirectIPv4, elapsed, nil
++			}
++			return protocol.PathTypeDirectIPv6, elapsed, nil
++		}
++	}
++	return unknown, elapsed, nil
++}
++
++func (c *observerBoundCore) Ping(ctx context.Context, id string) (protocol.PathType, time.Duration, error) {
++	st, err := c.live(ctx)
++	if err != nil {
++		return protocol.PathTypeUnknown, 0, errObserverNode
++	}
++	ip, err := observerPingTarget(st, id)
++	if err != nil || c.Verify(ctx, c.node, ip, id) != nil {
++		return protocol.PathTypeUnknown, 0, errObserverNode
++	}
++	r, err := c.client.Ping(ctx, ip, tailcfg.PingDisco)
++	if err != nil || ctx.Err() != nil || c.Verify(ctx, c.node, ip, id) != nil {
++		return protocol.PathTypeUnknown, 0, errObserverNode
++	}
++	return observedPingResult(r, ip)
++}
++
+ // No auth URL, node key, raw endpoint or subscription value enters the
+ // adapter. The existing passive parser also drops DNS suffixes.
+ type observerStatusRow struct {
+diff --git a/adapter/outbound/tailscale_observer_writer_test.go b/adapter/outbound/tailscale_observer_writer_test.go
+index e5f30b4..25693d3 100644
+--- a/adapter/outbound/tailscale_observer_writer_test.go
++++ b/adapter/outbound/tailscale_observer_writer_test.go
+@@ -25,6 +25,92 @@ func observerStatusFixture() (*ipnstate.Status, key.NodePublic) {
+ 	}, k
+ }
+ 
++func TestTailscaleObserver_EnrollmentAndModes(t *testing.T) {
++	opt := TailscaleObserverOption{Enabled: true, Server: "http://100.64.0.3:8080", ServerNodeID: "server", BootstrapToken: "synthetic"}
++	cfg, err := observerWriterConfig(&opt)
++	if err != nil || cfg.Token.IsSet() || !cfg.BootstrapToken.IsSet() || cfg.TokenRef != "" || cfg.Mode != protocol.ProbeModeAdaptive || len(cfg.FocusPeers) != 0 || cfg.PublicFallbackEnabled {
++		t.Fatal("bootstrap defaults")
++	}
++	for _, mutate := range []func(*TailscaleObserverOption){
++		func(o *TailscaleObserverOption) { o.Token = "conflict" },
++		func(o *TailscaleObserverOption) { o.TokenRef = "conflict" },
++		func(o *TailscaleObserverOption) { o.Mode = "active" },
++		func(o *TailscaleObserverOption) { o.Mode = "passive"; o.FocusPeerIDs = "peer" },
++		func(o *TailscaleObserverOption) { o.DERPAfterSeconds = 4 },
++		func(o *TailscaleObserverOption) { o.FocusPeerIDs = "peer,peer" },
++		func(o *TailscaleObserverOption) { o.FocusPeerIDs = "server" },
++		func(o *TailscaleObserverOption) { o.PublicFallbackEnabled = true },
++		func(o *TailscaleObserverOption) { o.PublicFallbackURL = "https://upload.example.com" },
++	} {
++		bad := opt
++		mutate(&bad)
++		if _, err := observerWriterConfig(&bad); err == nil {
++			t.Fatal("unauthorized policy accepted")
++		}
++	}
++	opt.BootstrapToken = ""
++	opt.TokenRef = "eb-0123456789abcdef0123456789abcdef"
++	opt.Mode = "adaptive"
++	opt.FocusPeerIDs = "one, two"
++	opt.DERPAfterSeconds = 60
++	opt.PublicFallbackEnabled = true
++	opt.PublicFallbackURL = "https://upload.example.com"
++	cfg, err = observerWriterConfig(&opt)
++	if err != nil || cfg.BootstrapToken.IsSet() || cfg.TokenRef != opt.TokenRef || len(cfg.FocusPeers) != 2 || cfg.FocusPeers[1] != "two" || cfg.DERPAfter != time.Minute || cfg.PublicFallbackURL != opt.PublicFallbackURL {
++		t.Fatal("explicit focus policy")
++	}
++}
++
++func TestTailscaleObserver_PingScopeAndProjection(t *testing.T) {
++	st, key := observerStatusFixture()
++	ip, err := observerPingTarget(st, "server")
++	if err != nil || ip.String() != "100.64.0.3" {
++		t.Fatal("wrong peer")
++	}
++	for _, id := range []string{"device", "missing", "100.64.0.3", ""} {
++		if _, err := observerPingTarget(st, id); err == nil {
++			t.Fatal("unbound target")
++		}
++	}
++	for _, bad := range []func(*ipnstate.PeerStatus){
++		func(p *ipnstate.PeerStatus) { p.Online = false },
++		func(p *ipnstate.PeerStatus) { p.ShareeNode = true },
++		func(p *ipnstate.PeerStatus) { p.Expired = true },
++		func(p *ipnstate.PeerStatus) { p.TailscaleIPs = nil },
++	} {
++		original := st.Peer[key]
++		p := *original
++		bad(&p)
++		st.Peer[key] = &p
++		if _, err := observerPingTarget(st, "server"); err == nil {
++			t.Fatal("unavailable peer accepted")
++		}
++		st.Peer[key] = original
++	}
++	for _, test := range []struct {
++		direct, relay string
++		region        int
++		kind          protocol.PathType
++	}{
++		{"192.0.2.5:1234", "", 0, protocol.PathTypeDirectIPv4},
++		{"[2001:db8::5]:1234", "", 0, protocol.PathTypeDirectIPv6},
++		{"", "synthetic", 0, protocol.PathTypePeerRelay},
++		{"", "", 3, protocol.PathTypeDERP},
++		{"", "", 0, protocol.PathTypeUnknown},
++		{"", "synthetic", 3, protocol.PathTypeUnknown},
++	} {
++		r := &ipnstate.PingResult{IP: ip.String(), NodeIP: ip.String(), LatencySeconds: 0.025, DERPRegionID: test.region, Endpoint: test.direct, PeerRelay: test.relay}
++		kind, rtt, err := observedPingResult(r, ip)
++		if err != nil || kind != test.kind || rtt != 25*time.Millisecond {
++			t.Fatal("wrong RTT or path")
++		}
++		r.NodeIP = "100.64.0.4"
++		if _, _, err := observedPingResult(r, ip); err == nil {
++			t.Fatal("different peer accepted")
++		}
++	}
++}
++
+ func TestTailscaleObserver_BoundTarget(t *testing.T) {
+ 	st, k := observerStatusFixture()
+ 	p := st.Peer[k]
+diff --git a/component/dialer/socket_hook.go b/component/dialer/socket_hook.go
+index f860552..bf8024d 100644
+--- a/component/dialer/socket_hook.go
++++ b/component/dialer/socket_hook.go
+@@ -3,6 +3,7 @@ package dialer
+ import (
+ 	"context"
+ 	"net"
++	"net/netip"
+ 	"syscall"
+ )
+ 
+@@ -14,6 +15,10 @@ type SocketControl func(network, address string, conn syscall.RawConn) error
+ // never change type traits because it's used in CMFA
+ var DefaultSocketHook SocketControl
+ 
++// ObserverProtectedUnderlay is installed only by a host capable of immediate
++// socket protection. Never substitute the ordinary, possibly deferred hook.
++var ObserverProtectedUnderlay func(context.Context) (netip.Addr, func(syscall.RawConn) error)
++
+ func socketHookToToDialer(dialer *net.Dialer) {
+ 	addControlToDialer(dialer, func(ctx context.Context, network, address string, c syscall.RawConn) error {
+ 		return DefaultSocketHook(network, address, c)

@@ -56,11 +56,15 @@ func manageCollectors(parent context.Context, args []string) (err error) {
 		return errors.New("run this command as the observer-server service account")
 	}
 	read := args[0] == "collector-list" || args[0] == "collector-target"
-	issue := args[0] == "embedded-issue"
-	if issue && (len(args) != 3 || !ingest.ValidID(args[2])) {
-		return errors.New("expected embedded-issue ABSOLUTE_DIR NODE_ID")
+	issue := args[0] == "embedded-issue" || args[0] == "embedded-bootstrap"
+	cancelTicket := args[0] == "embedded-cancel"
+	if cancelTicket && (len(args) != 3 || !ingest.ValidInvitation(args[2])) {
+		return errors.New("expected embedded-cancel ABSOLUTE_DIR INVITATION_ID")
 	}
-	if (read && len(args) != 2) || (!issue && !read && (len(args) != 3 || !ingest.ValidCollectorID(args[2]))) {
+	if issue && (len(args) != 3 || !ingest.ValidID(args[2])) {
+		return errors.New("expected embedded-issue or embedded-bootstrap ABSOLUTE_DIR NODE_ID")
+	}
+	if (read && len(args) != 2) || (!issue && !read && !cancelTicket && (len(args) != 3 || !ingest.ValidCollectorID(args[2]))) {
 		return errors.New("expected collector-list or collector-target ABSOLUTE_DIR, or collector-approve/deny/revoke ABSOLUTE_DIR COLLECTOR_ID")
 	}
 	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
@@ -78,6 +82,16 @@ func manageCollectors(parent context.Context, args []string) (err error) {
 			err = errors.Join(err, errors.New("cannot close collector store"))
 		}
 	}()
+	if cancelTicket {
+		if err := access.CancelInvitation(ctx, args[2], time.Now()); err != nil {
+			return errors.New("invitation unavailable, check the collector list for a redeemed request")
+		}
+		fmt.Println("Embedded invitation cancelled.")
+		return nil
+	}
+	if args[0] == "embedded-bootstrap" {
+		return issueInvitation(ctx, access, cfg.grant, args[1], args[2])
+	}
 	if issue {
 		return issueEmbedded(ctx, access, cfg.grant, args[1], args[2])
 	}

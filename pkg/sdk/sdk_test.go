@@ -30,6 +30,46 @@ type mockInjector struct {
 	polled   []RawPeerTrafficCounters
 }
 
+func TestProbePreviewAndLongWindow(t *testing.T) {
+	clk := protocol.NewFakeClock(time.Unix(1000000, 0))
+	g := NewProbeGovernance(ProbeGovernancePolicy{InitialMode: protocol.ProbeModeAdaptive, Clock: clk, PeerCooldown: 5 * time.Minute, AdaptiveWindow: time.Hour, AdaptiveMaxProbesPerWindow: 2, SurveyWindow: time.Minute, SurveyMaxProbesPerWindow: 3})
+	for range 12 {
+		if !g.CheckProbe("a", false).Allowed {
+			t.Fatal("preview consumed a slot")
+		}
+	}
+	var wg sync.WaitGroup
+	var count atomic.Int32
+	for range 20 {
+		wg.Go(func() {
+			if g.CheckProbe("a", false).Allowed && g.AllowProbe("a", false).Allowed {
+				count.Add(1)
+			}
+		})
+	}
+	wg.Wait()
+	if count.Load() != 1 || len(g.peerLastProbe) != 1 {
+		t.Fatal("non-atomic charge")
+	}
+	clk.Advance(6 * time.Minute)
+	if err := g.SetMode(protocol.ProbeModeSurvey); err != nil {
+		t.Fatal(err)
+	}
+	if !g.AllowProbe("b", false).Allowed || len(g.peerLastProbe) != 1 {
+		t.Fatal("expired peer retained")
+	}
+	if err := g.SetMode(protocol.ProbeModeAdaptive); err != nil {
+		t.Fatal(err)
+	}
+	if g.CheckProbe("c", false).Allowed || g.AllowProbe("c", false).Allowed {
+		t.Fatal("switching modes erased the long window")
+	}
+	clk.Advance(54 * time.Minute)
+	if !g.AllowProbe("a", false).Allowed {
+		t.Fatal("expired adaptive session still charged")
+	}
+}
+
 func (m *mockInjector) AttachMagicSockObserver(obs MagicSockObserver) (func(), error) {
 	m.mu.Lock()
 	m.observer = obs

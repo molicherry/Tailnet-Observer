@@ -84,7 +84,8 @@ Linux 私有套件把面板嵌入 Server，沿用原来的 Tailnet 私有端口�
 连续两次采样缺失后，60 秒前的路径不再计入当前状态。90 秒未见有效上报仅表示采集器失联。
 晚到的旧快照可以证明发生了投递，不能证明当前 VPN 在线。缺少采样时间的旧快照只显示身份。
 默认不启动公网入口。可选的[只读 Web 和备用上报](TUNNEL.md)需要分别授权，
-不能将私网监听端口接到 Tunnel。Manager 审批与 Embedded 接入不在此包内。
+不能将私网监听端口接到 Tunnel。Manager 审批单独隔离。
+[Embedded](PHASE3B-EMBEDDED.md) 通过 Linux 服务账号签发直配片段或一次性邀请，每个写端须独立批准。
 [Linux Full 开发包](PHASE3A-FULL.md)独立提供核心、采集器和部署示例。新版 Server 可在私网
 接收 Full，面板选择 Full 生成加入命令。Linux Lite 可显式使用 `lite-run DIR --match-core`
 读取同一核心的本次运行标识以比较路径。不会导入 Full 计数器。

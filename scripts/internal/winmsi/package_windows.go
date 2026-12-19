@@ -18,7 +18,9 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-func driver(ctx context.Context, archive, stage string) error {
+// StageDriver extracts and verifies only the pinned x64 DLL and its notice.
+// The caller supplies a new, private build directory.
+func StageDriver(ctx context.Context, archive, stage string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -89,7 +91,7 @@ func cabinetFile(ctx context.Context, stage string, files []file) error {
 // Build is called only after validating every freshly built PE in a new,
 // builder-owned staging directory. The installer never accesses client files.
 func Build(ctx context.Context, stage, output, archive string) error {
-	if err := driver(ctx, archive, stage); err != nil {
+	if err := StageDriver(ctx, archive, stage); err != nil {
 		return err
 	}
 	if err := os.Mkdir(output, 0755); err != nil {

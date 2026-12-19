@@ -4,17 +4,20 @@ import (
 	"compress/gzip"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/molicherry/Tailnet-Observer/internal/full"
 	"github.com/molicherry/Tailnet-Observer/internal/ingest"
 	"github.com/molicherry/Tailnet-Observer/pkg/protocol"
 	"github.com/molicherry/Tailnet-Observer/pkg/sdk"
@@ -34,9 +37,34 @@ func (d *unreachableTestDialer) DialContext(_ context.Context, _ string, address
 // recovery loop. The private adapter and the receiving applications are test
 // doubles. The HTTPS peer uses the standard httptest certificate for example.com.
 func TestDeliverySwitchAndPrivateRecovery(t *testing.T) {
+	exerciseDeliverySwitch(t, false)
+}
+
+func TestEmbeddedDeliverySwitchAndPrivateRecovery(t *testing.T) {
+	exerciseDeliverySwitch(t, true)
+}
+
+func exerciseDeliverySwitch(t *testing.T, embedded bool) {
+	t.Helper()
 	ctx := t.Context()
 	cfg, _ := continuousFixture(t)
+	var acquisitions atomic.Int32
+	field := "host"
+	if embedded {
+		c, frame := coreFixture(t, true)
+		cfg = c
+		cfg.AgentID, cfg.Namespace = ingest.IdentityForMode(cfg.Namespace, "sender", sha256.Sum256([]byte(cfg.Token.Value())), protocol.AgentModeEmbedded)
+		frame.Revision, frame.Dials = ingest.EmbeddedRevision, &full.DialCounts{Total: 1}
+		field = "embedded_host"
+		cfg.EmbeddedNetwork = func(context.Context) (sdk.Dialer, sdk.HostResolver, error) {
+			acquisitions.Add(1)
+			return loopDial(""), func(context.Context, string) ([]netip.Addr, error) { return nil, errors.New("test network only") }, nil
+		}
+	}
 	cfg.FallbackHost = "example.com"
+	if !cfg.valid() {
+		t.Fatal("delivery configuration")
+	}
 	q := testOutbox(t, cfg)
 	sampler := newSampler()
 	sender := newDelivery(sampler.session)
@@ -95,6 +123,10 @@ func TestDeliverySwitchAndPrivateRecovery(t *testing.T) {
 		case "/api/v1/telemetry/batch":
 			ack(w, r, false)
 		case "/api/v1/telemetry/fallback":
+			var body map[string]string
+			if json.NewDecoder(r.Body).Decode(&body) != nil || len(body) != 1 || body[field] != grant.Host {
+				t.Error("wrong grant request")
+			}
 			grants.Add(1)
 			if err := json.NewEncoder(w).Encode(grant); err != nil {
 				t.Error("grant write failed")
@@ -185,6 +217,31 @@ func TestDeliverySwitchAndPrivateRecovery(t *testing.T) {
 			t.Fatal("switched before threshold or lost transport classification", i)
 		}
 	}
+	if acquisitions.Load() != 0 {
+		t.Fatal("acquired a public route before threshold")
+	}
+	if embedded {
+		if next.Node.AgentMode != protocol.AgentModeEmbedded || next.Node.Core == nil {
+			t.Fatal("lost core record")
+		}
+		available := cfg.EmbeddedNetwork
+		cfg.EmbeddedNetwork = func(context.Context) (sdk.Dialer, sdk.HostResolver, error) { return nil, nil, nil }
+		missing := sender.deliver(ctx, &cfg, next, send)
+		if !errors.Is(missing.err, errBackupDelivery) || uploads.Load() != 0 {
+			t.Fatal("default dial when protection unavailable")
+		}
+		cfg.EmbeddedNetwork = available
+		// Simulate a private ACK to reset the failure budget after the
+		// unavailable host attempt. The original batch stays queued.
+		sender.controller.RecordTailnetRecovered()
+		down = new(unreachableTestDialer)
+		cfg.Policy.TailnetDialer = down
+		for range 2 {
+			if d := sender.deliver(ctx, &cfg, next, send); !errors.Is(d.err, sdk.ErrTailnetUnreachable) {
+				t.Fatal("early fallback", d.err)
+			}
+		}
+	}
 	result := sender.deliver(ctx, &cfg, next, send)
 	var delayed *sdk.UploadError
 	if !errors.As(result.err, &delayed) || delayed.StatusCode != 503 || delayed.RetryAfter != 9*time.Second ||
@@ -209,4 +266,7 @@ func TestDeliverySwitchAndPrivateRecovery(t *testing.T) {
 	}
 	checkReceived(last)
 	confirm(id)
+	if embedded && acquisitions.Load() != 2 {
+		t.Fatal("missing per-attempt host protection")
+	}
 }

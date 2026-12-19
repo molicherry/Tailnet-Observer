@@ -10,6 +10,7 @@ import (
 	"strings"
 	"unsafe"
 
+	"github.com/molicherry/Tailnet-Observer/internal/release"
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/svc/mgr"
 )
@@ -47,7 +48,8 @@ func configuredImage(cfg mgr.Config, root, exe string) string {
 // Build metadata distinguishes the development kit from a stock binary.
 // It does not replace verification of a signed release manifest.
 func isFullBuild(info *debug.BuildInfo) bool {
-	return kitBuild(info, "tailscale.com/cmd/tailscaled", "ts_omit_logtail,observer_full")
+	return kitBuild(info, "tailscale.com/cmd/tailscaled", "ts_omit_logtail,observer_full") ||
+		kitBuild(info, "tailscale.com/cmd/tailscaled", release.WindowsTrialTags)
 }
 
 func kitBuild(info *debug.BuildInfo, path, tags string) bool {

@@ -182,6 +182,11 @@ func NewVerifiedHTTPClient(cfg DialPolicyConfig) (*VerifiedHTTPClient, error) {
 		if overrideIP.IsValid() {
 			if cfg.VerifyTailnetPeer != nil {
 				if err := cfg.VerifyTailnetPeer(ctx, overrideIP, cfg.ExpectedServerNodeID); err != nil {
+					// A verified pinned TCP challenge may identify an unreachable
+					// network. Never promote wrapped or mixed verification errors.
+					if err == ErrTailnetUnreachable && ctx.Err() == nil {
+						return netip.Addr{}, "", err
+					}
 					return netip.Addr{}, "", fmt.Errorf("%w: %w", ErrPeerVerificationFailed, err)
 				}
 			}
@@ -217,7 +222,7 @@ func NewVerifiedHTTPClient(cfg DialPolicyConfig) (*VerifiedHTTPClient, error) {
 			if protocol.IsFakeIP(unmapped) {
 				return netip.Addr{}, "", fmt.Errorf("%w: DNS resolved %q to FakeIP %s", protocol.ErrFakeIPForbidden, host, unmapped)
 			}
-			if channel == ChannelAuthorizedPublicFallback && !publicDestination(unmapped) {
+			if channel == ChannelAuthorizedPublicFallback && !ValidPublicDestination(unmapped) {
 				return netip.Addr{}, "", ErrUntrustedTransport
 			}
 		}

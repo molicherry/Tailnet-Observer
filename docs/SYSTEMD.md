@@ -98,16 +98,17 @@ systemctl show observer-server.service -p User -p Group -p MainPID -p NRestarts 
 ## 更新、停止和恢复
 
 - 按 [ADR-0016](adr/0016-private-collectors.md)，已有固定目标的常驻服务升级时自动创建
-  `collectors.sqlite` 版本 2，保存新增采集器的授权绑定、凭据摘要、决定和撤销时刻。
+  `collectors.sqlite` 版本 3，保存新增采集器的授权绑定、凭据摘要、决定和撤销时刻，
+  以及 [Embedded 一次性邀请](adr/0036-embedded-enrollment.md)的摘要、期限和使用结果。
   该库必须由服务账号私有，目录 0700，数据库 0600。它与 `private.sqlite` 版本 4、
   `web.sqlite` 版本 1 分开保存，恢复时一起核对。升级本身不授权任何新设备。
   [只写 Lite 单元](PRIVATE-RUNTIME.md#linux-追加采集器常驻)是独立选项，不随服务自动安装。
 - 备份和恢复期间暂停本机授权命令。恢复旧授权库可能重新启用已撤销的凭据。
   隔离监听并核对所有授权，先补齐撤销记录，再开放服务。回退到只支持单来源的版本前，
-  停止附加 Lite 与 Full，保留当前状态，并恢复对应的单来源监控库和配套状态。旧版的节点查询
+  停止附加 Lite、Full 与 Embedded，保留当前状态，并恢复对应的单来源监控库和配套状态。旧版的节点查询
   无法按新增授权过滤多来源数据，不能直接用它读取已接入新采集器的库。
 
-- 本分支支持 [Linux Full 只写采集器](PHASE3A-FULL.md)。监控库为 v4，采集授权库为 v2，
+- 本分支支持 [Linux Full 只写采集器](PHASE3A-FULL.md)。监控库为 v4，采集授权库为 v3，
   账户库仍为 v1。先更新 Linux Server，核对[原有节点和状态](PRIVATE-RUNTIME.md#节点名称和状态)
   与旧 Lite 上报后再升级 Lite。单独部署 Full 需要系统级联网验证，升级 Server 不会替换 VPN。
 - 历史功能兼容原有配对和服务单元。先更新 Linux 程序，再按
@@ -121,7 +122,9 @@ systemctl show observer-server.service -p User -p Group -p MainPID -p NRestarts 
 - 预留备份、临时文件和后续历史数据的空间。新版 Server 启动时使用 SQLite `VACUUM INTO`，
   在旧库目录创建 0600 的恢复点。`private.sqlite` 按起始版本 v1、v2、v3 分别生成
   `private.sqlite.before-v2-*.sqlite`、`private.sqlite.before-v3-*.sqlite` 或
-  `private.sqlite.before-v4-*.sqlite`。`collectors.sqlite` v1 另存为 `collectors.sqlite.before-v2-*.sqlite`。
+  `private.sqlite.before-v4-*.sqlite`。`collectors.sqlite` 从 v1 升级时另存为 `collectors.sqlite.before-v2-*.sqlite`，
+  从 v2 升级时另存为 `collectors.sqlite.before-v3-*.sqlite`。回退前停用新版 Embedded 上报，
+  恢复后在隔离环境逐项复核已撤销的采集器及已使用、已取消的邀请，避免重新生效。
   各库分别核对应用标识、版本、结构和 `quick_check` 后再执行迁移。管理命令不升级旧授权库。
   任一库失败停止启动，保留原始备份。各库事务独立，前一个库可能已经升级。
   必须保留停服时完整一致的备份，含 `web.sqlite`、节点状态和配置。禁止将备份放入安装包或诊断导出。

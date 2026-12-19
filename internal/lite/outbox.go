@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -36,6 +37,14 @@ var (
 // The host supplies a private directory and holds its single-process lock.
 // Never pass a raw path as a SQLite DSN or put a credential in the database.
 func openOutbox(ctx context.Context, path string, ns protocol.NamespaceBinding, agent, addr string) (*outbox, error) {
+	db, err := openLocalDB(ctx, path, 3*time.Second)
+	if err != nil {
+		return nil, err
+	}
+	return prepareOutbox(ctx, db, ns, agent, addr)
+}
+
+func openLocalDB(ctx context.Context, path string, busyLimit time.Duration) (*sql.DB, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -55,12 +64,16 @@ func openOutbox(ctx context.Context, path string, ns protocol.NamespaceBinding, 
 	if !strings.HasPrefix(uri.Path, "/") {
 		uri.Path = "/" + uri.Path
 	}
-	uri.RawQuery = "_pragma=busy_timeout(3000)&_pragma=synchronous(FULL)&_txlock=immediate"
+	uri.RawQuery = "_pragma=busy_timeout(" + strconv.FormatInt(busyLimit.Milliseconds(), 10) + ")&_pragma=synchronous(FULL)&_txlock=immediate"
 	db, err := sql.Open("sqlite", uri.String())
 	if err != nil {
 		return nil, errOutbox
 	}
 	db.SetMaxOpenConns(1)
+	return db, nil
+}
+
+func prepareOutbox(ctx context.Context, db *sql.DB, ns protocol.NamespaceBinding, agent, addr string) (*outbox, error) {
 	q := &outbox{db: db, ns: ns, agent: agent, maxBytes: protocol.DefaultDiskSpoolBytes}
 	target := sha256.Sum256([]byte(ns.Key() + "\x00" + agent + "\x00" + addr))
 	if err := q.initialize(ctx, target[:]); err != nil {
@@ -123,8 +136,12 @@ func (q *outbox) initialize(ctx context.Context, target []byte) error {
 
 // All SQL errors are collapsed here. Paths, bound values and database
 // messages must not be carried into service logs.
-func (q *outbox) write(ctx context.Context, apply func(*sql.Tx) error) (err error) {
-	tx, err := q.db.BeginTx(ctx, nil)
+func (q *outbox) write(ctx context.Context, apply func(*sql.Tx) error) error {
+	return localWrite(ctx, q.db, apply)
+}
+
+func localWrite(ctx context.Context, db *sql.DB, apply func(*sql.Tx) error) (err error) {
+	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return errOutbox
 	}

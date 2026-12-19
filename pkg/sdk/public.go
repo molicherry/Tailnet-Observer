@@ -26,7 +26,12 @@ var excludedPublic = [...]netip.Prefix{
 }
 var globalIPv6 = netip.MustParsePrefix("2000::/3")
 
-func publicDestination(ip netip.Addr) bool {
+// ValidPublicDestination also guards a host's final protected socket, after
+// the SDK has checked the entire DNS response and selected a literal.
+func ValidPublicDestination(ip netip.Addr) bool {
+	if ip.Is4In6() {
+		return false
+	}
 	if !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.Zone() != "" || protocol.IsFakeIP(ip) || protocol.IsTailnetIP(ip) || ip.Is6() && !globalIPv6.Contains(ip) {
 		return false
 	}

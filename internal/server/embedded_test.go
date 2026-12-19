@@ -3,6 +3,7 @@ package server
 import (
 	"crypto/sha256"
 	"encoding/json"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -11,6 +12,100 @@ import (
 	"github.com/molicherry/Tailnet-Observer/internal/ingest"
 	"github.com/molicherry/Tailnet-Observer/pkg/protocol"
 )
+
+func TestEmbeddedFallbackScopeAndDuplicate(t *testing.T) {
+	ctx := t.Context()
+	f, b := collectorFixture(t, false)
+	access := NewFallbackAccess(f.db, f.cfg)
+	f.cfg.Fallback = access
+	f.restart(t)
+	e := testOrigin(false)
+	set := access.enable(e.Host)
+	defer access.disable(set)
+	h := guardOrigin(e, access.batchOnly(set), false)
+	token, g, err := ingest.IssueEmbedded(f.cfg.Namespace, f.cfg.ServerIP, "second")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer token.Clear()
+	defer g.Bearer.Clear()
+	writer := machinePeer("100.64.0.5", g.Bearer.Value())
+	issue := mustJSON(t, map[string]string{"embedded_host": e.Host})
+	hash := sha256.Sum256([]byte(g.Bearer.Value()))
+	now := time.Now().UTC()
+	if _, err := f.cfg.Collectors.RequestMode(ctx, f.cfg.Namespace, "second", hash, now, protocol.AgentModeEmbedded); err != nil {
+		t.Fatal(err)
+	}
+	f.request(t, b, fallbackPath, issue, 401, writer)
+	if err := f.cfg.Collectors.Decide(ctx, g.Agent, "approve", now); err != nil {
+		t.Fatal(err)
+	}
+	f.request(t, b, fallbackPath, issue, 403, writer)
+	reg, batch := collectorSample(g.Namespace, g.Agent, "100.64.0.5", "peer", protocol.PathTypeDirectIPv4, now)
+	batch.Node.OS = "android"
+	frame := testCoreFrame(protocol.PathTypeDERP, 1)
+	frame.Revision = ingest.EmbeddedRevision
+	frame.Dials = &full.DialCounts{Total: 9, Failed: 1}
+	var cursor full.Cursor
+	if err := cursor.Attach(&batch, frame); err != nil {
+		t.Fatal(err)
+	}
+	f.request(t, b, registerPath, mustJSON(t, reg), 204, writer)
+	f.request(t, b, fallbackPath, mustJSON(t, map[string]string{"host": e.Host}), 400, writer)
+	f.request(t, b, fallbackPath, mustJSON(t, map[string]string{"embedded_host": "other.example.test"}), 403, writer)
+	w := f.request(t, b, fallbackPath, issue, 200, writer)
+	var grant ingest.FallbackGrant
+	if json.Unmarshal(w.Body.Bytes(), &grant) != nil || grant.Agent != g.Agent || grant.Host != e.Host || grant.Namespace != g.Namespace.Key() || grant.Token == g.Bearer.Value() || len(grant.Token) != 64 {
+		t.Fatal("invalid fallback binding")
+	}
+	use := func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+grant.Token) }
+	// The namespace is known only at the HTTP boundary. Even a structurally
+	// valid probe must not use this deployment's server as its target.
+	serverID := g.Namespace.ServerNodeID
+	_, probe := collectorSample(g.Namespace, g.Agent, "100.64.0.5", serverID, protocol.PathTypeDirectIPv4, now)
+	probe.Node.OS = "android"
+	foreign := testCoreFrame(protocol.PathTypeDERP, 1)
+	foreign.Revision, foreign.Dials = ingest.EmbeddedRevision, &full.DialCounts{}
+	foreign.Peers = map[string]protocol.CorePeer{serverID: foreign.Peers["peer"]}
+	var probeCursor full.Cursor
+	if err := probeCursor.Attach(&probe, foreign); err != nil {
+		t.Fatal(err)
+	}
+	probe.Node.ProbeMode = protocol.ProbeModeAdaptive
+	probe.Node.Capabilities.CanRunActiveRTTProbe = true
+	probe.Node.LatestDiagnostic.Capabilities = probe.Node.Capabilities
+	k := probe.IdempotencyKey
+	probe.Events = []protocol.Event{{
+		SchemaVersion: probe.SchemaVersion, AgentID: k.AgentID, InstanceID: k.InstanceID, SessionID: k.SessionID, Sequence: k.Sequence,
+		TailnetID: g.Namespace.TailnetID, SourceNodeID: g.Namespace.LocalNodeID, TargetNodeID: serverID, ObservedAt: now,
+		CounterSourceID: foreign.Source, Event: protocol.EventProbeCompleted, Severity: protocol.SeverityInfo, Source: protocol.SourceProbed, Confidence: protocol.ConfidenceHigh,
+		ReasonCode: ingest.ProbeReasonFocus, Attributes: map[string]string{"method": "disco", "outcome": "timeout", "attempt": "1", "hourly_session": "1", "path": string(protocol.PathTypeUnknown)},
+	}}
+	if !ingest.ValidBatchForChannel(&probe, g.Namespace.Channel) {
+		t.Fatal("bad diagnostic fixture")
+	}
+	f.request(t, b, ingestPath, mustJSON(t, probe), 400, writer)
+	originCall(t, h, e, ingestPath, mustJSON(t, probe), 400, use)
+	data := mustJSON(t, batch)
+	for _, path := range []string{registerPath, nodesPath, fallbackPath, rosterPath + "/embedded/verify", rosterPath + "/embedded/bootstrap", rosterPath + "/embedded/bootstrap-state"} {
+		originCall(t, h, e, path, data, 404, use)
+	}
+	originCall(t, h, e, ingestPath, data, 401, func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+g.Bearer.Value()) })
+	originCall(t, h, e, ingestPath, data, 200, use)
+	before, err := f.db.Nodes(ctx, g.Namespace.TailnetID)
+	if err != nil || len(before) != 1 || before[0].ReceivedAt == nil {
+		t.Fatal("missing public batch", err)
+	}
+	f.request(t, b, ingestPath, data, 200, writer)
+	after, err := f.db.Nodes(ctx, g.Namespace.TailnetID)
+	if err != nil || len(after) != 1 || after[0].ReceivedAt == nil || !after[0].ReceivedAt.Equal(*before[0].ReceivedAt) {
+		t.Fatal("cross-channel double count", err)
+	}
+	if err := f.cfg.Collectors.Decide(ctx, g.Agent, "revoke", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	originCall(t, h, e, ingestPath, data, 403, use)
+}
 
 func TestEmbeddedPrivateProjection(t *testing.T) {
 	for _, secure := range []bool{false, true} {

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/molicherry/Tailnet-Observer/internal/ingest"
 	"github.com/molicherry/Tailnet-Observer/pkg/protocol"
 )
 
@@ -70,19 +71,21 @@ type Change struct {
 }
 
 type Report struct {
-	Aggregated  bool           `json:"aggregated,omitempty"`
-	Start       time.Time      `json:"start"`
-	End         time.Time      `json:"end"`
-	Samples     int            `json:"samples"`
-	ClockLead   int            `json:"clock_lead"`
-	Excluded    int            `json:"excluded"`
-	Limited     bool           `json:"limited"`
-	Totals      Durations      `json:"totals_ms"`
-	Hours       []Durations    `json:"hours_ms"`
-	Minutes     []Durations    `json:"minutes_ms"`
-	ChangeCount int            `json:"change_count"`
-	Changes     []Change       `json:"changes"`
-	Traffic     *TrafficReport `json:"traffic,omitempty"`
+	Aggregated    bool                 `json:"aggregated,omitempty"`
+	Start         time.Time            `json:"start"`
+	End           time.Time            `json:"end"`
+	Samples       int                  `json:"samples"`
+	ClockLead     int                  `json:"clock_lead"`
+	Excluded      int                  `json:"excluded"`
+	Limited       bool                 `json:"limited"`
+	Totals        Durations            `json:"totals_ms"`
+	Hours         []Durations          `json:"hours_ms"`
+	Minutes       []Durations          `json:"minutes_ms"`
+	ChangeCount   int                  `json:"change_count"`
+	Changes       []Change             `json:"changes"`
+	Traffic       *TrafficReport       `json:"traffic,omitempty"`
+	Probes        []ingest.ProbeFields `json:"probes,omitempty"`
+	ProbesLimited bool                 `json:"probes_limited,omitempty"`
 }
 
 // Buckets are half-open, fixed-length periods anchored to the same server

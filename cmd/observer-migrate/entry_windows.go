@@ -1,0 +1,118 @@
+//go:build windows && amd64 && observer_migration
+
+package main
+
+import (
+	"context"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"time"
+
+	kitrelease "github.com/molicherry/Tailnet-Observer/internal/release"
+	"github.com/molicherry/Tailnet-Observer/internal/windowsfull"
+	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/svc"
+)
+
+var trialPublicKey string
+
+func init() { windowsTrialEntry = runWindowsTrial }
+
+const trialHelp = `observer-migrate.exe windows (separate local migration build, x64)
+  plan
+  begin --recovery-console --baseline-verified --relogin
+  status
+  verify RUN_ID EXPECTED_NEW_NODE_ID
+  confirm RUN_ID --business-verified
+  rollback RUN_ID --recovery-console
+  guard  (pre-installed independent Windows service only)
+No paths, login URLs, passwords or tokens. Use a separate recovery console.`
+
+var errTrialDenied = errors.New("the dedicated trusted Windows kit, local administrator and supported workstation are required")
+
+func trialCommand(args []string) (command, bool) {
+	if len(args) == 1 && args[0] == "guard" {
+		return command{action: "guard"}, true
+	}
+	c, ok := parse(args)
+	if !ok || c.action == "watch" || c.action == "check-original" {
+		return command{}, false
+	}
+	return c, true
+}
+
+func localTrial(ctx context.Context, guard bool) (nativeWindows, error) {
+	if !digest.MatchString(trialPublicKey) || strings.Trim(trialPublicKey, "0") == "" {
+		return nativeWindows{}, errTrialDenied
+	}
+	key, err := hex.DecodeString(trialPublicKey)
+	if err != nil {
+		return nativeWindows{}, errTrialDenied
+	}
+	p, err := windowsfull.LocalTrialPaths()
+	if err != nil {
+		return nativeWindows{}, errTrialDenied
+	}
+	exe, err := os.Executable()
+	if err != nil || !strings.EqualFold(exe, p.Recovery) || windowsfull.TrialLocation(ctx, exe, false) != "present" {
+		return nativeWindows{}, errTrialDenied
+	}
+	fromSCM, err := svc.IsWindowsService()
+	if err != nil || fromSCM != guard {
+		return nativeWindows{}, errTrialDenied
+	}
+	access, err := adminAccess()
+	if err != nil {
+		return nativeWindows{}, errTrialDenied
+	}
+	token := windows.GetCurrentProcessToken()
+	user, err := token.GetTokenUser()
+	if err != nil || user.User.Sid.IsWellKnown(windows.WinLocalSystemSid) != guard {
+		return nativeWindows{}, errTrialDenied
+	}
+	if !guard {
+		member, e := windows.Token(0).IsMember(access.principal)
+		if e != nil || !member || !token.IsElevated() {
+			return nativeWindows{}, errTrialDenied
+		}
+	}
+	// The operator must check this program out of band before installing it.
+	// The recovery release and candidate have distinct signed target versions.
+	if kitrelease.Verify(ctx, filepath.Dir(exe), kitrelease.Target{Version: kitrelease.WindowsRecovery, Arch: "amd64"}, key) != nil {
+		return nativeWindows{}, errTrialDenied
+	}
+	return nativeWindows{paths: p, vault: winVault{p.Private, access}, key: key}, nil
+}
+
+func runWindowsTrial(args []string, w io.Writer) error {
+	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
+		_, err := fmt.Fprintln(w, trialHelp)
+		return err
+	}
+	cmd, ok := trialCommand(args)
+	if !ok {
+		return errors.New(trialHelp)
+	}
+	parent, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	ctx, cancel := context.WithTimeout(parent, 3*time.Minute)
+	defer cancel()
+	host, err := localTrial(ctx, cmd.action == "guard")
+	if err != nil {
+		return errTrialDenied
+	}
+	if cmd.action == "guard" {
+		if svc.Run(windowsfull.RecoveryService, winGuard{host}) != nil {
+			return errWinGuard
+		}
+		return nil
+	}
+	t, err := host.run(ctx, cmd)
+	return winReport(w, cmd, t, err)
+}
