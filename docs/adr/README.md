@@ -51,3 +51,4 @@
 - [0038-embedded-adaptive.md](0038-embedded-adaptive.md) — Embedded 有界自适应诊断
 - [0039-windows-migration-trial.md](0039-windows-migration-trial.md) — Windows Full 独立状态、限时试用与本机恢复
 - [0040-embedded-sample-clock.md](0040-embedded-sample-clock.md) — Embedded 事件采样时刻与原始历史边界
+- [0041-embedded-android-app-directory.md](0041-embedded-android-app-directory.md) — Android 主用户的应用私有目录与系统别名

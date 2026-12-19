@@ -136,6 +136,14 @@ T37、T77、T78、AT06 另按[采样时刻与原始历史对照](../test/phase3/
 复测固定延迟、同一 UTC 时刻的排序、冲突样本隔离与精确查询边界。方案 A 和 C 均保留
 发生在查询末端的选路变化。另按[移动端投递步骤](../test/phase3b/DELIVERY-2026-12-16.md)
 分别核对重传摘要、入库回执、超前帧的两次查询、重启断点和撤销。
+
+按 T40、T73 和 [ADR-0041](adr/0041-embedded-android-app-directory.md)，在根目录执行
+`go test -race -count=1 -run '^TestPrimaryAppDirectory$' ./integrations/embedded`。
+以真实的本地文件身份配合模拟的 Android 目录与所有者，核对两种系统链接所有者和
+19 个拒绝场景。随后按[手机路径对照](../test/phase3b/ANDROID-FOREGROUND-2026-12-16.md#android-主用户路径对照)
+核实应用传入的实际目录、合成凭据的创建与回读、额外链接的拒绝及清理。
+对照不使用真实订阅或登录身份。官方入网后的邀请交付、首次申请和入库须另行核对。
+
 在私网服务端独立模块执行 `go test -race -mod=readonly -tags=ts_omit_logtail -run '^TestEmbedded' .`。
 从仓库根目录使用 Go 1.27.4 执行 `go run -mod=readonly ./scripts/build-embedded`。
 再运行 `go run -mod=readonly ./scripts/build-embedded -flclash`，核验独立子模块、

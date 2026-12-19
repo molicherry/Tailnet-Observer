@@ -192,7 +192,7 @@ func privateDirectory(dir string) (string, error) {
 		return "", ingest.ErrEmbeddedBinding
 	}
 	real, err := filepath.EvalSymlinks(dir)
-	if err != nil || (real != dir && !sameWindowsDirectory(dir, real)) {
+	if err != nil || (real != dir && !sameWindowsDirectory(dir, real) && !sameAndroidDirectory(dir, real)) {
 		return "", ingest.ErrEmbeddedBinding
 	}
 	root := filepath.Join(real, "observer-private")
