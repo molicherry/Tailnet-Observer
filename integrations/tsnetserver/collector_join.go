@@ -82,10 +82,11 @@ func withProof(base sdk.DialPolicyConfig, c liteCredential) sdk.DialPolicyConfig
 		var reply struct {
 			Proof string `json:"proof"`
 		}
-		if err := postCollector(ctx, base, "verify", "", challenge, &reply); err != nil {
+		full := ingest.FullCollector(c.AgentID)
+		if err := postCollector(ctx, base, "verify", "", challenge, &reply, full); err != nil {
 			return err
 		}
-		if reply.Proof != ingest.CollectorProof(c.Namespace, c.Namespace.LocalNodeID, challenge) {
+		if reply.Proof != ingest.WriterProof(c.Namespace, c.Namespace.LocalNodeID, challenge, full) {
 			return sdk.ErrPeerVerificationFailed
 		}
 		return base.VerifyTailnetPeer(ctx, ip, id)
@@ -93,7 +94,7 @@ func withProof(base sdk.DialPolicyConfig, c liteCredential) sdk.DialPolicyConfig
 	return policy
 }
 
-func postCollector(ctx context.Context, policy sdk.DialPolicyConfig, action, token, value string, out any) error {
+func postCollector(ctx context.Context, policy sdk.DialPolicyConfig, action, token, value string, out any, full bool) error {
 	if !fieldHostSHA.MatchString(value) || !(action == "verify" && token == "" || action == "request" && fieldHostSHA.MatchString(token)) {
 		return errProfile
 	}
@@ -106,7 +107,11 @@ func postCollector(ctx context.Context, policy sdk.DialPolicyConfig, action, tok
 	if err != nil {
 		return errJoin
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, client.BaseURL.JoinPath("api/v1/collectors", action).String(), bytes.NewReader(data))
+	prefix := "api/v1/collectors"
+	if full {
+		prefix += "/full"
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, client.BaseURL.JoinPath(prefix, action).String(), bytes.NewReader(data))
 	if err != nil {
 		return errJoin
 	}
@@ -157,7 +162,7 @@ func requestCollector(ctx context.Context, policy sdk.DialPolicyConfig, c liteCr
 		Agent string `json:"agent_id"`
 		State string `json:"state"`
 	}
-	if err := postCollector(ctx, policy, "request", c.Token, c.Namespace.Key(), &reply); err != nil {
+	if err := postCollector(ctx, policy, "request", c.Token, c.Namespace.Key(), &reply, ingest.FullCollector(c.AgentID)); err != nil {
 		return "", err
 	}
 	if reply.Agent != c.AgentID || (reply.State != "pending" && reply.State != "active") {
@@ -167,10 +172,18 @@ func requestCollector(ctx context.Context, policy sdk.DialPolicyConfig, c liteCr
 }
 
 func joinLite(parent context.Context, root string, args []string) (err error) {
+	return joinWriter(parent, root, args, false)
+}
+
+func joinWriter(parent context.Context, root string, args []string, full bool) (err error) {
 	target, err := parseJoin(args)
 	if err != nil {
+		if full {
+			return errors.New("expected full-join ABSOLUTE_DIR SERVER_IP SERVER_NODE_ID TAILNET_ID [--https DOMAIN]")
+		}
 		return errors.New("expected lite-join ABSOLUTE_DIR SERVER_IP SERVER_NODE_ID TAILNET_ID [--https DOMAIN]")
 	}
+	target.full = full
 	if err := checkEnvironment(); err != nil {
 		return err
 	}
@@ -196,6 +209,11 @@ func joinLite(parent context.Context, root string, args []string) (err error) {
 	src, err := boundInstalledNode(ctx, lc, target.ip.Is6(), proofTailnet(target.ns.TailnetID))
 	if err != nil {
 		return err
+	}
+	if full {
+		if _, err := readFullCore(ctx, lc, src.id); err != nil {
+			return err
+		}
 	}
 	var c liteCredential
 	if exists {
@@ -235,7 +253,11 @@ func joinLite(parent context.Context, root string, args []string) (err error) {
 	if state == "pending" {
 		fmt.Println("Match this ID and device on the paired dashboard, then approve within 10 minutes.")
 	}
-	fmt.Println("Start lite-run with this directory. It waits for approval before the first sample.")
+	if full {
+		fmt.Println("Start full-run with this directory. It waits for approval before the first sample.")
+	} else {
+		fmt.Println("Start lite-run with this directory. It waits for approval before the first sample.")
+	}
 	return nil
 }
 
@@ -257,6 +279,13 @@ func additionalLiteWithFallback(ctx context.Context, root, command string, brows
 	if err != nil {
 		return true, err
 	}
+	if ingest.FullCollector(c.AgentID) != (command == "full-run" || command == "full-check") || (ingest.FullCollector(c.AgentID) && fallback != "") {
+		return true, errProfile
+	}
+	if command == "full-check" {
+		fmt.Println("Local writer-only Full profile verified. Network access was not tested.")
+		return true, nil
+	}
 	if command == "lite-check" {
 		fmt.Println("Local writer-only Lite profile verified. Network access was not tested.")
 		return true, nil
@@ -268,51 +297,70 @@ func additionalLiteWithFallback(ctx context.Context, root, command string, brows
 		}
 		return true, doctor(ctx, policy, true, browserDNS, os.Stdout)
 	}
-	if command != "lite-run" {
+	if command != "lite-run" && command != "full-run" && command != "lite-core-run" {
 		return true, errProfile
+	}
+	return true, runWriter(ctx, root, new(local.Client), c, fallback, command == "lite-core-run", nil)
+}
+
+// The desktop child uses the very same lock, private proof and approval
+// loop as the console. Its output is restricted to status events.
+func runWriter(ctx context.Context, root string, lc *local.Client, c liteCredential, fallback string, match bool, notify func(string)) (err error) {
+	if notify != nil && (!windowsFullBuild || !ingest.FullCollector(c.AgentID) || fallback != "" || match) {
+		return errProfile
 	}
 	lock, err := lockLite(root)
 	if err != nil {
-		return true, err
+		return err
 	}
 	defer func() {
 		if lock.Close() != nil {
 			err = errors.Join(err, errProfile)
 		}
 	}()
-	lc := new(local.Client)
 	policy, err := collectorPolicy(lc, c)
 	if err != nil {
-		return true, err
+		return err
 	}
 	// Only an already-started, namespace-bound outbox may resume offline.
 	// A new writer must observe approval before creating its queue.
 	_, statErr := os.Lstat(filepath.Join(root, "pending.sqlite"))
 	if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
-		return true, errProfile
+		return errProfile
 	}
-	if err := awaitWriter(ctx, policy, c, statErr == nil); err != nil {
-		return true, err
+	if err := awaitWriter(ctx, policy, c, statErr == nil, notify); err != nil {
+		return err
 	}
-	return true, streamLite(ctx, root, lc, c, policy, proofTailnet(c.Namespace.TailnetID), fallback)
+	return streamWriter(ctx, root, lc, c, policy, proofTailnet(c.Namespace.TailnetID), fallback, match, notify)
 }
 
-func awaitWriter(parent context.Context, policy sdk.DialPolicyConfig, c liteCredential, resuming bool) error {
+func awaitWriter(parent context.Context, policy sdk.DialPolicyConfig, c liteCredential, resuming bool, notify func(string)) error {
 	ctx, cancel := context.WithTimeout(parent, 10*time.Minute)
 	defer cancel()
 	for {
 		state, err := requestCollector(ctx, policy, c)
 		if err != nil {
 			if resuming && errors.Is(err, errJoin) && ctx.Err() == nil {
-				fmt.Println("Collector service unavailable. Resuming local buffering with pinned delivery.")
+				if notify != nil {
+					notify("buffering")
+				} else {
+					fmt.Println("Collector service unavailable. Resuming local buffering with pinned delivery.")
+				}
 				return nil
 			}
 			return err
 		}
 		if state == "active" {
+			if notify != nil {
+				notify("active")
+			}
 			return nil
 		}
-		fmt.Println("Waiting for approval of collector", c.AgentID)
+		if notify != nil {
+			notify("pending")
+		} else {
+			fmt.Println("Waiting for approval of collector", c.AgentID)
+		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()

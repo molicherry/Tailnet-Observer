@@ -12,6 +12,12 @@ import (
 // backupServer runs under the service's exclusive directory lock. SQLite must
 // include the committed WAL, and no prior backup may ever be overwritten.
 func backupServer(ctx context.Context, db *sql.DB, path string, from int) (err error) {
+	return backupSQLite(ctx, db, path, from, 0x544F5356, func(backup *sql.DB) error {
+		return verifyServerSchema(ctx, backup, from)
+	})
+}
+
+func backupSQLite(ctx context.Context, db *sql.DB, path string, from, application int, verify func(*sql.DB) error) (err error) {
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		return err
@@ -44,8 +50,8 @@ func backupServer(ctx context.Context, db *sql.DB, path string, from int) (err e
 	if err := backup.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 		return err
 	}
-	if ok != "ok" || app != 0x544F5356 || version != from {
+	if ok != "ok" || app != application || version != from {
 		return errors.New("server backup identity or integrity mismatch")
 	}
-	return verifyServerSchema(ctx, backup, from)
+	return verify(backup)
 }

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/molicherry/Tailnet-Observer/internal/ingest"
 	"github.com/molicherry/Tailnet-Observer/pkg/protocol"
 )
 
@@ -45,6 +46,10 @@ type Sample struct {
 	At, Received, Observed time.Time
 	Session, Boot          string
 	Sequence, OffsetNS     int64
+	EventCount             int64
+	CoreSource             string
+	EventGap               bool
+	Counters               *CounterFrame
 	Kind                   Kind
 	GapBefore, Omitted     bool
 }
@@ -66,18 +71,21 @@ type Change struct {
 }
 
 type Report struct {
-	Aggregated  bool        `json:"aggregated,omitempty"`
-	Start       time.Time   `json:"start"`
-	End         time.Time   `json:"end"`
-	Samples     int         `json:"samples"`
-	ClockLead   int         `json:"clock_lead"`
-	Excluded    int         `json:"excluded"`
-	Limited     bool        `json:"limited"`
-	Totals      Durations   `json:"totals_ms"`
-	Hours       []Durations `json:"hours_ms"`
-	Minutes     []Durations `json:"minutes_ms"`
-	ChangeCount int         `json:"change_count"`
-	Changes     []Change    `json:"changes"`
+	Aggregated    bool                 `json:"aggregated,omitempty"`
+	Start         time.Time            `json:"start"`
+	End           time.Time            `json:"end"`
+	Samples       int                  `json:"samples"`
+	ClockLead     int                  `json:"clock_lead"`
+	Excluded      int                  `json:"excluded"`
+	Limited       bool                 `json:"limited"`
+	Totals        Durations            `json:"totals_ms"`
+	Hours         []Durations          `json:"hours_ms"`
+	Minutes       []Durations          `json:"minutes_ms"`
+	ChangeCount   int                  `json:"change_count"`
+	Changes       []Change             `json:"changes"`
+	Traffic       *TrafficReport       `json:"traffic,omitempty"`
+	Probes        []ingest.ProbeFields `json:"probes,omitempty"`
+	ProbesLimited bool                 `json:"probes_limited,omitempty"`
 }
 
 // Buckets are half-open, fixed-length periods anchored to the same server
@@ -123,7 +131,11 @@ func (s Sample) evidence(at time.Time) Kind {
 // Reject a wall-clock step instead of treating it as elapsed observation.
 // The one-second tolerance accommodates clock slewing and timestamp precision.
 func continuous(a, b Sample) (time.Duration, bool) {
-	if !a.usable() || !b.usable() || b.GapBefore || a.Session != b.Session || a.Boot != b.Boot || b.Sequence-1 != a.Sequence {
+	if !a.usable() || !b.usable() || b.GapBefore || a.Session != b.Session || a.Boot != b.Boot || b.Sequence-max(1, b.EventCount) != a.Sequence {
+		return 0, false
+	}
+	if a.CoreSource != b.CoreSource || (b.CoreSource != "" && (a.Counters == nil || b.Counters == nil ||
+		a.Counters.Generation == 0 || a.Counters.Generation != b.Counters.Generation)) {
 		return 0, false
 	}
 	wall := b.At.Sub(a.At)
@@ -158,7 +170,9 @@ func BuildWindow(ctx context.Context, samples []Sample, start, end time.Time, li
 	if err := ctx.Err(); err != nil {
 		return Report{}, err
 	}
-	start, end = start.UTC().Truncate(time.Millisecond), end.UTC().Truncate(time.Millisecond)
+	// Samples, counter pairs and journal entries must be selected against
+	// the exact same instants, including sub-millisecond query boundaries.
+	start, end = start.UTC(), end.UTC()
 	width := end.Sub(start)
 	if width < time.Hour || width > Week || width%time.Hour != 0 || archive && width != time.Hour {
 		return Report{}, errors.New("invalid history interval")
@@ -197,13 +211,25 @@ func BuildWindow(ctx context.Context, samples []Sample, start, end time.Time, li
 		}
 		// Limit a monotonic duration to its observed wall-time bounds so a
 		// system clock adjustment cannot double-count a millisecond.
-		to := p.At.UnixMilli()
-		from := max(a.At.UnixMilli(), to-elapsed.Round(time.Millisecond).Milliseconds())
+		// Quantize only durations relative to the requested window. Moving
+		// the whole window by a fraction of a millisecond must not move a
+		// millisecond of coverage from one bucket to the next.
+		to := p.At.Sub(start).Milliseconds()
+		from := max(a.At.Sub(start).Milliseconds(), to-elapsed.Round(time.Millisecond).Milliseconds())
 		before, after := a.evidence(p.At), p.evidence(p.At)
 		kind := interval(before, after)
-		to = min(to, end.UnixMilli())
-		place(result.Hours, time.Hour, end.UnixMilli(), from, to, kind)
-		place(result.Minutes, time.Minute, end.UnixMilli(), from, to, kind)
+		if p.EventGap || p.Counters != nil && p.Counters.Changes > 0 {
+			// A round trip through another selection can occur entirely
+			// between two equal polling endpoints.
+			kind = Unknown
+			if before.active() && after.active() {
+				kind = ActiveUnknown
+			}
+			departed = nil
+		}
+		to = min(to, width.Milliseconds())
+		place(result.Hours, time.Hour, width.Milliseconds(), from, to, kind)
+		place(result.Minutes, time.Minute, width.Milliseconds(), from, to, kind)
 		if !before.known() || !after.known() || before == Mixed || after == Mixed {
 			departed = nil
 		}

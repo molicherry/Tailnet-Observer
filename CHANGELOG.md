@@ -9,7 +9,24 @@ Format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- [Mihomo and FlClash profile reloads](docs/adr/0043-ephemeral-outbound-reload.md) no longer sign out a matching ephemeral Tailscale outbound when the old profile is released, even without inbound rules. In a [Scheme A Android field test](test/phase3b/ANDROID-SUBSCRIPTION-2026-12-17.md#0009-常规-apk-方案-a-实网复测), retries after two HTTP 503 responses preserved all three samples without duplicates.
+- [Embedded probes and link history](docs/adr/0040-embedded-sample-clock.md) now use a common sampling time when ordering probes and path changes. This prevents valid probes from disappearing during collection. The server and dashboard also preserve sub-millisecond query boundaries so sample counts and traffic totals agree.
+- [Windows Full driver checks](test/phase3c/MSI-READBACK-2026-12-16.md) now distinguish a missing or mismatched file from an untrusted signature or unavailable revocation information. Verification still requires both the expected file hash and a trusted signature in the local cache.
+
+### Changed
+
+- [Android field validation](docs/adr/0042-android-device-eligibility.md) accepts rooted and unrooted devices. Both the original and enhanced apps must run with ordinary app privileges on the same device. Test reports record how each build was installed and which privileges it used.
+- [Mihomo and FlClash profile reloads](docs/adr/0035-inbound-profile-handoff.md) can keep a ready, direct Tailscale outbound and its unchanged TCP listeners when the identity, network settings and trust roots match. Changing the rules closes prior forwards. A full restart still requires a fresh connection.
+
 ### Added
+
+- [Embedded enrollment and measurements](docs/PHASE3B-EMBEDDED.md) support single-use invitations, local references to device credentials, bounded adaptive probes and an independent history view. Protected fallback uploads require a compatible host and a separate grant. Upgrade the Server first and back up all private state before the collector store moves to v3.
+- A separate [Windows x64 migration build](deploy/full/WINDOWS-MIGRATION.md) checks signed payloads, preserves the original installation and uses a recovery service to enforce a 15-minute trial. The offline lab tests interruption and rollback with simulated services. Live switching and reboot recovery still need field verification.
+
+- Added [observer-migrate](deploy/full/MIGRATION.md) to the Linux amd64 Full kit for supported systemd installations. It keeps the original client, takes private backups, requires a separate login and restores the original service if checks fail or the trial expires. Live host validation is pending.
+- Added a [Linux amd64 Full development kit](docs/PHASE3A-FULL.md) with a pinned core patch, systemd and isolated Compose examples, a read-only local check and a separate private writer. The private Web and CLI show per-path traffic and transitions. Full and Lite need independent grants. Back up the service before migrating monitoring data to v4 and collector grants to v3. System VPN operation and migration still need field verification.
 - Added independent [Tunnel listeners](docs/TUNNEL.md) for the read-only dashboard and authenticated fallback batches. Both default to off. Registered Lite clients can opt in after a private ACK. Three consecutive verified connection failures trigger HTTPS fallback. See the [isolation checks](test/phase2/TUNNEL-2026-12-14.md) and [private runtime upgrade](test/phase2/PRIVATE-UPGRADE-2026-12-14.md).
 - Added [passive diagnostics](docs/adr/0017-lite-diagnostics.md), credential-free private transport checks and a local CLI. The [v3 monitoring database](docs/adr/0018-history-rollups.md) supports weekly and custom ranges, tiered retention and late-sample repair. Back up the entire service state before upgrading. [Scheme C field checks](docs/adr/0019-transient-field-identity.md) can use a dedicated transient Linux identity.
 - The [private kit](docs/SYSTEMD.md) now preserves the Linux binary's execute bit when built on Windows. Its offline check verifies Unix file permissions and content hashes.

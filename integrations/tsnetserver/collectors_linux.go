@@ -43,6 +43,9 @@ func collectorStore(ctx context.Context, root string, cfg *listenerConfig, exist
 	if err != nil || cfg.grant.ServerIP == "" {
 		return nil, errProfile
 	}
+	if existing {
+		return storage.OpenExistingCollectorAccess(ctx, path, server.WebScope(cfg.grant))
+	}
 	return storage.OpenCollectorAccess(ctx, path, server.WebScope(cfg.grant))
 }
 
@@ -53,7 +56,15 @@ func manageCollectors(parent context.Context, args []string) (err error) {
 		return errors.New("run this command as the observer-server service account")
 	}
 	read := args[0] == "collector-list" || args[0] == "collector-target"
-	if (read && len(args) != 2) || (!read && (len(args) != 3 || !ingest.ValidCollectorID(args[2]))) {
+	issue := args[0] == "embedded-issue" || args[0] == "embedded-bootstrap"
+	cancelTicket := args[0] == "embedded-cancel"
+	if cancelTicket && (len(args) != 3 || !ingest.ValidInvitation(args[2])) {
+		return errors.New("expected embedded-cancel ABSOLUTE_DIR INVITATION_ID")
+	}
+	if issue && (len(args) != 3 || !ingest.ValidID(args[2])) {
+		return errors.New("expected embedded-issue or embedded-bootstrap ABSOLUTE_DIR NODE_ID")
+	}
+	if (read && len(args) != 2) || (!issue && !read && !cancelTicket && (len(args) != 3 || !ingest.ValidCollectorID(args[2]))) {
 		return errors.New("expected collector-list or collector-target ABSOLUTE_DIR, or collector-approve/deny/revoke ABSOLUTE_DIR COLLECTOR_ID")
 	}
 	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
@@ -71,6 +82,19 @@ func manageCollectors(parent context.Context, args []string) (err error) {
 			err = errors.Join(err, errors.New("cannot close collector store"))
 		}
 	}()
+	if cancelTicket {
+		if err := access.CancelInvitation(ctx, args[2], time.Now()); err != nil {
+			return errors.New("invitation unavailable, check the collector list for a redeemed request")
+		}
+		fmt.Println("Embedded invitation cancelled.")
+		return nil
+	}
+	if args[0] == "embedded-bootstrap" {
+		return issueInvitation(ctx, access, cfg.grant, args[1], args[2])
+	}
+	if issue {
+		return issueEmbedded(ctx, access, cfg.grant, args[1], args[2])
+	}
 	if args[0] == "collector-target" {
 		ns := cfg.grant.Namespace
 		fmt.Print(cfg.grant.ServerIP, " ", ns.ServerNodeID, " ", ns.TailnetID)
@@ -87,7 +111,7 @@ func manageCollectors(parent context.Context, args []string) (err error) {
 		}
 		fmt.Println("primary", cfg.grant.AgentID, cfg.grant.Namespace.LocalNodeID)
 		for _, g := range list {
-			fmt.Print(g.State, " ", g.AgentID, " ", g.NodeID, " requested=", g.RequestedAt.Format(time.RFC3339))
+			fmt.Print(g.State, " ", g.AgentID, " ", g.NodeID, " mode=", ingest.WriterMode(g.AgentID), " requested=", g.RequestedAt.Format(time.RFC3339))
 			if g.ExpiresAt != nil {
 				fmt.Print(" deadline=", g.ExpiresAt.Format(time.RFC3339))
 			}
@@ -104,7 +128,7 @@ func manageCollectors(parent context.Context, args []string) (err error) {
 	if err := access.Decide(ctx, args[2], strings.TrimPrefix(args[0], "collector-"), time.Now()); err != nil {
 		switch {
 		case errors.Is(err, storage.ErrConflict):
-			return errors.New("a collector is already active on that node")
+			return errors.New("a collector of that mode is already active on that node")
 		case errors.Is(err, storage.ErrCollectorLimit):
 			return storage.ErrCollectorLimit
 		}

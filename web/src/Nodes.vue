@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { ArrowRight, ChevronLeft, ChevronRight, KeyRound, Laptop, Monitor, Search, Server, SlidersHorizontal, X } from '@lucide/vue'
-import { activities, connections, filterNodes, filterStatus, nodeUrl, statusCounts, timeText, type NodeRow, type View } from './model'
+import { activities, connections, filterNodes, filterStatus, modeName, nodeUrl, statusCounts, timeText, type NodeRow, type View } from './model'
 import PathBadge from './PathBadge.vue'
 import NodeStatus from './NodeStatus.vue'
 
@@ -51,7 +51,7 @@ function reset() {
             <option value="">全部链路</option>
             <option value="active">活跃</option><option value="idle">空闲</option>
             <option value="direct_ipv4">直连 IPv4</option><option value="direct_ipv6">直连 IPv6</option>
-            <option value="peer_relay">Peer Relay</option><option value="unknown">未知路径</option>
+            <option value="peer_relay">Peer Relay</option><option v-if="view.mode !== 'Lite'" value="derp">DERP</option><option value="unknown">未知路径</option>
             <option value="monitor">监控链路</option>
           </select>
         </label>
@@ -84,7 +84,7 @@ function reset() {
             </a></td>
             <td class="mono"><span class="truncate">{{ node.ips[0] || '未观测' }}</span><small v-if="node.ips.length > 1">共 {{ node.ips.length }} 个地址</small></td>
             <td><NodeStatus :node="node"/></td>
-            <td><span v-if="node.managed" :class="['badge', node.sourceFresh ? 'green' : 'gray']">{{ node.link ? 'Lite 已接入' : 'Lite 采集端' }}</span>
+            <td><span v-if="node.managed" :class="['badge', node.sourceFresh ? 'green' : 'gray']">{{ node.link ? modeName(node.source) + ' 已接入' : view.mode + ' 采集端' }}</span>
               <span v-else>{{ node.link?.observer_server ? '监控对端' : node.source ? '已批准 · 待注册' : '仅对端' }}</span></td>
             <td><span v-if="node.link" class="state"><i :class="node.link.activity"></i>{{ activities[node.link.activity] }}</span><span v-else class="subtle">本机采集</span></td>
             <td><PathBadge v-if="node.link" :link="node.link" :fresh="view.fresh"/><span v-else class="subtle">观测源</span></td>

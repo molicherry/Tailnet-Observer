@@ -65,6 +65,7 @@
 }
 .link-target[data-path="peer_relay"]::before { border-left-color: #9376d0 }
 .link-target[data-path="unknown"]::before { border-left-color: #8a9ea3 }
+.link-target[data-path="derp"]::before { border-left-color: #cf7d33 }
 .link-target:hover, .link-target:focus-visible { border-color: #68b398; box-shadow: 0 2px 9px #3264471a }
 .link-target > svg, .matrix-row > svg, .link-monitor a > svg:last-child { color: #85949b }
 .link-peer { min-width: 0 }

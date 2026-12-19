@@ -962,11 +962,15 @@ func (d *DiagnosticSnapshot) Sanitize() {
 
 // NodeSnapshot captures a node's point-in-time capabilities, peer link state, and diagnostics.
 type NodeSnapshot struct {
-	Binding          TailnetBinding      `json:"binding"`
-	Presence         NodePresence        `json:"presence,omitzero"`
-	Hostname         string              `json:"hostname"`
-	OS               string              `json:"os"`
-	AgentMode        AgentMode           `json:"agent_mode"`
+	Binding   TailnetBinding `json:"binding"`
+	Presence  NodePresence   `json:"presence,omitzero"`
+	Hostname  string         `json:"hostname"`
+	OS        string         `json:"os"`
+	AgentMode AgentMode      `json:"agent_mode"`
+	Core      *CoreSnapshot  `json:"core,omitempty"`
+	// CoreRef is an optional, private-only Linux Lite reference to a local
+	// Full daemon. It conveys no counters or additional write permission.
+	CoreRef          string              `json:"core_ref,omitempty"`
 	AgentVersion     string              `json:"agent_version"`
 	UpstreamCommit   string              `json:"upstream_commit"`
 	ProbeMode        ProbeMode           `json:"probe_mode"`

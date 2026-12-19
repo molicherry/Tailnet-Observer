@@ -31,3 +31,26 @@
 - [0018-history-rollups.md](0018-history-rollups.md) — 单向历史的时间窗口、迟到重算和分层汇总
 - [0019-transient-field-identity.md](0019-transient-field-identity.md) — 方案 C 跨主机测试的临时非共享身份
 - [0020-tunnel-origins.md](0020-tunnel-origins.md) — 独立 Tunnel 入口与私网授权的短期上报凭据
+- [0021-linux-full-telemetry.md](0021-linux-full-telemetry.md) — Linux Full 核心只读采集、独立授权和方向流量
+- [0022-linux-full-migration.md](0022-linux-full-migration.md) — Linux 原版客户端的隔离重登、限时确认与自动回退
+- [0023-embedded-private-writer.md](0023-embedded-private-writer.md) — 嵌入式采集器的私网上报与授权
+- [0024-windows-full-local.md](0024-windows-full-local.md) — Windows Full 的原生核心、私网采集与发行检查
+- [0025-outbox-file-limit.md](0025-outbox-file-limit.md) — 采集器离线队列的 SQLite 文件上限与缺口
+- [0026-inbound-reload-validation.md](0026-inbound-reload-validation.md) — 单端重载后首次 TCP 连接的验证与未决问题
+- [0027-windows-local-control.md](0027-windows-local-control.md) — Windows Full 本机服务归属、连接操作与授权边界
+- [0028-desktop-observed-paths.md](0028-desktop-observed-paths.md) — Windows 本机活跃链路的观测范围与缺失值
+- [0029-windows-desktop-monitor.md](0029-windows-desktop-monitor.md) — Windows Desktop 私网监控开关与独立采集进程
+- [0030-windows-migration-preflight.md](0030-windows-migration-preflight.md) — Windows 原版迁移的只读预检与恢复边界
+- [0031-windows-frontend-inventory.md](0031-windows-frontend-inventory.md) — Windows 开发包内嵌前端组件和第三方公告复核
+- [0032-windows-installer-inventory.md](0032-windows-installer-inventory.md) — Windows 安装器内嵌文件清单及与发行摘要的关系
+- [0033-windows-build-status.md](0033-windows-build-status.md) — Windows Full 开发版标识、服务启动方式与本机升级状态
+- [0034-windows-payload-check.md](0034-windows-payload-check.md) — Windows Full 签名发行目录与解包文件核对
+- [0035-inbound-profile-handoff.md](0035-inbound-profile-handoff.md) — 完整配置重载时交接同一入站节点、监听与采集任务
+- [0036-embedded-enrollment.md](0036-embedded-enrollment.md) — Embedded 一次性引导、机器凭据和审批恢复
+- [0037-embedded-protected-fallback.md](0037-embedded-protected-fallback.md) — Embedded 备用上报与宿主保护
+- [0038-embedded-adaptive.md](0038-embedded-adaptive.md) — Embedded 有界自适应诊断
+- [0039-windows-migration-trial.md](0039-windows-migration-trial.md) — Windows Full 独立状态、限时试用与本机恢复
+- [0040-embedded-sample-clock.md](0040-embedded-sample-clock.md) — Embedded 事件采样时刻与原始历史边界
+- [0041-embedded-android-app-directory.md](0041-embedded-android-app-directory.md) — Android 主用户的应用私有目录与系统别名
+- [0042-android-device-eligibility.md](0042-android-device-eligibility.md) — Android 真机验收与应用权限
+- [0043-ephemeral-outbound-reload.md](0043-ephemeral-outbound-reload.md) — 临时出站在订阅重载时的归属与退出注销

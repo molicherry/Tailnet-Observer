@@ -1,10 +1,23 @@
 # Phase 0 技术准入验证报告（G03：FlClash Android 零 UI 订阅直配与上报）
 
 - **Gate ID**：`G03`
-- **2026-12-12 补充**　[设备条件检查](../LOCAL-2026-12-12.md)识别到 Android 10 ARM64 目标，未确认符合未 root 条件。完整 APK 与真机验收仍待完成。
+- **2026-12-17 更新**　[ADR-0042](../../../docs/adr/0042-android-device-eligibility.md) 确认已 root 真机可用。[开发 APK](../../phase3b/ANDROID-2026-12-16.md) 已完成组装，另用[专用测试包](../../phase3b/ANDROID-FOREGROUND-2026-12-16.md#第九次入网尝试)完成方案 A 注册、补传、撤销和注销。常规 APK 仍需按[评审清单](../../../docs/PHASE0-EXIT-REVIEW.md)补测，`G03` 保持 `IN_PROGRESS`。
+
+[同日订阅对照](../../phase3b/ANDROID-SUBSCRIPTION-2026-12-17.md)使用包含常规核心的开发 APK，
+从原界面完成 4 次配置读取和 8 次回显。模拟控制环境下无上报。
+旧版在官方网络直配注册通过，首次上传遇到预置 503 后没有重发，入库 0 批。
+[临时出站重载](../../../docs/adr/0043-ephemeral-outbound-reload.md)修复后，
+[0009 常规开发包](../../phase3b/ANDROID-SUBSCRIPTION-2026-12-17.md#0009-常规-apk-方案-a-实网复测)
+经辅助包首次登录和同签名更新，在普通应用 UID 下完成方案 A 实网直配。写入前和提交后
+各注入一次 503，5 次上传提交 3 批，撤销后 401 且 34 秒无新增写入请求。
+本轮无入站、无系统 VPN，未覆盖方案 C、真实断网或切换目标。
+
+以下为原验证环境与当时的结论。
+
+- **2026-12-12 补充**　[设备条件检查](../LOCAL-2026-12-12.md)识别到 Android 10 ARM64 目标，未能确认当时要求的设备 root 状态。完整 APK 与真机验收仍待完成。
 - **日期**：2026-12-10（2026-12-11 增补 `T81` 入站端口转发叠加补丁验证）
 - **执行人**：Phase 0 Track 1（Core Hooks / Mihomo Lifecycle / FlClash Diff）
-- **状态**：`IN_PROGRESS`（`FlClash v0.9.5` 订阅透传源码链路核查、`core/Clash.Meta @ fea29264` 与 `mihomo v1.19.34` 关键文件零差异验证、[`0001-tailscale-observer-lifecycle.patch`](../../../upstream/mihomo/0001-tailscale-observer-lifecycle.patch) 与 [`0002-tailscale-inbound-forwarding.patch`](../../../upstream/mihomo/0002-tailscale-inbound-forwarding.patch) 叠加 `git apply --check`、`CGO_ENABLED=0 GOOS=android GOARCH=arm64 go build -tags with_gvisor` 与 `-tags "with_gvisor,no_tailscale"` `./adapter ./adapter/outbound` 交叉编译、**NDK r28c 下 `gomobile bind` 成功产出 45 MB `core.aar`（`jni/arm64-v8a/libgojni.so`）**以及 Go 工具链版本对齐核查已通过；因 NDK 验证机缺少 Flutter SDK 且无连接真实未 root Android 设备，完整 Flutter 层 APK 封装、Release Keystore 签名及真机实测含 `AT35` 入站仍待执行）
+- **状态**：`IN_PROGRESS`（`FlClash v0.9.5` 订阅透传源码链路核查、`core/Clash.Meta @ fea29264` 与 `mihomo v1.19.34` 关键文件零差异验证、[`0001-tailscale-observer-lifecycle.patch`](../../../upstream/mihomo/0001-tailscale-observer-lifecycle.patch) 与 [`0002-tailscale-inbound-forwarding.patch`](../../../upstream/mihomo/0002-tailscale-inbound-forwarding.patch) 叠加 `git apply --check`、`CGO_ENABLED=0 GOOS=android GOARCH=arm64 go build -tags with_gvisor` 与 `-tags "with_gvisor,no_tailscale"` `./adapter ./adapter/outbound` 交叉编译、**NDK r28c 下 `gomobile bind` 成功产出 45 MB `core.aar`（`jni/arm64-v8a/libgojni.so`）**以及 Go 工具链版本对齐核查已通过；当时的 NDK 验证机缺少 Flutter SDK，且未连接 Android 真机，完整 Flutter 层 APK 封装、Release Keystore 签名及真机实测含 `AT35` 入站仍待执行）
 - **关联 PRD ID**：`D07`, `T33`, `T38`, `T39`, `T44`, `T73`, `T81`, `AT09`, `AT10`, `AT33`, `AT35`, `G03`
 
 ---
@@ -127,9 +140,9 @@ SHA-256(core.aar) = c228f5c5fcc4133bbad8fa60f60f924eab25dd041162f3d2618a3b1fbf90
 
 ## 4. 准入结论与遗留风险
 
-- **结论**：`IN_PROGRESS`（内核兼容性、订阅直配、方案 A `proxies[].inbounds` 叠加编译、Android ARM64 Go 编译与 **NDK r28c 下 `gomobile bind` 产出 `.aar`** 均已验证；缺 Flutter 层完整 APK 组装与未 root Android 真机实测含 `AT35`，暂不得标为 `PASS`）
+- **结论**：`IN_PROGRESS`（内核兼容性、订阅直配、方案 A `proxies[].inbounds` 叠加编译、Android ARM64 Go 编译与 **NDK r28c 下 `gomobile bind` 产出 `.aar`** 均已验证；缺 Flutter 层完整 APK 组装与Android 真机实测含 `AT35`，暂不得标为 `PASS`）
 - **已验证项**：`Clash.Meta @ fea29264` 与 `mihomo v1.19.34` 关键入口零分叉、`0001` 与 `0002` 补丁依次可直接应用、`android/arm64` `-tags with_gvisor` 与 `-tags "with_gvisor,no_tailscale"` 双标签编译通过、**`gomobile bind -target=android/arm64 -androidapi=24` 成功产出 45 MB `core.aar`（内含 `jni/arm64-v8a/libgojni.so`，ELF ARM aarch64）**、FlClash `mergeProfileBase` 原样透传（`proxies[].observer` 与 `proxies[].inbounds`）及 Zero-UI 约束、Android `socketProtection` 接口链、入站直连环回绕过 TUN 以及 Release Keystore 签名构建入口（`android/app/build.gradle.kts` `keystore.jks`）核查。
 - **未验证项与剩余风险**：
   1. **完整 `FlClash-Observer-arm64.apk` 未组装**：Go 内核侧（`.aar`）已打通，但组装 APK 需要 Flutter SDK 与 Gradle——当前环境不存在 `flutter` 可执行文件，因此 Flutter 层编译、APK 打包与独立 Release Keystore 签名均未执行（`T39`）。
-  2. **未 root Android 真机实网与 `AT35` 反向入站验收未执行**：容器无连接物理 Android 设备，尚未实机验证订阅自动导入后 `tsnet` 上报、方案 A/C（含 `server_tailnet_ip` 绕过 FakeIP/DNS Rebinding）、公网备用经 `VpnService.protect` 防回环、同 Tailnet 节点经 `proxies[].inbounds` 反向访问手机本机回环服务且绕过 TUN、息屏/Doze 保活功耗与断连降级行为、以及切换订阅目标后的凭据/队列彻底隔离（`AT09`, `AT10`, `AT33`, `AT35`）。
+  2. **Android 真机实网与 `AT35` 反向入站验收未执行**：容器无连接物理 Android 设备，尚未实机验证订阅自动导入后 `tsnet` 上报、方案 A/C（含 `server_tailnet_ip` 绕过 FakeIP/DNS Rebinding）、公网备用经 `VpnService.protect` 防回环、同 Tailnet 节点经 `proxies[].inbounds` 反向访问手机本机回环服务且绕过 TUN、息屏/Doze 保活功耗与断连降级行为、以及切换订阅目标后的凭据/队列彻底隔离（`AT09`, `AT10`, `AT33`, `AT35`）。
 - **后续处理 / 关联 ADR**：[`docs/adr/0001-pin-upstream-commits.md`](../../../docs/adr/0001-pin-upstream-commits.md)、[`docs/adr/0002-tailscale-inbound-forwarding.md`](../../../docs/adr/0002-tailscale-inbound-forwarding.md)、[`docs/UPSTREAM.md`](../../../docs/UPSTREAM.md)、[`docs/TESTING.md`](../../../docs/TESTING.md)

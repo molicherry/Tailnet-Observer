@@ -1,0 +1,11 @@
+[Unit]
+Description=Check the deadline of a local Observer VPN migration
+
+[Timer]
+Unit=observer-migrate-recover.service
+OnBootSec=15s
+OnUnitInactiveSec=15s
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

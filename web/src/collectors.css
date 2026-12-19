@@ -21,7 +21,7 @@
 .enroll li { padding-left: 4px; margin: 10px 0; line-height: 1.7 }
 .enroll li::marker { font-weight: 650; color: var(--green) }
 #join-guide { margin-top: 18px; border-top: 1px solid var(--line); padding-top: 18px }
-.platform { display: inline-flex; padding: 4px; gap: 4px; background: var(--soft); border-radius: 10px }
+.platform { display: inline-flex; flex-wrap: wrap; padding: 4px; gap: 4px; background: var(--soft); border-radius: 10px }
 .platform button { padding: 6px 14px; color: var(--muted); font-size: 13px; border-radius: 7px; font-weight: 550 }
 .platform button[aria-pressed=true] { color: var(--green); background: white; box-shadow: 0 1px 5px #183e3521 }
 #join-guide .command { font-size: 13px; padding: 12px; color: var(--deep); white-space: pre-wrap; min-height: 7em; field-sizing: content }

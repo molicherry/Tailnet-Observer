@@ -93,6 +93,7 @@ select { cursor: pointer }
 .badge svg.lucide { width: 14px; height: 14px; stroke-width: 2 }
 .badge.green { color: #10694c; background: #e5f6ed }
 .badge.purple { color: #633f9e; background: #f3edfc }
+.badge.amber { color: #8c4a0f; background: #fff1de }
 .badge.gray { color: #596a73; background: #eef2f5 }
 .state i, .dot { display: inline-block; border-radius: 50%; width: 7px; height: 7px; background: currentColor; flex: none }
 .state i, .dot.muted { background: #b3bfc6 }

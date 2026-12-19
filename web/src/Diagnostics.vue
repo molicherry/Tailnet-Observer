@@ -8,7 +8,7 @@ const nodes = computed(() => new Map(props.view.nodes.map(node => [node.id, node
 const state = computed(() => {
   const v = props.view
   if (!v.diagnosis) return '服务端未提供可用的诊断结果。'
-  if (v.reporting === 'unavailable') return '等待采集器恢复上报。请检查设备上的 Lite 进程和上报通路，VPN 状态未知。'
+  if (v.reporting === 'unavailable') return '等待采集器恢复上报。请检查设备上的 ' + v.mode + ' 进程和上报通路，VPN 状态未知。'
   if (v.stale) return '当前采样已过期。等待新快照后再判断节点状态。'
   if (v.diagnosis.state === 'check_clock') return '采样时间超前，请核对采集端与服务器的时钟。'
   if (!v.fresh || v.diagnosis.state !== 'observed') return '等待当前采集器的第一份有效快照。'
@@ -49,7 +49,7 @@ const state = computed(() => {
       </section>
       <section class="panel">
         <h2><ScanLine/>观测范围</h2>
-        <p>Lite 被动读取本机状态。采集器失联、对端离线与密钥过期分别判断。</p>
+        <p>{{ view.mode }} 被动读取本机状态。采集器失联、对端离线与密钥过期分别判断。</p>
         <p>当前缺少主动可达性、往返延迟、UDP、MTU 和跨机时钟偏差证据。</p>
       </section>
     </aside>

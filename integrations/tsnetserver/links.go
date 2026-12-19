@@ -35,6 +35,11 @@ func selectedLinks(ctx context.Context, policy sdk.DialPolicyConfig, c liteCrede
 	if !readPinnedJSON(ctx, policy, c.Token, path, http.StatusOK, &view) {
 		return errLinks
 	}
+	for _, l := range view.Links {
+		if l.Core != sel.full {
+			return errLinks
+		}
+	}
 	report, err := formatLinks(view, sel.ns, list)
 	if err != nil {
 		return err
@@ -132,8 +137,14 @@ func validSelection(l server.DirectedLink, now time.Time, until *time.Time) bool
 	switch l.Path {
 	case protocol.PathTypeUnknown:
 		return l.Evidence == protocol.SourceUnknown && l.Confidence == protocol.ConfidenceUnknown && l.ObservedAt == nil && l.PathUntil == nil
-	case protocol.PathTypeDirectIPv4, protocol.PathTypeDirectIPv6, protocol.PathTypePeerRelay:
-		return fresh && l.Activity == protocol.ActivityActive && l.Evidence == protocol.SourceObserved && l.Confidence == protocol.ConfidenceMedium &&
+	case protocol.PathTypeDirectIPv4, protocol.PathTypeDirectIPv6, protocol.PathTypePeerRelay, protocol.PathTypeDERP:
+		confidence := protocol.ConfidenceMedium
+		if l.Core {
+			confidence = protocol.ConfidenceHigh
+		} else if l.Path == protocol.PathTypeDERP {
+			return false
+		}
+		return fresh && l.Activity == protocol.ActivityActive && l.Evidence == protocol.SourceObserved && l.Confidence == confidence &&
 			l.ObservedAt != nil && !l.ObservedAt.IsZero() && l.PathUntil != nil && now.Before(*l.PathUntil) &&
 			!l.PathUntil.After(*until) && !l.PathUntil.After(l.ObservedAt.Add(time.Minute))
 	default:

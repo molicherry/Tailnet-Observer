@@ -3,6 +3,7 @@ package history
 import (
 	"context"
 	"errors"
+	"reflect"
 	"testing"
 	"time"
 )
@@ -151,6 +152,27 @@ func TestClippingAndMonotonicTime(t *testing.T) {
 	p[1].At = end.Add(time.Millisecond)
 	if r := read(t, p); r.Totals.KnownMS() != 0 || r.Samples != 1 {
 		t.Fatal("extrapolated future sample")
+	}
+}
+
+func TestWindowKeepsFractionalEdges(t *testing.T) {
+	ctx := t.Context()
+	split := func(until time.Time) Report {
+		t.Helper()
+		start := until.Add(-2 * time.Hour)
+		points := series(until.Add(-time.Hour-20*time.Second-500*time.Microsecond), Direct4, Direct4)
+		r, err := BuildWindow(ctx, points, start, until, false, false)
+		if err != nil || !r.Start.Equal(start) || !r.End.Equal(until) || r.Samples != 2 || r.Totals[Direct4] != 30000 {
+			t.Fatal("lost query precision or counted a partial pair", err)
+		}
+		return r
+	}
+	a, b := split(end), split(end.Add(750*time.Microsecond))
+	if !reflect.DeepEqual(a.Hours, b.Hours) || !reflect.DeepEqual(a.Minutes, b.Minutes) {
+		t.Fatal("shifting all instants moved coverage between buckets")
+	}
+	if _, err := BuildWindow(ctx, nil, end.Add(-time.Hour), end.Add(time.Nanosecond), false, false); err == nil {
+		t.Fatal("a fractional extra nanosecond must not become a whole hour")
 	}
 }
 

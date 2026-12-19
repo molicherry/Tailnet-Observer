@@ -7,8 +7,10 @@ import (
 	random "math/rand/v2"
 	"net/http"
 	"net/netip"
+	"strings"
 	"time"
 
+	"github.com/molicherry/Tailnet-Observer/internal/full"
 	"github.com/molicherry/Tailnet-Observer/internal/ingest"
 	"github.com/molicherry/Tailnet-Observer/pkg/protocol"
 	"github.com/molicherry/Tailnet-Observer/pkg/sdk"
@@ -26,12 +28,30 @@ type ContinuousConfig struct {
 	Token        protocol.SecretString
 	Policy       sdk.DialPolicyConfig
 	FallbackHost string
-	Collect      func(context.Context) (protocol.NodeSnapshot, error)
-	Notify       func(string)
+	// Embedded never inherits Lite's system resolver or public dialer.
+	// Obtain a fresh, explicitly protected pair only after authorization.
+	EmbeddedNetwork func(context.Context) (sdk.Dialer, sdk.HostResolver, error)
+	Diagnostics     *EmbeddedDiagnostics
+	Collect         func(context.Context) (protocol.NodeSnapshot, error)
+	// Full sends counters. When explicitly enabled a separate Linux Lite
+	// writer uses only the matching daemon incarnation, never its counters.
+	MatchCore bool
+	ReadCore  func(context.Context) (full.Frame, error)
+	Notify    func(string)
 }
 
 func (cfg *ContinuousConfig) valid() bool {
 	ns, p := cfg.Namespace, cfg.Policy
+	isFull := ingest.CoreCollector(cfg.AgentID)
+	embedded := ingest.EmbeddedCollector(cfg.AgentID)
+	if cfg.Diagnostics != nil && (!embedded || !cfg.Diagnostics.valid(ns) || cfg.Diagnostics.Ledger == cfg.QueuePath) {
+		return false
+	}
+	if (isFull || cfg.MatchCore) != (cfg.ReadCore != nil) || (cfg.ReadCore != nil && !embedded && cfg.FallbackHost != "") ||
+		(cfg.EmbeddedNetwork != nil) != (embedded && cfg.FallbackHost != "") ||
+		(cfg.MatchCore && (isFull || !ingest.ValidCollectorID(cfg.AgentID))) {
+		return false
+	}
 	u := ingest.Target(ns)
 	dst, err := netip.ParseAddr(p.ServerTailnetIP)
 	if u == nil || err != nil || !protocol.IsTailnetIP(dst) || dst.Is4In6() || dst.String() != p.ServerTailnetIP ||
@@ -40,7 +60,7 @@ func (cfg *ContinuousConfig) valid() bool {
 		p.PublicFallback != nil || cfg.Collect == nil || !cfg.Token.IsSet() || !ingest.ValidID(cfg.AgentID) {
 		return false
 	}
-	if cfg.FallbackHost != "" && !validFallback(cfg.FallbackHost, u.Hostname()) {
+	if cfg.FallbackHost != "" && !validFallback(cfg.FallbackHost, u.Hostname(), embedded) {
 		return false
 	}
 	if u.Scheme == "http" {
@@ -53,6 +73,8 @@ func (cfg *ContinuousConfig) valid() bool {
 // One session per process. A queued batch never inherits the session,
 // sequence, observation time or credentials of a subsequent process.
 type sampler struct {
+	probes        *diagnostics
+	core          full.Cursor
 	start         time.Time
 	boot, session string
 	seq           uint64
@@ -79,9 +101,23 @@ func (s *sampler) batch(q *outbox, node protocol.NodeSnapshot, now time.Time) *p
 
 func (s *sampler) sample(ctx context.Context, q *outbox, cfg *ContinuousConfig) error {
 	attempt, stop := context.WithTimeout(ctx, 20*time.Second)
+	// Bracket status with a stable daemon identity. An intervening restart
+	// must not associate paths or traffic with another running core.
+	var before full.Frame
+	var err error
+	if cfg.ReadCore != nil {
+		before, err = cfg.ReadCore(attempt)
+	}
+	validCore := err == nil && (cfg.ReadCore == nil || before.ValidFor(q.ns.LocalNodeID, q.agent))
 	node, err := cfg.Collect(attempt)
-	valid := err == nil && attempt.Err() == nil && node.Binding.NodeID == q.ns.LocalNodeID &&
+	valid := validCore && err == nil && attempt.Err() == nil && node.Binding.NodeID == q.ns.LocalNodeID &&
 		node.Binding.TailnetID == q.ns.TailnetID && ingest.ValidSnapshot(node)
+	var frame full.Frame
+	if valid && cfg.ReadCore != nil {
+		frame, err = cfg.ReadCore(attempt)
+		valid = err == nil && attempt.Err() == nil && (node.OS == "linux" || node.OS == "windows" && ingest.FullCollector(q.agent) || ingest.EmbeddedCollector(q.agent)) &&
+			frame.ValidFor(q.ns.LocalNodeID, q.agent) && frame.Source == before.Source && frame.Cursor >= before.Cursor && frame.Dropped >= before.Dropped
+	}
 	stop()
 	if ctx.Err() != nil {
 		return ctx.Err()
@@ -90,6 +126,20 @@ func (s *sampler) sample(ctx context.Context, q *outbox, cfg *ContinuousConfig) 
 	var b *protocol.TelemetryBatch
 	if valid {
 		b = s.batch(q, node, now)
+		if cfg.MatchCore {
+			b.Node.CoreRef = frame.Source
+		} else if cfg.ReadCore != nil {
+			b.Node.LatestDiagnostic.OfflineCacheStatus = protocol.OfflineCacheEmpty
+			if err := s.core.AttachAt(b, frame, now); err != nil {
+				b = nil
+				valid = false
+			} else {
+				if s.probes != nil {
+					s.probes.attach(b, now)
+				}
+				s.seq = b.IdempotencyKey.Sequence
+			}
+		}
 	}
 	gap, err := q.record(ctx, now, b)
 	if err != nil {
@@ -99,6 +149,13 @@ func (s *sampler) sample(ctx context.Context, q *outbox, cfg *ContinuousConfig) 
 		cfg.Notify("Lite sampling gap: local status or identity unavailable")
 	} else if gap {
 		cfg.Notify("Lite sampling gap: missed, expired or evicted snapshots")
+	}
+	if s.probes != nil {
+		if valid && !gap {
+			s.probes.observe(ctx, b, now)
+		} else {
+			s.probes.stopProbes()
+		}
 	}
 	return nil
 }
@@ -142,6 +199,14 @@ func runContinuous(parent context.Context, cfg ContinuousConfig, ticks <-chan ti
 	if cfg.Notify == nil {
 		cfg.Notify = func(string) {}
 	}
+	if ingest.CoreCollector(cfg.AgentID) {
+		notify := cfg.Notify
+		mode := "Full "
+		if ingest.EmbeddedCollector(cfg.AgentID) {
+			mode = "Embedded "
+		}
+		cfg.Notify = func(status string) { notify(strings.ReplaceAll(status, "Lite ", mode)) }
+	}
 	q, err := openOutbox(parent, cfg.QueuePath, cfg.Namespace, cfg.AgentID, cfg.Policy.ServerTailnetIP)
 	if err != nil {
 		return err
@@ -158,9 +223,20 @@ func runContinuous(parent context.Context, cfg ContinuousConfig, ticks <-chan ti
 	ctx, cancel := context.WithCancel(parent)
 	var result <-chan deliveryResult
 	s := newSampler()
+	if cfg.Diagnostics != nil {
+		d, openErr := newDiagnostics(ctx, &cfg, protocol.RealClock{})
+		if openErr != nil {
+			cfg.Notify("Embedded diagnostics disabled. Cannot open private budget")
+		} else {
+			s.probes = d
+		}
+	}
 	sender := newDelivery(s.session)
 	defer func() {
 		cancel()
+		if s.probes != nil {
+			err = errors.Join(err, s.probes.close())
+		}
 		if result != nil {
 			<-result
 		}
@@ -206,6 +282,9 @@ func runContinuous(parent context.Context, cfg ContinuousConfig, ticks <-chan ti
 			}()
 		case delivery := <-result:
 			result = nil
+			if s.probes != nil {
+				s.probes.delivered(delivery)
+			}
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}

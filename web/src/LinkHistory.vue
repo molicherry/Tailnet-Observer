@@ -1,12 +1,15 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { ArrowRight, ChevronLeft, ChevronRight, CircleHelp, History, RefreshCw } from '@lucide/vue'
-import { ApiError, request, sourceRoute } from './api'
+import { ApiError, historyWaitSeconds, request, sourceRoute } from './api'
 import { day, hour, duration, label, metrics, series, validReport, type HistoryReport } from './history'
-import { timeText, type Link } from './model'
+import { modeName, timeText, type Link } from './model'
 import HistoryTrend from './HistoryTrend.vue'
+import CoreTraffic from './CoreTraffic.vue'
+import ProbeHistory from './ProbeHistory.vue'
 
 const props = defineProps<{ source: string; agent: string; sourceName: string; targetName: string; link: Link; refreshed: string }>()
+const mode = computed(() => props.link.core ? modeName({ agent_id: props.agent }) : 'Lite')
 const emit = defineEmits<{ unauthorized: [] }>()
 const report = shallowRef<HistoryReport>()
 const busy = ref(false)
@@ -25,7 +28,7 @@ const until = ref(inputTime(latest.value))
 const rangeError = ref('')
 const period = computed(() => range.value === 'day' ? '24 小时' : range.value === 'week' ? '7 天' : '自定义')
 const width = computed(() => range.value === 'day' ? day : range.value === 'week' ? 7 * day : range.value.until - range.value.from)
-const totals = computed(() => metrics(report.value?.totals_ms ?? {}, width.value))
+const totals = computed(() => metrics(report.value?.totals_ms ?? {}, width.value, props.link.core))
 function selectRange(next: Range) {
   custom.value = typeof next !== 'string'
   rangeError.value = ''
@@ -49,6 +52,14 @@ function applyRange() {
 const changes = computed(() => report.value?.changes.slice().reverse().slice(page.value * size, (page.value + 1) * size))
 const pages = computed(() => Math.ceil((report.value?.changes.length ?? 0) / size))
 let current: AbortController | undefined
+let retryTimer: number | undefined
+const retryIn = ref(0)
+
+function updateRetry() {
+  window.clearTimeout(retryTimer)
+  retryIn.value = historyWaitSeconds()
+  if (retryIn.value) retryTimer = window.setTimeout(updateRetry, 1000)
+}
 
 function eventEnd(previous: string, at: string) {
   return timeText(at, new Date(previous).toDateString() !== new Date(at).toDateString())
@@ -68,13 +79,14 @@ async function refresh() {
         : `links/${target}/history/range/${selected.from / 1000}/${selected.until / 1000}`)
     const data = await request<HistoryReport>(route, undefined, undefined, controller.signal)
     if (controller.signal.aborted) return
-    if (!validReport(data, props.source, props.link, width.value, typeof selected === 'string' ? undefined : selected.from)) throw new ApiError(502)
+    if (!validReport(data, props.source, props.link, width.value, typeof selected === 'string' ? undefined : selected.from, mode.value === 'Embedded')) throw new ApiError(502)
     report.value = data
     if (page.value >= pages.value) page.value = 0
     message.value = ''
   } catch (e) {
     if (controller.signal.aborted) return
     const status = e instanceof ApiError ? e.status : 0
+    if (status === 429) updateRetry()
     if ([401, 403, 404, 502].includes(status)) report.value = undefined
     if (status === 401 || status === 403) return emit('unauthorized')
     message.value = status === 404 ? '当前没有此方向的可用历史。' :
@@ -85,7 +97,10 @@ async function refresh() {
   }
 }
 watch(() => props.refreshed, () => { void refresh() }, { immediate: true })
-onUnmounted(() => current?.abort())
+onUnmounted(() => {
+  current?.abort()
+  window.clearTimeout(retryTimer)
+})
 </script>
 
 <template>
@@ -110,11 +125,12 @@ onUnmounted(() => current?.abort())
       <span v-if="rangeError" role="alert">{{ rangeError }}</span>
     </form>
     <p v-if="message" class="history-message" role="alert">{{ message }}
-      <button class="text-link" :disabled="busy" @click="refresh"><RefreshCw/>重新读取</button></p>
+      <span v-if="retryIn">{{ retryIn }} 秒后可重试。</span>
+      <button class="text-link" :disabled="busy || retryIn > 0" @click="refresh"><RefreshCw/>重新读取</button></p>
     <p v-if="!report && busy" class="history-message" role="status">正在读取单侧记录…</p>
     <template v-if="report">
       <div class="history-context">
-        <span>{{ link.observer_server ? '监控链路' : '业务链路' }} · Lite 单侧采样</span>
+        <span>{{ link.observer_server ? '监控链路' : '业务链路' }} · {{ mode }} 单侧采样</span>
         <span class="history-endpoints">{{ sourceName }} <ArrowRight/> {{ targetName }}</span>
         <span>{{ timeText(report.start, true) }} – {{ timeText(report.end, true) }}</span>
       </div>
@@ -132,7 +148,7 @@ onUnmounted(() => current?.abort())
         <div><dt>{{ period }}覆盖率</dt><dd>{{ totals.coverage }}</dd><span>连续观测 <span>{{ duration(totals.covered || undefined) }}</span></span></div>
         <div><dt>活跃路径已知比例</dt><dd>{{ totals.knownShare }}</dd><span>活跃 <span>{{ duration(totals.active || undefined) }}</span></span></div>
         <div><dt>直连时间占比</dt><dd>{{ totals.directShare }}</dd><span>已知活跃 <span>{{ duration(totals.known || undefined) }}</span></span></div>
-        <div><dt>DERP 时间占比</dt><dd>{{ totals.derpShare }}</dd><span>Lite <span>无法确认 DERP</span></span></div>
+        <div><dt>DERP 时间占比</dt><dd>{{ totals.derpShare }}</dd><span v-if="link.core">已知活跃时长内</span><span v-else>Lite <span>无法确认 DERP</span></span></div>
       </dl>
       <HistoryTrend v-if="totals.covered" :key="width + ':' + report.minutes_ms.length" :report="report"/>
       <div v-else class="history-empty">
@@ -143,13 +159,17 @@ onUnmounted(() => current?.abort())
         <div v-for="s in series" :key="s.key">
           <dt><svg width="11" height="11" aria-hidden="true"><rect x="0.5" y="0.5" width="10" height="10" rx="2" :fill="s.color"/></svg>
             {{ s.label }}</dt>
-          <dd v-if="(s.key === 'derp' || s.key === 'mixed') && !report.totals_ms[s.key]" class="unavailable">未提供</dd>
+          <dd v-if="s.key === 'derp' && link.core && totals.known">{{ duration(report.totals_ms.derp ?? 0) }}</dd>
+          <dd v-else-if="(s.key === 'derp' || s.key === 'mixed') && !report.totals_ms[s.key]" class="unavailable">未提供</dd>
           <dd v-else>{{ duration(report.totals_ms[s.key]) }}</dd>
         </div>
       </dl>
+      <CoreTraffic v-if="report.traffic" :key="report.start" :mode="mode" :traffic="report.traffic" :monitor="link.observer_server"/>
+      <ProbeHistory v-if="mode === 'Embedded' && !link.observer_server && !report.aggregated" :samples="report.probes ?? []" :limited="report.probes_limited"/>
+      <p v-else-if="link.core && report.aggregated" class="history-message">小时汇总只保留选路时长。查看分路径流量和核心事件，请选择最近 7 天内的原始记录。</p>
       <div class="history-events">
         <div class="event-head">
-          <h3>路径切换 <span>{{ report.change_count }} 次</span></h3>
+          <h3>{{ link.core ? '相邻采样的路径变化' : '路径切换' }} <span>{{ report.change_count }} 次</span></h3>
           <div v-if="pages > 1" class="trend-nav">
             <button class="icon-button" aria-label="上一页切换记录" :disabled="page === 0" @click="page--"><ChevronLeft/></button>
             {{ page + 1 }} / {{ pages }}

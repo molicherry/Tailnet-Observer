@@ -297,6 +297,59 @@ func TestContinuousStillSamplesWhileBlocked(t *testing.T) {
 	}
 }
 
+// Count attempts separately from handler calls. A delivery notification
+// can cancel the test even when the server never receives a request.
+type testDialStats struct {
+	dialer                    sdk.Dialer
+	attempts, failed, timeout atomic.Int32
+}
+
+func (d *testDialStats) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	d.attempts.Add(1)
+	conn, err := d.dialer.DialContext(ctx, network, addr)
+	if err != nil {
+		d.failed.Add(1)
+		var netErr net.Error
+		if errors.As(err, &netErr) && netErr.Timeout() {
+			d.timeout.Add(1)
+		}
+	}
+	return conn, err
+}
+
+func TestContinuousUnreachableBeforeRegistration(t *testing.T) {
+	t.Run("unreachable", func(t *testing.T) {
+		testPendingAfterDialFailure(t, sdk.ErrTailnetUnreachable, 0)
+	})
+	t.Run("timeout", func(t *testing.T) {
+		testPendingAfterDialFailure(t, &net.OpError{Op: "dial", Net: "tcp", Err: os.ErrDeadlineExceeded}, 1)
+	})
+}
+
+func testPendingAfterDialFailure(t *testing.T, cause error, wantTimeouts int32) {
+	t.Helper()
+	cfg, _ := continuousFixture(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	unreachable := &unreachableTestDialer{cause: cause}
+	dials := &testDialStats{dialer: unreachable}
+	cfg.Policy.TailnetDialer = dials
+	var notices []string
+	cfg.Notify = func(msg string) { notices = append(notices, msg); cancel() }
+	if err := RunContinuous(ctx, cfg); err != context.Canceled || unreachable.calls.Load() != 1 ||
+		dials.attempts.Load() != 1 || dials.failed.Load() != 1 || dials.timeout.Load() != wantTimeouts {
+		t.Fatal("expected exactly one failed dial to the bound private destination")
+	}
+	if len(notices) != 1 || !strings.Contains(notices[0], "delayed") || strings.Contains(notices[0], cfg.Token.Value()) {
+		t.Fatal("expected one redacted delay notice before registration")
+	}
+	_, batch, err := testOutbox(t, cfg).first(t.Context(), time.Now())
+	if err != nil || batch == nil || batch.IdempotencyKey.Sequence != 1 ||
+		batch.TargetNamespaceKey != cfg.Namespace.Key() || batch.Node.LatestDiagnostic == nil {
+		t.Fatal("first snapshot not retained for the original target after dial failure")
+	}
+}
+
 func TestContinuousRejectionAndBackoff(t *testing.T) {
 	for _, status := range []int{401, 403, 409, 429, 503} {
 		t.Run(http.StatusText(status), func(t *testing.T) {
@@ -313,11 +366,14 @@ func TestContinuousRejectionAndBackoff(t *testing.T) {
 				http.Error(w, "synthetic-private-marker", status)
 			}))
 			defer ts.Close()
-			cfg.Policy.TailnetDialer = loopDial(ts.Listener.Addr().String())
+			dials := &testDialStats{dialer: loopDial(ts.Listener.Addr().String())}
+			cfg.Policy.TailnetDialer = dials
 			var notice string
 			cfg.Notify = func(msg string) { notice = msg; cancel() }
-			if err := RunContinuous(ctx, cfg); err != context.Canceled || registrations.Load() != 1 {
-				t.Fatalf("registration rejection was ignored: %v", err)
+			if err := RunContinuous(ctx, cfg); err != context.Canceled || registrations.Load() != 1 ||
+				dials.attempts.Load() != 1 || dials.failed.Load() != 0 {
+				t.Fatalf("expected one registration and HTTP %d (dials=%d failed=%d timeouts=%d registrations=%d canceled=%t)",
+					status, dials.attempts.Load(), dials.failed.Load(), dials.timeout.Load(), registrations.Load(), err == context.Canceled)
 			}
 			want := "paused"
 			if status == 429 || status >= 500 {

@@ -1,0 +1,139 @@
+* { box-sizing: border-box }
+:root {
+  font: 14px/1.5 "Segoe UI Variable", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+  background: #f6f8fa; color: #183037;
+  --muted: #5a6e78; --border: #dfe6ea; --green: #10685e;
+  font-synthesis: none; font-variant-numeric: tabular-nums;
+}
+body, h1, h2, h3, dl, p, dd { margin: 0 }
+svg { width: 17px; height: 17px; stroke-width: 1.8; flex: none }
+.top, .brand, .target, .title, .actions, button, .network, .status, .metrics, .metrics span,
+h3, dl div, dd, summary, footer, footer span { display: flex; align-items: center }
+.top, .title, .network, dl div, footer { justify-content: space-between }
+.top { padding: 0 4.2%; min-height: 65px; border-bottom: 1px solid var(--border); background: white }
+.brand { gap: 11px; font-size: 18px; letter-spacing: -.4px }
+.logo { width: 33px; height: 33px }
+.brand span { color: var(--muted); font-weight: 400 }
+.target, footer span { color: var(--muted); gap: 8px; font-size: 13px }
+main { width: 91.6%; margin: 0 auto; max-width: 1140px; padding: 24px 0 14px }
+h1 { font-weight: 650; font-size: 24px; letter-spacing: .25px }
+.actions { gap: 16px }
+small { font-size: 12px; color: var(--muted) }
+button {
+  font: inherit; font-weight: 550; gap: 8px; justify-content: center;
+  padding: 8px 15px; border: 1px solid #d5dfe3; background: white;
+  color: #273f46; border-radius: 8px; cursor: pointer; box-shadow: 0 1px 2px #1c304008;
+}
+button:hover:not(:disabled) { background: #edf4f4; border-color: #adc7c4 }
+button:disabled { opacity: .55; cursor: default }
+button:focus-visible, summary:focus-visible { outline: 3px solid #40a7a1; outline-offset: 3px }
+.spin { animation: spin 1.3s linear infinite }
+@keyframes spin { to { transform: rotate(360deg) } }
+.network, .panels section, details { border: 1px solid var(--border); background: white; border-radius: 14px }
+.network { gap: 20px; min-height: 160px; padding: 25px 3.1%; margin: 19px 0; color: #334d5f }
+.network.online { background: #e8f6ef; border-color: #c4e5d3; color: var(--green) }
+.network.failed { background: #fff6e8; border-color: #e8d6bd; color: #88541b }
+.signal { flex: none; width: 53px; height: 53px; border-radius: 50%; background: currentColor; display: grid; place-items: center; box-shadow: 0 0 0 6px #839ba41b }
+.online .signal { box-shadow: 0 0 0 6px #146e5712 }
+.signal svg { width: 27px; height: 27px; stroke-width: 2.4; color: #fff }
+.status { gap: 23px; max-width: 47% }
+.eyebrow { font-weight: 700; font-size: 11px; letter-spacing: 1.6px; opacity: .87 }
+h2 { font-size: 26px; font-weight: 650; margin: 2px 0 5px }
+.status p, details p { color: #52666d; line-height: 1.7; font-size: 13px; text-wrap: pretty }
+.metrics { width: 49%; align-self: stretch; justify-content: space-between }
+.metrics div { padding: 1px 0 0 7%; width: 33.33%; border-left: 1px solid #6a8e9038 }
+.metrics span { color: #4a6668; font-size: 13px; gap: 6px; white-space: nowrap }
+.metrics strong { display: block; margin: 6px 0 0; font-size: 28px; line-height: 1.2; font-weight: 600; color: #192f32 }
+.panels { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 18px }
+.panels section { padding: 0 23px 9px }
+h3 { padding: 17px 0 14px; font-size: 16px; font-weight: 650; gap: 9px }
+h3 svg { color: var(--green); width: 19px; height: 19px }
+dl div { gap: 10px; border-top: 1px solid #edf0f3; min-height: 44px; font-size: 13px }
+dt { color: var(--muted) }
+dd { font-weight: 500; gap: 6px; text-align: right }
+dd svg { color: #70818a; width: 15px; height: 15px }
+.positive { color: var(--green) }
+dd i { width: 7px; height: 7px; background: #90a3aa; border-radius: 50% }
+i.ok { background: #12835f }
+details { margin-top: 16px }
+summary { padding: 14px 20px; font-size: 13px; gap: 8px; cursor: pointer; list-style: none }
+summary svg { color: var(--muted) }
+details[open] summary svg:first-child { transform: rotate(90deg) }
+details p { padding: 0 24px 12px 68px }
+footer { padding: 17px 0 }
+footer button { color: var(--green); font-size: 13px }
+.primary { margin-top: 12px; padding: 7px 20px; color: white; background: var(--green); border-color: var(--green) }
+.primary:hover:not(:disabled) { background: #0c514a; border-color: #0c514a }
+.primary.secondary { color: var(--green); border-color: #b5d8cf; background: white }
+.secondary:hover:not(:disabled) { background: #f2fbf9; border-color: var(--green) }
+.notice { margin: -6px 0 16px; padding: 10px 15px; border-left: 3px solid var(--green); background: white; font-size: 13px }
+.preferences { margin: 0 0 16px }
+.preferences summary { color: #233f46; font-size: 14px; font-weight: 600 }
+.preferences summary span { margin-left: auto; color: var(--muted); font-size: 12px; font-weight: 400 }
+.preference { display: flex; align-items: center; justify-content: space-between; gap: 18px; margin: 0 22px; padding: 13px 0; border-top: 1px solid var(--border) }
+.preference p { padding: 2px 0 0; line-height: 1.5 }
+.preference button { flex-shrink: 0; padding: 6px 13px; font-size: 13px }
+.inline-actions { display: flex; gap: 8px }
+.monitor { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 14px 20px;
+  background: white; border: 1px solid var(--border); border-radius: 14px; margin-bottom: 16px }
+.monitor h3 { font-size: 14px; gap: 8px; padding: 0 0 4px }
+.monitor h3 span { color: #52666d; font-size: 12px; margin-left: 4px; font-weight: 500 }
+.monitor p { margin: 2px 0 0 27px; font-size: 13px; color: var(--muted) }
+.monitor button { flex-shrink: 0; padding: 7px 15px; font-size: 13px }
+.logout { color: #973d2c }
+[role="switch"] span { width: 28px; height: 16px; padding: 3px; background: #85969e; border-radius: 10px }
+[role="switch"] span::before { content: ''; display: block; height: 10px; width: 10px; border-radius: 50%; background: white }
+[aria-checked="true"] span { background: var(--green) }
+[aria-checked="true"] span::before { transform: translateX(12px) }
+.paths { display: flex; align-items: center; gap: 18px; margin: -4px 0 17px; padding: 0 3px; font-size: 13px }
+.paths h3 { padding: 6px 0; white-space: nowrap; font-size: 13px; font-weight: 600; gap: 7px }
+.paths h3 svg { color: var(--green) }
+.paths .legend, .paths .bar { display: flex; align-items: center }
+.paths .bar { flex: 1; height: 7px; border-radius: 5px; overflow: hidden; gap: 2px }
+.paths .legend { gap: 16px; flex-wrap: wrap }
+.paths .legend span { display: flex; align-items: center; gap: 6px; color: #455c63; white-space: nowrap }
+.paths .legend b { color: #19353a; font-weight: 600 }
+.paths .bar i { height: 100% }
+.paths .legend i { width: 8px; height: 8px; border-radius: 3px }
+.paths .p0 { background: #158174 }
+.paths .p1 { background: #497acc }
+.paths .p2 { background: #985fb4 }
+.paths .p3 { background: #8595a5 }
+.paths p { color: var(--muted) }
+@media (max-width: 860px) {
+  .paths { flex-wrap: wrap; gap: 8px 16px }
+  .paths .legend { flex-basis: 100%; justify-content: space-between; gap: 6px 12px; font-size: 12px }
+}
+/* Keep the read-only summary and its export in reach on a laptop. */
+@media (min-width: 931px) and (max-height: 820px) {
+  .top { min-height: 55px }
+  main { padding-block: 16px 6px }
+  .network { min-height: 132px; padding-block: 14px; margin-block: 14px }
+  .paths { margin-bottom: 12px }
+  .panels h3 { padding-block: 13px 10px }
+  dl div { min-height: 37px }
+  details { margin-top: 12px }
+  summary { padding-block: 12px }
+  footer { padding-block: 10px }
+}
+@media (max-width: 930px) {
+  .network { padding: 20px 22px }
+  .signal { height: 39px; width: 39px }
+  .status { gap: 16px }
+  .metrics div { padding-left: 4% }
+  .metrics span { font-size: 12px }
+  .metrics span svg { display: none }
+  .panels section { padding-inline: 16px }
+}
+@media (max-width: 760px) {
+  main { padding-top: 16px }
+  .network { flex-direction: column; align-items: stretch; gap: 19px; margin: 15px 0 }
+  .status { max-width: none }
+  .metrics { width: 100% }
+  .metrics div { padding: 0; border: none; display: flex; gap: 9px; align-items: center; justify-content: center }
+  .metrics strong { margin: 0; font-size: 20px }
+  .panels { gap: 12px }
+  dl div { font-size: 12px }
+}
+@media (max-width: 580px) { .panels { grid-template-columns: 1fr } small, .target { display: none } }
+@media (prefers-reduced-motion: reduce) { .spin { animation: none } }

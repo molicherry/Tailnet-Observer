@@ -8,20 +8,22 @@ import (
 
 	"github.com/molicherry/Tailnet-Observer/internal/ingest"
 	"github.com/molicherry/Tailnet-Observer/internal/storage"
+	"github.com/molicherry/Tailnet-Observer/pkg/protocol"
 )
 
 // CollectorSummary describes one approved identity, including the time
 // before registration and the interval before its first valid sample.
 type CollectorSummary struct {
-	AgentID        string     `json:"agent_id"`
-	InstanceID     string     `json:"instance_id"`
-	NodeID         string     `json:"node_id"`
-	MachineName    string     `json:"machine_name,omitempty"`
-	Primary        bool       `json:"primary"`
-	Registered     bool       `json:"registered"`
-	SampledAt      *time.Time `json:"sampled_at"`
-	FreshUntil     *time.Time `json:"fresh_until"`
-	ReportingUntil *time.Time `json:"reporting_until"`
+	Mode           protocol.AgentMode `json:"mode,omitempty"`
+	AgentID        string             `json:"agent_id"`
+	InstanceID     string             `json:"instance_id"`
+	NodeID         string             `json:"node_id"`
+	MachineName    string             `json:"machine_name,omitempty"`
+	Primary        bool               `json:"primary"`
+	Registered     bool               `json:"registered"`
+	SampledAt      *time.Time         `json:"sampled_at"`
+	FreshUntil     *time.Time         `json:"fresh_until"`
+	ReportingUntil *time.Time         `json:"reporting_until"`
 }
 
 type collectorTarget struct {
@@ -48,8 +50,11 @@ func sources(ctx context.Context, cfg PrivateConfig, now time.Time) ([]PrivateCo
 	active := []PrivateConfig{cfg}
 	var pending []storage.CollectorGrant
 	for _, g := range grants {
+		if cfg.liteOnly && ingest.CoreCollector(g.AgentID) {
+			continue
+		}
 		if !ingest.ValidCollectorID(g.AgentID) || !ingest.ValidID(g.InstanceID) || !ingest.ValidID(g.NodeID) ||
-			g.NodeID == cfg.Namespace.LocalNodeID || g.NodeID == cfg.ReaderNodeID || g.NodeID == cfg.Namespace.ServerNodeID {
+			(!ingest.CoreCollector(g.AgentID) && (g.NodeID == cfg.Namespace.LocalNodeID || g.NodeID == cfg.ReaderNodeID)) || g.NodeID == cfg.Namespace.ServerNodeID {
 			return nil, nil, storage.ErrConflict
 		}
 		if g.State == "pending" {
@@ -122,13 +127,16 @@ func sourceSnapshot(ctx context.Context, db *storage.Store, cfg PrivateConfig, a
 		roster.Target = &collectorTarget{ServerNodeID: ns.ServerNodeID, ServerIP: cfg.ServerIP, TailnetID: ns.TailnetID, ServerURL: ns.ServerURL}
 	}
 	var view dashboardView
-	reverse := make(map[string]*DirectedLink)
+	evidence := make(map[edge][]pathEvidence)
 	for _, c := range active {
 		v, err := projectSnapshot(nodes, c, now)
 		if err != nil {
 			return dashboardView{}, err
 		}
 		s := CollectorSummary{AgentID: c.AgentID, InstanceID: c.Namespace.InstanceID, NodeID: c.Namespace.LocalNodeID, Primary: c.AgentID == cfg.AgentID}
+		if ingest.CoreCollector(s.AgentID) {
+			s.Mode = ingest.WriterMode(s.AgentID)
+		}
 		if source := v.Collector; source != nil {
 			s.Registered = true
 			s.MachineName = source.MachineName
@@ -138,20 +146,21 @@ func sourceSnapshot(ctx context.Context, db *storage.Store, cfg PrivateConfig, a
 			s.SampledAt, s.FreshUntil, s.ReportingUntil = source.SampledAt, source.FreshUntil, source.ReportingUntil
 		}
 		roster.Sources = append(roster.Sources, s)
+		recordEvidence(evidence, nodes, v, c)
 		if c.AgentID == agent {
 			view = v
-			continue
-		}
-		// Independent evidence only. Never copy the selected path, guess
-		// from a third node or attach a reverse to an unrelated target.
-		if len(v.Links) == 1 && v.Links[0].Target == selected {
-			d := directed(v.Links[0])
-			reverse[s.NodeID] = &d
 		}
 	}
 	view.Roster = roster
 	for i := range view.Links {
-		view.Links[i].Reverse = reverse[view.Links[i].Target]
+		link := &view.Links[i]
+		link.Selection = selectEvidence(evidence[edge{selected, link.Target}], now)
+		// Only an independent observation of this exact reverse direction.
+		if candidates := evidence[edge{link.Target, selected}]; len(candidates) != 0 {
+			other := reverseLink(candidates, now)
+			d := directed(other)
+			link.Reverse = &d
+		}
 	}
 	return view, nil
 }

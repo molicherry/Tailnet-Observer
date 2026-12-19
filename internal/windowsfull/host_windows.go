@@ -19,6 +19,16 @@ func Inspect(ctx context.Context) (Report, error) {
 	if err := ctx.Err(); err != nil {
 		return Report{}, err
 	}
+	r := inspectPlatform()
+	exe, err := os.Executable()
+	if err != nil {
+		return Report{}, errors.New("cannot locate Agent Full executable")
+	}
+	r.WintunDigest, r.Signature, err = inspectDriver(ctx, filepath.Dir(exe), r.BinaryArch)
+	return r, err
+}
+
+func inspectPlatform() Report {
 	version := windows.RtlGetVersion()
 	r := Report{
 		WindowsBuild: version.BuildNumber, BinaryArch: runtime.GOARCH,
@@ -36,12 +46,7 @@ func Inspect(ctx context.Context) (Report, error) {
 	const workstation = 1 // VER_NT_WORKSTATION
 	r.X64Baseline = version.MajorVersion == 10 && version.ProductType == workstation &&
 		r.NativeArch == "amd64" && r.BinaryArch == "amd64"
-	exe, err := os.Executable()
-	if err != nil {
-		return Report{}, errors.New("cannot locate Agent Full executable")
-	}
-	r.WintunDigest, err = inspectDLL(ctx, filepath.Dir(exe), wintun[r.BinaryArch])
-	return r, err
+	return r
 }
 
 // RunService handles an SCM launch only. The production backend is deliberately

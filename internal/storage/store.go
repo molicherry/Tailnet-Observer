@@ -26,7 +26,10 @@ var serverV2 string
 //go:embed server_v3.sql
 var serverV3 string
 
-const serverSchema = 3
+//go:embed server_v4.sql
+var serverV4 string
+
+const serverSchema = 4
 
 var (
 	ErrConflict     = errors.New("conflicting registration or telemetry")
@@ -41,6 +44,7 @@ type Store struct{ db, reader *sql.DB }
 // first usable snapshot. An absent collector is not evidence of a VPN outage.
 type Node struct {
 	AgentID    string                 `json:"agent_id"`
+	SessionID  string                 `json:"-"`
 	InstanceID string                 `json:"instance_id"`
 	NodeID     string                 `json:"node_id"`
 	Snapshot   *protocol.NodeSnapshot `json:"snapshot"`
@@ -65,6 +69,14 @@ func Open(ctx context.Context, path string) (*Store, error) {
 }
 
 func openSQLite(ctx context.Context, path string) (*sql.DB, error) {
+	return openSQLiteMode(ctx, path, false)
+}
+
+func openExistingSQLite(ctx context.Context, path string) (*sql.DB, error) {
+	return openSQLiteMode(ctx, path, true)
+}
+
+func openSQLiteMode(ctx context.Context, path string, existing bool) (*sql.DB, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -75,10 +87,14 @@ func openSQLite(ctx context.Context, path string) (*sql.DB, error) {
 	if err != nil {
 		return nil, fmt.Errorf("resolve server database: %w", err)
 	}
-	if err := os.MkdirAll(filepath.Dir(abs), 0700); err != nil {
-		return nil, fmt.Errorf("create server directory: %w", err)
+	flags := os.O_RDWR
+	if !existing {
+		flags |= os.O_CREATE
+		if err := os.MkdirAll(filepath.Dir(abs), 0700); err != nil {
+			return nil, fmt.Errorf("create server directory: %w", err)
+		}
 	}
-	file, err := os.OpenFile(abs, os.O_CREATE|os.O_RDWR, 0600)
+	file, err := os.OpenFile(abs, flags, 0600)
 	if err != nil {
 		return nil, fmt.Errorf("open server file: %w", err)
 	}
@@ -88,6 +104,9 @@ func openSQLite(ctx context.Context, path string) (*sql.DB, error) {
 
 	uri := sqliteFile(abs)
 	uri.RawQuery = "_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=synchronous(FULL)&_txlock=immediate"
+	if existing {
+		uri.RawQuery += "&mode=rw"
+	}
 	db, err := sql.Open("sqlite", uri.String())
 	if err != nil {
 		return nil, fmt.Errorf("open server database: %w", err)
@@ -160,8 +179,13 @@ func initialize(ctx context.Context, db *sql.DB, path string) error {
 					return fmt.Errorf("create history schema: %w", err)
 				}
 			}
-			if _, err := tx.ExecContext(ctx, serverV3); err != nil {
-				return fmt.Errorf("create history rollups: %w", err)
+			if version < 3 {
+				if _, err := tx.ExecContext(ctx, serverV3); err != nil {
+					return fmt.Errorf("create history rollups: %w", err)
+				}
+			}
+			if _, err := tx.ExecContext(ctx, serverV4); err != nil {
+				return fmt.Errorf("create core history: %w", err)
 			}
 			return verifyServerSchema(ctx, tx, serverSchema)
 		})
@@ -192,6 +216,12 @@ func verifyServerSchema(ctx context.Context, q interface {
 	if version >= 3 {
 		checks = append(checks, `SELECT revision,agent_id,namespace,hour_s FROM link_pending LIMIT 0`,
 			`SELECT agent_id,namespace,hour_s,revision,summary,minutes FROM link_rollups LIMIT 0`)
+	}
+	if version >= 4 {
+		checks = append(checks, `SELECT first_sequence FROM batches LIMIT 0`)
+		checks = append(checks, `SELECT core_observed_ns FROM events LIMIT 0`)
+		checks = append(checks, `SELECT event_count,core_source,core_counters,event_gap FROM link_frames LIMIT 0`)
+		triggers = append(triggers, "release_full_events")
 	}
 	for _, stmt := range checks {
 		rows, err := q.QueryContext(ctx, stmt)
@@ -311,7 +341,7 @@ func (s *Store) ProjectionNodes(ctx context.Context, tailnetID string, agents []
 }
 
 func (s *Store) nodes(ctx context.Context, tailnetID string, agents []string, selected, node string) ([]Node, error) {
-	query := `SELECT agent_id, instance_id, node_id, snapshot, received_ns
+	query := `SELECT agent_id, instance_id, node_id, snapshot, received_ns,coalesce(session_id,'')
 		FROM agents CROSS JOIN server_tailnet WHERE tailnet_id=?`
 	args := []any{tailnetID}
 	if len(agents) > 0 {
@@ -330,7 +360,7 @@ func (s *Store) nodes(ctx context.Context, tailnetID string, agents []string, se
 		var n Node
 		var data []byte
 		var ns sql.NullInt64
-		if err := rows.Scan(&n.AgentID, &n.InstanceID, &n.NodeID, &data, &ns); err != nil {
+		if err := rows.Scan(&n.AgentID, &n.InstanceID, &n.NodeID, &data, &ns, &n.SessionID); err != nil {
 			return nil, fmt.Errorf("read node: %w", err)
 		}
 		if ns.Valid {
@@ -339,7 +369,12 @@ func (s *Store) nodes(ctx context.Context, tailnetID string, agents []string, se
 			if err := json.Unmarshal(data, &n.Snapshot); err != nil {
 				return nil, fmt.Errorf("decode stored snapshot: %w", err)
 			}
-			if selected != "" && n.AgentID != selected && n.Snapshot != nil {
+			if selected != "" && n.Snapshot != nil && n.Snapshot.Core != nil {
+				// Projections only need the incarnation for source comparison.
+				// Never retain raw counters for every reverse perspective.
+				n.Snapshot.Core.Peers = nil
+			}
+			if selected != "" && n.AgentID != selected && n.NodeID != node && n.Snapshot != nil {
 				peers := n.Snapshot.Peers
 				n.Snapshot.Peers = nil
 				for _, p := range peers {

@@ -24,6 +24,9 @@ web/playwright-report/
 # Desktop / Wails
 desktop/build/bin/
 desktop/frontend/dist/
+desktop/frontend/test-results/
+desktop/frontend/playwright-report/
+desktop/frontend/wailsjs/
 
 # Android / Gradle / keystores
 *.apk

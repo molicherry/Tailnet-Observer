@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -113,11 +114,23 @@ func (a *privateAPI) authorizeFallback(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	host, ok := singleValue(w, r, "host")
+	field := "host"
+	if ingest.FullCollector(writer.agent) {
+		http.Error(w, "private collector only", http.StatusForbidden)
+		return
+	}
+	if ingest.EmbeddedCollector(writer.agent) {
+		if writer.access == nil {
+			unauthorized(w)
+			return
+		}
+		field = "embedded_host"
+	}
+	host, ok := singleValue(w, r, field)
 	if !ok {
 		return
 	}
-	if !protocol.ValidTunnelHost(host) {
+	if !protocol.ValidTunnelHost(host) || strings.EqualFold(host, ingest.Target(writer.ns).Hostname()) {
 		http.Error(w, "invalid destination", http.StatusBadRequest)
 		return
 	}

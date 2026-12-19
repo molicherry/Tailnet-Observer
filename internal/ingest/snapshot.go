@@ -1,4 +1,4 @@
-// Package ingest defines the Lite subset of v1 shared by the sender and receiver.
+// Package ingest defines the private telemetry profiles shared by sender and receiver.
 package ingest
 
 import (
@@ -34,10 +34,11 @@ func Target(ns protocol.NamespaceBinding) *url.URL {
 	return nil
 }
 
-// ValidBatch applies the narrower Lite profile after v1 validation.
+// ValidBatch applies the writer-specific private profile after v1 validation.
 func ValidBatch(b *protocol.TelemetryBatch) bool {
 	if b == nil || !ValidID(b.IdempotencyKey.AgentID) || !ValidID(b.IdempotencyKey.SessionID) ||
-		!ValidID(b.BatchID) || (b.BootID != "" && !ValidID(b.BootID)) || len(b.Events) != 0 {
+		!ValidID(b.BatchID) || (b.BootID != "" && !ValidID(b.BootID)) ||
+		b.Node.AgentMode != WriterMode(b.IdempotencyKey.AgentID) {
 		return false
 	}
 	// Capture metadata is bound to its batch. Bare snapshots, including local
@@ -59,7 +60,16 @@ func ValidBatch(b *protocol.TelemetryBatch) bool {
 		}
 		n.LatestDiagnostic = nil
 	}
-	return ValidSnapshot(n)
+	if n.AgentMode == protocol.AgentModeFull || n.AgentMode == protocol.AgentModeEmbedded {
+		return validFullBatch(b, n)
+	}
+	if n.CoreRef != "" {
+		if n.OS != "linux" || !ValidCoreID(n.CoreRef) || b.Node.LatestDiagnostic == nil || !ValidCollectorID(b.IdempotencyKey.AgentID) {
+			return false
+		}
+		n.CoreRef = ""
+	}
+	return len(b.Events) == 0 && ValidSnapshot(n)
 }
 
 // ValidBatchForChannel also verifies the channel against the trusted origin.
@@ -76,10 +86,14 @@ func ValidBinding(b protocol.TailnetBinding) bool {
 // Only the fields produced by the passive collector are enabled. In particular,
 // never persist raw endpoints, full DNS names, per-path counters or free-form data.
 func ValidSnapshot(n protocol.NodeSnapshot) bool {
-	if !ValidBinding(n.Binding) || n.AgentMode != protocol.AgentModeLite || n.ProbeMode != protocol.ProbeModePassive ||
+	return n.Core == nil && n.CoreRef == "" && n.AgentMode == protocol.AgentModeLite &&
+		n.Capabilities == (protocol.Capabilities{CanReadPathKind: true}) && n.UpstreamCommit == "" && validPassive(n, false)
+}
+
+func validPassive(n protocol.NodeSnapshot, full bool) bool {
+	if !ValidBinding(n.Binding) || n.ProbeMode != protocol.ProbeModePassive ||
 		n.Lifecycle != protocol.LifecycleRunning || n.Reporting != protocol.ReportingUnknown ||
-		n.Capabilities != (protocol.Capabilities{CanReadPathKind: true}) ||
-		n.AgentVersion != "" || n.UpstreamCommit != "" || n.Underlay != nil || n.LatestDiagnostic != nil ||
+		(!full && n.AgentVersion != "") || n.Underlay != nil || n.LatestDiagnostic != nil ||
 		!n.Presence.IsValid() || (n.Hostname != "" && !ValidHost(n.Hostname)) ||
 		(n.OS != "" && (!ValidID(n.OS) || len(n.OS) > 32)) {
 		return false
@@ -108,9 +122,15 @@ func ValidSnapshot(n protocol.NodeSnapshot) bool {
 			if p.Observed || p.Source != protocol.SourceUnknown || p.Confidence != protocol.ConfidenceUnknown || !p.LastSeenAt.IsZero() {
 				return false
 			}
-		case protocol.PathTypeDirectIPv4, protocol.PathTypeDirectIPv6, protocol.PathTypePeerRelay:
+		case protocol.PathTypeDirectIPv4, protocol.PathTypeDirectIPv6, protocol.PathTypePeerRelay, protocol.PathTypeDERP:
+			confidence := protocol.ConfidenceMedium
+			if full {
+				confidence = protocol.ConfidenceHigh
+			} else if p.PathType == protocol.PathTypeDERP {
+				return false
+			}
 			if !p.Observed || p.Activity != protocol.ActivityActive || p.Source != protocol.SourceObserved ||
-				p.Confidence != protocol.ConfidenceMedium || p.LastSeenAt.IsZero() ||
+				p.Confidence != confidence || p.LastSeenAt.IsZero() ||
 				p.LastSeenAt.Sub(now) > limits.FutureQuarantineThreshold || now.Sub(p.LastSeenAt) > limits.PastQuarantineThreshold {
 				return false
 			}

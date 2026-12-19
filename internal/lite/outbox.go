@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -18,13 +19,14 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-// The SDK spool holds individual events. A passive Lite sample is instead
-// one indivisible zero-event batch with its own idempotency key (ADR-0010).
+// Keep each private heartbeat and its optional Full selection changes
+// together as one immutable retry unit (ADR-0010, ADR-0021).
 type outbox struct {
 	db       *sql.DB
 	ns       protocol.NamespaceBinding
 	agent    string
 	maxBytes int64
+	maxPages int64
 }
 
 var (
@@ -35,6 +37,14 @@ var (
 // The host supplies a private directory and holds its single-process lock.
 // Never pass a raw path as a SQLite DSN or put a credential in the database.
 func openOutbox(ctx context.Context, path string, ns protocol.NamespaceBinding, agent, addr string) (*outbox, error) {
+	db, err := openLocalDB(ctx, path, 3*time.Second)
+	if err != nil {
+		return nil, err
+	}
+	return prepareOutbox(ctx, db, ns, agent, addr)
+}
+
+func openLocalDB(ctx context.Context, path string, busyLimit time.Duration) (*sql.DB, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -54,17 +64,30 @@ func openOutbox(ctx context.Context, path string, ns protocol.NamespaceBinding, 
 	if !strings.HasPrefix(uri.Path, "/") {
 		uri.Path = "/" + uri.Path
 	}
-	uri.RawQuery = "_pragma=busy_timeout(3000)&_pragma=synchronous(FULL)&_txlock=immediate"
+	uri.RawQuery = "_pragma=busy_timeout(" + strconv.FormatInt(busyLimit.Milliseconds(), 10) + ")&_pragma=synchronous(FULL)&_txlock=immediate"
 	db, err := sql.Open("sqlite", uri.String())
 	if err != nil {
 		return nil, errOutbox
 	}
 	db.SetMaxOpenConns(1)
+	return db, nil
+}
+
+func prepareOutbox(ctx context.Context, db *sql.DB, ns protocol.NamespaceBinding, agent, addr string) (*outbox, error) {
 	q := &outbox{db: db, ns: ns, agent: agent, maxBytes: protocol.DefaultDiskSpoolBytes}
 	target := sha256.Sum256([]byte(ns.Key() + "\x00" + agent + "\x00" + addr))
 	if err := q.initialize(ctx, target[:]); err != nil {
 		return nil, errors.Join(err, q.close())
 	}
+	// All v1 outboxes use FULL auto-vacuum. A free page is reclaimable at
+	// commit only in that mode. Never rewrite an unknown store to enable it.
+	var pageSize, vacuum int64
+	if db.QueryRowContext(ctx, "PRAGMA page_size").Scan(&pageSize) != nil ||
+		db.QueryRowContext(ctx, "PRAGMA auto_vacuum").Scan(&vacuum) != nil ||
+		pageSize <= 0 || pageSize > protocol.DefaultDiskSpoolBytes || vacuum != 1 {
+		return nil, errors.Join(errOutbox, q.close())
+	}
+	q.maxPages = protocol.DefaultDiskSpoolBytes / pageSize
 	return q, nil
 }
 
@@ -113,8 +136,12 @@ func (q *outbox) initialize(ctx context.Context, target []byte) error {
 
 // All SQL errors are collapsed here. Paths, bound values and database
 // messages must not be carried into service logs.
-func (q *outbox) write(ctx context.Context, apply func(*sql.Tx) error) (err error) {
-	tx, err := q.db.BeginTx(ctx, nil)
+func (q *outbox) write(ctx context.Context, apply func(*sql.Tx) error) error {
+	return localWrite(ctx, q.db, apply)
+}
+
+func localWrite(ctx context.Context, db *sql.DB, apply func(*sql.Tx) error) (err error) {
+	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return errOutbox
 	}
@@ -203,7 +230,15 @@ func (q *outbox) record(ctx context.Context, now time.Time, b *protocol.Telemetr
 						return err
 					}
 				}
-				if _, err := tx.ExecContext(ctx, "INSERT INTO pending(captured,payload) VALUES(?,?)", now.UnixNano(), data); err != nil {
+				row, err := tx.ExecContext(ctx, "INSERT INTO pending(captured,payload) VALUES(?,?)", now.UnixNano(), data)
+				if err != nil {
+					return err
+				}
+				id, err := row.LastInsertId()
+				if err != nil {
+					return err
+				}
+				if err := q.fitPages(ctx, tx, id, b, &gap); err != nil {
 					return err
 				}
 				_, err = tx.ExecContext(ctx, "UPDATE binding SET last_sample=?,gap=0 WHERE id=1", now.UnixNano())
@@ -215,6 +250,42 @@ func (q *outbox) record(ctx context.Context, now time.Time, b *protocol.Telemetr
 		return err
 	})
 	return gap, err
+}
+
+// fitPages includes SQLite metadata and internal fragmentation in the
+// committed file limit (ADR-0025). The serialized payload limit alone
+// cannot bound those pages. A rollback leaves the previous queue intact.
+func (q *outbox) fitPages(ctx context.Context, tx *sql.Tx, latest int64, b *protocol.TelemetryBatch, gap *bool) error {
+	for {
+		var used int64
+		if err := tx.QueryRowContext(ctx, "SELECT page_count-freelist_count FROM pragma_page_count(), pragma_freelist_count()").Scan(&used); err != nil {
+			return err
+		}
+		if used <= q.maxPages {
+			return nil
+		}
+		if !*gap {
+			// The marker changes both length and digest. Recompute the
+			// footprint after updating the new row, never an in-flight one.
+			*gap = true
+			b.Node.LatestDiagnostic.OfflineCacheStatus = protocol.OfflineCacheDegradedDropped
+			marked, err := encodePending(b)
+			if err != nil || int64(len(marked)) > q.maxBytes {
+				return errOutbox
+			}
+			if _, err := tx.ExecContext(ctx, "UPDATE pending SET payload=? WHERE id=?", marked, latest); err != nil {
+				return err
+			}
+			continue
+		}
+		r, err := tx.ExecContext(ctx, "DELETE FROM pending WHERE id=(SELECT min(id) FROM pending) AND id<?", latest)
+		if err != nil {
+			return err
+		}
+		if n, err := r.RowsAffected(); err != nil || n != 1 {
+			return errOutbox
+		}
+	}
 }
 
 func (q *outbox) matches(b *protocol.TelemetryBatch) bool {

@@ -6,7 +6,7 @@
 
 - `g01-core-hooks/` — 官方核心与 MetaCubeX 分支路径与逐对端流量计数钩子原型
 - `g02-mihomo-lifecycle/` — Mihomo 代理拨号、UDP 与重载生命周期验证
-- `g03-android-flclash/` — 未 root Android 实机零 UI 订阅直配、上报防回环与省电测试报告
+- `g03-android-flclash/` — Android 真机以普通应用权限验证零 UI 订阅直配、上报防回环与省电测试报告
 - `g04-windows-full/` — Windows x64 服务、官方签名 `wintun.dll`、RDP 与卸载验证
 - `g05-controlplane/` — 官方 Tailscale 登录、A/C 模式、OAuth scope 与 HuJSON/ETag 条件更新实测
 - `g06-derp-runner/` — Runner 最小权限、同 revision `tailscaled`、DNS-01 与 `T80` 回退状态机验证

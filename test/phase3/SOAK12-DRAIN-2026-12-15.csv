@@ -1,0 +1,9 @@
+transport,writer,mode,drained,recovery_with_live_s
+tcp,0,full,240,145.999
+tcp,1,embedded,240,226.998
+tcp,2,full,120,151.985
+tcp,3,embedded,120,126.985
+pipe,0,full,240,127.998
+pipe,1,embedded,240,92.003
+pipe,2,full,120,43.986
+pipe,3,embedded,120,78.985

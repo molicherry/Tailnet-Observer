@@ -2,14 +2,18 @@
 
 # Tailnet Observer（简体中文简介）
 
-> **Phase 2 开发中。** [常驻试用包](../PRIVATE-RUNTIME.md)支持一个 Windows Lite 采集端与 [Linux systemd 服务](../SYSTEMD.md)配对。默认方案 A 仅通过已验证的 Tailnet 通道使用 HTTP。可选方案 C 使用自有域名和公共 CA 证书启用 HTTPS。[手动配对与服务重启](../../test/phase2/PRIVATE-RUNTIME-2026-12-13.md)已通过实测。方案 A 还支持使用 Talus Connect 0.5.0 完成首次配对。[临时方案 C 节点](../../test/phase2/SCHEME-C-2026-12-14.md)已使用 Talus Connect 0.6.0 通过 IPv4 和 IPv6 实测。常驻节点首次自动配对和长稳验证待完成。
+> **Phase 3 开发版。** [Embedded](../PHASE3B-EMBEDDED.md) 支持私网申请、限额探测和独立的探测历史。[Windows x64 迁移](../../deploy/full/WINDOWS-MIGRATION.md)提供离线验证包及单独构建的限时试用工具。离线验证使用模拟服务。真实切换仍需有独立恢复条件的 Windows 10 和 11 工作站。
+>
+> [Linux amd64 Full 开发包](../PHASE3A-FULL.md)包含带补丁的系统级 VPN、配套命令行、可单独停用的采集器和适用于标准 systemd 主机的[本机迁移工具](../../deploy/full/MIGRATION.md)。迁移需要重新登录，核验失败或确认超时将触发回退。私网面板可查看选路、切换和按方向分类的加密字节数与包数。[本地验证](../../test/phase3a/LOCAL-2026-12-14.md)使用合成遥测并核对了打包内容。[隔离 Docker 实测](../../test/phase3a/DOCKER-2026-12-14.md)已验证私网上报、业务与监控链路独立历史、IPv4 直连和 DERP 流量计数。部分探测超时。IPv6 直连、Peer Relay、独立 Linux 主机、迁移回滚与性能仍待实测。
+>
+> [常驻试用包](../PRIVATE-RUNTIME.md)支持一个 Windows Lite 采集端与 [Linux systemd 服务](../SYSTEMD.md)配对。默认方案 A 仅通过已验证的 Tailnet 通道使用 HTTP。可选方案 C 使用自有域名和公共 CA 证书启用 HTTPS。[手动配对与服务重启](../../test/phase2/PRIVATE-RUNTIME-2026-12-13.md)已通过实测。方案 A 还支持使用 Talus Connect 0.5.0 完成首次配对。[临时方案 C 节点](../../test/phase2/SCHEME-C-2026-12-14.md)已使用 Talus Connect 0.6.0 通过 IPv4 和 IPv6 实测。常驻节点首次自动配对和长稳验证待完成。
 >
 > Linux 试用包内嵌[私网监控面板](../../web/README.md)。在配对的读取节点登录后，可按 Tailscale 机器名、稳定 ID 或 IP 搜索，筛选在线和离线节点，分别查看密钥过期标记与链路活动。请先升级 Server，再升级 Lite 以获取[这些信息](../adr/0014-lite-node-presence.md)。
 > 在「采集器」页为现有服务[接入其他 Windows 或 Linux Lite](../PRIVATE-RUNTIME.md#多采集器接入)，逐台批准上报权限。原读取端可以切换采集视角，在[方向矩阵](../adr/0016-private-collectors.md)对照两个方向并查看各自的历史。缺少反向证据时显示未观测。Windows 命令 `lite-collectors` 查看采集情况，`lite-links` 读取一个来源，追加 `--list` 会显示名称和 ID。
 >
-> [诊断与历史](../PRIVATE-RUNTIME.md#基础诊断和自检)支持核对密钥过期、反复转中继及 24 小时、7 天和自定义单向记录。[监控库 v3 升级](../SYSTEMD.md#更新停止和恢复)会汇总仍保留的观测。用 `go run ./cmd/observer-cli doctor` 自检本机状态。私网链路见[方案 A 跨主机实测](../../test/phase0/SCHEME-A-CROSS-HOST-2026-12-12.md)。公共证书要求见[方案 C 验证](../SCHEME-C-FIELD-TEST.md)。
+> [诊断与历史](../PRIVATE-RUNTIME.md#基础诊断和自检)支持核对密钥过期、反复转中继及 24 小时、7 天和自定义单向记录。[升级 Server](../SYSTEMD.md#更新停止和恢复)会保留已有观测，将监控库升级至 v4、采集授权库升级至 v3。请先备份完整服务状态。用 `go run ./cmd/observer-cli doctor` 自检本机状态。私网链路见[方案 A 跨主机实测](../../test/phase0/SCHEME-A-CROSS-HOST-2026-12-12.md)。公共证书要求见[方案 C 验证](../SCHEME-C-FIELD-TEST.md)。
 >
-> [公网只读 Web 和备用上报](../TUNNEL.md)分别授权，默认关闭。Linux Server 需要独立的隔离监听器。Windows 和 Linux Lite 通过公网 HTTPS 上报前还需获得独立的短期授权。[公网 HTTPS 实测](../../test/phase2/TUNNEL-2026-12-14.md)使用合成数据，模拟私网连接失败。[v3 升级](../../test/phase2/PRIVATE-UPGRADE-2026-12-14.md)后的常驻服务仍只对私网开放。
+> [公网只读 Web 和备用上报](../TUNNEL.md)分别授权，默认关闭。Linux Server 需要独立的隔离监听器。Windows 和 Linux Lite 及受支持的 Embedded 宿主通过公网 HTTPS 上报前还需获得独立的短期授权。Embedded 还须由宿主保护 DNS 和 HTTPS 连接。[公网 HTTPS 实测](../../test/phase2/TUNNEL-2026-12-14.md)使用合成数据，模拟私网连接失败。[v3 升级](../../test/phase2/PRIVATE-UPGRADE-2026-12-14.md)后的常驻服务仍只对私网开放。
 >
 > [Phase 2 验收清单](../PHASE2-EXIT-REVIEW.md)还缺一项实测。方案 A 需在同时关闭 MagicDNS 和 HTTPS Certificates 的 Tailnet 上验证。
 >

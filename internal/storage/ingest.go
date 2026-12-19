@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/molicherry/Tailnet-Observer/internal/history"
+	"github.com/molicherry/Tailnet-Observer/internal/ingest"
 	"github.com/molicherry/Tailnet-Observer/pkg/protocol"
 )
 
@@ -29,6 +30,10 @@ func (s *Store) Ingest(ctx context.Context, b *protocol.TelemetryBatch) (protoco
 	frame, err := prepareFrame(b, received)
 	if err != nil {
 		return protocol.BatchAck{}, err
+	}
+	full := ingest.CoreCollector(b.IdempotencyKey.AgentID)
+	if full && frame == nil {
+		return protocol.BatchAck{}, ErrInvalid
 	}
 	key := b.IdempotencyKey
 	ack := protocol.BatchAck{
@@ -54,8 +59,26 @@ func (s *Store) Ingest(ctx context.Context, b *protocol.TelemetryBatch) (protoco
 			ack.DuplicateCount = len(b.Events)
 			return nil
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO batches(agent_id,session_id,sequence,digest,sent_at,received_ns)
-			VALUES(?,?,?,?,?,?)`, key.AgentID, key.SessionID, key.Sequence, digest, b.SentAt.UTC().Format(time.RFC3339Nano), received.UnixNano()); err != nil {
+		stmt := `INSERT INTO batches(agent_id,session_id,sequence,digest,sent_at,received_ns) VALUES(?,?,?,?,?,?)`
+		args := []any{key.AgentID, key.SessionID, key.Sequence, digest, b.SentAt.UTC().Format(time.RFC3339Nano), received.UnixNano()}
+		if full {
+			// A heartbeat owns one sequence too. Keep the lower bound with
+			// the receipt even after raw frames and their events expire.
+			begin := key.Sequence - uint64(max(1, len(b.Events))-1)
+			stmt = `INSERT INTO batches(agent_id,session_id,sequence,digest,sent_at,received_ns,first_sequence) VALUES(?,?,?,?,?,?,?)`
+			args = append(args, begin)
+			var next uint64
+			err := tx.QueryRowContext(ctx, `SELECT coalesce(first_sequence,sequence) FROM batches
+				WHERE agent_id=? AND session_id=? AND sequence>=? ORDER BY sequence LIMIT 1`,
+				key.AgentID, key.SessionID, begin).Scan(&next)
+			if err == nil && next <= key.Sequence {
+				return ErrConflict
+			}
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return fmt.Errorf("check batch interval: %w", err)
+			}
+		}
+		if _, err := tx.ExecContext(ctx, stmt, args...); err != nil {
 			return fmt.Errorf("persist batch receipt: %w", err)
 		}
 		// Classify timestamps independently of delivery delay. No clock offset
@@ -63,14 +86,14 @@ func (s *Store) Ingest(ctx context.Context, b *protocol.TelemetryBatch) (protoco
 		clock := protocol.NewClockEstimator(nil, protocol.DefaultClockConfig())
 		observed := b.SentAt
 		quarantined := clock.EvaluateEventTime(observed, received, 0).Quarantined
-		if len(b.Events) == 0 {
+		if len(b.Events) == 0 || full {
 			// The SDK refreshes sent_at on every attempt. Use the immutable
 			// capture time for queued Lite snapshots and preserve sent_at as
 			// the legacy fallback. Invalid timestamps roll back the receipt.
 			if quarantined {
 				return ErrInvalid
 			}
-			if d := b.Node.LatestDiagnostic; b.Node.AgentMode == protocol.AgentModeLite && d != nil {
+			if d := b.Node.LatestDiagnostic; (b.Node.AgentMode == protocol.AgentModeLite || full) && d != nil {
 				observed = d.CapturedAt
 				if clock.EvaluateEventTime(observed, received, d.MonotonicOffsetNS).Quarantined {
 					return ErrInvalid
@@ -79,16 +102,22 @@ func (s *Store) Ingest(ctx context.Context, b *protocol.TelemetryBatch) (protoco
 		}
 		for i := range b.Events {
 			event := &b.Events[i]
-			observed = event.ObservedAt
-			quarantined = clock.EvaluateEventTime(observed, received, event.MonotonicOffsetNS).Quarantined
-			duplicate, err := recordEvent(ctx, tx, key.AgentID, event, received, quarantined)
+			badTime := clock.EvaluateEventTime(event.ObservedAt, received, event.MonotonicOffsetNS).Quarantined
+			if !full {
+				observed, quarantined = event.ObservedAt, badTime
+			} else if observed.Sub(received) > history.MaxLead {
+				badTime = true
+			}
+			duplicate, err := recordEvent(ctx, tx, key.AgentID, event, received, badTime, full)
 			if err != nil {
 				return err
 			}
 			switch {
+			case duplicate && full:
+				return ErrConflict
 			case duplicate:
 				ack.DuplicateCount++
-			case quarantined:
+			case badTime:
 				ack.QuarantinedCount++
 			default:
 				ack.AcceptedCount++
@@ -146,6 +175,9 @@ func checkBatch(b *protocol.TelemetryBatch) (string, error) {
 		return "", ErrInvalid
 	}
 	key, binding := b.IdempotencyKey, b.Node.Binding
+	if (b.Node.AgentMode == protocol.AgentModeFull || b.Node.AgentMode == protocol.AgentModeEmbedded || b.Node.Core != nil || b.Node.CoreRef != "" || ingest.CoreCollector(key.AgentID)) && !ingest.ValidBatch(b) {
+		return "", ErrInvalid
+	}
 	var previous uint64
 	for _, event := range b.Events {
 		if event.InstanceID != key.InstanceID || event.SessionID != key.SessionID ||
@@ -171,14 +203,20 @@ func checkBatch(b *protocol.TelemetryBatch) (string, error) {
 
 // Batches can overlap after queue growth or an interrupted acknowledgement.
 // Detect conflicting event reuse even when the outer batch key is different.
-func recordEvent(ctx context.Context, tx *sql.Tx, agentID string, e *protocol.Event, received time.Time, quarantined bool) (bool, error) {
+func recordEvent(ctx context.Context, tx *sql.Tx, agentID string, e *protocol.Event, received time.Time, quarantined, full bool) (bool, error) {
 	raw, err := json.Marshal(e)
 	if err != nil {
 		return false, fmt.Errorf("encode event: %w", err)
 	}
-	result, err := tx.ExecContext(ctx, `INSERT INTO events(agent_id,session_id,sequence,received_ns,quarantined,payload)
-		VALUES(?,?,?,?,?,?) ON CONFLICT(agent_id,session_id,sequence) DO NOTHING`,
-		agentID, e.SessionID, e.Sequence, received.UnixNano(), quarantined, raw)
+	stmt := `INSERT INTO events(agent_id,session_id,sequence,received_ns,quarantined,payload)
+		VALUES(?,?,?,?,?,?) ON CONFLICT(agent_id,session_id,sequence) DO NOTHING`
+	args := []any{agentID, e.SessionID, e.Sequence, received.UnixNano(), quarantined, raw}
+	if full {
+		stmt = `INSERT INTO events(agent_id,session_id,sequence,received_ns,quarantined,payload,core_observed_ns)
+			VALUES(?,?,?,?,?,?,?) ON CONFLICT(agent_id,session_id,sequence) DO NOTHING`
+		args = append(args, e.ObservedAt.UnixNano())
+	}
+	result, err := tx.ExecContext(ctx, stmt, args...)
 	if err != nil {
 		return false, fmt.Errorf("persist event: %w", err)
 	}

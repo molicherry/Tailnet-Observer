@@ -50,3 +50,21 @@ func TestInspectDLL(t *testing.T) {
 	pin = dllPin{}
 	check("unsupported_arch")
 }
+
+func TestMatchesPinnedWintun(t *testing.T) {
+	for _, arch := range []string{"amd64", "arm64"} {
+		p := wintun[arch]
+		raw, err := hex.DecodeString(p.digest)
+		if err != nil || len(raw) != sha256.Size {
+			t.Fatal("bad fixture pin")
+		}
+		sum := [sha256.Size]byte(raw)
+		if !MatchesPinnedWintun(arch, p.size, sum) || MatchesPinnedWintun(arch, p.size-1, sum) || MatchesPinnedWintun("other", p.size, sum) {
+			t.Fatal("driver pin not bound to size and target")
+		}
+		sum[0] ^= 1
+		if MatchesPinnedWintun(arch, p.size, sum) {
+			t.Fatal("altered driver pin")
+		}
+	}
+}

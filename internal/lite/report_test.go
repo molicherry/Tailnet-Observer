@@ -113,7 +113,7 @@ func TestReportPersistsAndRejectsConflictingReplay(t *testing.T) {
 			ack, err := lite.Report(ctx, policy, token, batch)
 			if err != nil || ack.BatchID != batch.BatchID || ack.IdempotencyKey != batch.IdempotencyKey ||
 				ack.AckedThroughSeq != 1 || ack.ClockExchange == nil || registrations.Load() != 1 || uploads.Load() != 1 {
-				t.Fatalf("missing or invalid persistence ACK: %v", err)
+				t.Fatalf("missing or invalid persistence ACK (registrations=%d uploads=%d): %v", registrations.Load(), uploads.Load(), err)
 			}
 			if phase == "after restart" {
 				conflict := batch
@@ -125,11 +125,14 @@ func TestReportPersistsAndRejectsConflictingReplay(t *testing.T) {
 				}
 			}
 			nodes, err := db.Nodes(ctx, cfg.Namespace.TailnetID)
-			if err != nil || len(nodes) != 1 || nodes[0].ReceivedAt == nil || !reflect.DeepEqual(nodes[0].Snapshot, &batch.Node) {
+			if err != nil || len(nodes) != 1 || nodes[0].ReceivedAt == nil || nodes[0].ReceivedAt.IsZero() ||
+				!reflect.DeepEqual(nodes[0].Snapshot, &batch.Node) {
 				t.Fatalf("persisted snapshot missing or changed: %v", err)
 			}
 			if phase == "initial" {
 				received = *nodes[0].ReceivedAt
+			} else if received.IsZero() {
+				t.Fatal("initial persistence was not confirmed, missing replay timestamp baseline")
 			} else if !received.Equal(*nodes[0].ReceivedAt) {
 				t.Error("replay incorrectly refreshed the original snapshot")
 			}

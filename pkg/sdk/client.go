@@ -227,6 +227,24 @@ func (u *HTTPUploader) SendBatch(ctx context.Context, batch protocol.TelemetryBa
 	if err != nil {
 		return protocol.BatchAck{}, protocol.RedactError(err, tokenSecret)
 	}
+	// Error pages can contain arbitrary business data. Classify by status
+	// before reading any body, even on an oversized or interrupted reply.
+	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusAccepted {
+		failure := &UploadError{StatusCode: resp.StatusCode, Message: "batch rejected"}
+		switch resp.StatusCode {
+		case http.StatusUnauthorized, http.StatusForbidden:
+			failure.Kind = FailureAuthRejected
+		case http.StatusConflict:
+			failure.Kind = FailureConflict
+		default:
+			failure.Kind = FailureServerTransient
+			failure.RetryAfter = parseRetryAfter(resp.Header.Get("Retry-After"))
+		}
+		if err := resp.Body.Close(); err != nil {
+			failure.Message = "batch rejected, response interrupted"
+		}
+		return protocol.BatchAck{}, failure
+	}
 	respBytes, readErr := io.ReadAll(io.LimitReader(resp.Body, protocol.MaxUncompressedBatchBytes+1))
 	closeErr := resp.Body.Close()
 	if err := errors.Join(readErr, closeErr); err != nil {
@@ -236,49 +254,24 @@ func (u *HTTPUploader) SendBatch(ctx context.Context, batch protocol.TelemetryBa
 		return protocol.BatchAck{}, protocol.ErrPayloadTooLarge
 	}
 
-	switch resp.StatusCode {
-	case http.StatusOK, http.StatusAccepted:
-		var ack protocol.BatchAck
-		if err := json.Unmarshal(respBytes, &ack); err != nil {
-			return protocol.BatchAck{}, fmt.Errorf("decode batch ack: %w", protocol.RedactError(err, tokenSecret))
+	var ack protocol.BatchAck
+	if err := json.Unmarshal(respBytes, &ack); err != nil {
+		return protocol.BatchAck{}, errors.New("invalid batch acknowledgement")
+	}
+	if u.estimator != nil && ack.ClockExchange != nil {
+		sample := protocol.ExchangeSample{
+			T1: t1,
+			T2: ack.ClockExchange.T2,
+			T3: ack.ClockExchange.T3,
+			T4: t4,
 		}
-		if u.estimator != nil && ack.ClockExchange != nil {
-			sample := protocol.ExchangeSample{
-				T1: t1,
-				T2: ack.ClockExchange.T2,
-				T3: ack.ClockExchange.T3,
-				T4: t4,
-			}
-			if _, recErr := u.estimator.RecordExchange(sample); recErr != nil {
-				// Invalid exchanges are counted, never fabricated into estimates (T77).
-				u.clockRejects.Add(1)
-			}
-		}
-		return ack, nil
-
-	case http.StatusUnauthorized, http.StatusForbidden:
-		return protocol.BatchAck{}, &UploadError{
-			StatusCode: resp.StatusCode,
-			Kind:       FailureAuthRejected,
-			Message:    protocol.RedactSecrets(strings.TrimSpace(string(respBytes)), tokenSecret),
-		}
-
-	case http.StatusConflict:
-		return protocol.BatchAck{}, &UploadError{
-			StatusCode: resp.StatusCode,
-			Kind:       FailureConflict,
-			Message:    protocol.RedactSecrets(strings.TrimSpace(string(respBytes)), tokenSecret),
-		}
-
-	default:
-		retryAfter := parseRetryAfter(resp.Header.Get("Retry-After"))
-		return protocol.BatchAck{}, &UploadError{
-			StatusCode: resp.StatusCode,
-			Kind:       FailureServerTransient,
-			RetryAfter: retryAfter,
-			Message:    protocol.RedactSecrets(strings.TrimSpace(string(respBytes)), tokenSecret),
+		if _, recErr := u.estimator.RecordExchange(sample); recErr != nil {
+			// Invalid exchanges are counted, never fabricated into estimates (T77).
+			u.clockRejects.Add(1)
 		}
 	}
+	return ack, nil
+
 }
 
 func (u *HTTPUploader) resolveBearerSecret(ctx context.Context) (secret string, modeLabel string, err error) {
@@ -427,8 +420,19 @@ func (g *ProbeGovernance) SetMode(mode protocol.ProbeMode) error {
 	return nil
 }
 
-// AllowProbe determines if a probe targeting peerNodeID may run now.
+// CheckProbe previews the local decision without charging a session. It is
+// useful before reserving a durable budget. A positive preview is never a
+// permit: the caller must still use AllowProbe before launching the request.
+func (g *ProbeGovernance) CheckProbe(peerNodeID string, manual bool) ProbeDecision {
+	return g.decide(peerNodeID, manual, false)
+}
+
+// AllowProbe checks and charges a session atomically.
 func (g *ProbeGovernance) AllowProbe(peerNodeID string, manual bool) ProbeDecision {
+	return g.decide(peerNodeID, manual, true)
+}
+
+func (g *ProbeGovernance) decide(peerNodeID string, manual, charge bool) ProbeDecision {
 	now := g.policy.Clock.Now()
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -460,16 +464,21 @@ func (g *ProbeGovernance) AllowProbe(peerNodeID string, manual bool) ProbeDecisi
 		maxProbes = g.policy.SurveyMaxProbesPerWindow
 	}
 
-	// Prune timestamps older than the sliding rate window.
+	// A short Survey window cannot erase the longer Adaptive budget.
+	retain := max(g.policy.AdaptiveWindow, g.policy.SurveyWindow)
 	kept := g.windowStamps[:0]
+	active := 0
 	for _, ts := range g.windowStamps {
-		if now.Sub(ts) < win {
+		if now.Sub(ts) < retain {
 			kept = append(kept, ts)
+		}
+		if now.Sub(ts) < win {
+			active++
 		}
 	}
 	g.windowStamps = kept
 
-	if len(g.windowStamps) >= maxProbes {
+	if active >= maxProbes {
 		return ProbeDecision{
 			Allowed:        false,
 			EffectiveMode:  g.mode,
@@ -478,8 +487,15 @@ func (g *ProbeGovernance) AllowProbe(peerNodeID string, manual bool) ProbeDecisi
 		}
 	}
 
-	g.peerLastProbe[peerNodeID] = now
-	g.windowStamps = append(g.windowStamps, now)
+	if charge {
+		for peer, last := range g.peerLastProbe {
+			if now.Sub(last) >= g.policy.PeerCooldown {
+				delete(g.peerLastProbe, peer)
+			}
+		}
+		g.peerLastProbe[peerNodeID] = now
+		g.windowStamps = append(g.windowStamps, now)
+	}
 	return ProbeDecision{
 		Allowed:        true,
 		EffectiveMode:  g.mode,

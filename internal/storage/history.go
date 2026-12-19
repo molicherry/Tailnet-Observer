@@ -41,15 +41,17 @@ func openHistoryReader(path string) (*sql.DB, error) {
 }
 
 type frame struct {
-	states, observed string
-	digest           []byte
+	states, observed     string
+	digest               []byte
+	coreSource, counters *string
+	eventGap             bool
 }
 
 // Keep only sanitized Lite fields. There is one state set per distinct
 // visibility/activity/path combination, not one database row per peer per tick.
 func prepareFrame(b *protocol.TelemetryBatch, received time.Time) (*frame, error) {
 	d := b.Node.LatestDiagnostic
-	if d == nil || b.Node.AgentMode != protocol.AgentModeLite || len(b.Events) != 0 ||
+	if d == nil || !b.Node.AgentMode.IsValid() ||
 		d.CapturedAt.Before(received.Add(-frameRetention)) || len(b.TargetNamespaceKey) != 64 {
 		return nil, nil
 	}
@@ -80,11 +82,19 @@ func prepareFrame(b *protocol.TelemetryBatch, received time.Time) (*frame, error
 	if err != nil {
 		return nil, fmt.Errorf("encode history times: %w", err)
 	}
-	if len(stateJSON)+len(times) > frameBytes {
-		return &frame{observed: "{}"}, nil // explicit break, preserve the live snapshot
+	f := &frame{observed: "{}"}
+	if len(stateJSON)+len(times) <= frameBytes {
+		digest := sha256.Sum256(stateJSON)
+		f.states, f.observed, f.digest = string(stateJSON), string(times), digest[:]
 	}
-	digest := sha256.Sum256(stateJSON)
-	return &frame{states: string(stateJSON), observed: string(times), digest: digest[:]}, nil
+	if core := b.Node.Core; core != nil {
+		data, err := packCounters(core, b.Events)
+		if err != nil {
+			return nil, err
+		}
+		f.counters, f.coreSource, f.eventGap = &data, &core.SourceID, core.EventGap
+	}
+	return f, nil
 }
 
 func recordFrame(ctx context.Context, tx *sql.Tx, b *protocol.TelemetryBatch, f *frame, received time.Time) error {
@@ -98,10 +108,18 @@ func recordFrame(ctx context.Context, tx *sql.Tx, b *protocol.TelemetryBatch, f 
 		}
 	}
 	k, d := b.IdempotencyKey, b.Node.LatestDiagnostic
-	result, err := tx.ExecContext(ctx, `INSERT INTO link_frames(agent_id,namespace,session_id,sequence,
-        boot_id,captured_ns,monotonic_ns,gap_before,state_digest,observed) VALUES(?,?,?,?,?,?,?,?,?,?)`,
+	stmt := `INSERT INTO link_frames(agent_id,namespace,session_id,sequence,
+		boot_id,captured_ns,monotonic_ns,gap_before,state_digest,observed) VALUES(?,?,?,?,?,?,?,?,?,?)`
+	args := []any{
 		k.AgentID, b.TargetNamespaceKey, k.SessionID, k.Sequence, d.BootID, d.CapturedAt.UnixNano(),
-		d.MonotonicOffsetNS, d.OfflineCacheStatus == protocol.OfflineCacheDegradedDropped, f.digest, f.observed)
+		d.MonotonicOffsetNS, d.OfflineCacheStatus == protocol.OfflineCacheDegradedDropped, f.digest, f.observed}
+	if f.coreSource != nil {
+		stmt = `INSERT INTO link_frames(agent_id,namespace,session_id,sequence,
+			boot_id,captured_ns,monotonic_ns,gap_before,state_digest,observed,event_count,core_source,core_counters,event_gap)
+			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+		args = append(args, len(b.Events), f.coreSource, f.counters, f.eventGap)
+	}
+	result, err := tx.ExecContext(ctx, stmt, args...)
 	if err != nil {
 		return fmt.Errorf("save link frame: %w", err)
 	}
@@ -157,11 +175,20 @@ func (s *Store) HistoryRange(parent context.Context, ns protocol.NamespaceBindin
 	var report history.Report
 	var samples []history.Sample
 	var limited bool
+	var events []history.CoreChange
+	var probes []ingest.ProbeFields
+	var probesLimited bool
 	if readErr == nil {
 		if archive {
 			report, readErr = readArchive(ctx, tx, ns.Key(), agent, peer, start, end, now)
 		} else {
 			samples, limited, readErr = loadFrames(ctx, tx, ns, agent, peer, start, end)
+			if readErr == nil && ingest.CoreCollector(agent) {
+				events, readErr = loadCoreEvents(ctx, tx, ns.Key(), agent, peer, start, end)
+			}
+			if readErr == nil && ingest.EmbeddedCollector(agent) {
+				probes, probesLimited, readErr = loadProbes(ctx, tx, ns.Key(), agent, peer, start, end)
+			}
 		}
 	}
 	closeErr := tx.Rollback()
@@ -174,7 +201,12 @@ func (s *Store) HistoryRange(parent context.Context, ns protocol.NamespaceBindin
 	if archive {
 		return report, nil
 	}
-	return history.BuildWindow(ctx, samples, start, end, limited, false)
+	report, err = history.BuildWindow(ctx, samples, start, end, limited, false)
+	report.Probes, report.ProbesLimited = probes, probesLimited
+	if err == nil && ingest.CoreCollector(agent) {
+		report.Traffic, err = history.CoreTraffic(ctx, samples, events, start, end, limited)
+	}
+	return report, err
 }
 
 func visibleLink(ctx context.Context, tx *sql.Tx, ns protocol.NamespaceBinding, agent, peer string) error {
@@ -191,7 +223,7 @@ func visibleLink(ctx context.Context, tx *sql.Tx, ns protocol.NamespaceBinding, 
 	if err := json.Unmarshal(raw, &n); err != nil {
 		return fmt.Errorf("read visibility: %w", err)
 	}
-	if n.AgentMode != protocol.AgentModeLite || n.Binding.NodeID != ns.LocalNodeID || n.Binding.TailnetID != ns.TailnetID ||
+	if n.AgentMode != ingest.WriterMode(agent) || n.Binding.NodeID != ns.LocalNodeID || n.Binding.TailnetID != ns.TailnetID ||
 		n.LatestDiagnostic == nil || n.LatestDiagnostic.TransportMode != ns.Channel ||
 		!slices.ContainsFunc(n.Peers, func(p protocol.PeerLinkSample) bool { return p.PeerNodeID == peer }) {
 		return ErrLinkUnavailable
@@ -208,11 +240,12 @@ func loadFrames(ctx context.Context, tx *sql.Tx, ns protocol.NamespaceBinding, a
 	// in a stable ID are never interpreted as nested object navigation.
 	label := `$."` + peer + `"`
 	rows, err := tx.QueryContext(ctx, `SELECT f.captured_ns,b.received_ns,f.monotonic_ns,f.session_id,f.sequence,
-        f.boot_id,f.gap_before,f.state_digest IS NULL,coalesce(json_extract(s.states,?),''),json_extract(f.observed,?)
+        f.boot_id,f.gap_before,f.state_digest IS NULL,coalesce(json_extract(s.states,?),''),json_extract(f.observed,?),
+		f.event_count,coalesce(f.core_source,''),f.event_gap,json_extract(f.core_counters,?)
         FROM link_frames f JOIN batches b USING(agent_id,session_id,sequence)
         LEFT JOIN link_states s ON f.state_digest=s.digest
         WHERE f.agent_id=? AND f.namespace=? AND f.captured_ns>=? AND f.captured_ns<=?
-        ORDER BY f.captured_ns DESC,f.id DESC LIMIT ?`, label, label, agent, ns.Key(),
+        ORDER BY f.captured_ns DESC,f.id DESC LIMIT ?`, label, label, label, agent, ns.Key(),
 		start.Add(-history.Lifetime).UnixNano(), end.UnixNano(), limit+1)
 	if err != nil {
 		return nil, false, fmt.Errorf("query link history: %w", err)
@@ -228,8 +261,17 @@ func loadFrames(ctx context.Context, tx *sql.Tx, ns protocol.NamespaceBinding, a
 		var at, received int64
 		var seen sql.NullInt64
 		var p history.Sample
-		if err := rows.Scan(&at, &received, &p.OffsetNS, &p.Session, &p.Sequence, &p.Boot, &p.GapBefore, &p.Omitted, &p.Kind, &seen); err != nil {
+		var core []byte
+		if err := rows.Scan(&at, &received, &p.OffsetNS, &p.Session, &p.Sequence, &p.Boot, &p.GapBefore, &p.Omitted, &p.Kind, &seen,
+			&p.EventCount, &p.CoreSource, &p.EventGap, &core); err != nil {
 			return nil, false, fmt.Errorf("read link history: %w", err)
+		}
+		if len(core) > 0 {
+			row, err := unpackCounters(core)
+			if err != nil {
+				return nil, false, err
+			}
+			p.Counters = &row
 		}
 		p.At = time.Unix(0, at).UTC()
 		p.Received = time.Unix(0, received).UTC()

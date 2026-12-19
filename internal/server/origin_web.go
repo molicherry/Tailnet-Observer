@@ -91,7 +91,7 @@ func originDashboard(ctx context.Context, db *storage.Store, cfg PrivateConfig, 
 		return nil, storage.ErrWebDenied
 	}
 	// Only the read selector is needed for the browser projection.
-	selector := PrivateConfig{Namespace: cfg.Namespace, AgentID: cfg.AgentID, ReaderNodeID: cfg.ReaderNodeID, Collectors: cfg.Collectors}
+	selector := PrivateConfig{Namespace: cfg.Namespace, AgentID: cfg.AgentID, ReaderNodeID: cfg.ReaderNodeID, Collectors: cfg.Collectors, liteOnly: true}
 	return &dashboardAPI{cfg: selector, db: db, accounts: accounts, assets: assets, host: host, origin: "https://" + host,
 		cookie: publicCookie, secure: true, public: true, now: time.Now, passwordBusy: make(chan struct{}, 1),
 		apiLimit: webBudget{max: 60, period: time.Minute}, historyLimit: historyBudget(), passwordLimit: webBudget{max: 5, period: time.Minute}}, nil

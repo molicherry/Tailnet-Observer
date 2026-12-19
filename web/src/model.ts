@@ -1,5 +1,10 @@
 export type Activity = 'active' | 'idle' | 'unknown'
-export type PathKind = 'direct_ipv4' | 'direct_ipv6' | 'peer_relay' | 'unknown'
+export type PathKind = 'direct_ipv4' | 'direct_ipv6' | 'peer_relay' | 'derp' | 'unknown'
+type Mode = 'agent-lite' | 'agent-full' | 'agent-embedded'
+export function modeName(source?: { agent_id: string; mode?: Mode } | null) {
+  if (source?.mode === 'agent-embedded' || /^ec-[a-f0-9]{32}$/.test(source?.agent_id ?? '')) return 'Embedded'
+  return source?.mode === 'agent-full' || /^fc-[a-f0-9]{32}$/.test(source?.agent_id ?? '') ? 'Full' : 'Lite'
+}
 export type Cache = 'empty' | 'buffering' | 'degraded_dropped' | ''
 
 interface Presence {
@@ -10,6 +15,8 @@ interface Presence {
 }
 
 export interface Collector extends Presence {
+  underlay?: { sampled_at: string; total_dials: number; failed_dials: number }
+  mode?: Mode
   agent_id: string
   instance_id: string
   node_id: string
@@ -25,15 +32,25 @@ export interface Collector extends Presence {
   lifecycle: 'running' | 'unknown'
 }
 
+export interface Comparison {
+  comparable: boolean
+  outcome?: 'single_observed' | 'dual_corroborated' | 'conflict'
+  preferred?: string
+  observations: { agent: string; mode: Mode; path: PathKind; observed_at: string | null; path_until: string | null }[]
+}
+
 export interface Direction {
+  core?: boolean
+  selection?: Comparison
   activity: Activity
   path: PathKind
-  confidence: 'medium' | 'unknown'
+  confidence: 'high' | 'medium' | 'unknown'
   observed_at: string | null
   path_until: string | null
 }
 
 interface Reverse extends Direction {
+  mode?: Mode
   target: string
   evidence: 'observed' | 'unknown'
 }
@@ -47,6 +64,7 @@ export interface Link extends Presence, Direction {
 }
 
 export interface Source {
+  mode?: Mode
   agent_id: string
   instance_id: string
   node_id: string
@@ -148,6 +166,7 @@ export const paths = {
   direct_ipv4: { label: '直连 IPv4', color: '#159668', tone: 'green' },
   direct_ipv6: { label: '直连 IPv6', color: '#65bdac', tone: 'green' },
   peer_relay: { label: 'Peer Relay', color: '#8466ce', tone: 'purple' },
+  derp: { label: 'DERP', color: '#cf7d33', tone: 'amber' },
   unknown: { label: '未知路径', color: '#bbc8d1', tone: 'gray' },
 } as const
 
@@ -193,12 +212,25 @@ export function sourceState(source: Source, now: number) {
   return '上报正常'
 }
 
+// Age each observation even if refresh has stopped. The server alone
+// decides comparability and preference. Never merge the actual counters.
+function compare(selection: Comparison | undefined, now: number): Comparison | undefined {
+  if (!selection || !Array.isArray(selection.observations) || selection.observations.length !== 2) return
+  const observations = selection.observations.map(o => current(o.path_until, now) && o.observed_at ? o :
+    { ...o, observed_at: null, path_until: null, path: 'unknown' as const })
+  const live = observations.filter(o => o.observed_at)
+  if (!selection.comparable || !live.length) return { comparable: selection.comparable, observations }
+  if (live.length === 1) return { comparable: true, observations, outcome: 'single_observed', preferred: live[0]!.agent }
+  return { ...selection, observations }
+}
+
 function projectReverse(link: Link, source: Source | undefined, self: string | undefined, now: number) {
   const reverse = link.reverse
   if (!source?.registered || !self || !reverse || reverse.target !== self || link.observer_server) return
   const fresh = current(source.fresh_until, now)
-  if (fresh && reverse.activity === 'active' && reverse.evidence === 'observed' && current(reverse.path_until, now)) return reverse
-  return { ...reverse, activity: fresh ? reverse.activity : 'unknown', path: 'unknown', evidence: 'unknown',
+  const selection = compare(reverse.selection, now)
+  if (fresh && reverse.activity === 'active' && reverse.evidence === 'observed' && current(reverse.path_until, now)) return { ...reverse, selection }
+  return { ...reverse, selection, activity: fresh ? reverse.activity : 'unknown', path: 'unknown', evidence: 'unknown',
     confidence: 'unknown', observed_at: null, path_until: null } satisfies Reverse
 }
 
@@ -207,23 +239,39 @@ function projectReverse(link: Link, source: Source | undefined, self: string | u
 export function project(snapshot: Snapshot, now: number) {
   const c = snapshot.collector
   const roster = snapshot.roster
-  const sources = new Map(roster?.sources.map(s => [s.node_id, s]))
+  const sources = new Map<string, Source>()
+  const byMode = new Map<string, Source>()
+  for (const s of roster?.sources ?? []) {
+    const previous = sources.get(s.node_id)
+    const rank = (x: Source) => x.registered ? current(x.fresh_until, now) ? 2 : 1 : 0
+    if (!previous || rank(s) > rank(previous)) sources.set(s.node_id, s)
+    byMode.set(modeName(s) + '/' + s.node_id, s)
+  }
+  const mode = modeName(c)
+  const peerSource = (l: Link) => l.reverse
+    ? byMode.get((l.reverse.mode === 'agent-embedded' ? 'Embedded/' : l.reverse.core ? 'Full/' : 'Lite/') + l.target)
+    : sources.get(l.target)
   const fresh = current(c?.fresh_until, now)
+  const u = c?.underlay
+  const underlay = fresh && mode === 'Embedded' && u && u.sampled_at === c?.sampled_at &&
+    Number.isSafeInteger(u.total_dials) && Number.isSafeInteger(u.failed_dials) &&
+    u.failed_dials >= 0 && u.total_dials >= u.failed_dials ? u : undefined
   const stale = !!c?.sampled_at && !fresh
   const reporting = !c?.received_at ? 'unknown' : current(c.reporting_until, now) ? 'healthy' : 'unavailable'
   const collectorName = c?.machine_name || c?.hostname || c?.node_id || '未接入'
   const nodes: NodeRow[] = c ? [{ id: c.node_id, name: collectorName, hostname: c.hostname,
-    managed: true, source: sources.get(c.node_id), sourceFresh: fresh,
+    managed: true, source: byMode.get(mode + '/' + c.node_id), sourceFresh: fresh,
     ips: c.ips, link: null, ...presence(c, fresh) }] : []
   const links = snapshot.links.map((link): Link => {
-    const reverse = projectReverse(link, sources.get(link.target), c?.node_id, now)
+    const reverse = projectReverse(link, peerSource(link), c?.node_id, now)
+    const selection = compare(link.selection, now)
     const active = fresh && link.activity === 'active'
-    if (active && link.source === 'observed' && current(link.path_until, now)) return { ...link, reverse }
-    return { ...link, reverse, activity: fresh ? link.activity : 'unknown', path: 'unknown', source: 'unknown',
+    if (active && link.source === 'observed' && current(link.path_until, now)) return { ...link, reverse, selection }
+    return { ...link, reverse, selection, activity: fresh ? link.activity : 'unknown', path: 'unknown', source: 'unknown',
       confidence: 'unknown', observed_at: null, path_until: null }
   })
   for (const l of links) {
-    const source = l.observer_server ? undefined : sources.get(l.target)
+    const source = l.observer_server ? undefined : peerSource(l)
     nodes.push({ id: l.target, name: l.machine_name || source?.machine_name || (l.observer_server ? 'Observer Server' : l.target),
       source, managed: !!source?.registered, sourceFresh: !!source?.registered && current(source.fresh_until, now),
       ips: l.ips, link: l, ...presence(l, fresh) })
@@ -231,14 +279,14 @@ export function project(snapshot: Snapshot, now: number) {
   const business = links.filter(l => !l.observer_server)
   const active = business.filter(l => l.activity === 'active')
   const known = active.filter(l => l.path !== 'unknown').length
-  const groups = (Object.keys(paths) as PathKind[]).map(key => ({
+  const groups = (Object.keys(paths) as PathKind[]).filter(key => key !== 'derp' || mode !== 'Lite').map(key => ({
     ...paths[key], key, count: active.filter(l => l.path === key).length,
   }))
   const priority = { active: 0, unknown: 1, idle: 2 }
   const preview = nodes.slice(1).filter(n => !n.link?.observer_server)
     .sort((a, b) => priority[a.link!.activity] - priority[b.link!.activity]).slice(0, 5)
   const warnings: string[] = []
-  if (!c) warnings.push('当前采集器尚未注册。请在对应设备上启动 lite-run。')
+  if (!c) warnings.push('当前采集器尚未注册。请在对应设备上启动已批准的采集器。')
   else if (!c.sampled_at) warnings.push('缺少有效采样时间，暂时无法判断当前链路。')
   else if (stale) warnings.push('快照已过期，已停止统计当前路径。节点列表保留上次可见的设备。')
   if (reporting === 'unavailable') warnings.push('90 秒未收到有效上报。采集器失联，VPN 状态未知。')
@@ -249,9 +297,12 @@ export function project(snapshot: Snapshot, now: number) {
   const findings = fresh && diagnosis?.state === 'observed' ? diagnosis.findings.filter(f =>
     f.version === diagnosis.version && f.rule === 'R15' && f.source === c?.node_id && evidence.has(f.target) &&
     current(f.until, now) && f.evidence.some(e => e.field === 'key_expired' && e.at === c?.sampled_at)) : []
-  return { c, nodes, links, business, active, known, groups, preview, warnings, collectorName, fresh, stale, diagnosis, findings,
+  return { c, mode, underlay, nodes, links, business, active, known, groups, preview, warnings, collectorName, fresh, stale, diagnosis, findings,
     counts: statusCounts(nodes), roster, managed: nodes.filter(n => n.managed).length,
-    covered: nodes.filter(n => n.sourceFresh).length,
+    covered: nodes.filter(n => {
+      const anySource = sources.get(n.id)
+      return n.sourceFresh || (!!anySource?.registered && current(anySource.fresh_until, now))
+    }).length,
     pending: roster?.pending?.filter(p => current(p.expires_at, now)) ?? [],
     freshness: fresh ? '新鲜' : stale ? '已过期' : '缺失', reporting, now }
 }

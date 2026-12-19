@@ -15,18 +15,28 @@ export class ApiError extends Error {
   }
 }
 
+// The private server applies one history budget across all sources. Keep
+// the deadline in memory for this tab only. Snapshots and authorization
+// actions have separate budgets and must stay available.
+let historyDeadline = 0
+export function historyWaitSeconds(): number {
+  return Math.max(0, Math.ceil((historyDeadline - performance.now()) / 1000))
+}
+
 export type Decision = 'approve' | 'deny' | 'revoke'
 type ViewRoute = 'snapshot' | `links/${string}/history` | `links/${string}/history/7d` | `links/${string}/history/range/${number}/${number}`
 type Route = 'session' | 'login' | 'setup' | 'logout' | ViewRoute | `collectors/${string}/${ViewRoute}` | `collectors/${Decision}`
 
 export function sourceRoute(agent: string, path: ViewRoute): Route {
   if (!agent) return path
-  if (!/^lc-[0-9a-f]{32}$/.test(agent)) throw new ApiError(404)
+  if (!/^[lfe]c-[0-9a-f]{32}$/.test(agent)) throw new ApiError(404)
   return `collectors/${agent}/${path}`
 }
 
 export async function request<T>(route: Route,
   csrf?: string, body?: object, signal?: AbortSignal): Promise<T> {
+  const history = route.includes('/history')
+  if (history && historyWaitSeconds()) throw new ApiError(429)
   const headers: Record<string, string> = { 'X-Observer-Web': '1' }
   if (body) {
     headers['Content-Type'] = 'application/json'
@@ -43,6 +53,12 @@ export async function request<T>(route: Route,
       method: body ? 'POST' : 'GET', headers, body: body ? JSON.stringify(body) : undefined,
       signal: controller.signal,
     })
+    if (history && response.status === 429) {
+      const seconds = response.headers.get('Retry-After') || ''
+      if (/^[1-9]\d{0,3}$/.test(seconds)) {
+        historyDeadline = Math.max(historyDeadline, performance.now() + Number(seconds) * 1000)
+      }
+    }
     if (!response.ok) throw new ApiError(response.status)
     return response.status === 204 ? undefined as T : await response.json()
   } finally {

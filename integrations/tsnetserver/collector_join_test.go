@@ -12,16 +12,21 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/molicherry/Tailnet-Observer/internal/full"
+	"github.com/molicherry/Tailnet-Observer/internal/history"
+	"github.com/molicherry/Tailnet-Observer/internal/ingest"
 	"github.com/molicherry/Tailnet-Observer/internal/lite"
 	"github.com/molicherry/Tailnet-Observer/internal/server"
 	"github.com/molicherry/Tailnet-Observer/internal/storage"
 	"github.com/molicherry/Tailnet-Observer/pkg/protocol"
 	"github.com/molicherry/Tailnet-Observer/pkg/sdk"
+	"github.com/molicherry/Tailnet-Observer/test/testutil"
 	"tailscale.com/net/memnet"
 )
 
@@ -75,7 +80,7 @@ func TestCollectorJoinTarget(t *testing.T) {
 
 func TestCollectorProfileIsolation(t *testing.T) {
 	ctx := t.Context()
-	dir := filepath.Join(t.TempDir(), "collector")
+	dir := filepath.Join(testutil.TempDir(t), "collector")
 	if runtime.GOOS == "linux" && (os.Geteuid() == 0 || os.Geteuid() == 65534) {
 		if checkLiteDir(dir, true) == nil {
 			t.Fatal("privileged/shared account allowed")
@@ -271,7 +276,7 @@ func TestCollectorJoinAndPinnedReadback(t *testing.T) {
 	if err := cfg.Collectors.Decide(ctx, c.AgentID, "approve", time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if err := awaitWriter(ctx, policy, c, false); err != nil {
+	if err := awaitWriter(ctx, policy, c, false, nil); err != nil {
 		t.Fatal(err)
 	}
 	node, err := lite.ParseStatus([]byte(`{"BackendState":"Running","Self":{"ID":"second","TailscaleIPs":["100.64.0.4"]},"Peer":{"a":{"ID":"sender","Active":true,"CurAddr":"192.0.2.1:1234"}}}`), "tn")
@@ -306,6 +311,90 @@ func TestCollectorJoinAndPinnedReadback(t *testing.T) {
 	if err := selectedHistory(ctx, base, reader, sel, "sender"); err != nil {
 		t.Fatal(err)
 	}
+	t.Run("independent Linux Full enrollment and readback", func(t *testing.T) {
+		target, err := parseJoin([]string{"100.64.0.1", ns.ServerNodeID, ns.TailnetID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		target.full = true
+		fc, err := newWriter(target, liveNode{id: "second", tailnet: ns.TailnetID, ip: c.LocalIP})
+		if err != nil || !validWriter(fc) || !ingest.FullCollector(fc.AgentID) {
+			t.Fatal("Full writer", err)
+		}
+		fullPolicy := withProof(base, fc)
+		before := auth.Load()
+		lies.Store(true)
+		if _, err := requestCollector(ctx, fullPolicy, fc); err == nil || auth.Load() != before {
+			t.Fatal("Full proof bypassed")
+		}
+		lies.Store(false)
+		if state, err := requestCollector(ctx, fullPolicy, fc); err != nil || state != "pending" || auth.Load() != before+1 {
+			t.Fatalf("Full enrollment %q: %v", state, err)
+		}
+		pendingCtx, cancelWait := context.WithCancel(ctx)
+		defer cancelWait()
+		var events []string
+		report := func(state string) {
+			events = append(events, state)
+			if state == "pending" {
+				cancelWait()
+			}
+		}
+		if err := awaitWriter(pendingCtx, fullPolicy, fc, false, report); !errors.Is(err, context.Canceled) || strings.Join(events, ",") != "pending" {
+			t.Fatal("pending writer incorrectly approved or failed to stop")
+		}
+		if err := cfg.Collectors.Decide(ctx, fc.AgentID, "approve", time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		if err := awaitWriter(ctx, fullPolicy, fc, false, report); err != nil || strings.Join(events, ",") != "pending,active" {
+			t.Fatal("confirmed approval event", err)
+		}
+		var cursor full.Cursor
+		b := fullReadbackBatch(t, batch, fc, &cursor, 1)
+		tok := protocol.NewSecretString(fc.Token)
+		defer tok.Clear()
+		if _, err := lite.Report(ctx, fullPolicy, tok, b); err != nil {
+			t.Fatal(err)
+		}
+		chosen, err := readerSource(ctx, base, reader, fc.AgentID)
+		if err != nil || !chosen.full || chosen.ns != fc.Namespace {
+			t.Fatal("unbound Full perspective", err)
+		}
+		var details strings.Builder
+		if err := selectedLinks(ctx, base, reader, chosen, true, &details); err != nil ||
+			!strings.Contains(details.String(), "No fresh sample") || strings.Contains(details.String(), "derp") || strings.Contains(details.String(), "direct_ipv4") {
+			t.Fatal("stale Full baseline exposed as current", err)
+		}
+		if err := selectedHistory(ctx, base, reader, chosen, "sender"); err != nil {
+			t.Fatal(err)
+		}
+		checkFullReadback(t, ctx, base, reader, chosen, 1)
+		for seq := uint64(2); seq <= 3; seq++ {
+			b = fullReadbackBatch(t, batch, fc, &cursor, seq)
+			if _, err := lite.Report(ctx, fullPolicy, tok, b); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// A lost ACK must not double-count either link.
+		if _, err := lite.Report(ctx, fullPolicy, tok, b); err != nil {
+			t.Fatal("repeated Full batch", err)
+		}
+		details.Reset()
+		if err := selectedLinks(ctx, base, reader, chosen, true, &details); err != nil ||
+			!strings.Contains(details.String(), "Business 1, monitor 1") ||
+			!strings.Contains(details.String(), "second -> sender  business  active  derp") ||
+			!strings.Contains(details.String(), "second -> srv  monitor  active  direct_ipv4") {
+			t.Fatal("missing current business or monitor path", err)
+		}
+		checkFullReadback(t, ctx, base, reader, chosen, 3)
+		if err := cfg.Collectors.Decide(ctx, fc.AgentID, "revoke", time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := readerSource(ctx, base, reader, fc.AgentID); !errors.Is(err, errRoster) {
+			t.Fatal("revoked Full still readable")
+		}
+		checkRevokedHistory(t, ctx, base, reader, chosen)
+	})
 	before := auth.Load()
 	lies.Store(true)
 	if _, err := lite.Report(ctx, policy, token, batch); err == nil || auth.Load() != before {
@@ -313,20 +402,117 @@ func TestCollectorJoinAndPinnedReadback(t *testing.T) {
 	}
 	lies.Store(false)
 	offline.Store(true)
-	if err := awaitWriter(ctx, policy, c, true); err != nil || auth.Load() != before {
+	var notices []string
+	report := func(state string) { notices = append(notices, state) }
+	if err := awaitWriter(ctx, policy, c, true, report); err != nil || auth.Load() != before || strings.Join(notices, ",") != "buffering" {
 		t.Fatalf("offline restart did not buffer locally: %v", err)
 	}
-	if err := awaitWriter(ctx, policy, c, false); !errors.Is(err, errJoin) || auth.Load() != before {
+	if err := awaitWriter(ctx, policy, c, false, report); !errors.Is(err, errJoin) || auth.Load() != before || len(notices) != 1 {
 		t.Fatal("unapproved writer entered offline mode")
 	}
 	offline.Store(false)
 	if err := cfg.Collectors.Decide(ctx, c.AgentID, "revoke", time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if err := awaitWriter(ctx, policy, c, true); !errors.Is(err, errDenied) {
+	if err := awaitWriter(ctx, policy, c, true, report); !errors.Is(err, errDenied) || len(notices) != 1 {
 		t.Fatal("resumed revoked writer")
 	}
 	if _, err := readerSource(ctx, base, reader, c.AgentID); err == nil {
 		t.Fatal("selected revoked writer")
+	}
+}
+
+// Mirror the two peers read by the field check. A nonzero baseline and
+// different rates make it observable if either peer contributes to the other.
+func fullReadbackBatch(t *testing.T, b protocol.TelemetryBatch, writer liteCredential, cursor *full.Cursor, seq uint64) protocol.TelemetryBatch {
+	t.Helper()
+	b.Node.OS = "linux"
+	monitor := b.Node.Peers[0]
+	monitor.PeerNodeID = writer.Namespace.ServerNodeID
+	b.Node.Peers = []protocol.PeerLinkSample{b.Node.Peers[0], monitor}
+	d := *b.Node.LatestDiagnostic
+	b.Node.LatestDiagnostic = &d
+	b.BatchID = "full-" + strconv.FormatUint(seq, 10)
+	d.SnapshotID = b.BatchID
+	// Only the first capture lies outside the one-minute freshness window.
+	d.CapturedAt = d.CapturedAt.Add(-61*time.Second + time.Duration(seq-1)*30*time.Second)
+	d.MonotonicOffsetNS = int64(seq) * int64(30*time.Second)
+	b.TargetNamespaceKey = writer.Namespace.Key()
+	b.IdempotencyKey.AgentID, b.IdempotencyKey.InstanceID, b.IdempotencyKey.Sequence = writer.AgentID, writer.Namespace.InstanceID, seq
+	peer := func(path protocol.PathType, counters protocol.PathCounters) protocol.CorePeer {
+		paths := make(map[protocol.PathType]protocol.PathCounters)
+		for _, k := range protocol.CorePaths() {
+			paths[k] = protocol.PathCounters{}
+		}
+		paths[path] = counters
+		return protocol.CorePeer{Generation: 1, Selected: path, Paths: paths}
+	}
+	f := full.Frame{
+		Revision: ingest.FullRevision, Self: b.Node.Binding.NodeID, Source: "mc-" + strings.Repeat("d", 32),
+		Peers: map[string]protocol.CorePeer{
+			"sender": peer(protocol.PathTypeDERP, protocol.PathCounters{
+				TxBytes: 300 * seq, RxBytes: 250 * seq, TxPackets: 4 * seq, RxPackets: 5 * seq,
+			}),
+			monitor.PeerNodeID: peer(protocol.PathTypeDirectIPv4, protocol.PathCounters{
+				TxBytes: 700 * seq, RxBytes: 900 * seq, TxPackets: 6 * seq, RxPackets: 8 * seq,
+			}),
+		},
+	}
+	if err := cursor.Attach(&b, f); err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+func checkFullReadback(t *testing.T, ctx context.Context, policy sdk.DialPolicyConfig, reader liteCredential, sel readSelection, samples int) {
+	t.Helper()
+	for peer, want := range map[string]history.PathTotal{
+		"sender":            {Path: protocol.PathTypeDERP, TxBytes: 600, RxBytes: 500, TxPackets: 8, RxPackets: 10},
+		sel.ns.ServerNodeID: {Path: protocol.PathTypeDirectIPv4, TxBytes: 1400, RxBytes: 1800, TxPackets: 12, RxPackets: 16},
+	} {
+		var r server.LinkHistory
+		if !readPinnedJSON(ctx, policy, reader.Token, sel.prefix+"links/"+peer+"/history", http.StatusOK, &r) ||
+			!expectedHistory(r, sel.ns, peer) || r.Traffic == nil || !validTraffic(r, true) {
+			t.Fatalf("invalid private Full history for %s", peer)
+		}
+		tr := r.Traffic
+		if r.Samples != samples || r.Excluded != 0 || tr.Intervals != samples-1 || tr.CoveredMS != int64(samples-1)*30000 ||
+			tr.Breaks != 0 || tr.Resets != 0 || tr.EventGaps != 0 {
+			t.Fatalf("unexpected interval coverage for %s: samples=%d excluded=%d traffic=%+v", peer, r.Samples, r.Excluded, tr)
+		}
+		// validTraffic requires no path totals until the first closed interval.
+		for _, got := range tr.Paths {
+			expected := history.PathTotal{Path: got.Path}
+			if got.Path == want.Path {
+				expected = want
+			}
+			if got != expected {
+				t.Fatalf("traffic for %s: got %+v, want %+v", peer, got, expected)
+			}
+		}
+	}
+}
+
+func checkRevokedHistory(t *testing.T, ctx context.Context, policy sdk.DialPolicyConfig, reader liteCredential, sel readSelection) {
+	t.Helper()
+	client, err := sdk.NewVerifiedHTTPClient(policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.CloseIdleConnections()
+	for _, peer := range []string{"sender", sel.ns.ServerNodeID} {
+		url := client.BaseURL.JoinPath(sel.prefix, "links", peer, "history")
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url.String(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+reader.Token)
+		resp, err := client.HTTPClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := resp.Body.Close(); err != nil || resp.StatusCode != http.StatusNotFound {
+			t.Fatalf("revoked Full history for %s: HTTP %d, close=%v", peer, resp.StatusCode, err)
+		}
 	}
 }

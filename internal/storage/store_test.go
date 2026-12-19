@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -13,6 +14,20 @@ import (
 )
 
 var binding = protocol.TailnetBinding{ControlURL: "https://control.example.invalid", TailnetID: "test-tailnet", NodeID: "test-node"}
+
+// go:embed includes the original bytes in the build inputs. A Windows
+// checkout and a source archive must agree even with core.autocrlf=true.
+func TestEmbeddedMigrationsUseLF(t *testing.T) {
+	for name, script := range map[string]string{
+		"server_v1.sql": serverV1, "server_v2.sql": serverV2,
+		"server_v3.sql": serverV3, "server_v4.sql": serverV4,
+		"collectors_v2.sql": collectorsV2, "collectors_v3.sql": collectorsV3,
+	} {
+		if strings.ContainsRune(script, '\r') {
+			t.Errorf("%s must use LF to keep builds reproducible", name)
+		}
+	}
+}
 
 func mustOpen(t *testing.T, path string) *Store {
 	t.Helper()
@@ -388,15 +403,17 @@ func TestConcurrentRetry(t *testing.T) {
 
 func TestRefuseUnknownDatabase(t *testing.T) {
 	for name, sqlText := range map[string]string{
-		"newer":           "PRAGMA application_id=0x544F5356; PRAGMA user_version=4",
-		"missing rollups": serverV1 + serverV2 + "PRAGMA user_version=3",
-		"foreign v2":      "PRAGMA user_version=2",
-		"invalid v2":      "PRAGMA application_id=0x544F5356; PRAGMA user_version=2",
-		"missing history": serverV1 + "PRAGMA user_version=2",
-		"missing trigger": serverV1 + serverV2 + "DROP TRIGGER release_link_states",
-		"invalid v1":      "PRAGMA application_id=0x544F5356; PRAGMA user_version=1",
-		"manager":         "PRAGMA application_id=123; PRAGMA user_version=1",
-		"unversioned":     "CREATE TABLE unrelated (value TEXT)",
+		"newer":                 "PRAGMA application_id=0x544F5356; PRAGMA user_version=5",
+		"missing counters":      serverV1 + serverV2 + serverV3 + "PRAGMA user_version=4",
+		"missing event release": serverV1 + serverV2 + serverV3 + serverV4 + "DROP TRIGGER release_full_events",
+		"missing rollups":       serverV1 + serverV2 + "PRAGMA user_version=3",
+		"foreign v2":            "PRAGMA user_version=2",
+		"invalid v2":            "PRAGMA application_id=0x544F5356; PRAGMA user_version=2",
+		"missing history":       serverV1 + "PRAGMA user_version=2",
+		"missing trigger":       serverV1 + serverV2 + "DROP TRIGGER release_link_states",
+		"invalid v1":            "PRAGMA application_id=0x544F5356; PRAGMA user_version=1",
+		"manager":               "PRAGMA application_id=123; PRAGMA user_version=1",
+		"unversioned":           "CREATE TABLE unrelated (value TEXT)",
 	} {
 		t.Run(name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "other.db")

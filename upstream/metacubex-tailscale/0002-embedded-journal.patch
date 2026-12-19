@@ -1,0 +1,273 @@
+diff --git a/wgengine/magicsock/endpoint.go b/wgengine/magicsock/endpoint.go
+index b012206..a087a19 100644
+--- a/wgengine/magicsock/endpoint.go
++++ b/wgengine/magicsock/endpoint.go
+@@ -1140,6 +1140,7 @@ func (de *endpoint) send(buffs [][]byte, offset int) error {
+ 			txBytes += len(buff)
+ 			if ok {
+ 				de.recordTxDERP(derpAddr.Port(), uint64(len(buff)))
++				de.observerDERPSent()
+ 			} else {
+ 				allOk = false
+ 			}
+diff --git a/wgengine/magicsock/magicsock.go b/wgengine/magicsock/magicsock.go
+index d0ab9cc..25aa2a8 100644
+--- a/wgengine/magicsock/magicsock.go
++++ b/wgengine/magicsock/magicsock.go
+@@ -284,6 +284,7 @@ type Conn struct {
+ 
+ 	// observerSub holds the optional non-blocking path-change subscriber.
+ 	observerSub atomic.Pointer[ObserverPathSubscription]
++	observerLog atomic.Pointer[observerJournal]
+ 
+ 	// ============================================================
+ 	// mu guards all following fields; see userspaceEngine lock
+diff --git a/wgengine/magicsock/observer.go b/wgengine/magicsock/observer.go
+index 6a38420..6cc7f1b 100644
+--- a/wgengine/magicsock/observer.go
++++ b/wgengine/magicsock/observer.go
+@@ -45,6 +45,9 @@ func (k ObserverPathKind) String() string {
+ 
+ // observerCounters holds lock-free, zero-allocation per-peer path counters embedded directly in endpoint.
+ type observerCounters struct {
++	observerGeneration  atomic.Uint64
++	observerSelected    atomic.Uint32
++	observerChosen      atomic.Bool
+ 	txPacketsDirectIPv4 atomic.Uint64
+ 	txBytesDirectIPv4   atomic.Uint64
+ 	rxPacketsDirectIPv4 atomic.Uint64
+@@ -258,6 +261,9 @@ func classifyObserverEpAddr(ea epAddr, derpFallback netip.AddrPort) (ObserverPat
+ }
+ 
+ func (de *endpoint) observerEmitPathChangeLocked(prev, next epAddr) {
++	// The configured home relay does not prove an actual relay selection.
++	choice, _, _ := classifyObserverEpAddr(next, netip.AddrPort{})
++	de.observerChoice(choice)
+ 	derpFallback := de.derpAddr
+ 	prevKind, prevAddr, prevVNI := classifyObserverEpAddr(prev, derpFallback)
+ 	nextKind, nextAddr, nextVNI := classifyObserverEpAddr(next, derpFallback)
+@@ -286,6 +292,8 @@ func (de *endpoint) observerEmitPathChangeLocked(prev, next epAddr) {
+ 
+ // ObserverPeerTraffic holds an atomic snapshot of a peer's per-path Tx/Rx counters.
+ type ObserverPeerTraffic struct {
++	Generation     uint64
++	Selected       ObserverPathKind
+ 	NodeID         tailcfg.NodeID
+ 	NodeKey        key.NodePublic
+ 	NodeAddr       netip.Addr
+@@ -327,6 +335,8 @@ func (c *Conn) SnapshotObserverPeerTraffic() []ObserverPeerTraffic {
+ 	out := make([]ObserverPeerTraffic, 0, len(c.peerMap.byNodeKey))
+ 	c.peerMap.forEachEndpoint(func(ep *endpoint) {
+ 		out = append(out, ObserverPeerTraffic{
++			Generation:             ep.observerEpoch(),
++			Selected:               ObserverPathKind(ep.observerSelected.Load()),
+ 			NodeID:                 ep.nodeID,
+ 			NodeKey:                ep.publicKey,
+ 			NodeAddr:               ep.nodeAddr,
+diff --git a/wgengine/magicsock/observer_journal.go b/wgengine/magicsock/observer_journal.go
+new file mode 100644
+index 0000000..72d23e2
+--- /dev/null
++++ b/wgengine/magicsock/observer_journal.go
+@@ -0,0 +1,100 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++package magicsock
++
++import (
++	"crypto/rand"
++	"encoding/hex"
++	"sync"
++	"sync/atomic"
++	"time"
++
++	"github.com/metacubex/tailscale/types/key"
++)
++
++var observerEpochs atomic.Uint64
++
++func (de *endpoint) observerEpoch() uint64 {
++	if id := de.observerGeneration.Load(); id != 0 {
++		return id
++	}
++	de.observerGeneration.CompareAndSwap(0, observerEpochs.Add(1))
++	return de.observerGeneration.Load()
++}
++
++// ObserverChoice is for local stable-ID lookup only. Do not serialize NodeKey.
++type ObserverChoice struct {
++	Initial              bool
++	NodeKey              key.NodePublic `json:"-"`
++	Generation, Sequence uint64
++	Previous, Current    ObserverPathKind
++	At                   time.Time
++}
++
++type observerJournal struct {
++	mu      sync.Mutex
++	source  string
++	next    uint64
++	dropped atomic.Uint64
++	ring    [100]ObserverChoice
++}
++
++func (de *endpoint) observerDERPSent() {
++	// A supplemental DERP packet never supersedes an existing direct selection.
++	if de.observerSelected.Load() == 0 && de.observerSelected.CompareAndSwap(0, uint32(ObserverPathDERP)) {
++		de.logObserverChoice(ObserverPathUnknown, ObserverPathDERP)
++	}
++}
++
++func (de *endpoint) observerChoice(kind ObserverPathKind) {
++	old := ObserverPathKind(de.observerSelected.Swap(uint32(kind)))
++	if old != kind {
++		de.logObserverChoice(old, kind)
++	}
++}
++
++// No callback, disk access or waiting on readers on the endpoint path.
++func (de *endpoint) logObserverChoice(old, next ObserverPathKind) {
++	// A later loss of selection must not turn renegotiation into a first
++	// choice. Keep the bit even before the first journal subscriber.
++	first := next != ObserverPathUnknown && !de.observerChosen.Swap(true) && old == ObserverPathUnknown
++	if de.c == nil {
++		return
++	}
++	j := de.c.observerLog.Load()
++	if j == nil {
++		return
++	}
++	if !j.mu.TryLock() {
++		j.dropped.Add(1)
++		return
++	}
++	j.ring[j.next%uint64(len(j.ring))] = ObserverChoice{Initial: first, NodeKey: de.publicKey, Generation: de.observerEpoch(), Sequence: j.next + 1, Previous: old, Current: next, At: time.Now()}
++	j.next++
++	j.mu.Unlock()
++}
++
++// ObserverChoices starts on the first local read. Reading is non-destructive.
++// A caller can detect an overwritten page and contention drops independently.
++func (c *Conn) ObserverChoices() (source string, cursor, dropped uint64, events []ObserverChoice) {
++	j := c.observerLog.Load()
++	if j == nil {
++		var id [16]byte
++		rand.Read(id[:])
++		c.observerLog.CompareAndSwap(nil, &observerJournal{source: "mc-" + hex.EncodeToString(id[:])})
++		j = c.observerLog.Load()
++	}
++	events = make([]ObserverChoice, 0, len(j.ring))
++	j.mu.Lock()
++	cursor = j.next
++	size := uint64(len(j.ring))
++	var start uint64
++	if cursor > size {
++		start = cursor - size
++	}
++	for i := start; i < cursor; i++ {
++		events = append(events, j.ring[i%size])
++	}
++	j.mu.Unlock()
++	return j.source, cursor, j.dropped.Load(), events
++}
+diff --git a/wgengine/magicsock/observer_journal_test.go b/wgengine/magicsock/observer_journal_test.go
+new file mode 100644
+index 0000000..e1b1321
+--- /dev/null
++++ b/wgengine/magicsock/observer_journal_test.go
+@@ -0,0 +1,95 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++package magicsock
++
++import (
++	"net/netip"
++	"sync"
++	"testing"
++
++	"github.com/metacubex/tailscale/tailcfg"
++)
++
++func TestObserverJournalTracksOnlyObservedSelections(t *testing.T) {
++	c, _, _, _ := newObserverTestConn(t)
++	peer := addObserverTestPeer(c, 901, "100.64.0.8")
++	source, cursor, dropped, events := c.ObserverChoices()
++	if source == "" || cursor != 0 || dropped != 0 || len(events) != 0 {
++		t.Fatal("bad baseline")
++	}
++	peer.mu.Lock()
++	peer.derpAddr = netip.AddrPortFrom(tailcfg.DerpMagicIPAddr, 42)
++	peer.setBestAddrLocked(addrQuality{epAddr: epAddr{ap: netip.MustParseAddrPort("192.0.2.3:42")}})
++	peer.clearBestAddrLocked()
++	peer.mu.Unlock()
++	peer.observerDERPSent()
++	peer.observerDERPSent()
++	s2, seq, lost, changes := c.ObserverChoices()
++	if s2 != source || seq != 3 || lost != 0 || len(changes) != 3 ||
++		!changes[0].Initial || changes[2].Initial || changes[0].Previous != ObserverPathUnknown || changes[0].Current != ObserverPathDirectIPv4 ||
++		changes[1].Current != ObserverPathUnknown || changes[2].Current != ObserverPathDERP {
++		t.Fatal("unobserved selection or missing switch")
++	}
++	rows := c.SnapshotObserverPeerTraffic()
++	if len(rows) != 1 || rows[0].Generation == 0 || rows[0].Generation != changes[0].Generation ||
++		rows[0].Selected != ObserverPathDERP {
++		t.Fatal("snapshot and journal differ")
++	}
++	if _, _, _, other := c.ObserverChoices(); len(other) != 3 {
++		t.Fatal("read drained the journal")
++	}
++	j := c.observerLog.Load()
++	j.mu.Lock()
++	peer.observerChoice(ObserverPathDirectIPv6)
++	j.mu.Unlock()
++	if j.dropped.Load() != 1 {
++		t.Fatal("contention not counted")
++	}
++	for i := 0; i < 130; i++ {
++		peer.observerChoice(ObserverPathKind(1 + i%2))
++	}
++	_, last, _, tail := c.ObserverChoices()
++	if len(tail) != 100 || tail[0].Sequence != last-99 || tail[99].Sequence != last {
++		t.Fatal("ring lost ordering")
++	}
++}
++
++func TestObserverJournalConcurrentReaders(t *testing.T) {
++	c, _, _, _ := newObserverTestConn(t)
++	peer := addObserverTestPeer(c, 902, "100.64.0.9")
++	var wg sync.WaitGroup
++	for worker := 0; worker < 4; worker++ {
++		wg.Add(1)
++		go func() {
++			defer wg.Done()
++			for n := 0; n < 200; n++ {
++				c.ObserverChoices()
++				c.SnapshotObserverPeerTraffic()
++			}
++		}()
++		wg.Add(1)
++		go func() {
++			defer wg.Done()
++			for i := 0; i < 1000; i++ {
++				peer.observerChoice(ObserverPathKind(1 + i%2))
++			}
++		}()
++	}
++	wg.Wait()
++	_, _, _, events := c.ObserverChoices()
++	for i, e := range events {
++		if i > 0 && events[i-1].Sequence >= e.Sequence {
++			t.Fatal("malformed journal")
++		}
++	}
++}
++
++func BenchmarkObserverJournalChoice(b *testing.B) {
++	c := new(Conn)
++	peer := &endpoint{c: c}
++	c.ObserverChoices()
++	b.ReportAllocs()
++	for i := 0; b.Loop(); i++ {
++		peer.observerChoice(ObserverPathKind(1 + i%2))
++	}
++}

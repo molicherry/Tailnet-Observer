@@ -7,6 +7,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/netip"
 	"os"
@@ -89,44 +90,72 @@ func awaitApproval(ctx context.Context, lc *local.Client) error {
 }
 
 func awaitApprovalWith(ctx context.Context, lc *local.Client, present func(string) error) error {
+	return waitForApproval(ctx, lc.StatusWithoutPeers, present, os.Stdout)
+}
+
+// Keep progress independent of the caller's node name and of the approval URL.
+// An accepted browser handoff says nothing about the result of the login.
+func waitForApproval(ctx context.Context, read func(context.Context) (*ipnstate.Status, error), present func(string) error, out io.Writer) error {
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
-	deadline := time.NewTimer(time.Minute)
-	defer deadline.Stop()
-	opened, pending := false, false
-	for {
-		st, err := lc.StatusWithoutPeers(ctx)
+	// Bound the initial LocalAPI read too. Once the request has been
+	// presented, only the caller's original authorization deadline applies.
+	poll, stop := context.WithTimeout(ctx, time.Minute)
+	defer stop()
+	presented := false
+	last := "Tailscale status not yet received"
+	for poll.Err() == nil {
+		st, err := read(poll)
+		if poll.Err() != nil {
+			break
+		}
+		phase := "Tailscale status unavailable"
 		if err == nil && st != nil {
-			switch {
-			case st.BackendState == "Running":
-				if !opened {
-					return errors.New("unexpected authentication without browser approval")
+			if st.BackendState == "Running" {
+				if !presented {
+					return errors.New("unexpected authentication without interactive approval")
 				}
 				return nil
-			case !opened && st.AuthURL != "":
+			}
+			if !presented && st.AuthURL != "" {
 				if !approvalURL.MatchString(st.AuthURL) {
 					return errors.New("unexpected Tailscale authorization destination")
 				}
 				if err := present(st.AuthURL); err != nil {
-					return err
+					return errors.New("cannot present the Tailscale sign-in request")
 				}
-				opened = true
-				fmt.Println("Waiting for Tailscale approval of observer-server")
-			case !pending && st.BackendState == "NeedsMachineAuth":
-				fmt.Println("Awaiting device approval for observer-server")
-				pending = true
+				presented = true
+				stop()
+				poll = ctx
+			}
+			switch {
+			case st.BackendState == "NeedsMachineAuth":
+				phase = "Waiting for Tailscale device approval"
+			case !presented:
+				phase = "Waiting for the Tailscale sign-in request"
+			case st.BackendState == "NeedsLogin":
+				phase = "Waiting for Tailscale login confirmation"
+			case st.BackendState == "Starting":
+				phase = "Tailscale node starting"
+			default:
+				phase = "Tailscale node not running"
 			}
 		}
-		select {
-		case <-ctx.Done():
-			return errors.New("approval cancelled or timed out")
-		case <-deadline.C:
-			if !opened {
-				return errors.New("no interactive authorization URL received from the control plane")
+		if phase != last {
+			if _, err := fmt.Fprintln(out, phase); err != nil {
+				return errors.New("cannot report Tailscale approval progress")
 			}
+			last = phase
+		}
+		select {
+		case <-poll.Done():
 		case <-ticker.C:
 		}
 	}
+	if !presented && ctx.Err() == nil {
+		return fmt.Errorf("no interactive sign-in request received (%s): %w", last, poll.Err())
+	}
+	return fmt.Errorf("Tailscale approval incomplete (%s): %w", last, poll.Err())
 }
 
 func runLive(parent context.Context) (err error) {

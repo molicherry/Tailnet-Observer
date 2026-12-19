@@ -1,0 +1,875 @@
+diff --git a/adapter/outbound/tailscale.go b/adapter/outbound/tailscale.go
+index 1624cfc..29a9e26 100644
+--- a/adapter/outbound/tailscale.go
++++ b/adapter/outbound/tailscale.go
+@@ -11,6 +11,7 @@ import (
+ 	"runtime"
+ 	"strings"
+ 	"sync"
++	"sync/atomic"
+ 	"time"
+ 
+ 	"github.com/metacubex/mihomo/component/ca"
+@@ -50,6 +51,8 @@ type Tailscale struct {
+ 
+ 	unregisterDNSResolver func()
+ 	observer              *tailscaleObserverRuntime
++	rawHooks              *tailscaleSystemHooks
++	hooks                 atomic.Pointer[tailscaleSystemHooks]
+ 	inbounds              *tailscaleInboundRuntime
+ }
+ 
+@@ -116,46 +119,69 @@ func init() {
+ }
+ 
+ func NewTailscale(option TailscaleOption) (*Tailscale, error) {
+-	if _, err := buildTailscaleMaskedPrefs(option); err != nil {
++	if err := validateTailscaleOption(&option); err != nil {
+ 		return nil, err
+ 	}
++	return newValidatedTailscale(option, nil), nil
++}
++
++func validateTailscaleOption(option *TailscaleOption) error {
++	if _, err := buildTailscaleMaskedPrefs(*option); err != nil {
++		return err
++	}
+ 	if err := option.Observer.Validate(); err != nil {
+-		return nil, err
++		return err
+ 	}
+ 	if err := validateTailscaleInbounds(option.Inbounds); err != nil {
+-		return nil, err
++		return err
+ 	}
+ 	if option.StateDir == "" {
+ 		option.StateDir = "tailscale"
+ 	}
+ 	option.StateDir = C.Path.Resolve(option.StateDir)
+ 	if !C.Path.IsSafePath(option.StateDir) {
+-		return nil, C.Path.ErrNotSafePath(option.StateDir)
++		return C.Path.ErrNotSafePath(option.StateDir)
+ 	}
++	return nil
++}
+ 
++func newTailscaleBase(option TailscaleOption) *Base {
+ 	addr := option.ControlURL
+ 	if addr == "" {
+ 		addr = "tailscale"
+ 	}
++	return NewBase(BaseOption{
++		Name:         option.Name,
++		Addr:         addr,
++		Type:         C.Tailscale,
++		ProviderName: option.ProviderName,
++		UDP:          option.UDP,
++		Interface:    option.Interface,
++		RoutingMark:  option.RoutingMark,
++		Prefer:       option.IPVersion,
++	})
++}
++
++func newValidatedTailscale(option TailscaleOption, profile *tailscaleProfile) *Tailscale {
+ 	ctx, cancel := context.WithCancel(context.Background())
+ 	outbound := &Tailscale{
+-		Base: NewBase(BaseOption{
+-			Name:         option.Name,
+-			Addr:         addr,
+-			Type:         C.Tailscale,
+-			ProviderName: option.ProviderName,
+-			UDP:          option.UDP,
+-			Interface:    option.Interface,
+-			RoutingMark:  option.RoutingMark,
+-			Prefer:       option.IPVersion,
+-		}),
+-		option:        option,
+ 		ctx:           ctx,
+ 		cancel:        cancel,
+ 		backendInitCh: make(chan struct{}),
+ 		observer:      newTailscaleObserverRuntime(option),
+ 		inbounds:      newTailscaleInboundRuntime(option.Name, option.Inbounds),
+ 	}
++	if profile == nil {
++		outbound.Base = newTailscaleBase(option)
++	} else {
++		// Keep the profile's metadata, but not the slot or its dialer.
++		// A retained transport must not capture the previous credentials
++		// or listeners in its preferences or system callbacks.
++		base := *profile.Base
++		outbound.Base = &base
++		option.Observer, option.Inbounds = nil, nil
++	}
++	outbound.option = option
+ 	outbound.dialer = option.NewDialer(outbound.DialOptions())
+ 	systemDialer := func(ctx context.Context, network, address string) (net.Conn, error) {
+ 		log.Debugln("[Tailscale](%s) SystemDialer: start dial %s %s", option.Name, network, address)
+@@ -175,16 +201,24 @@ func NewTailscale(option TailscaleOption) (*Tailscale, error) {
+ 		log.Debugln("[Tailscale](%s) LookupHook: finish lookup %s, ips: %v, err: %v", option.Name, host, ips, err)
+ 		return ips, err
+ 	}
++	outbound.rawHooks = &tailscaleSystemHooks{systemDialer, systemPacketListener, lookupHook}
++	outbound.bindHooks(outbound.observer)
+ 	outbound.server = &tsnet.Server{
+-		Dir:                  option.StateDir,
+-		Hostname:             option.Hostname,
+-		AuthKey:              option.AuthKey,
+-		ControlURL:           option.ControlURL,
+-		Ephemeral:            option.Ephemeral,
+-		SystemDialer:         outbound.observer.wrapSystemDialer(systemDialer),
+-		SystemPacketListener: outbound.observer.wrapSystemPacketListener(systemPacketListener),
+-		ExtraRootCAs:         ca.GetCertPool(),
+-		LookupHook:           outbound.observer.wrapLookupHook(lookupHook),
++		Dir:        option.StateDir,
++		Hostname:   option.Hostname,
++		AuthKey:    option.AuthKey,
++		ControlURL: option.ControlURL,
++		Ephemeral:  option.Ephemeral,
++		SystemDialer: func(ctx context.Context, network, address string) (net.Conn, error) {
++			return outbound.hooks.Load().dial(ctx, network, address)
++		},
++		SystemPacketListener: func(ctx context.Context, network, address string) (net.PacketConn, error) {
++			return outbound.hooks.Load().listen(ctx, network, address)
++		},
++		ExtraRootCAs: ca.GetCertPool(),
++		LookupHook: func(ctx context.Context, host string) ([]netip.Addr, error) {
++			return outbound.hooks.Load().lookup(ctx, host)
++		},
+ 		UserLogf: func(format string, args ...any) {
+ 			log.Infoln("[Tailscale](%s) %s", option.Name, fmt.Sprintf(format, args...))
+ 		},
+@@ -198,7 +232,7 @@ func NewTailscale(option TailscaleOption) (*Tailscale, error) {
+ 	if outbound.inbounds != nil {
+ 		outbound.inbounds.startAsync(outbound.ctx, outbound.ensureStarted, outbound.server)
+ 	}
+-	return outbound, nil
++	return outbound
+ }
+ 
+ func (t *Tailscale) start() error {
+diff --git a/adapter/outbound/tailscale_profile.go b/adapter/outbound/tailscale_profile.go
+new file mode 100644
+index 0000000..f83d974
+--- /dev/null
++++ b/adapter/outbound/tailscale_profile.go
+@@ -0,0 +1,255 @@
++//go:build with_gvisor && !no_tailscale
++
++package outbound
++
++import (
++	"context"
++	"errors"
++	"net"
++	"net/netip"
++	"reflect"
++	"runtime"
++	"sync"
++	"sync/atomic"
++
++	"github.com/metacubex/mihomo/component/ca"
++	C "github.com/metacubex/mihomo/constant"
++	"github.com/metacubex/mihomo/log"
++)
++
++// A call snapshots one generation before I/O. Even a late completion is
++// accounted only to the original evidence buffer, never its replacement.
++type tailscaleSystemHooks struct {
++	dial   func(context.Context, string, string) (net.Conn, error)
++	listen func(context.Context, string, string) (net.PacketConn, error)
++	lookup func(context.Context, string) ([]netip.Addr, error)
++}
++
++func (t *Tailscale) bindHooks(observer *tailscaleObserverRuntime) {
++	raw := t.rawHooks
++	if !observer.isEnabled() {
++		t.hooks.Store(raw)
++		return
++	}
++	t.hooks.Store(&tailscaleSystemHooks{
++		dial:   observer.wrapSystemDialer(raw.dial),
++		listen: observer.wrapSystemPacketListener(raw.listen),
++		lookup: observer.wrapLookupHook(raw.lookup),
++	})
++}
++
++// Only an applied top-level inbound owns a live transport. Groups, rules
++// and the auto-close wrapper can reference this slot during parsing. They
++// do not start a second server or replace the live DNS registration.
++type tailscaleProfile struct {
++	*Base
++	option TailscaleOption
++	scope  [32]byte
++	active atomic.Pointer[Tailscale]
++
++	// Only owner operations take this mutex. No dial, callback or network
++	// goroutine takes it. Apply is already serialized by the executor.
++	owner  sync.Mutex
++	closed bool
++}
++
++var errInactiveTailscale = errors.New("tailscale profile is not active")
++
++// PrepareTailscale validates a full profile before the executor commits it.
++// API callers, providers and outbounds without inbounds remain unchanged.
++func PrepareTailscale(option TailscaleOption, scope [32]byte) (ProxyAdapter, error) {
++	if len(option.Inbounds) == 0 {
++		return NewTailscale(option)
++	}
++	if err := validateTailscaleOption(&option); err != nil {
++		return nil, err
++	}
++	// Freeze every reference decoded from the candidate profile.
++	option.Inbounds = append([]TailscaleInboundOption(nil), option.Inbounds...)
++	cloneBool := func(value *bool) *bool {
++		if value == nil {
++			return nil
++		}
++		v := *value
++		return &v
++	}
++	option.AcceptRoutes = cloneBool(option.AcceptRoutes)
++	option.ExitNodeAllowLANAccess = cloneBool(option.ExitNodeAllowLANAccess)
++	if option.Observer != nil {
++		observer := *option.Observer
++		observer.MobileBatteryAdaptive = cloneBool(observer.MobileBatteryAdaptive)
++		option.Observer = &observer
++	}
++	return &tailscaleProfile{Base: newTailscaleBase(option), option: option, scope: scope}, nil
++}
++
++func (p *tailscaleProfile) ProxyInfo() C.ProxyInfo {
++	info := p.Base.ProxyInfo()
++	info.DialerProxy = p.option.DialerProxy
++	return info
++}
++
++func (p *tailscaleProfile) IsL3Protocol(*C.Metadata) bool { return true }
++
++func (p *tailscaleProfile) DialContext(ctx context.Context, metadata *C.Metadata) (C.Conn, error) {
++	if t := p.active.Load(); t != nil {
++		return t.DialContext(ctx, metadata)
++	}
++	return nil, errInactiveTailscale
++}
++
++func (p *tailscaleProfile) ListenPacketContext(ctx context.Context, metadata *C.Metadata) (C.PacketConn, error) {
++	if t := p.active.Load(); t != nil {
++		return t.ListenPacketContext(ctx, metadata)
++	}
++	return nil, errInactiveTailscale
++}
++
++func (p *tailscaleProfile) ResolveUDP(ctx context.Context, metadata *C.Metadata) error {
++	if t := p.active.Load(); t != nil {
++		return t.ResolveUDP(ctx, metadata)
++	}
++	return errInactiveTailscale
++}
++
++func (p *tailscaleProfile) Close() error {
++	p.owner.Lock()
++	defer p.owner.Unlock()
++	p.closed = true
++	if t := p.active.Swap(nil); t != nil {
++		return t.Close()
++	}
++	return nil
++}
++
++func profileSlot(proxy C.Proxy) (*tailscaleProfile, bool) {
++	if proxy == nil {
++		return nil, false
++	}
++	wrapper, ok := proxy.Adapter().(*autoCloseProxyAdapter)
++	if !ok {
++		return nil, false
++	}
++	a := wrapper.ProxyAdapter
++	mux, wrapped := a.(*SingMux)
++	if wrapped {
++		a = mux.ProxyAdapter
++	}
++	p, ok := a.(*tailscaleProfile)
++	return p, ok && !wrapped
++}
++
++func (p *tailscaleProfile) sameTransport(next *tailscaleProfile) bool {
++	if next == nil || p.scope == [32]byte{} || p.scope != next.scope {
++		return false
++	}
++	left, right := p.option, next.option
++	if left.DialerProxy != "" || left.DialerForAPI != nil || right.DialerForAPI != nil ||
++		left.ProviderName != "" || right.ProviderName != "" {
++		return false
++	}
++	// The full parser supplies the stateless tunnel value. Never compare
++	// a custom tunnel by traversing its mutable internal fields.
++	if left.TunnelForAPI != nil && !reflect.ValueOf(left.TunnelForAPI).Comparable() ||
++		right.TunnelForAPI != nil && !reflect.ValueOf(right.TunnelForAPI).Comparable() ||
++		left.TunnelForAPI != right.TunnelForAPI {
++		return false
++	}
++	left.TunnelForAPI, right.TunnelForAPI = nil, nil
++	left.Inbounds, right.Inbounds = nil, nil
++	left.Observer, right.Observer = nil, nil
++	return reflect.DeepEqual(left, right)
++}
++
++func (t *Tailscale) readyForHandoff() bool {
++	select {
++	case <-t.backendInitCh:
++		// The startup observer binding precedes the successful signal.
++		if t.backendInitErr != nil || t.ctx.Err() != nil || t.server.ExtraRootCAs == nil ||
++			!t.server.ExtraRootCAs.Equal(ca.GetCertPool()) {
++			return false
++		}
++	default:
++		return false
++	}
++	r := t.inbounds
++	r.mu.Lock()
++	defer r.mu.Unlock()
++	return r.started && !r.closed && len(r.listeners) == len(r.rules)
++}
++
++func (t *Tailscale) reconfigure(old, next TailscaleOption) {
++	rulesChanged := !reflect.DeepEqual(old.Inbounds, next.Inbounds)
++	if rulesChanged {
++		t.inbounds.stop()
++	}
++	if !reflect.DeepEqual(old.Observer, next.Observer) {
++		t.bindHooks(nil)
++		t.observer.stop()
++		t.observer = newTailscaleObserverRuntime(next)
++		t.bindHooks(t.observer)
++		t.observer.startServer(t.ctx, t.server)
++	}
++	if rulesChanged {
++		t.inbounds = newTailscaleInboundRuntime(next.Name, next.Inbounds)
++		t.inbounds.startAsync(t.ctx, t.ensureStarted, t.server)
++	}
++}
++
++func closeProfileTransport(t *Tailscale) {
++	if err := t.Close(); err != nil {
++		log.Warnln("[Tailscale] profile transport shutdown failed")
++	}
++}
++
++// ApplyTailscaleProfiles runs only at the serialized config commit or
++// shutdown. Remove old ownership before activation, including renamed
++// profiles using the same state directory. No cache or timer outlives it.
++func ApplyTailscaleProfiles(previous, next map[string]C.Proxy) {
++	defer runtime.KeepAlive(previous)
++	defer runtime.KeepAlive(next)
++	type handoff struct {
++		live *Tailscale
++		old  TailscaleOption
++	}
++	kept := make(map[*tailscaleProfile]handoff)
++	for name, proxy := range previous {
++		old, direct := profileSlot(proxy)
++		if old == nil {
++			continue
++		}
++		candidate, plain := profileSlot(next[name])
++		if old == candidate {
++			continue
++		}
++		old.owner.Lock()
++		if live := old.active.Swap(nil); live != nil {
++			if direct && plain && old.sameTransport(candidate) && live.readyForHandoff() {
++				kept[candidate] = handoff{live, old.option}
++			} else {
++				closeProfileTransport(live)
++			}
++		}
++		old.owner.Unlock()
++	}
++	for _, proxy := range next {
++		p, _ := profileSlot(proxy)
++		if p == nil {
++			continue
++		}
++		h := kept[p]
++		p.owner.Lock()
++		switch {
++		case p.closed || p.active.Load() != nil:
++			if h.live != nil {
++				closeProfileTransport(h.live)
++			}
++		case h.live != nil:
++			h.live.reconfigure(h.old, p.option)
++			p.active.Store(h.live)
++		default:
++			p.active.Store(newValidatedTailscale(p.option, p))
++		}
++		p.owner.Unlock()
++	}
++}
+diff --git a/adapter/outbound/tailscale_profile_test.go b/adapter/outbound/tailscale_profile_test.go
+new file mode 100644
+index 0000000..261c76b
+--- /dev/null
++++ b/adapter/outbound/tailscale_profile_test.go
+@@ -0,0 +1,227 @@
++//go:build with_gvisor && !no_tailscale
++
++package outbound
++
++import (
++	"context"
++	"errors"
++	"net"
++	"sync"
++	"testing"
++
++	C "github.com/metacubex/mihomo/constant"
++)
++
++func profileOption() TailscaleOption {
++	return TailscaleOption{
++		Name: "handoff", Hostname: "fixture", StateDir: "handoff-state",
++		Inbounds: []TailscaleInboundOption{{Listen: ":18091", Target: "127.0.0.1:8081", MaxConnections: 2}},
++	}
++}
++
++func preparedSlot(t *testing.T, o TailscaleOption) *tailscaleProfile {
++	t.Helper()
++	a, err := PrepareTailscale(o, [32]byte{1})
++	if err != nil {
++		t.Fatal("prepare inbound")
++	}
++	p := a.(*tailscaleProfile)
++	t.Cleanup(func() {
++		if err := p.Close(); err != nil {
++			t.Error("profile cleanup")
++		}
++	})
++	return p
++}
++
++type profileProxy struct {
++	C.Proxy
++	inner C.ProxyAdapter
++}
++
++func (p profileProxy) Adapter() C.ProxyAdapter { return p.inner }
++
++func profileMap(p *tailscaleProfile) map[string]C.Proxy {
++	return map[string]C.Proxy{p.Name(): profileProxy{inner: NewAutoCloseProxyAdapter(p)}}
++}
++
++func TestTailscaleInbound_Prepare(t *testing.T) {
++	o := profileOption()
++	reject := false
++	o.AcceptRoutes = &reject
++	o.Observer = &TailscaleObserverOption{MobileBatteryAdaptive: &reject}
++	p := preparedSlot(t, o)
++	o.Inbounds[0].Target = "example.invalid:80"
++	o.Observer.Enabled = true
++	reject = true
++	if p.active.Load() != nil || p.option.Inbounds[0].Target != "127.0.0.1:8081" ||
++		*p.option.AcceptRoutes || *p.option.Observer.MobileBatteryAdaptive || p.option.Observer.Enabled {
++		t.Fatal("candidate started or retained caller-owned mutable input")
++	}
++	if _, err := PrepareTailscale(o, p.scope); err == nil {
++		t.Fatal("invalid candidate was not rejected at parse time")
++	}
++	if _, err := p.DialContext(t.Context(), nil); !errors.Is(err, errInactiveTailscale) {
++		t.Fatal("unapplied profile allowed a dial")
++	}
++	if _, err := p.ListenPacketContext(t.Context(), nil); !errors.Is(err, errInactiveTailscale) {
++		t.Fatal("unapplied profile allowed a packet socket")
++	}
++	if err := p.ResolveUDP(t.Context(), nil); !errors.Is(err, errInactiveTailscale) {
++		t.Fatal("unapplied profile performed resolution")
++	}
++	o = profileOption()
++	o.Inbounds = nil
++	a, err := PrepareTailscale(o, p.scope)
++	if err != nil {
++		t.Fatal("ordinary outbound")
++	}
++	lazy, ok := a.(*Tailscale)
++	if !ok || lazy.serverStarted || lazy.inbounds != nil {
++		t.Fatal("lost lazy semantics")
++	}
++	if err := a.Close(); err != nil {
++		t.Fatal("lazy cleanup")
++	}
++}
++
++func TestTailscaleInbound_TransportBoundary(t *testing.T) {
++	original := preparedSlot(t, profileOption())
++	for name, change := range map[string]func(*TailscaleOption){
++		"name":      func(o *TailscaleOption) { o.Name = "other" },
++		"hostname":  func(o *TailscaleOption) { o.Hostname = "other" },
++		"control":   func(o *TailscaleOption) { o.ControlURL = "https://control.invalid" },
++		"state":     func(o *TailscaleOption) { o.StateDir = "separate" },
++		"auth":      func(o *TailscaleOption) { o.AuthKey = "synthetic-only" },
++		"ephemeral": func(o *TailscaleOption) { o.Ephemeral = true },
++		"udp":       func(o *TailscaleOption) { o.UDP = true },
++		"interface": func(o *TailscaleOption) { o.Interface = "mock" },
++		"mark":      func(o *TailscaleOption) { o.RoutingMark = 42 },
++		"prefer":    func(o *TailscaleOption) { o.IPVersion = C.IPv6Only },
++		"routes":    func(o *TailscaleOption) { o.AcceptRoutes = new(bool) },
++		"exit":      func(o *TailscaleOption) { o.ExitNode = "fixture" },
++		"lan":       func(o *TailscaleOption) { o.ExitNodeAllowLANAccess = new(bool) },
++		"proxy":     func(o *TailscaleOption) { o.DialerProxy = "via" },
++		"provider":  func(o *TailscaleOption) { o.ProviderName = "source" },
++	} {
++		t.Run(name, func(t *testing.T) {
++			o := profileOption()
++			change(&o)
++			next := preparedSlot(t, o)
++			if original.sameTransport(next) || next.sameTransport(original) {
++				t.Error("different transport accepted")
++			}
++			if (o.DialerProxy != "" || o.ProviderName != "") && next.sameTransport(next) {
++				t.Error("unverified transport accepted")
++			}
++		})
++	}
++	o := profileOption()
++	o.Observer = &TailscaleObserverOption{Enabled: true, Server: "https://collector.invalid"}
++	o.Inbounds[0].Target = "[::1]:8082"
++	next := preparedSlot(t, o)
++	if !original.sameTransport(next) {
++		t.Fatal("observer and listener changes incorrectly required a second transport")
++	}
++	next.scope[0]++
++	if original.sameTransport(next) {
++		t.Fatal("network change was ignored")
++	}
++	next.scope = [32]byte{}
++	if next.sameTransport(next) {
++		t.Fatal("unknown network scope accepted")
++	}
++}
++
++// The simulated owner never starts tsnet. A real loopback listener exercises
++// shutdown and a synthetic binding exercises cancellation and identity release.
++func TestTailscaleInbound_ProfileHandoff(t *testing.T) {
++	o := profileOption()
++	o.Observer = &TailscaleObserverOption{Enabled: true, Server: "https://collector.invalid"}
++	prev := preparedSlot(t, o)
++	initial := prev.option
++	initial.Inbounds = nil
++	live := newValidatedTailscale(initial, prev)
++	prev.active.Store(live)
++	live.inbounds = newTailscaleInboundRuntime(o.Name, o.Inbounds)
++	if live.readyForHandoff() || live.option.Observer != nil || live.option.Inbounds != nil {
++		t.Fatal("uninitialized or credential-bearing transport")
++	}
++	ln := trackInbound(t)
++	provider := &fakeTailscaleListenerProvider{listenerByEp: map[string]net.Listener{"tcp::18091": ln}}
++	live.inbounds.startAsync(live.ctx, nil, provider)
++	awaitInbound(t, ln.accepting, "listener not started")
++	live.setBackendInitialized(nil)
++	observer := live.observer
++	observer.startWithBinding(live.ctx, observerServerBinding{magicSock: &stubMagicSock{}, nodeKey: "test-node"})
++	if !observer.isStarted() || !live.readyForHandoff() {
++		t.Fatal("fixture not ready")
++	}
++	rules := live.inbounds
++	current := profileMap(prev)
++	ApplyTailscaleProfiles(current, current)
++	if prev.active.Load() != live {
++		t.Fatal("reapplying the active config changed ownership")
++	}
++	for i := 0; i < 50; i++ {
++		next := preparedSlot(t, profileOption())
++		candidate := profileMap(next)
++		ApplyTailscaleProfiles(current, candidate)
++		if prev.active.Load() != nil || next.active.Load() != live || live.inbounds != rules ||
++			observer.isStarted() || live.observer.isEnabled() || live.hooks.Load() != live.rawHooks ||
++			globalObserverIdentities.count(observer.IdentityKey()) != 0 {
++			t.Fatal("handoff retained a task or lost a transport")
++		}
++		if err := current[o.Name].Adapter().Close(); err != nil || !live.readyForHandoff() {
++			t.Fatal("late finalizer closed the active owner")
++		}
++		prev, current = next, candidate
++	}
++	var wg sync.WaitGroup
++	for i := 0; i < 16; i++ {
++		wg.Add(1)
++		go func() {
++			defer wg.Done()
++			if err := prev.Close(); err != nil {
++				t.Error("close")
++			}
++		}()
++	}
++	ApplyTailscaleProfiles(current, nil)
++	wg.Wait()
++	awaitInbound(t, ln.closed, "final listener retained")
++	if prev.active.Load() != nil || live.ctx.Err() == nil || live.readyForHandoff() {
++		t.Fatal("retained live owner after removal")
++	}
++	ApplyTailscaleProfiles(nil, current)
++	if prev.active.Load() != nil {
++		t.Fatal("resurrected explicitly closed profile")
++	}
++}
++
++func TestTailscaleInbound_HookGenerations(t *testing.T) {
++	entered, resume := make(chan struct{}), make(chan struct{})
++	stub := func(context.Context, string, string) (net.Conn, error) {
++		close(entered)
++		<-resume
++		return nil, context.Canceled
++	}
++	o := profileOption()
++	o.Observer = &TailscaleObserverOption{Enabled: true}
++	old, next := newTailscaleObserverRuntime(o), newTailscaleObserverRuntime(o)
++	live := &Tailscale{rawHooks: &tailscaleSystemHooks{dial: stub}}
++	live.bindHooks(old)
++	done := make(chan error, 1)
++	go func() {
++		_, err := live.hooks.Load().dial(t.Context(), "tcp", "synthetic.invalid:80")
++		done <- err
++	}()
++	<-entered
++	live.bindHooks(nil)
++	live.bindHooks(next)
++	close(resume)
++	if err := <-done; !errors.Is(err, context.Canceled) || old.evidence.total.Load() != 1 ||
++		next.evidence.total.Load() != 0 || len(next.evidence.Snapshot()) != 0 {
++		t.Fatal("late completion crossed observer generations")
++	}
++}
+diff --git a/adapter/outbound/tailscale_stub.go b/adapter/outbound/tailscale_stub.go
+index 6ef171c..a74d43f 100644
+--- a/adapter/outbound/tailscale_stub.go
++++ b/adapter/outbound/tailscale_stub.go
+@@ -2,7 +2,17 @@
+ 
+ package outbound
+ 
+-import "fmt"
++import (
++	"fmt"
++
++	C "github.com/metacubex/mihomo/constant"
++)
++
++func PrepareTailscale(option TailscaleOption, scope [32]byte) (ProxyAdapter, error) {
++	return NewTailscale(option)
++}
++
++func ApplyTailscaleProfiles(previous, next map[string]C.Proxy) {}
+ 
+ type Tailscale struct {
+ 	*Base
+diff --git a/adapter/parser.go b/adapter/parser.go
+index 68bccdb..64f6956 100644
+--- a/adapter/parser.go
++++ b/adapter/parser.go
+@@ -208,7 +208,11 @@ func ParseProxy(mapping map[string]any, options ...ProxyOption) (C.Proxy, error)
+ 		if err != nil {
+ 			break
+ 		}
+-		proxy, err = outbound.NewTailscale(*tailscaleOption)
++		if opt.tailscaleScope != nil {
++			proxy, err = outbound.PrepareTailscale(*tailscaleOption, *opt.tailscaleScope)
++		} else {
++			proxy, err = outbound.NewTailscale(*tailscaleOption)
++		}
+ 	case "zerotier":
+ 		zeroTierOption := &outbound.ZeroTierOption{BasicOption: basicOption}
+ 		err = decoder.Decode(mapping, zeroTierOption)
+@@ -250,9 +254,10 @@ func ParseProxy(mapping map[string]any, options ...ProxyOption) (C.Proxy, error)
+ }
+ 
+ type proxyOption struct {
+-	DialerForAPI C.Dialer
+-	TunnelForAPI C.Tunnel
+-	ProviderName string
++	tailscaleScope *[32]byte
++	DialerForAPI   C.Dialer
++	TunnelForAPI   C.Tunnel
++	ProviderName   string
+ }
+ 
+ func applyProxyOptions(options ...ProxyOption) proxyOption {
+@@ -265,6 +270,11 @@ func applyProxyOptions(options ...ProxyOption) proxyOption {
+ 
+ type ProxyOption func(opt *proxyOption)
+ 
++// WithTailscaleProfile is for top-level profiles committed by the executor.
++func WithTailscaleProfile(scope [32]byte) ProxyOption {
++	return func(opt *proxyOption) { opt.tailscaleScope = &scope }
++}
++
+ func WithDialerForAPI(dialer C.Dialer) ProxyOption {
+ 	return func(opt *proxyOption) {
+ 		opt.DialerForAPI = dialer
+diff --git a/config/config.go b/config/config.go
+index cc8c101..77171f3 100644
+--- a/config/config.go
++++ b/config/config.go
+@@ -1,6 +1,8 @@
+ package config
+ 
+ import (
++	"crypto/sha256"
++	"encoding/json"
+ 	"errors"
+ 	"fmt"
+ 	"net"
+@@ -877,6 +879,22 @@ func parseTLS(cfg *RawConfig) (*TLS, error) {
+ 	}, nil
+ }
+ 
++// The direct Tailscale transport also depends on profile-wide network
++// settings. An unrepresentable scope disables handoff without changing
++// parser acceptance. Never log input, derived keys or serialization errors.
++func tailscaleNetworkScope(cfg *RawConfig) [32]byte {
++	b, err := json.Marshal([]any{
++		cfg.Interface, cfg.RoutingMark, cfg.IPv6, cfg.TCPConcurrent, cfg.KeepAliveIdle,
++		cfg.KeepAliveInterval, cfg.DisableKeepAlive, cfg.DNS, cfg.Hosts, cfg.Tun,
++		cfg.IPTables, cfg.Experimental, cfg.TLS.CustomTrustCert, cfg.NTP,
++	})
++	if err != nil {
++		log.Warnln("[Tailscale] network settings cannot be compared, skipping handoff")
++		return [32]byte{}
++	}
++	return sha256.Sum256(b)
++}
++
+ func parseProxies(cfg *RawConfig) (proxies map[string]C.Proxy, providersMap map[string]P.ProxyProvider, err error) {
+ 	proxies = make(map[string]C.Proxy)
+ 	providersMap = make(map[string]P.ProxyProvider)
+@@ -899,8 +917,16 @@ func parseProxies(cfg *RawConfig) (proxies map[string]C.Proxy, providersMap map[
+ 	proxyList = append(proxyList, "DIRECT", "REJECT")
+ 
+ 	// parse proxy
++	var scope adapter.ProxyOption
+ 	for idx, mapping := range proxiesConfig {
+-		proxy, err := adapter.ParseProxy(mapping, adapter.WithTunnelForAPI(T.Tunnel))
++		options := []adapter.ProxyOption{adapter.WithTunnelForAPI(T.Tunnel)}
++		if mapping["type"] == "tailscale" {
++			if scope == nil {
++				scope = adapter.WithTailscaleProfile(tailscaleNetworkScope(cfg))
++			}
++			options = append(options, scope)
++		}
++		proxy, err := adapter.ParseProxy(mapping, options...)
+ 		if err != nil {
+ 			return nil, nil, fmt.Errorf("proxy %d: %w", idx, err)
+ 		}
+diff --git a/config/tailscale_profile_test.go b/config/tailscale_profile_test.go
+new file mode 100644
+index 0000000..ec6dcdb
+--- /dev/null
++++ b/config/tailscale_profile_test.go
+@@ -0,0 +1,76 @@
++//go:build with_gvisor && !no_tailscale
++
++package config
++
++import (
++	"context"
++	"errors"
++	"testing"
++
++	C "github.com/metacubex/mihomo/constant"
++)
++
++func TestTailscaleInbound_NetworkScope(t *testing.T) {
++	key := tailscaleNetworkScope(DefaultRawConfig())
++	if key == [32]byte{} || key != tailscaleNetworkScope(DefaultRawConfig()) {
++		t.Fatal("missing or unstable network scope")
++	}
++	for name, change := range map[string]func(*RawConfig){
++		"interface": func(c *RawConfig) { c.Interface = "different" },
++		"routing":   func(c *RawConfig) { c.RoutingMark++ },
++		"ipv6":      func(c *RawConfig) { c.IPv6 = !c.IPv6 },
++		"dns":       func(c *RawConfig) { c.DNS.Enable = !c.DNS.Enable },
++		"hosts":     func(c *RawConfig) { c.Hosts["example.invalid"] = "127.0.0.1" },
++		"tun":       func(c *RawConfig) { c.Tun.Enable = !c.Tun.Enable },
++		"trust":     func(c *RawConfig) { c.TLS.CustomTrustCert = []string{"fixture"} },
++	} {
++		t.Run(name, func(t *testing.T) {
++			c := DefaultRawConfig()
++			change(c)
++			if key == tailscaleNetworkScope(c) {
++				t.Error("network change ignored")
++			}
++		})
++	}
++	c := DefaultRawConfig()
++	c.Rule = []string{"MATCH,DIRECT"}
++	if tailscaleNetworkScope(c) != key {
++		t.Fatal("unrelated rule changed a direct transport")
++	}
++	c.Hosts["example.invalid"] = make(chan struct{})
++	if tailscaleNetworkScope(c) != [32]byte{} {
++		t.Fatal("unrepresentable network settings permitted reuse")
++	}
++}
++
++func TestTailscaleInbound_ParsedProfileIsInert(t *testing.T) {
++	home := C.Path.HomeDir()
++	C.SetHomeDir(t.TempDir())
++	defer C.SetHomeDir(home)
++	raw := DefaultRawConfig()
++	rule := map[string]any{"listen": ":19081", "target": "127.0.0.1:9090"}
++	raw.Proxy = []map[string]any{{
++		"type": "tailscale", "name": "candidate", "control-url": "http://127.0.0.1:1",
++		"inbounds": []any{rule},
++	}}
++	proxies, _, err := parseProxies(raw)
++	if err != nil {
++		t.Fatal("profile rejected")
++	}
++	p := proxies["candidate"]
++	if p == nil || p.Type() != C.Tailscale || !p.IsL3Protocol(nil) {
++		t.Fatal("missing proxy metadata")
++	}
++	ctx, cancel := context.WithCancel(t.Context())
++	cancel()
++	if _, err := p.DialContext(ctx, &C.Metadata{}); err == nil || errors.Is(err, context.Canceled) || err.Error() != "tailscale profile is not active" {
++		t.Error("candidate activated during parsing")
++	}
++	if err := p.Close(); err != nil {
++		t.Fatal("close pending profile")
++	}
++	rule["target"] = "example.invalid:9090"
++	if _, _, err := parseProxies(raw); err == nil {
++		t.Fatal("invalid profile accepted")
++	}
++}
+diff --git a/hub/executor/executor.go b/hub/executor/executor.go
+index 796face..cd58db8 100644
+--- a/hub/executor/executor.go
++++ b/hub/executor/executor.go
+@@ -13,6 +13,7 @@ import (
+ 
+ 	"github.com/metacubex/mihomo/adapter"
+ 	"github.com/metacubex/mihomo/adapter/inbound"
++	"github.com/metacubex/mihomo/adapter/outbound"
+ 	"github.com/metacubex/mihomo/adapter/outboundgroup"
+ 	"github.com/metacubex/mihomo/component/auth"
+ 	"github.com/metacubex/mihomo/component/ca"
+@@ -308,6 +309,7 @@ func updateHosts(tree *trie.DomainTrie[resolver.HostValue]) {
+ }
+ 
+ func updateProxies(proxies map[string]C.Proxy, providers map[string]P.ProxyProvider) {
++	outbound.ApplyTailscaleProfiles(tunnel.Proxies(), proxies)
+ 	tunnel.UpdateProxies(proxies, providers)
+ }
+ 
+@@ -530,6 +532,9 @@ func updateIPTables(cfg *config.Config) {
+ }
+ 
+ func Shutdown() {
++	mux.Lock()
++	outbound.ApplyTailscaleProfiles(tunnel.Proxies(), nil)
++	mux.Unlock()
+ 	listener.Cleanup()
+ 	tproxy.CleanupTProxyIPTables()
+ 	resolver.StoreFakePoolState()

@@ -6,6 +6,25 @@
 [私网监控面板](../../docs/PRIVATE-RUNTIME.md#私网监控面板)，遵循 [ADR-0012](../../docs/adr/0012-private-dashboard.md)。
 使用 Go 1.27.4 和官方 Tailscale v1.106.4，需在本目录单独构建。
 
+Linux 的 [Full 开发包](../../docs/PHASE3A-FULL.md) 另带固定补丁的系统核心。使用专用非 root 身份
+执行 `full-inspect NODE_ID TAILNET_ID`、`full-join ABSOLUTE_DIR SERVER_IP SERVER_NODE_ID TAILNET_ID [--https DOMAIN]`、
+`full-check ABSOLUTE_DIR` 与 `full-run ABSOLUTE_DIR`。新增 Linux Lite 可用 `lite-run ABSOLUTE_DIR --match-core`
+显式核对同核观测。以上模式仅支持私网。原读取端可用 `lite-collectors` 查找已批准的 `fc-` 来源，
+用 `lite-links` 和 `lite-history` 的 `--source` 读取。启动新核心前先核对[预检与回退步骤](../../deploy/full/README.md)。
+
+[Windows Full 开发套件](../../desktop/README.md)的监控程序用
+`-tags=ts_omit_logtail,observer_windows_full` 构建，仅开放同名的四个 `full-*` 命令。
+它要求增强核心和独立的用户私有目录。Windows Lite 安装和身份保留原样。
+仅已安装的桌面进程可以在本机以 `full-run --desktop` 启动它自己的采集子进程。
+该内部调用核对可执行文件、父进程、会话、管道端点、核心实例与本机节点。只读取当前用户
+已配对的默认 Full 配置。关闭输入结束本次采集，回传固定的单字节状态，不传原始事件或日志。
+普通命令行不能使用该参数。详见 [ADR-0029](../../docs/adr/0029-windows-desktop-monitor.md)。
+[Embedded](../../docs/PHASE3B-EMBEDDED.md) 使用 Linux Server 的
+`embedded-issue ABSOLUTE_DIR NODE_ID` 本机签发，待审批的 `ec-` 身份与 Lite、Full 分开。
+另可用 `embedded-bootstrap ABSOLUTE_DIR NODE_ID` 签发十分钟一次性邀请，
+用 `embedded-cancel ABSOLUTE_DIR INVITATION_ID` 取消尚未兑换的邀请。兑换后按 `ec-` 申请批准、拒绝或撤销。
+配置只写入专用目录的私有文件，不能作为网页下载内容或日志。只读用户可在批准后选择该来源。
+
 按 [T53/T76 的独立授权说明](../../docs/TUNNEL.md)，Linux `observer_web` 构建可选
 `origin-web-init ABSOLUTE_DIR HOST USERNAME` 和 `serve ABSOLUTE_DIR --origins`。
 Windows/Linux Lite 可单独选择 `lite-run ABSOLUTE_DIR --public-fallback HOST`。
@@ -42,7 +61,7 @@ Linux 服务账号可运行 `collector-target`、`collector-list` 和 `collector
 可追加 `--week` 或 `--range FROM TO`，起止时间用 RFC3339 整点，`--source AGENT_ID` 放在最后。
 `doctor ABSOLUTE_DIR` 校验实际通路，方案 C 可显式加 `--browser-dns`。`lite-diagnostics ABSOLUTE_DIR`
 汇总当前诊断，详见[运行手册](../../docs/PRIVATE-RUNTIME.md#基础诊断和自检)。
-旧版常驻采集器可以继续上报。首次打开已有监控库将备份并升级至版本 3，回退需要
+旧版常驻采集器可以继续上报。新版 Server 首次启动时将旧监控库备份至原版本并升级至 v4，采集授权库独立备份并升级至 v3。回退需要
 [一致状态备份](../../docs/SYSTEMD.md#更新停止和恢复)。
 
 按 [ADR-0011](../../docs/adr/0011-attended-service-pairing.md)，首次安装方案 A 时也可运行
@@ -89,6 +108,14 @@ Listener，覆盖共享节点拒绝、节点与地址变更、状态预检、方
 需要已登录官方 Tailscale 的 Windows 客户端、同一 Tailnet 新增临时节点的权限，
 以及允许本机访问该节点 TCP 8080 的访问策略。登录由操作者在本机默认浏览器完成。
 该命令每次会申请一个新节点，仅在有授权时运行。使用上面构建的程序。
+
+按 T40、AT12，临时接收端、迁移对端和服务端初始化共用登录状态提示。最初 1 分钟内需取得
+官方登录请求，包括首次读取本地状态的时间。交给浏览器或私密终端之后，继续使用原有总时限。
+程序只在阶段变化时显示提示。`Waiting for Tailscale login confirmation` 表示本地尚未确认登录，
+`Waiting for Tailscale device approval` 表示设备待批准，`Tailscale node starting` 表示节点启动中。
+`Tailscale status unavailable` 表示最近一次读取失败，不能据此判断用户是否批准。
+超时或取消时附带最后一次观测到的阶段。只在已交付登录请求并读到运行状态后进入身份复核，
+提示中不包含登录链接、原始错误或其他设备的信息。
 
 ```powershell
 ..\..\build\tsnetserver.exe live-check

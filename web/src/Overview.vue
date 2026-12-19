@@ -60,7 +60,7 @@ const monitor = computed(() => v.value.nodes.find(n => n.link?.observer_server))
         </ul>
       </div>
       <div class="chart-note"><CircleHelp/>
-        <span v-if="v.active.length">Lite → 业务对端，按本次选定路径计数。无法确认的中继归入未知。</span>
+        <span v-if="v.active.length">{{ v.mode }} → 业务对端，按本次选定路径计数。无法确认的中继归入未知。</span>
         <span v-else>暂无可统计的活跃业务链路。空闲和监控链路未计入。</span>
       </div>
     </section>
@@ -72,17 +72,21 @@ const monitor = computed(() => v.value.nodes.find(n => n.link?.observer_server))
       <template v-if="v.c">
         <a class="source" :href="nodeUrl(v.c.node_id)">
           <span class="icon-tile"><Laptop/></span>
-          <div><strong>{{ v.collectorName }}</strong><p>Lite · {{ v.c.os || '系统未知' }} · 被动采集</p></div>
+          <div><strong>{{ v.collectorName }}</strong><p>{{ v.mode }} · {{ v.c.os || '系统未知' }} · 被动采集</p></div>
           <NodeStatus :node="v.nodes[0]!"/><ChevronRight/>
         </a>
         <dl class="status-lines">
           <div><dt><Radio/>最近采样</dt><dd :title="timeText(v.c.sampled_at, true)">{{ age(v.c.sampled_at, v.now) }} <span>· {{ v.freshness }}</span></dd></div>
           <div><dt><Cpu/>采样时缓存</dt><dd>{{ caches[v.c.cache] }}</dd></div>
+          <div v-if="v.mode === 'Embedded'"><dt><Network/>底层拨号</dt><dd>
+            <template v-if="v.underlay">出站累计 {{ v.underlay.total_dials }} 次 · 失败 {{ v.underlay.failed_dials }} 次</template>
+            <template v-else>暂无当前统计</template>
+          </dd></div>
           <div><dt><Server/>Observer Server</dt><dd>{{ error ? '读取失败' : '上次读取成功' }}</dd></div>
           <div><dt><Unplug/>DERP Manager</dt><dd class="subtle">未接入</dd></div>
         </dl>
       </template>
-      <div v-else class="empty"><Radio/>等待 Lite 注册</div>
+      <div v-else class="empty"><Radio/>等待采集器注册</div>
     </section>
   </div>
   <section class="panel preview">

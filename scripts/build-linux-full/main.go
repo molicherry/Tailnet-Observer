@@ -1,0 +1,123 @@
+// Command build-linux-full replays the pinned Tailscale patch chain in a
+// disposable tree. It neither installs services nor touches a running daemon.
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io/fs"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"runtime"
+	"time"
+
+	"github.com/molicherry/Tailnet-Observer/scripts/internal/pinned"
+)
+
+const (
+	integration = pinned.Integration
+	upstream    = pinned.OfficialModule
+	revision    = pinned.OfficialRevision
+	moduleSum   = pinned.OfficialSum
+	toolchain   = pinned.OfficialGo
+)
+
+var patches = pinned.OfficialPatches()
+
+func main() {
+	race := flag.Bool("race", false, "also run the two patched packages' Observer tests under the native race detector")
+	transfer := flag.String("transfer-dir", "", "stage the kit and 2 MiB transport volumes in a new named directory under build")
+	lab := flag.String("lab-dir", "", "only build offline Linux test binaries in a new directory under build")
+	flag.Parse()
+	if flag.NArg() != 0 || (*lab != "" && (*race || *transfer != "")) {
+		flag.Usage()
+		os.Exit(2)
+	}
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
+	var err error
+	if *lab != "" {
+		err = buildLab(ctx, *lab)
+	} else {
+		err = build(ctx, *race, *transfer)
+	}
+	cancel()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "build Linux Full:", err)
+		os.Exit(1)
+	}
+}
+
+func extract(ctx context.Context, archive, dest, want string) error {
+	return pinned.Extract(ctx, archive, dest, upstream, want)
+}
+
+func build(parent context.Context, race bool, transfer string) (err error) {
+	ctx, cancel := context.WithTimeout(parent, 45*time.Minute)
+	defer cancel()
+	if runtime.Version() != toolchain {
+		return fmt.Errorf("use %s for the pinned upstream", toolchain)
+	}
+	if err := os.Mkdir("build", 0755); err != nil && !errors.Is(err, fs.ErrExist) {
+		return err
+	}
+	info, err := os.Lstat("build")
+	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return errors.New("expected a local build directory")
+	}
+	output := filepath.Join("build", kitName)
+	if transfer != "" {
+		output, err = transferTarget("build", transfer)
+		if err != nil {
+			return err
+		}
+	}
+	work, err := os.MkdirTemp("build", "full-")
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, os.RemoveAll(work)) }()
+	src := filepath.Join(work, "core")
+	fmt.Println("Verifying", upstream, "and applying", len(patches), "patches")
+	if err := pinned.StageOfficial(ctx, src); err != nil {
+		return err
+	}
+	if err := pinned.PatchOfficial(ctx, src); err != nil {
+		return err
+	}
+	args := []string{"test", "-mod=readonly", "-count=1", "-tags=ts_omit_logtail,observer_full", "-run", "^TestObserver"}
+	env := []string{"CGO_ENABLED=0"}
+	if race {
+		args = append(args, "-race")
+		env = []string{"CGO_ENABLED=1"}
+	}
+	if err := pinned.Run(ctx, src, env, nil, os.Stdout, "go", append(args, "./wgengine/magicsock", "./ipn/localapi")...); err != nil {
+		return err
+	}
+	linux := []string{"GOOS=linux", "GOARCH=amd64", "GOAMD64=v1", "CGO_ENABLED=0"}
+	bin, err := filepath.Abs(filepath.Join(work, "bin"))
+	if err != nil {
+		return err
+	}
+	if err := os.Mkdir(bin, 0755); err != nil {
+		return err
+	}
+	for _, b := range []struct{ name, dir, pkg, tags string }{
+		{"tailscaled", src, "./cmd/tailscaled", "ts_omit_logtail,observer_full"},
+		{"tailscale", src, "./cmd/tailscale", "ts_omit_logtail"},
+		{"observer-agent-full", integration, ".", "ts_omit_logtail"},
+		{"observer-migrate", ".", "./cmd/observer-migrate", "ts_omit_logtail"},
+	} {
+		ld := "-s -w"
+		if b.dir == src {
+			ld += " -X tailscale.com/version.shortStamp=1.106.4 -X tailscale.com/version.longStamp=1.106.4-observer-full -X tailscale.com/version.gitCommitStamp=" + revision
+		}
+		fmt.Println("Building Linux amd64", b.name)
+		if err := pinned.Run(ctx, b.dir, linux, nil, os.Stdout, "go", "build", "-mod=readonly", "-trimpath", "-buildvcs=false", "-tags="+b.tags, "-ldflags="+ld, "-o", filepath.Join(bin, b.name), b.pkg); err != nil {
+			return err
+		}
+	}
+	return pack(ctx, work, src, bin, output, transfer != "")
+}

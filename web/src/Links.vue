@@ -61,7 +61,7 @@ function curve(index: number) {
         <label class="select"><select v-model="filters.path" aria-label="选定路径">
           <option value="">全部路径</option><option value="known">活跃 · 路径已知</option>
           <option value="direct_ipv4">直连 IPv4</option><option value="direct_ipv6">直连 IPv6</option>
-          <option value="peer_relay">Peer Relay</option><option value="unknown">活跃 · 路径未知</option>
+          <option value="peer_relay">Peer Relay</option><option v-if="view.mode !== 'Lite'" value="derp">DERP</option><option value="unknown">活跃 · 路径未知</option>
         </select></label>
         <label class="link-recent"><input type="checkbox" v-model="filters.recent">近 30 秒有路径观测</label>
         <button class="text-link" @click="reset">清除筛选</button>
@@ -80,7 +80,7 @@ function curve(index: number) {
       </div>
       <div v-else-if="!matrix" class="link-map" role="group" aria-label="从采集端到业务对端">
         <a class="link-source" :href="nodeUrl(source.id)">
-          <span><Laptop/>Lite 采集端</span>
+          <span><Laptop/>{{ view.mode }} 采集端</span>
           <strong class="truncate" :title="source.name">{{ source.name }}</strong>
           <span class="truncate mono">{{ source.ips[0] || source.id }}</span>
           <NodeStatus :node="source"/>

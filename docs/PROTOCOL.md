@@ -109,7 +109,10 @@
   - 解压后 JSON 解码硬上限：`MaxUncompressedBatchBytes = 4 MiB`（`4 << 20`，`DecodeBatchJSON` 通过 `io.LimitReader` 防护 zip-bomb 放大）；
   - 单字段长度上限：`MaxFieldLength = 4096` 字节（UTF-8 安全截断 + `RedactSecrets` 脱敏）；
   - 单 Agent 持续上报配额：`MaxAgentEventsPerSec = 100`；
-  - 客户端本地缓冲默认/硬限额：`DefaultMemoryQueueEvents = 1024`（上限 `16384`）、`DefaultDiskSpoolBytes = 64 MiB`、`DefaultDiskSpoolRetention = 24h`。
+  - 客户端本地缓冲采用 `DefaultMemoryQueueEvents = 1024`（上限 `16384`）、`DefaultDiskSpoolBytes = 64 MiB`、`DefaultDiskSpoolRetention = 24h`。
+    私网 SQLite 队列同时约束每个目标的载荷与事务提交后的主文件大小。临时回滚日志另计。
+    过期或容量淘汰从最老完整批次开始，当前可存储的快照标为 `degraded_dropped`。
+    见 [ADR-0025](adr/0025-outbox-file-limit.md)。
 - **配置解耦模型（`pkg/protocol/config.go`、`T81` / `AT35`）**：
   - `EmbeddedTailscaleConfig` 将 `Observer` 与 `Inbounds` 正交隔离：`observer.enabled: false` 不影响入站转发校验与生效；未配置 `inbounds` 不影响观测运行。
   - `InboundForwardRule` 强制限定 TCP、合法端口、字面量回环目标（`127.0.0.0/8` 或 `[::1]`，拒绝域名及 FakeIP/CGNAT/LAN/公网），禁止 `allow_lan` 与 `listen_funnel`。
@@ -144,7 +147,7 @@
 原配对保留一个 Lite 实例和独立查询身份。常驻模式可按 8.5 节增加已批准的只写实例。宿主必须提供可信对端查询函数，按连接地址验证节点。请求须符合绑定的 Host、A/C 模式和独立 Bearer 凭据。来源转发头不能用于身份判定。
 
 - 注册接受至多 8 KiB 的 JSON [Registration](../pkg/protocol/registration.go)，字段为 `schema_version`、`agent_id`、`instance_id`、`target_namespace_key`、`binding`。绑定一致的重复注册幂等返回 204。凭据摘要由宿主提供，数据库不写入凭据。
-- 批次仅接受 v1 被动 Lite 快照，事件数组须为空，身份、实例及目标命名空间须匹配注册授权。线上报文上限 1 MiB，支持 gzip，解压上限 4 MiB。每次上报至少消耗一个配额。事务提交后返回 200 和 `BatchAck`。同一键重复投递不刷新接收时间，内容冲突返回 409。
+- 本节的 Lite 批次仅接受 v1 被动快照，事件数组须为空（Full 见 8.7），身份、实例及目标命名空间须匹配注册授权。线上报文上限 1 MiB，支持 gzip，解压上限 4 MiB。每次上报至少消耗一个配额。事务提交后返回 200 和 `BatchAck`。同一键重复投递不刷新接收时间，内容冲突返回 409。
 - 节点接口返回当前 Tailnet 的记录数组，包含 `agent_id`、`instance_id`、`node_id`、`snapshot` 和 `received_at`。注册后尚无可用快照时后两项为 null。Agent 凭据不能用于查询。
 
 ### 8.1 常驻 Lite 采样时间与补传（T17、T35、T67、T77、AT06、AT14）
@@ -238,9 +241,14 @@ WhoIs 不等于读取节点的请求。静态资源同样检查私网身份。We
 | `aggregated`、`finding` | 可选。是否使用小时汇总及是否有适用的单向历史诊断 |
 | `change_count`、`changes` | 窗口内观察到的路径切换总数及最近 100 条，按时间升序。每条含 `from`、`to`、`previous`、`at` 和可空的 `return_after_ms` |
 
-仅处理带完整采样元数据的常驻 Lite。保留原始 `captured_at`、`received_at` 和选定路径证据时间。
+本节定义带完整采样元数据的常驻 Lite 时长统计。Full 扩展见 8.7。保留原始 `captured_at`、`received_at` 和选定路径证据时间。
 已通过报文时间边界检查但采样领先接收超过 30 秒的帧保留回执，隔离出当前状态与区间累计。
 小幅领先的历史帧须等服务端时间到达后才能参与统计。送达滞后不等于时钟偏差。
+原始历史保留请求的精确 UTC 边界。原始采样及选路记录包含查询末端，流量增量要求
+两次采样均在窗口内。探测与时间桶左闭右开。时长按相对窗口起点的毫秒偏移分桶，
+整时归档仍按 UTC 小时处理。Web 校验保留原始 UTC 的小数秒精度，图表显示到毫秒。
+Embedded 在同进程内按同一采样时刻计算事件的单调偏移，保留原始 UTC，不传输本地
+时钟参考值。详见 [ADR-0040](adr/0040-embedded-sample-clock.md)（T37、T77、T78、AT06）。
 
 连续区间要求启动和会话一致、序号相邻、无丢弃标记、单调与挂钟间隔均在 (0, 60 秒) 内且相差
 至多 1 秒。单调时长按毫秒取整，裁剪到实测时间界限和桶边界。两端路径一致且证据在区间结束时
@@ -253,7 +261,7 @@ WhoIs 不等于读取节点的请求。静态资源同样检查私网身份。We
 `/range/{start}/{end}`。后者使用规范十进制 Unix 秒，按 UTC 整点对齐，最多 365 天，
 不允许未来窗口。来源选择、角色和限速对所有时段一致。原始查询至多读取最近 4,096 帧，
 超过一天时至多 24,576 帧，包含窗口前至多 60 秒内的相邻证据。读取超时 8 秒。
-监控库版本 3 保留最多 7 天、全局最多 1,228,800 帧。状态及路径时间合计超过 32 KiB 的帧
+自监控库版本 3 起，保留最多 7 天、全局最多 1,228,800 帧。状态及路径时间合计超过 32 KiB 的帧
 仅保留缺口。重复回执不会增加样本。完整 UTC 小时结束后再等待一份样本有效期进行汇总，
 修订号变化将使旧任务失效。每来源每小时至多 512 帧、512 个可见对端、4 MiB 输入与
 4 MiB 序列化汇总，超限标记缺口。窗口起点早于原始保留期时统一使用已完成的小时汇总，
@@ -315,16 +323,19 @@ Tailnet 内的一致性检查，不能替代双方的 WhoIs、路由和方案 C 
 不得重开。撤销与授权写入的最后一次校验串行。请求冲突返回 409，限额 429，非活动来源
 查询返回 404。不同 Agent 单独计算上传速率。浏览器会话和历史读限额仍按 8.2、8.3 节执行。
 
-快照的 `links[].reverse` 只在目标有生效 Lite 且该实例可见当前源时存在。对象使用 8.4 节的
+快照的 `links[].reverse` 只在目标有生效采集器且该实例可见当前源时存在。对象使用 8.4 节的
 出向字段，`target` 指回当前源。独立校验采样和路径时效，不能按名称合并、相加时长或对称补齐。
 查询时只保留所选来源的完整邻接表及其余各来源指回该节点的记录。历史帧仍共享全库上限。
-撤销后旧实例退出视图，不删除原始数据。Full 与 Embedded 的重叠核心仲裁及计数器去重仍待完成。
+撤销后旧实例退出视图，不删除原始数据。Lite 与 Full 的共存见 8.7。Embedded 的直接授权和一次性引导见 8.8。
 
 ### 8.6 私网授权与受限 Tunnel（T17、T39、T40、T53、T54、T76、AT13、AT23、AT29）
 
 适用 [ADR-0020](adr/0020-tunnel-origins.md)。私网 `POST /api/v1/telemetry/fallback`
 仅在服务进程显式允许加载 Origin 配置时注册。要求已登记的写身份、匹配的 WhoIs 和
-当前启用的上报域名。请求为不超过 512 字节、不压缩、仅有一个 `host` 字段的 JSON。
+当前启用的上报域名。请求为不超过 512 字节、不压缩、仅有一个字段的 JSON。
+普通 Lite 发送 `host`。按 [ADR-0037](adr/0037-embedded-protected-fallback.md)，
+Embedded 仅可发送 `embedded_host`，且必须有独立授权和宿主保护。两种键不能混用。
+Full 和有核心关联的 Lite 不允许经公网写入。
 值为客户端指定的规范 DNS 名称，不接受 URL、端口、重定向或路径。拒绝 Cookie 与跨源请求。
 每分钟最多处理 120 个签发请求。
 
@@ -342,3 +353,84 @@ Tailnet 内的一致性检查，不能替代双方的 WhoIs、路由和方案 C 
 会话查询、只读快照及单向历史。会话 Cookie 为 `__Host-observer_tunnel_web`，必须为
 Secure、HttpOnly、SameSite=Strict、Path=/。无初始设置、授权、管理或机器接口。
 公开快照不含加入目标和待审请求。部署前提与撤销流程见 [Tunnel 说明](TUNNEL.md)。
+
+### 8.7 Full 私网扩展（T17–T26、T35、T40、T54、T66–T68、T77、T78）
+
+[ADR-0021](adr/0021-linux-full-telemetry.md) 约束的 v1 扩展，须先升级 Server。
+`POST /api/v1/collectors/full/verify` 与 `POST /api/v1/collectors/full/request` 使用 8.5 的请求结构，
+模式分别参与目标证明、身份派生与授权。Full 的 Agent 和实例为 `fc-` 与 `fi-` 加 32 位小写十六进制，
+Lite 的 `lc-`、`li-` 保持不变。管理接口按模式接受相应标识，Embedded 授权另见 8.8。
+同一新增节点的两种模式可各批准一份，分开注册、撤销、排队与上报。授权以服务端记录为准。
+原读取端权限不转移。8.6 的公网读接口排除 Full，备用投递不接受 Full 或带 `core_ref` 的 Lite。
+
+- 固定上游的 `agent-full` 被动快照按系统限制版本。Linux 使用 `linux`、`full-1`，Windows 见 8.9。
+  `node.core` 含运行标识 `source_id`、
+  可选的 `event_gap` 和按当前可见对端稳定 ID 索引的 `peers`。每项含正整数 `generation`、`selected` 及
+  `paths`。四个必需键为 `direct_ipv4`、`direct_ipv6`、`peer_relay`、`derp`。
+  每条路径显式携带无符号 64 位 `tx_bytes`、`rx_bytes`、`tx_packets`、`rx_packets` 累计值。
+  未见计数时省略该对端。选择路径和实际流量独立，不能按选路分摊流量。
+- 上限 512 个可见对端，每批最多 100 次选路变化。使用 `path.selected`、`path.changed`、
+  `path.degraded`、`path.recovered`，只含观测到的变化，原因未知。事件不可晚于本次捕获，
+  相距小于 60 秒。批次键序号为末事件序号，事件连续递增，空心跳单占一个序号。
+  同一会话重复投递复用回执，内容冲突和重叠区间返回 409。重试不移动观测窗口。
+- Linux 追加 Lite 可选择 `--match-core`，仅携带 `node.core_ref`，无计数、无事件。
+  来源可标记 `mode`，旧 Lite 缺省兼容。链接的 `core: true` 表示核心观测，模式区分 Full 与 Embedded。一个方向有多个来源时
+  `selection.observations` 返回各自的 Agent、模式、路径和观测有效时间。运行标识相同且方向一致
+  才允许 `comparable`，仅有效证据可产生 `preferred`、`outcome`。冲突保留双侧证据。
+  不改变用户选择的历史来源。反向只采纳对端自身观测。公开投影不输出原始核心标识。
+- 最近 7 天内的原始 Full 历史增加 `traffic`。`paths` 按上述四类顺序给出区间增量合计，
+  字节和包数以十进制字符串编码。无完整区间返回空数组。`intervals`、`covered_ms`、
+  `breaks`、`resets`、`event_gaps` 分别描述有效区间、覆盖毫秒、不连续次数、计数异常及事件缺口。
+  `events` 按事件发生时间升序返回最近 100 项，`events_limited` 标明截断或采样受限。
+  窗口边缘不按比例分配流量。计数器源、会话、启动或对端世代变化均重建基线。
+  跨出原始保留期的聚合查询仅返回时长，不补造流量或切换记录。
+
+### 8.8 Embedded 私网扩展（D07、T31–T40、T66、T73、T78、AT08–AT10）
+
+按 [ADR-0023](adr/0023-embedded-private-writer.md)，先升级读取端和私网服务端。服务端本机
+`embedded-issue` 生成独立的私有配置和待批记录。授权库仅保存派生上报凭据的摘要。
+沿用 8.5 的逐条批准、拒绝、撤销，Agent、实例为 `ec-`、`ei-` 加 32 位小写十六进制。
+公网只读 Web 排除 Embedded，备用上报独立按 8.6 授权。不得把私有文件、直接令牌、摘要或内部标识做成网页下载。
+
+- `POST /api/v1/collectors/embedded/verify` 仅允许私网无凭据随机挑战，单一 `value` 字段。
+  应答 `proof` 按当前服务端、WhoIs 来源节点与 Embedded 域计算，详见
+  [身份派生](../internal/ingest/collector.go)。直接签发仅限本机。令牌校验及密钥分离
+  见[直接绑定](../internal/ingest/embedded.go)。使用原出站核对稳定身份、IP 与挑战，凭据只经
+  已核对连接发送给指定目标，A/C 不互相回退。
+- [ADR-0036](adr/0036-embedded-enrollment.md) 的两条私网 POST 均先核对挑战、WhoIs 和目标，
+  沿用 8.5 的单字段 `value`、大小与速率限制。`embedded-bootstrap` 签发的邀请绑定节点，十分钟内可用一次。
+  `/api/v1/collectors/embedded/bootstrap` 使用引导证明作为 Bearer，`value` 为设备新生成的
+  上报凭据 SHA-256 小写十六进制摘要。事务同时消费邀请并创建待批记录，拒绝重复兑换。
+  `/api/v1/collectors/embedded/bootstrap-state` 用机器凭据作为 Bearer，
+  `value` 为机器命名空间键、一个点和原邀请 ID（`eb-` 加 32 位小写十六进制）。
+  成功只返回 `agent_id` 和 `state`。兑换响应为 `pending`，查询为 `missing`、`pending` 或 `active`。
+  仅 `active` 可以上报。丢失回执时先查询，失去凭据时撤销旧申请后重新签发，禁止从公网申请或查询。
+- 仅接收已授权的 `agent-embedded`、`embedded-1` 和固定 MetaCubeX revision。允许 Android、
+  Linux 和 Windows 的被动采样及自适应诊断。核心计数与切换使用 8.7 的字段。另要求 `node.underlay`
+  仅含与快照同一时刻的 `sampled_at`、累计 `total_dials` 及其子集 `failed_dials`。拒绝原始
+  拨号记录、错时计数、其他模式的实例和超出声明的能力。拨号数与业务包、RTT、丢包率分开。
+- 私网快照仅在新鲜窗口提供 `collector.underlay`。反向边的 `mode: agent-embedded`
+  使同节点上不同来源独立过期。没有新鲜证据时不借用其他采集器的心跳。
+
+#### 主动测量（D05、T65、T79、AT31）
+
+依据 [ADR-0038](adr/0038-embedded-adaptive.md)，`probe.completed` 仅随声明主动 RTT 能力的
+Adaptive Embedded 核心批次上送。目标须属于当前观测，不得指向采集器自身或 Observer Server。
+沿用来源、会话、核心、观测时间和递增序号校验。事件来源 `probed`，不携带路径切换对象、地址、报错或自由文本。
+
+- `reason_code` 限 `direct_to_derp`、`high_rtt` 和 `focus`。`attributes` 恰好五个字符串。
+  `method` 固定为 `disco`，`attempt` 为 1 到 3（重点测量只能为 1），`hourly_session` 为 1 到 12，
+  `path` 表示测量路径，`outcome` 限 `received`、`timeout`、`unavailable`、`canceled`。
+- 仅收到回包时可报告正数且不超过 3000 的 `rtt_ms`。无结果时路径未知、延迟缺失。
+  链路历史以 `probes` 返回选定来源和方向最多 256 条最近原始尝试，按时间升序，
+  截断时 `probes_limited` 为真。历史中无延迟显示为空，超时不填 0。
+  不据此生成业务选路、持续时间、流量、反向证据或聚合归档 RTT。
+
+### 8.9 Windows Full（D03、T18、T25、T28、T36、T40、T54、T66、T78）
+
+按 [ADR-0024](adr/0024-windows-full-local.md) 复用 8.7 的核验、申请、审批和上报接口。
+仅在 Windows 的增强核心能提供本机只读帧时，以 `windows`、`agent-full`、`full-windows-1`
+组合上报。错配系统、核心版本或能力时拒绝。Windows 和 Linux 沿用独立的运行世代与计数范围。
+没有核心帧时不能用普通客户端状态补齐。原版 Lite、Embedded 及旧服务端不会自动转为该模式。
+本机用户私有目录内的写入凭据使用 DPAPI 并绑定目录。桌面摘要不包含原始状态、节点清单和密钥。
+CLI 与开发包边界见[桌面说明](../desktop/README.md)。
