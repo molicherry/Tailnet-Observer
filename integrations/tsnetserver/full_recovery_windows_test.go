@@ -92,14 +92,14 @@ func TestDockerFullRecovery(t *testing.T) {
 	}()
 	wait, stop := context.WithTimeout(ctx, 8*time.Minute)
 	defer stop()
-	if awaitApprovalWith(wait, lc, func(link string) error {
+	if err := awaitApprovalWith(wait, lc, func(link string) error {
 		if err := openApproval(link); err != nil {
 			return err
 		}
 		fmt.Println("BROWSER OPENED FOR TEMPORARY OBSERVER-FULL-CHECK")
 		return nil
-	}) != nil {
-		t.Fatal("temporary official login incomplete")
+	}); err != nil {
+		t.Fatal("temporary official login incomplete", err)
 	}
 	st, err := s.Up(wait)
 	if err != nil {

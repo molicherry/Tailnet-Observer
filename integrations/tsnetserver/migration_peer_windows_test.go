@@ -492,14 +492,14 @@ func TestAttendedMigrationPeer(t *testing.T) {
 	}()
 	wait, end := context.WithTimeout(ctx, 8*time.Minute)
 	defer end()
-	if awaitApprovalWith(wait, lc, func(link string) error {
+	if err := awaitApprovalWith(wait, lc, func(link string) error {
 		if err := openApproval(link); err != nil {
 			return err
 		}
 		fmt.Println("BROWSER OPENED FOR OBSERVER-MIGRATE-PEER")
 		return nil
-	}) != nil {
-		t.Fatal("operator login not completed")
+	}); err != nil {
+		t.Fatal("operator login not completed", err)
 	}
 	st, err := s.Up(wait)
 	if err != nil {

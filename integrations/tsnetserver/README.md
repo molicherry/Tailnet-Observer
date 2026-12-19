@@ -109,6 +109,14 @@ Listener，覆盖共享节点拒绝、节点与地址变更、状态预检、方
 以及允许本机访问该节点 TCP 8080 的访问策略。登录由操作者在本机默认浏览器完成。
 该命令每次会申请一个新节点，仅在有授权时运行。使用上面构建的程序。
 
+按 T40、AT12，临时接收端、迁移对端和服务端初始化共用登录状态提示。最初 1 分钟内需取得
+官方登录请求，包括首次读取本地状态的时间。交给浏览器或私密终端之后，继续使用原有总时限。
+程序只在阶段变化时显示提示。`Waiting for Tailscale login confirmation` 表示本地尚未确认登录，
+`Waiting for Tailscale device approval` 表示设备待批准，`Tailscale node starting` 表示节点启动中。
+`Tailscale status unavailable` 表示最近一次读取失败，不能据此判断用户是否批准。
+超时或取消时附带最后一次观测到的阶段。只在已交付登录请求并读到运行状态后进入身份复核，
+提示中不包含登录链接、原始错误或其他设备的信息。
+
 ```powershell
 ..\..\build\tsnetserver.exe live-check
 ```

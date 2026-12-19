@@ -274,7 +274,7 @@ func TestAttendedInboundReload(t *testing.T) {
 		fmt.Println("FIELD CALLER APPROVAL")
 		return nil
 	}); err != nil {
-		t.Fatal("caller approval incomplete")
+		t.Fatal("caller approval incomplete", err)
 	}
 	st, err := caller.Up(auth)
 	if err != nil {

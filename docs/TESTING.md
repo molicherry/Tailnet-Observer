@@ -15,6 +15,14 @@
 分别描述合成数据与实机证据。AT01–AT06、AT12、AT14、AT24、AT30
 须按对应范围保留实机、对照、迁移和故障记录，继续使用下文第 3 节性能门槛。
 
+### 登录等待阶段的隔离检查
+
+依据 T40、AT12 和 AT33，在 `integrations/tsnetserver` 运行
+`go test -race -mod=readonly -tags=ts_omit_logtail -run '^TestApproval' .`。
+[模拟状态和时钟](../integrations/tsnetserver/approval_test.go)验证首次读取的时间限制、登录交付、
+设备待批、启动、读取失败、取消与脱敏。测试不打开浏览器或申请真实节点。
+实网仍须单独确认同一网络、目标身份、实际收发和注销。
+
 ### Linux 迁移的独立对端
 
 按 T22、T30、T40、T42 和 AT12，先做[断网试用到期检查](../test/phase3a/DEADLINE-2026-12-16.md)，
