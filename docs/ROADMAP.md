@@ -19,7 +19,7 @@
 | **Phase 0 技术验证** | 高风险原型与 ADR 冻结 | `G01–G08` 均有可复现证据或明确解决计划（已 `CONDITIONAL_EXIT`） |
 | **Phase 1 SDK 与协议** | `pkg/protocol`、`pkg/sdk`、幂等/时钟/仲裁/凭据隔离 | 统一 SDK 单元、`-race`、覆盖率与 AST 边界全部通过（**已完成，`ADR-0003`**） |
 | **Phase 2 Server + Lite** | `observer-server`、`observer-agent-lite`、Web/CLI、方案 A/C | [退出核对](PHASE2-EXIT-REVIEW.md)还需方案 A 在关闭官方 HTTPS 和 MagicDNS 的网络实测。Server-only、方案 C 和独立授权的 Tunnel 已通过本轮检查 |
-| **Phase 3A Full Linux/Docker** | `upstream/tailscale` 补丁、`observer-agent-full`、迁移工具 | [本地验证](PHASE3A-FULL.md)覆盖开发包与合成私网上报。[Docker 实测](../test/phase3a/DOCKER-2026-12-14.md)已确认 TUN 创建和空配置下的采集故障隔离。系统互通、深度观测对照、迁移回滚与性能仍待验证 |
+| **Phase 3A Full Linux/Docker** | `upstream/tailscale` 补丁、`observer-agent-full`、迁移工具 | [本地验证](PHASE3A-FULL.md)覆盖开发包与合成私网上报。[Docker 实测](../test/phase3a/DOCKER-2026-12-14.md)已验证私网上报、双链路历史、IPv4 直连和 DERP 计数，部分探测超时。IPv6 直连、Peer Relay、独立主机、迁移回滚、故障与性能对照仍待验证 |
 | **Phase 3B Mihomo / FlClash** | `upstream/mihomo` & `upstream/flclash`、订阅直配、Tailscale 入站转发（`T81`）、签名 APK | 未 root Android 实机测试、零 UI 变更核查与 `AT35` 通过 |
 | **Phase 3C Windows Full** | `desktop/`（Wails GUI + 服务 + `wintun.dll` 安装器） | Windows x64 完整验收门槛（`AT11`）通过 |
 | **Phase 4 DERP** | Survey、`observer-derp-manager`、`observer-derp-runner`、`T80` 回退 | `AT15–AT22`（`AT19` 留作 P1）、`AT31`、`AT32` 通过 |
