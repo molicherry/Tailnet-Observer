@@ -5,6 +5,9 @@
 依 [ADR-0021](adr/0021-linux-full-telemetry.md) 和 [验证方案](PHASE3A-FULL.md)，分别执行根模块、
 独立 Go 模块、上游补丁、Web 与浏览器测试。在根目录运行 `go run -mod=readonly ./scripts/build-linux-full -race`，
 再运行 `go test -mod=readonly -count=1 -tags=integration ./scripts/build-linux-full` 核实实际 ZIP。
+使用[慢链路分包传输](PHASE3A-FULL.md#慢链路分包传输)时，构建命令增加 `-transfer-dir NAME`，
+集成测试命令末尾增加 `-args -full-transfer-dir NAME`。它会验证同一目录中整包的内容、每卷的
+长度和原始字节区间、摘要清单及多余文件。省略参数只检查默认整包。
 [本地记录](../test/phase3a/LOCAL-2026-12-14.md) 仅覆盖开发环境。AT01–AT06、AT12、AT14、AT24、AT30
 须按对应范围保留实机、对照、迁移和故障记录，继续使用下文第 3 节性能门槛。
 

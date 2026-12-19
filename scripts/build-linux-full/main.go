@@ -37,13 +37,14 @@ var patches = []string{"0001-magicsock-observer-hooks.patch", "0002-linux-full-l
 
 func main() {
 	race := flag.Bool("race", false, "also run the two patched packages' Observer tests under the native race detector")
+	transfer := flag.String("transfer-dir", "", "stage the kit and 2 MiB transport volumes in a new named directory under build")
 	flag.Parse()
 	if flag.NArg() != 0 {
 		flag.Usage()
 		os.Exit(2)
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
-	err := build(ctx, *race)
+	err := build(ctx, *race, *transfer)
 	cancel()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "build Linux Full:", err)
@@ -153,7 +154,7 @@ func patch(ctx context.Context, src string) error {
 	return nil
 }
 
-func build(parent context.Context, race bool) (err error) {
+func build(parent context.Context, race bool, transfer string) (err error) {
 	ctx, cancel := context.WithTimeout(parent, 45*time.Minute)
 	defer cancel()
 	if runtime.Version() != toolchain {
@@ -165,6 +166,13 @@ func build(parent context.Context, race bool) (err error) {
 	info, err := os.Lstat("build")
 	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 		return errors.New("expected a local build directory")
+	}
+	output := filepath.Join("build", kitName)
+	if transfer != "" {
+		output, err = transferTarget("build", transfer)
+		if err != nil {
+			return err
+		}
 	}
 	work, err := os.MkdirTemp("build", "full-")
 	if err != nil {
@@ -210,5 +218,5 @@ func build(parent context.Context, race bool) (err error) {
 			return err
 		}
 	}
-	return pack(ctx, work, src, bin)
+	return pack(ctx, work, src, bin, output, transfer != "")
 }

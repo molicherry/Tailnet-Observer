@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"debug/buildinfo"
 	"debug/elf"
+	"flag"
 	"fmt"
 	"io"
 	"io/fs"
@@ -17,9 +18,19 @@ import (
 	"testing"
 )
 
+var transferSet = flag.String("full-transfer-dir", "", "check a named transfer set under build instead of the default kit")
+
 func TestBuiltFullKit(t *testing.T) {
 	root := filepath.Join("..", "..")
-	z, err := zip.OpenReader(filepath.Join(root, "build", "observer-full-linux-amd64.zip"))
+	dir := filepath.Join(root, "build")
+	if name := *transferSet; name != "" {
+		if !transferName.MatchString(name) || !filepath.IsLocal(name) {
+			t.Fatal("invalid transfer set name")
+		}
+		dir = filepath.Join(dir, name)
+		checkTransferSet(t, dir)
+	}
+	z, err := zip.OpenReader(filepath.Join(dir, kitName))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,6 +112,67 @@ func TestBuiltFullKit(t *testing.T) {
 	}
 	if len(expected) > 0 || manifest != checks.String() {
 		t.Fatalf("missing members or mismatched checksums: %v", expected)
+	}
+}
+
+// Compare every volume to the corresponding range of the exact canonical ZIP
+// undergoing the ELF, provenance and member checks above.
+func checkTransferSet(t *testing.T, dir string) {
+	t.Helper()
+	st, err := os.Lstat(dir)
+	if err != nil || !st.IsDir() || st.Mode()&os.ModeSymlink != 0 {
+		t.Fatal("expected a regular transfer directory")
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range entries {
+		if !file.Type().IsRegular() {
+			t.Fatal("only regular transfer files are allowed")
+		}
+	}
+	f, err := os.Open(filepath.Join(dir, kitName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := f.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	st, err = f.Stat()
+	if err != nil || st.Size() <= 0 || st.Size() > 999*volumeBytes {
+		t.Fatal("invalid transfer size")
+	}
+	parts := int((st.Size() + volumeBytes - 1) / volumeBytes)
+	if len(entries) != parts+2 {
+		t.Fatal("missing or extra transfer files")
+	}
+	buf := make([]byte, volumeBytes)
+	var sums strings.Builder
+	for i := 1; i <= parts; i++ {
+		name := fmt.Sprintf("full.zip.%03d", i)
+		path := filepath.Join(dir, name)
+		size := min(int64(volumeBytes), st.Size()-int64(i-1)*volumeBytes)
+		if part, err := os.Lstat(path); err != nil || part.Size() != size {
+			t.Fatalf("incorrect length for %s", name)
+		}
+		if _, err := io.ReadFull(f, buf[:size]); err != nil {
+			t.Fatal(err)
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil || !bytes.Equal(raw, buf[:size]) {
+			t.Fatalf("incorrect content for %s", name)
+		}
+		fmt.Fprintf(&sums, "%x  %s\n", sha256.Sum256(raw), name)
+	}
+	path := filepath.Join(dir, "TRANSFER.sha256")
+	if sum, err := os.Lstat(path); err != nil || sum.Size() != int64(sums.Len()) {
+		t.Fatal("missing or incomplete transfer manifest")
+	}
+	if got, err := os.ReadFile(path); err != nil || string(got) != sums.String() {
+		t.Fatal("incorrect transfer manifest")
 	}
 }
 

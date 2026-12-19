@@ -41,6 +41,40 @@ pwsh -NoProfile -File scripts/build-private-runtime.ps1
    `sha256sum -c SHA256SUMS`。包内的 `BUILD.txt` 可核对固定 commit、两个补丁摘要和组件版本。
    ZIP 未签名，正式发行需要完成 [T55/T56 审核](UPSTREAM.md)。
 
+### 慢链路分包传输
+
+若传输工具在回读整个 ZIP 时超时，先检查远端正式文件、大小和摘要。不要执行临时文件、
+覆盖目标或把已发送的字节数当成写入成功。也可以在构建时指定 `-transfer-dir` 和一个新目录名。
+此模式将整包、2 MiB 分卷和 `TRANSFER.sha256` 一起写到 `build/` 下的该目录，不替换默认整包。
+
+```sh
+go run -mod=readonly ./scripts/build-linux-full -race -transfer-dir full-check
+go test -mod=readonly -count=1 -tags=integration ./scripts/build-linux-full -args -full-transfer-dir full-check
+```
+
+1. 从可信构建机记录整包 SHA-256，通过独立渠道核对 `TRANSFER.sha256` 的内容。将清单与同一次
+   构建的 `full.zip.001` 起所有编号分卷传至专用空目录，每卷分别验证成功回执、大小和 SHA-256。
+   分卷是原始 ZIP 的连续字节段，只有最后一卷可能短于 2 MiB。无需同时上传整包。
+2. 在 Linux 目标目录用 `EXPECTED_SHA256` 指定构建机给出的整包摘要。确认目录中没有额外的分卷。
+   先按序重组到新文件，原始 ZIP 的整体摘要和解压后的 `SHA256SUMS` 均通过才使用套件。
+
+```sh
+set -eu
+: "${EXPECTED_SHA256:?set the trusted whole ZIP SHA-256}"
+export LC_ALL=C
+sha256sum -c TRANSFER.sha256
+set -C
+cat full.zip.[0-9][0-9][0-9] > observer-full-linux-amd64.zip
+printf '%s  observer-full-linux-amd64.zip\n' "$EXPECTED_SHA256" | sha256sum -c -
+mkdir -m 0700 kit
+unzip -nq observer-full-linux-amd64.zip -d kit
+cd kit
+sha256sum -c SHA256SUMS
+test -x bin/tailscaled
+test -x bin/tailscale
+test -x bin/observer-agent-full
+```
+
 ## 接入和读取
 
 按[包内说明](../deploy/full/README.md)选择空白 Linux 测试机或专用 Compose 项目。先确认独立救援通路、

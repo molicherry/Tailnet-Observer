@@ -90,7 +90,7 @@ func TestArchiveReproducibleAndPreservesLastKit(t *testing.T) {
 	temp := func() string { return filepath.Join(t.TempDir(), "part") }
 	var original []byte
 	for i := range 2 {
-		if err := archive(t.Context(), temp(), dest, members); err != nil {
+		if err := archive(t.Context(), temp(), dest, members, false); err != nil {
 			t.Fatal(err)
 		}
 		got, err := os.ReadFile(dest)
@@ -113,7 +113,7 @@ func TestArchiveReproducibleAndPreservesLastKit(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if err := archive(ctx, temp(), dest, members); !errors.Is(err, context.Canceled) {
+	if err := archive(ctx, temp(), dest, members, false); !errors.Is(err, context.Canceled) {
 		t.Fatal("canceled build published", err)
 	}
 	for _, list := range [][]member{
@@ -123,7 +123,7 @@ func TestArchiveReproducibleAndPreservesLastKit(t *testing.T) {
 		{{name: "missing", path: filepath.Join(path, "missing"), mode: 0644}},
 		{{name: "root", path: path, mode: 0644}},
 	} {
-		if err := archive(t.Context(), temp(), dest, list); err == nil {
+		if err := archive(t.Context(), temp(), dest, list, false); err == nil {
 			t.Fatal("invalid input accepted")
 		}
 		if got, err := os.ReadFile(dest); err != nil || !bytes.Equal(original, got) {

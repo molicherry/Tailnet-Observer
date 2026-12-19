@@ -25,7 +25,7 @@ type member struct {
 
 // Explicit manifest only. Never include the working directory, Go cache,
 // service state, local credentials, signing material or workstation paths.
-func pack(ctx context.Context, work, src, bin string) error {
+func pack(ctx context.Context, work, src, bin, output string, transfer bool) error {
 	var members []member
 	var info strings.Builder
 	fmt.Fprintf(&info, "Tailnet Observer Full, Linux amd64, development kit\nModified upstream %s\nBase commit %s\n%s\nToolchain %s\n", upstream, revision, moduleSum, toolchain)
@@ -67,11 +67,10 @@ func pack(ctx context.Context, work, src, bin string) error {
 		}
 		members = append(members, member{name, filepath.Join("deploy", "full", name), nil, mode})
 	}
-	const output = "build/observer-full-linux-amd64.zip"
-	return archive(ctx, filepath.Join(work, "kit.zip"), output, members)
+	return archive(ctx, filepath.Join(work, "kit.zip"), output, members, transfer)
 }
 
-func archive(ctx context.Context, tmp, dest string, members []member) error {
+func archive(ctx context.Context, tmp, dest string, members []member, transfer bool) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -86,7 +85,10 @@ func archive(ctx context.Context, tmp, dest string, members []member) error {
 		}
 		seen[key] = true
 	}
-	if st, err := os.Lstat(dest); err == nil && !st.Mode().IsRegular() {
+	if st, err := os.Lstat(dest); err == nil && (transfer || !st.Mode().IsRegular()) {
+		if transfer {
+			return errors.New("transfer destination already exists")
+		}
 		return errors.New("expected regular output file")
 	} else if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
@@ -113,6 +115,9 @@ func archive(ctx context.Context, tmp, dest string, members []member) error {
 	}
 	if err = errors.Join(err, z.Close(), f.Close(), ctx.Err()); err != nil {
 		return err
+	}
+	if transfer {
+		return publishTransfer(ctx, tmp, dest, hash.Sum(nil))
 	}
 	if err := os.Rename(tmp, dest); err != nil {
 		return err
