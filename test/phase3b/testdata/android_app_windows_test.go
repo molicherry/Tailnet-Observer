@@ -107,12 +107,16 @@ func TestMobileStagedLimits(t *testing.T) {
 }
 
 func TestMobileStagedReload(t *testing.T) {
-	runReload(t, nil)
+	runReload(t, nil, false)
 }
 
-func runReload(t *testing.T, device deviceCommand) {
+func TestMobileStagedActiveReload(t *testing.T) {
+	runReload(t, nil, true)
+}
+
+func runReload(t *testing.T, device deviceCommand, hold bool) {
 	t.Helper()
-	runLabWithDevice(t, "RELOAD", false, device)
+	runLabWithDevice(t, "RELOAD", false, device, hold)
 	if !t.Failed() {
 		fmt.Println("RELOAD verified=8 one_remote_peer=true shutdown=confirmed")
 	}
@@ -126,17 +130,102 @@ func TestIsolatedMobileLimits(t *testing.T) {
 
 func runLab(t *testing.T, label string, limits bool) {
 	t.Helper()
-	runLabWithDevice(t, label, limits, nil)
+	runLabWithDevice(t, label, limits, nil, false)
 }
 
 // Device execution is supplied only by the opt-in USB test. The normal
 // workstation suite cannot turn into a phone test via the environment.
 type deviceCommand func(context.Context, [4]int) *exec.Cmd
 
-func runLabWithDevice(t *testing.T, label string, limits bool, device deviceCommand) {
+// The echo handler waits only after matching all 4096 bytes. The test
+// goroutine commits the next profile before the handler can send a byte.
+type pendingEcho struct {
+	sequence int32
+	release  chan struct{}
+}
+
+func exchangeDuringReload(ctx context.Context, seq int, pending <-chan pendingEcho, call func(context.Context) error, commit func()) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	result := make(chan error, 1)
+	go func() { result <- call(ctx) }()
+	select {
+	case h := <-pending:
+		if h.sequence != int32(seq) || h.release == nil {
+			return errors.New("unexpected held request")
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		commit()
+		close(h.release)
+	case err := <-result:
+		return errors.Join(errors.New("exchange finished before reload"), err)
+	case <-ctx.Done():
+		return fmt.Errorf("waiting for held request: %w", ctx.Err())
+	}
+	select {
+	case err := <-result:
+		return err
+	case <-ctx.Done():
+		return fmt.Errorf("waiting for held response: %w", ctx.Err())
+	}
+}
+
+func TestMobileActiveReloadGuards(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		seq  int32
+		want bool
+	}{
+		{"early_response", 0, false},
+		{"wrong_sequence", 4, false},
+		{"response_lost", 2, true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+			defer cancel()
+			pending := make(chan pendingEcho)
+			done := make(chan struct{})
+			call := func(c context.Context) error {
+				defer close(done)
+				if test.seq == 0 {
+					return nil
+				}
+				h := pendingEcho{test.seq, make(chan struct{})}
+				select {
+				case pending <- h:
+				case <-c.Done():
+					return c.Err()
+				}
+				select {
+				case <-h.release:
+					return io.ErrUnexpectedEOF
+				case <-c.Done():
+					return c.Err()
+				}
+			}
+			committed := false
+			err := exchangeDuringReload(ctx, 2, pending, call, func() { committed = true })
+			if err == nil || committed != test.want || (test.want && !errors.Is(err, io.ErrUnexpectedEOF)) {
+				t.Fatal("broken exchange accepted or wrong commit order")
+			}
+			select {
+			case <-done:
+			case <-ctx.Done():
+				t.Fatal("interrupted exchange did not exit")
+			}
+		})
+	}
+}
+
+func runLabWithDevice(t *testing.T, label string, limits bool, device deviceCommand, hold bool) {
 	t.Helper()
-	if device != nil && (label != "RELOAD" || limits) {
-		t.Fatal("device outside reload fixture")
+	if (device != nil || hold) && (label != "RELOAD" || limits) {
+		t.Fatal("device or pending request outside reload fixture")
 	}
 	for _, name := range []string{"TS_AUTHKEY", "TS_AUTH_KEY", "TS_CONTROL_URL", "TS_CLIENT_ID", "TS_CLIENT_SECRET", "TS_ID_TOKEN", "TS_AUDIENCE"} {
 		t.Setenv(name, "")
@@ -184,12 +273,16 @@ func runLabWithDevice(t *testing.T, label string, limits bool, device deviceComm
 		t.Fatal("local peer startup")
 	}
 	var downloads, exchanges, requests, active atomic.Int32
+	var pending chan pendingEcho
+	if hold {
+		pending = make(chan pendingEcho)
+	}
 	challenge := make([]byte, 4096)
 	if _, err := rand.Read(challenge); err != nil {
 		t.Fatal("synthetic payload")
 	}
 	echo := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		requests.Add(1)
+		n := requests.Add(1)
 		active.Add(1)
 		defer active.Add(-1)
 		if r.URL.RequestURI() != "/echo" || r.Method != http.MethodPost || r.ContentLength != int64(len(challenge)) {
@@ -201,6 +294,23 @@ func runLabWithDevice(t *testing.T, label string, limits bool, device deviceComm
 			http.NotFound(w, r)
 			return
 		}
+		if pending != nil && (n == 2 || n == 4 || n == 6) {
+			h := pendingEcho{sequence: n, release: make(chan struct{})}
+			select {
+			case pending <- h:
+			case <-r.Context().Done():
+				return
+			case <-ctx.Done():
+				return
+			}
+			select {
+			case <-h.release:
+			case <-r.Context().Done():
+				return
+			case <-ctx.Done():
+				return
+			}
+		}
 		if n, err := w.Write(challenge); err == nil && n == len(challenge) {
 			exchanges.Add(1)
 		}
@@ -211,6 +321,8 @@ func runLabWithDevice(t *testing.T, label string, limits bool, device deviceComm
 	echo.Start()
 	defer echo.Close()
 	defer echo.CloseClientConnections()
+	// Unblock a pending reply before server teardown, including failed steps.
+	defer cancel()
 	echoPort := loopbackPort(t, echo)
 	profile := appProfile(controlPort, echoPort)
 	source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -327,16 +439,31 @@ func runLabWithDevice(t *testing.T, label string, limits bool, device deviceComm
 	}
 	for i := 0; i < count; i++ {
 		port := 26481 + i%2
-		if apply != nil && i > 0 && i%2 == 0 {
+		if apply != nil && !hold && i > 0 && i%2 == 0 {
 			apply(i / 2)
 		}
 		var measurement *atomic.Int64
 		if apply != nil {
 			measurement = new(atomic.Int64)
 		}
+		call := func(c context.Context) error {
+			return timedExchange(c, peer, address, port, challenge, measurement)
+		}
 		started := time.Now()
-		if err := timedExchange(ctx, peer, address, port, challenge, measurement); err != nil {
-			t.Fatalf("round %d: %v", i+1, err)
+		var exchangeErr error
+		crosses := hold && i%2 == 1 && i < 7
+		if crosses {
+			exchangeErr = exchangeDuringReload(ctx, i+1, pending, call, func() {
+				apply((i + 1) / 2)
+				if requests.Load() != int32(i+1) || exchanges.Load() != int32(i) || active.Load() < 1 {
+					t.Fatal("request did not stay pending through profile commit")
+				}
+			})
+		} else {
+			exchangeErr = call(ctx)
+		}
+		if exchangeErr != nil {
+			t.Fatalf("round %d: %v", i+1, exchangeErr)
 		}
 		if exchanges.Load() != int32(i+1) || len(controller.AllNodes()) != 2 {
 			t.Fatal("echo count or node count mismatch")
@@ -356,6 +483,9 @@ func runLabWithDevice(t *testing.T, label string, limits bool, device deviceComm
 			}
 			if !matched || downloads.Load() != 1 || requests.Load() != int32(i+1) {
 				t.Fatal("identity or request history changed")
+			}
+			if crosses {
+				fmt.Printf("HANDOFF exchange=%d applied=%d pending_at_commit=true echo_verified=true\n", i+1, (i+1)/2)
 			}
 		}
 	}

@@ -134,6 +134,15 @@ func (d *usbLab) bind(ctx context.Context, ports [4]int) error {
 }
 
 func TestMobileAndroidReload(t *testing.T) {
+	runUSBReload(t, false)
+}
+
+func TestMobileAndroidActiveReload(t *testing.T) {
+	runUSBReload(t, true)
+}
+
+func runUSBReload(t *testing.T, hold bool) {
+	t.Helper()
 	file, digest := pinnedMobileCore(t, usbCore)
 	adb := os.Getenv("OBSERVER_TEST_ADB_TOOL")
 	if !filepath.IsAbs(adb) || !strings.EqualFold(filepath.Base(adb), "adb.exe") {
@@ -192,7 +201,7 @@ func TestMobileAndroidReload(t *testing.T) {
 		fmt.Println("USB android_arm64=true digest_verified=true reverse_count=4")
 		line := "cd " + dir + " && export HOME=" + dir + " TMPDIR=" + dir + " && exec ./" + usbCore + " -test.run=^TestObserverMobileReload$ -test.timeout=105s"
 		return exec.CommandContext(child, adb, "-t", id, "shell", "-T", line)
-	})
+	}, hold)
 }
 
 // No device access. Simulate interrupted setup, foreign mappings and partial

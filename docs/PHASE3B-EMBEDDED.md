@@ -210,6 +210,16 @@ Android 平台和实际运行记录。再使用固定 FlClash 项目的原有打
 只有子进程成功退出才记为完成。此项不启动宿主控制监听、系统代理或 TUN，
 不能替代 Android 的后台、系统 VPN 或耗电验证。
 
+另选新输出目录，附加 `-HoldAcrossReload` 单独检查 [ADR-0035](adr/0035-inbound-profile-handoff.md)
+要求的原有连接交接。回显服务在第 2、4、6 次请求收齐并校验 4096 字节后暂不回复。
+调用端收到下一份配置的应用回执、确认对应请求仍在等待后才放行应答，随后在新配置下
+重新拨入第一条规则。测试必须收到 3 条顺序一致的 `HANDOFF` 回执和原有的 8 个完整回包。
+不增加预热请求，不改变拨号时限。默认的四组顺序对照仍需单独执行。
+
+```powershell
+.\test\phase3b\check-mobile-core.ps1 -Stage flclash-review -Output active-reload -HoldAcrossReload -Race
+```
+
 以上默认命令不操作设备。完整开发包实机实验另需获得授权，确认无其他 VPN，限制到测试应用并关闭系统代理。
 只对测试用四个临时回环端口建立独占 USB 反向映射，禁止覆盖已有映射。测试后只撤销本轮端口。
 实机选择 `TestIsolatedMobileApp` 或 `TestIsolatedMobileLimits`。只连接本次实验的合成配置、
@@ -224,6 +234,8 @@ Android 平台和实际运行记录。再使用固定 FlClash 项目的原有打
 模块缓存，沿用前面的阶段目录，每次指定未使用过的输出目录。第一条只交叉编译和模拟 USB 异常。
 第二条仅在已获准的 ARM64 测试机上执行，要求一台且仅一台已授权的 USB 设备，且没有已有的
 ADB 反向映射。工具不在 PATH 时，用 `-AdbTool` 指定受信任的 Android Platform Tools 中的 `adb.exe`。
+需要验证未完成的请求能跨过配置更新时，为第二条命令另选输出目录并加 `-HoldAcrossReload`。
+这会单独执行 8 次收发，使用同一份 ARM64 核心。仅改变测试对端发出应答的时机。
 
 ```powershell
 .\test\phase3b\check-mobile-core.ps1 -Stage flclash-review -Output arm-build -AndroidArm64

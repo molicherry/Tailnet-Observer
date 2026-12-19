@@ -9,6 +9,7 @@ param(
     [switch]$Race,
     [switch]$AndroidArm64,
     [switch]$RunOnDevice,
+    [switch]$HoldAcrossReload,
     [string]$AdbTool = 'adb.exe'
 )
 
@@ -73,6 +74,15 @@ try {
     if ($LASTEXITCODE) { throw 'Test control build failed' }
     $env:OBSERVER_TEST_STAGED_SHA256 = (Get-FileHash -LiteralPath $coreExe -Algorithm SHA256).Hash.ToLowerInvariant()
     $cases = @('TestMobileFixtureSelfCheck','TestMobileStagedCore','TestMobileStagedLimits','TestMobileStagedReload')
+    if ($HoldAcrossReload) {
+        $gate = @(& $hostExe '-test.v' '-test.timeout=20s' '-test.run=^TestMobileActiveReloadGuards$')
+        $gateCode = $LASTEXITCODE
+        $gate | Write-Output
+        if ($gateCode -ne 0 -or @($gate -cmatch '^--- PASS: TestMobileActiveReloadGuards ').Count -ne 1 -or
+            @($gate -cmatch '^\s*--- PASS: TestMobileActiveReloadGuards/').Count -ne 3) {
+            throw 'In-flight response checks failed'
+        }
+    }
     if ($AndroidArm64) {
         $env:OBSERVER_TEST_ADB_TOOL = $null
         $guards = @(& $hostExe '-test.v' '-test.timeout=30s' '-test.run=^TestMobileUSBGuards$')
@@ -88,13 +98,16 @@ try {
         $env:OBSERVER_TEST_ADB_TOOL = $adb
         $cases = @('TestMobileAndroidReload')
     }
+    if ($HoldAcrossReload) {
+        $cases = if ($RunOnDevice) { 'TestMobileAndroidActiveReload' } else { 'TestMobileStagedActiveReload' }
+    }
     foreach ($case in $cases) {
         $label = if ($case -eq 'TestMobileFixtureSelfCheck') { 'FIXTURE' } else { 'STAGED' }
         $timeout = if ($RunOnDevice) { '-test.timeout=240s' } else { '-test.timeout=120s' }
         $result = @(& $hostExe '-test.v' $timeout ("-test.run=^" + $case + '$'))
         $code = $LASTEXITCODE
         $result | Write-Output
-        if ($case -in @('TestMobileStagedReload','TestMobileAndroidReload')) {
+        if ($case -in @('TestMobileStagedReload','TestMobileAndroidReload','TestMobileStagedActiveReload','TestMobileAndroidActiveReload')) {
             if ($RunOnDevice -and (
                 $result -cnotcontains 'USB android_arm64=true digest_verified=true reverse_count=4' -or
                 $result -cnotcontains 'USB core_removed=true directory_removed=true reverse_count=0')) {
@@ -105,6 +118,18 @@ try {
                 @($result -cmatch '^RELOAD exchange=').Count -ne 8 -or
                 @($result -cmatch '^RELOAD round=').Count -ne 8) {
                 throw "$case did not finish successfully"
+            }
+            $handoffs = @($result -cmatch '^HANDOFF ')
+            if ($HoldAcrossReload) {
+                if ($handoffs.Count -ne 3) { throw 'Expected three active connections across reloads' }
+                foreach ($step in 1..3) {
+                    $number = 2 * $step
+                    if ($handoffs[$step - 1] -cne "HANDOFF exchange=$number applied=$step pending_at_commit=true echo_verified=true") {
+                        throw 'Missing ordered in-flight response across reload'
+                    }
+                }
+            } elseif ($handoffs.Count -ne 0) {
+                throw 'Unexpected in-flight reload in the sequential control'
             }
             foreach ($round in 0..3) {
                 foreach ($rule in 0..1) {
