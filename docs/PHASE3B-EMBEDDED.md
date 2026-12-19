@@ -17,8 +17,12 @@ AT08–AT10、AT24、AT30、AT33、AT35、G02、G03 和 [ADR-0023](adr/0023-embe
 [方案 A 真机复测](../test/phase3b/ANDROID-FOREGROUND-2026-12-16.md#第九次入网尝试)已验证专用测试包的注册、补传、去重、撤销和两端注销。
 
 按 [ADR-0042](adr/0042-android-device-eligibility.md)，G03 可继续使用这台已 root 的 Android 10 ARM64 手机。
-原版与增强版均以普通应用权限运行，分别记录安装方式和运行身份。常规 APK 通过原有订阅入口验证
-直配、独立令牌、A/C 上报和目标切换。接收端返回 503 的测试只覆盖服务端故障，真实断网恢复另测。
+原版与增强版均以普通应用权限运行，分别记录安装方式和运行身份。
+[常规核心开发 APK](../test/phase3b/ANDROID-SUBSCRIPTION-2026-12-17.md)已在原有订阅入口完成
+四次配置读取。更换和移除第二条入站规则后，对端核对了实际端口和节点身份。
+模拟控制服务下拒绝上报。官方 Tailnet 上同签名更新保留了节点身份。独立令牌直配注册成功，
+写入前收到 503 后未补传。修复后的实网入库、撤销、方案 C 和目标切换须另行核对。
+接收端返回 503 的测试只覆盖服务端故障，真实断网恢复另测。
 
 ## 在开发机复现
 
@@ -50,6 +54,9 @@ T32、T38、T44、T73、T81。顶层 `proxies` 中显式声明入站的 Tailscal
   TCP 连接仍能往返。变更规则时撤销整组旧监听、关闭现有转发，再绑定新规则。
 - 更新或移除监控时，旧任务先退出。后续采集只读取生效配置提供的目标与凭据。
   没有启用入站的普通出站继续惰性启动。删除出站或关闭执行器会释放入站节点。
+- [ADR-0043](adr/0043-ephemeral-outbound-reload.md) 将交接扩展到顶层 `ephemeral: true`
+  的直接出站。没有入站时，第一次使用前仍不启动。两次配置使用同一已就绪的临时出站时，
+  回收旧配置不会注销它。删除该出站或退出应用仍会触发临时节点关闭。
 - 状态目录、身份、出站参数、全局网络条件或信任证书变化时，不保留旧传输。
   自定义拨号链、启用多路复用的包装、未完成启动的实例、单独构造和动态提供者不承诺连续。
   退出进程或显式关闭后再打开也属于冷启动。
@@ -225,6 +232,18 @@ Android 平台和实际运行记录。再使用固定 FlClash 项目的原有打
 只有子进程成功退出才记为完成。此项不启动宿主控制监听、系统代理或 TUN，
 不能替代 Android 的后台、系统 VPN 或耗电验证。
 
+要从合成订阅源逐次下载配置并复核控制服务限制，使用独立的 `-Subscription` 模式。
+该模式只在 Windows 上运行，不能和 `-Delivery`、`-HoldAcrossReload` 或设备开关合用。
+先执行无入站的临时节点重载。三份配置依次省略、启用、移除监控，主动关闭已替换的旧包装器。
+对端须验证 5 次请求使用同一标识和公钥，核心在交接期间零注销，退出时注销一次。
+控制端仅通过标准输入交付随机路径，检查并发读取时只有一个请求能获得该阶段配置。
+随后先启用直配并变更一条入站端口，再禁用直配并恢复端口，最后移除第二条规则。
+每次核对回显和节点身份。模拟控制服务下，即使凭据已获批准也应保持零上报请求。
+
+```powershell
+.\test\phase3b\check-mobile-core.ps1 -Stage flclash-review -Output subscription-check -Subscription -Race
+```
+
 另选新输出目录，附加 `-HoldAcrossReload` 单独检查 [ADR-0035](adr/0035-inbound-profile-handoff.md)
 要求的原有连接交接。回显服务在第 2、4、6 次请求收齐并校验 4096 字节后暂不回复。
 调用端收到下一份配置的应用回执、确认对应请求仍在等待后才放行应答，随后在新配置下
@@ -276,7 +295,9 @@ D07、T39、T40、T65、T66、T73、T79 的短测通过 `-Delivery` 单独运行
 
 ```powershell
 .\test\phase3b\check-mobile-core.ps1 -Stage flclash-review -Output delivery-host -Delivery -Race
+.\test\phase3b\check-mobile-core.ps1 -Stage flclash-review -Output delivery-direct -Delivery -DirectToken -Race
 .\test\phase3b\check-mobile-core.ps1 -Stage flclash-review -Output delivery-device -Delivery -AndroidArm64 -RunOnDevice -Race
+.\test\phase3b\check-mobile-core.ps1 -Stage flclash-review -Output delivery-device-direct -Delivery -DirectToken -AndroidArm64 -RunOnDevice -Race
 ```
 
 [接收端](../test/phase3b/testdata/delivery_windows_test.go)在独立的用户态节点中运行私网服务，
@@ -285,6 +306,12 @@ D07、T39、T40、T65、T66、T73、T79 的短测通过 `-Delivery` 单独运行
 适配器仅编入测试程序。测试首先确认生产适配器仍拒绝实验控制地址，
 再用合成 YAML 验证一次性引导、待批授权、重点探测、引用凭据重启及撤销。
 注册材料来自本次测试服务，通过子进程标准输入传递，不需要真实账号、订阅或设备 VPN。
+
+加 `-DirectToken` 时，接收端先核对并批准本次合成手机的独立授权，测试程序仅接受直配凭据。
+首次启动和恢复积压时都走原代理解码器。不得访问引导兑换和状态查询接口。
+撤销后须由真实私网处理器拒绝首次注册并返回 401。继续运行写入器 34 秒，跨过下一采样时刻，
+任何额外请求都会失败。两个模式的结果按[独立令牌投递](../test/phase3b/ANDROID-SUBSCRIPTION-2026-12-17.md#合成网络的独立令牌投递)
+和[一次性引导](../test/phase3b/DELIVERY-2026-12-16.md)分别记录。
 
 第一批在写入前返回 HTTP 503。第二批先交给真实处理器入库，再把成功回执替换为 HTTP 503。
 两次重试均须保持原批次与内容摘要。比对第二批的两份回执，要求批次标识、幂等键和确认序号相同，

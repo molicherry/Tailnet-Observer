@@ -28,7 +28,7 @@ type track struct {
 
 var tracks = []track{
 	{"metacubex-tailscale", "github.com/metacubex/tailscale@v0.0.0-20260821153257-ff0ecd818181", "h1:hWsSSzuCHe+WvPV1zhoJ8gXTXbp/5nhpPKxtpqgIXu0=", []string{"0001-magicsock-observer-hooks.patch", "0002-embedded-journal.patch"}},
-	{"mihomo", "github.com/metacubex/mihomo@v1.19.34", "h1:+nkzw4xRehvk2ldLHMelXszd0ES1ysE/ArL92KPfQno=", []string{"0001-tailscale-observer-lifecycle.patch", "0002-tailscale-inbound-forwarding.patch", "0003-embedded-private-writer.patch", "0004-inbound-lifecycle.patch", "0005-inbound-profile-handoff.patch", "0006-synchronize-log-level.patch", "0007-embedded-enrollment-and-probes.patch", "0008-embedded-sample-clock.patch"}},
+	{"mihomo", "github.com/metacubex/mihomo@v1.19.34", "h1:+nkzw4xRehvk2ldLHMelXszd0ES1ysE/ArL92KPfQno=", []string{"0001-tailscale-observer-lifecycle.patch", "0002-tailscale-inbound-forwarding.patch", "0003-embedded-private-writer.patch", "0004-inbound-lifecycle.patch", "0005-inbound-profile-handoff.patch", "0006-synchronize-log-level.patch", "0007-embedded-enrollment-and-probes.patch", "0008-embedded-sample-clock.patch", "0009-ephemeral-profile-handoff.patch"}},
 }
 
 func main() {

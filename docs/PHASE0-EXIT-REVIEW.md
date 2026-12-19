@@ -48,6 +48,11 @@
 ### 3.3 Android 真机已具备，待补测常规 APK（`G03` 与 `AT35`）
 
 2026-12-17 更新。按 [ADR-0042](adr/0042-android-device-eligibility.md)，现有已 root 真机满足设备条件。
+[常规核心开发包](../test/phase3b/ANDROID-SUBSCRIPTION-2026-12-17.md)已在原配置入口完成订阅导入、
+更换和移除指定入站端口。模拟控制环境无上报。官方网络直配首轮接收端授权超时，
+第二轮两台节点获批，启动检查中断。补测时确认同签名更新保留了原身份，注册成功。
+首次上传在写入前遇到预设的 503，手机随后从节点视图中消失，未补传，入库 0 批。
+[临时出站重载修复](adr/0043-ephemeral-outbound-reload.md)已通过本机隔离对照，待真机实网复核。
 常规 APK 仍需以普通应用权限验证订阅导入后 `tsnet` 真实上报（`AT09`）、方案 A/C 含 `server_tailnet_ip` 绕过 FakeIP/DNS Rebinding（`AT10`）、`proxies[].inbounds` 反向访问手机回环服务且绕过 TUN（`AT35`）、息屏/Doze 保活与断连降级、换订阅后凭据队列隔离（`AT33`）。
 
 ### 3.4 Windows x64 宿主可用，缺完整客户端（阻塞 `G04` 与 `AT11`）

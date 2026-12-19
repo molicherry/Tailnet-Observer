@@ -1,6 +1,6 @@
 //go:build windows && integration && androidapp && ts_omit_logtail && observer_delivery
 
-// D04 / D07 / T39 / T40 / T66 / T73 / T79. Test-only invitation and
+// D04 / D07 / T39 / T40 / T66 / T73 / T79. Test-only credentials and
 // private receiver. No external control plane, account, subscription or
 // system VPN participates in this control.
 package mobileapp_test
@@ -42,8 +42,10 @@ import (
 	"tailscale.com/types/logger"
 )
 
-func TestMobileStagedDelivery(t *testing.T)  { runDelivery(t, nil) }
-func TestMobileAndroidDelivery(t *testing.T) { runDelivery(t, prepareUSBCore(t, true)) }
+func TestMobileStagedDelivery(t *testing.T)        { runDelivery(t, nil, false) }
+func TestMobileAndroidDelivery(t *testing.T)       { runDelivery(t, prepareUSBCore(t, true), false) }
+func TestMobileStagedDirectDelivery(t *testing.T)  { runDelivery(t, nil, true) }
+func TestMobileAndroidDirectDelivery(t *testing.T) { runDelivery(t, prepareUSBCore(t, true), true) }
 
 type labPeer struct {
 	server *tsnet.Server
@@ -86,7 +88,7 @@ func (p labPeer) identify(t *testing.T, phone string) func(context.Context, stri
 	}
 }
 
-func runDelivery(t *testing.T, device deviceCommand) {
+func runDelivery(t *testing.T, device deviceCommand, direct bool) {
 	for _, name := range []string{"TS_AUTHKEY", "TS_AUTH_KEY", "TS_CONTROL_URL", "TS_CLIENT_ID", "TS_CLIENT_SECRET", "TS_ID_TOKEN", "TS_AUDIENCE"} {
 		t.Setenv(name, "")
 	}
@@ -242,23 +244,42 @@ func runDelivery(t *testing.T, device deviceCommand) {
 		}
 	})
 	cfg.Collectors = access
-	token, ticket, err := ingest.IssueInvitation(ns, receiver.ip.String(), phone)
+	issue, role := ingest.IssueInvitation, "bootstrap-token"
+	if direct {
+		issue, role = ingest.IssueEmbedded, "token"
+	}
+	token, ticket, err := issue(ns, receiver.ip.String(), phone)
 	if err != nil {
-		t.Fatal("issue test invitation")
+		t.Fatal("issue synthetic credential")
 	}
 	defer token.Clear()
 	defer ticket.Bearer.Clear()
-	ref, err := access.InviteEmbedded(ctx, ns, phone, sha256.Sum256([]byte(ticket.Bearer.Value())), time.Now())
-	if err != nil {
-		t.Fatal("prepare test invitation")
+	digest := sha256.Sum256([]byte(ticket.Bearer.Value()))
+	ref := "-"
+	if direct {
+		state, err := access.RequestMode(ctx, ns, phone, digest, time.Now(), protocol.AgentModeEmbedded)
+		if err != nil || state != "pending" || !ingest.EmbeddedCollector(ticket.Agent) {
+			t.Fatal("issue pending direct grant")
+		}
+		rows, err := access.List(ctx, time.Now(), true)
+		if err != nil || len(rows) != 1 || rows[0].State != "pending" || rows[0].AgentID != ticket.Agent ||
+			rows[0].NodeID != phone || rows[0].InstanceID != ticket.Namespace.InstanceID ||
+			access.Decide(ctx, ticket.Agent, "approve", time.Now()) != nil {
+			t.Fatal("direct grant binding or approval")
+		}
+	} else {
+		ref, err = access.InviteEmbedded(ctx, ns, phone, digest, time.Now())
+		if err != nil {
+			t.Fatal("prepare test invitation")
+		}
 	}
 	h, err := server.NewPrivateHandler(db, cfg)
 	if err != nil {
 		t.Fatal("private receiver")
 	}
-	lab := &deliveryLab{t: t, access: access, handler: h, phone: phone, proof: sha256.Sum256([]byte("Bearer " + ticket.Bearer.Value()))}
+	lab := &deliveryLab{t: t, access: access, handler: h, phone: phone, direct: direct, proof: sha256.Sum256([]byte("Bearer " + ticket.Bearer.Value()))}
 	lab.start(t, ctx, receiver)
-	if _, err := fmt.Fprintln(input, receiver.id, receiver.ip.String(), focus.id, focus.ip.String(), token.Value(), ref); err != nil {
+	if _, err := fmt.Fprintln(input, receiver.id, receiver.ip.String(), focus.id, focus.ip.String(), role, token.Value(), ref); err != nil {
 		t.Fatal("fixture handoff")
 	}
 	token.Clear()
@@ -360,7 +381,11 @@ func runDelivery(t *testing.T, device deviceCommand) {
 	if lab.check(ctx, "revoked").AgentID != grant.AgentID {
 		t.Fatal("grant changed")
 	}
-	fmt.Println("DELIVERY claims=1 precommit_503=2 postcommit_503=1 replayed=3 acknowledged=6 isolated=4 focus=1 revoked=1")
+	if direct {
+		fmt.Println("DELIVERY claims=0 checks=0 precommit_503=2 postcommit_503=1 replayed=3 acknowledged=6 isolated=4 focus=1 revoked=1 status=401 quiet_s=34")
+	} else {
+		fmt.Println("DELIVERY claims=1 precommit_503=2 postcommit_503=1 replayed=3 acknowledged=6 isolated=4 focus=1 revoked=1")
+	}
 }
 
 func startFocusEcho(t *testing.T, ctx context.Context, p labPeer, phone string) func() {
@@ -416,6 +441,7 @@ type deliveryLab struct {
 	access                                               *storage.CollectorAccess
 	handler                                              http.Handler
 	phone                                                string
+	direct                                               bool
 	proof                                                [32]byte
 	mu                                                   sync.Mutex
 	claims, checks, rejected, registered, attempts, acks int
@@ -460,7 +486,11 @@ func (l *deliveryLab) check(ctx context.Context, stage string) storage.Collector
 	default:
 		l.t.Fatal("unknown receiver checkpoint")
 	}
-	if l.claims != 1 || l.checks != queries || l.rejected != denied || l.registered != uploads || l.attempts != uploads || l.acks != acks || !l.replayChecked {
+	claims := 1
+	if l.direct {
+		claims, queries = 0, 0
+	}
+	if l.claims != claims || l.checks != queries || l.rejected != denied || l.registered != uploads || l.attempts != uploads || l.acks != acks || !l.replayChecked {
 		l.t.Fatalf("claims=%d checks=%d denied=%d registrations=%d attempts=%d accepted=%d", l.claims, l.checks, l.rejected, l.registered, l.attempts, l.acks)
 	}
 	grants, err := l.access.List(ctx, time.Now(), true)
@@ -470,15 +500,45 @@ func (l *deliveryLab) check(ctx context.Context, stage string) storage.Collector
 	return grants[0]
 }
 
+const (
+	deliveryClaim    = "/api/v1/collectors/embedded/bootstrap"
+	deliveryQuery    = "/api/v1/collectors/embedded/bootstrap-state"
+	deliveryVerify   = "/api/v1/collectors/embedded/verify"
+	deliveryRegister = "/api/v1/agents/register"
+	deliveryBatch    = "/api/v1/telemetry/batch"
+)
+
+// Called with mu held. A direct grant can never be used to enroll or poll.
+// After a direct rejection even another anonymous challenge fails the test.
+func (l *deliveryLab) permits(path, auth string) bool {
+	if l.direct && l.rejected != 0 {
+		return false
+	}
+	if path == deliveryVerify {
+		return auth == ""
+	}
+	if auth == "" {
+		return false
+	}
+	matched := sha256.Sum256([]byte(auth)) == l.proof
+	switch path {
+	case deliveryClaim:
+		return !l.direct && matched
+	case deliveryQuery:
+		return !l.direct && !matched
+	case deliveryRegister, deliveryBatch:
+		return matched == l.direct
+	default:
+		return false
+	}
+}
+
 func (l *deliveryLab) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	const base = "/api/v1/collectors/embedded/"
-	claim, query, verify := r.URL.Path == base+"bootstrap", r.URL.Path == base+"bootstrap-state", r.URL.Path == base+"verify"
-	batch := r.URL.Path == "/api/v1/telemetry/batch"
-	register := r.URL.Path == "/api/v1/agents/register"
-	auth := r.Header.Get("Authorization")
-	if (!verify && !claim && !query && !batch && !register) || verify != (auth == "") || claim != (sha256.Sum256([]byte(auth)) == l.proof) {
+	claim, query, verify := r.URL.Path == deliveryClaim, r.URL.Path == deliveryQuery, r.URL.Path == deliveryVerify
+	batch, register := r.URL.Path == deliveryBatch, r.URL.Path == deliveryRegister
+	if !l.permits(r.URL.Path, r.Header.Get("Authorization")) {
 		l.t.Error("unexpected route or credential role")
 		w.WriteHeader(http.StatusForbidden)
 		return
@@ -507,7 +567,9 @@ func (l *deliveryLab) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	l.handler.ServeHTTP(rec, r)
 	if register && rec.Code == http.StatusNoContent {
 		l.registered++
-	} else if query && (rec.Code == http.StatusUnauthorized || rec.Code == http.StatusForbidden) {
+	} else if l.direct && register && rec.Code == http.StatusUnauthorized {
+		l.rejected++
+	} else if !l.direct && query && (rec.Code == http.StatusUnauthorized || rec.Code == http.StatusForbidden) {
 		l.rejected++
 	} else if rec.Code != http.StatusOK {
 		l.t.Errorf("receiver returned %d (challenge=%t claim=%t state=%t upload=%t)", rec.Code, verify, claim, query, batch)
@@ -609,6 +671,34 @@ func snapshotDigest(r *http.Request) (string, error) {
 }
 
 func TestMobileDeliveryGuards(t *testing.T) {
+	t.Run("credential-roles", func(t *testing.T) {
+		const primary, secondary = "synthetic-primary", "synthetic-secondary"
+		for _, direct := range []bool{false, true} {
+			lab := &deliveryLab{direct: direct, proof: sha256.Sum256([]byte(primary))}
+			writer := secondary
+			if direct {
+				writer = primary
+			}
+			for _, route := range []string{deliveryClaim, deliveryQuery, deliveryVerify, deliveryRegister, deliveryBatch, "/unrelated"} {
+				for _, auth := range []string{"", primary, secondary} {
+					want := route == deliveryVerify && auth == "" ||
+						!direct && route == deliveryClaim && auth == primary ||
+						!direct && route == deliveryQuery && auth == secondary ||
+						(route == deliveryRegister || route == deliveryBatch) && auth == writer
+					if lab.permits(route, auth) != want {
+						t.Fatal("credential role mismatch")
+					}
+					if direct {
+						lab.rejected = 1
+						if lab.permits(route, auth) {
+							t.Fatal("request allowed after rejection")
+						}
+						lab.rejected = 0
+					}
+				}
+			}
+		}
+	})
 	b := protocol.TelemetryBatch{
 		SchemaVersion: protocol.CurrentSchemaVersion, BatchID: "batch", BootID: "boot",
 		IdempotencyKey: protocol.IdempotencyKey{AgentID: "agent", InstanceID: "instance", SessionID: "session", Sequence: 1},

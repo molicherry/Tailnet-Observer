@@ -11,6 +11,8 @@ param(
     [switch]$RunOnDevice,
     [switch]$HoldAcrossReload,
     [switch]$Delivery,
+    [switch]$DirectToken,
+    [switch]$Subscription,
     [string]$AdbTool = 'adb.exe'
 )
 
@@ -19,6 +21,10 @@ $ErrorActionPreference = 'Stop'
 if (!$IsWindows) { throw 'This control requires a Windows workstation' }
 if ($RunOnDevice -and !$AndroidArm64) { throw 'Select -AndroidArm64 for the USB check' }
 if ($Delivery -and $HoldAcrossReload) { throw 'Delivery and active profile reload are separate controls' }
+if ($DirectToken -and !$Delivery) { throw 'Select -Delivery to run the synthetic direct token test' }
+if ($Subscription -and ($Delivery -or $HoldAcrossReload -or $AndroidArm64 -or $RunOnDevice)) {
+    throw 'The subscription control uses the staged desktop core. Run it separately from the Android core, delivery adapter and in-flight tests.'
+}
 if ($RunOnDevice) {
     $adb = (Get-Command -CommandType Application -Name $AdbTool -ErrorAction Stop | Select-Object -First 1).Source
     if ([IO.Path]::GetFileName($adb) -ine 'adb.exe') { throw 'Expected Android platform-tools adb.exe' }
@@ -39,7 +45,7 @@ foreach ($path in @($build, $stagePath, "$stagePath\flclash", $core, "$core\Clas
 $target = if ($AndroidArm64) { 'android' } else { 'windows' }
 $virtual = Join-Path $core "observer_mobile_lab_${target}_test.go"
 $hostSources = @(Join-Path $PSScriptRoot 'testdata\android_app_windows_test.go')
-if ($AndroidArm64 -or $Delivery) { $hostSources += Join-Path $PSScriptRoot 'testdata\usb_reload_windows_test.go' }
+if ($AndroidArm64 -or $Delivery -or $Subscription) { $hostSources += Join-Path $PSScriptRoot 'testdata\usb_reload_windows_test.go' }
 $coreSource = Join-Path $PSScriptRoot 'testdata\staged_profile_windows_test.go'
 $corePackage = '.'
 $coreTags = '-tags=integration,with_gvisor,ts_omit_logtail,androidapp'
@@ -48,9 +54,18 @@ if ($Delivery) {
     $virtual = Join-Path $core 'Clash.Meta\adapter\outbound\observer_delivery_lab_test.go'
     $coreSource = Join-Path $PSScriptRoot 'testdata\delivery_core_test.go'
     $corePackage = 'github.com/metacubex/mihomo/adapter/outbound'
-    $hostSources += Join-Path $PSScriptRoot 'testdata\delivery_windows_test.go'
     $coreTags += ',observer_delivery'
+}
+if ($Delivery -or $Subscription) {
+    $hostSources += Join-Path $PSScriptRoot 'testdata\delivery_windows_test.go'
     $hostTags += ',observer_delivery'
+}
+if ($Subscription) {
+    $subVirtual = Join-Path $core 'observer_subscription_windows_test.go'
+    if (Test-Path -LiteralPath $subVirtual) { throw 'Subscription overlay would replace a file' }
+    $hostSources += Join-Path $PSScriptRoot 'testdata\subscription_windows_test.go'
+    $coreTags += ',observer_subscription'
+    $hostTags += ',observer_subscription'
 }
 if ((Test-Path -LiteralPath $outDir) -or (Test-Path -LiteralPath $virtual)) { throw 'Output or virtual file already exists' }
 $overlay = Join-Path $outDir 'overlay.json'
@@ -67,6 +82,9 @@ try {
     New-Item -ItemType Directory -Path $outDir -ErrorAction Stop | Out-Null
     $map = @{}
     $map[$virtual] = $coreSource
+    if ($Subscription) {
+        $map[$subVirtual] = Join-Path $PSScriptRoot 'testdata\subscription_core_windows_test.go'
+    }
     @{Replace=$map} | ConvertTo-Json -Compress -Depth 3 | Set-Content -LiteralPath $overlay -Encoding utf8NoBOM
     $shared = @('test', '-c', '-mod=readonly', '-buildvcs=false', '-trimpath')
     $hostOptions = $shared
@@ -83,7 +101,7 @@ try {
     } finally {
         $env:GOOS, $env:GOARCH, $env:CGO_ENABLED = $prevOS, $prevArch, $prevCGO
     }
-    if ($Delivery) {
+    if ($Delivery -or $Subscription) {
         # A named-files test is outside the module's internal/server boundary.
         # Materialize this test-only module at the same depth so its ../..
         # replacement stays identical. Offline graph pruning adds indirect
@@ -91,7 +109,7 @@ try {
         Copy-Item -LiteralPath (@("$hostModule\go.mod","$hostModule\go.sum") + $hostSources) -Destination $outDir
         & $go "-C=$outDir" list -test -mod=mod $hostTags . | Out-Null
         if ($LASTEXITCODE -or (Get-FileHash "$outDir\go.sum").Hash -ne (Get-FileHash "$hostModule\go.sum").Hash) {
-            throw 'Delivery fixture dependency checksums changed'
+            throw 'Mobile fixture dependency checksums changed'
         }
         $hostModule = $outDir
         $hostSources = @('.')
@@ -99,6 +117,28 @@ try {
     & $go "-C=$hostModule" @hostOptions $hostTags -o $hostExe @hostSources
     if ($LASTEXITCODE) { throw 'Test control build failed' }
     $env:OBSERVER_TEST_STAGED_SHA256 = (Get-FileHash -LiteralPath $coreExe -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($Subscription) {
+        $reload = @(& $hostExe '-test.v' '-test.timeout=120s' '-test.run=^TestSubscriptionEphemeral$')
+        $code = $LASTEXITCODE
+        $reload | Write-Output
+        if ($code -ne 0 -or @($reload -cmatch '^--- PASS: TestSubscriptionEphemeral ').Count -ne 1 -or
+            $reload -cnotcontains 'EPHEMERAL requests=5 nodes=2' -or
+            $reload -cnotcontains 'EPHEMERAL early_logout=0 final_logout=1') {
+            throw 'Ephemeral outbound did not survive refresh or retire at shutdown'
+        }
+        $result = @(& $hostExe '-test.v' '-test.timeout=270s' '-test.run=^TestSubscription(Guard|Desktop)$')
+        $code = $LASTEXITCODE
+        $result | Write-Output
+        if ($code -ne 0 -or @($result -cmatch '^--- PASS: TestSubscriptionGuard ').Count -ne 1 -or
+            @($result -cmatch '^--- PASS: TestSubscriptionDesktop ').Count -ne 1 -or
+            @($result -cmatch '^FETCH stage=').Count -ne 4 -or @($result -cmatch '^ECHO stage=').Count -ne 8 -or
+            $result -cnotcontains 'RESTRICTED quiet_seconds=35 changed_port=26483 requests=0' -or
+            $result -cnotcontains 'DISABLED quiet_seconds=35 both_inbounds=true stored=0' -or
+            $result -cnotcontains 'REMOVED unreachable=26482 retained=26481 same_identity=true grant=revoked') {
+            throw 'Incomplete subscription or non-official control check'
+        }
+        return
+    }
     $cases = @('TestMobileFixtureSelfCheck','TestMobileStagedCore','TestMobileStagedLimits','TestMobileStagedReload')
     if ($Delivery) {
         $guard = @(& $hostExe '-test.v' '-test.timeout=30s' '-test.run=^TestMobileDeliveryGuards$')
@@ -136,7 +176,14 @@ try {
         $cases = if ($RunOnDevice) { 'TestMobileAndroidActiveReload' } else { 'TestMobileStagedActiveReload' }
     }
     if ($Delivery) {
-        $cases = if ($RunOnDevice) { 'TestMobileAndroidDelivery' } else { 'TestMobileStagedDelivery' }
+        $platform = if ($RunOnDevice) { 'Android' } else { 'Staged' }
+        if ($DirectToken) {
+            $cases = @("TestMobile${platform}DirectDelivery")
+            $expectedDelivery = 'DELIVERY claims=0 checks=0 precommit_503=2 postcommit_503=1 replayed=3 acknowledged=6 isolated=4 focus=1 revoked=1 status=401 quiet_s=34'
+        } else {
+            $cases = @("TestMobile${platform}Delivery")
+            $expectedDelivery = 'DELIVERY claims=1 precommit_503=2 postcommit_503=1 replayed=3 acknowledged=6 isolated=4 focus=1 revoked=1'
+        }
     }
     foreach ($case in $cases) {
         $label = if ($case -eq 'TestMobileFixtureSelfCheck') { 'FIXTURE' } else { 'STAGED' }
@@ -155,7 +202,7 @@ try {
                 ($stages -join ',') -cne 'DELIVERY stage=joined,DELIVERY stage=verified,DELIVERY stage=replayed,DELIVERY stage=resumed,DELIVERY stage=isolated,DELIVERY stage=drained,DELIVERY stage=revoked' -or
                 @($result -cmatch '^DELIVERY samples=4 intervals=2 breaks=1 probes=1 tx=[1-9][0-9]* rx=[1-9][0-9]*$').Count -ne 1 -or
                 @($result -cmatch '^DELIVERY samples=6 intervals=2 breaks=3 probes=1 tx=[1-9][0-9]* rx=[1-9][0-9]*$').Count -ne 1 -or
-                $result -cnotcontains 'DELIVERY claims=1 precommit_503=2 postcommit_503=1 replayed=3 acknowledged=6 isolated=4 focus=1 revoked=1') {
+                $result -cnotcontains $expectedDelivery) {
                 throw 'Delivery check did not confirm every required stage'
             }
             continue

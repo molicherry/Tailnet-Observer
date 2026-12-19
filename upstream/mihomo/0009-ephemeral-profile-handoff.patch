@@ -1,0 +1,161 @@
+diff --git a/adapter/outbound/tailscale_profile.go b/adapter/outbound/tailscale_profile.go
+--- a/adapter/outbound/tailscale_profile.go
++++ b/adapter/outbound/tailscale_profile.go
+@@ -38,7 +38,7 @@
+ 	})
+ }
+ 
+-// Only an applied top-level inbound owns a live transport. Groups, rules
++// Only a committed inbound or ephemeral profile owns a transport. Groups,
+-// and the auto-close wrapper can reference this slot during parsing. They
++// rules and the auto-close wrapper can reference the slot during parsing.
+-// do not start a second server or replace the live DNS registration.
++// Unapplied candidates never start a server or replace live DNS.
+ type tailscaleProfile struct {
+@@ -56,9 +56,12 @@
+ var errInactiveTailscale = errors.New("tailscale profile is not active")
+ 
+ // PrepareTailscale validates a full profile before the executor commits it.
+-// API callers, providers and outbounds without inbounds remain unchanged.
++// An ephemeral server logs out on Close. Even without listeners its old
++// wrapper must lose ownership before the replacement starts using the same
++// identity. The normal constructor and persistent, outbound-only profiles
++// keep their original behavior.
+ func PrepareTailscale(option TailscaleOption, scope [32]byte) (ProxyAdapter, error) {
+-	if len(option.Inbounds) == 0 {
++	if len(option.Inbounds) == 0 && !option.Ephemeral {
+ 		return NewTailscale(option)
+ 	}
+ 	if err := validateTailscaleOption(&option); err != nil {
+@@ -172,7 +175,12 @@
+ 	default:
+ 		return false
+ 	}
+ 	r := t.inbounds
++	if r == nil {
++		// Initialization was published above. A lazy ephemeral outbound
++		// has no listener readiness to wait for.
++		return t.option.Ephemeral
++	}
+ 	r.mu.Lock()
+ 	defer r.mu.Unlock()
+ 	return r.started && !r.closed && len(r.listeners) == len(r.rules)
+diff --git a/adapter/outbound/tailscale_profile_test.go b/adapter/outbound/tailscale_profile_test.go
+--- a/adapter/outbound/tailscale_profile_test.go
++++ b/adapter/outbound/tailscale_profile_test.go
+@@ -225,3 +225,115 @@
+ 		t.Fatal("late completion crossed observer generations")
+ 	}
+ }
++
++// Keep a never-used outbound lazy even when the subscription enables
++// monitoring. A failed or incomplete startup cannot be handed off.
++func TestTailscaleInbound_EphemeralLazy(t *testing.T) {
++	o := profileOption()
++	o.Inbounds, o.Ephemeral = nil, true
++	o.Observer = &TailscaleObserverOption{Enabled: true, Server: "https://collector.invalid"}
++	prev := preparedSlot(t, o)
++	if prev.active.Load() != nil {
++		t.Fatal("parse activated the transport")
++	}
++	current := profileMap(prev)
++	ApplyTailscaleProfiles(nil, current)
++	live := prev.active.Load()
++	if live == nil || live.serverStarted || live.inbounds != nil || live.observer.isStarted() || live.readyForHandoff() {
++		t.Fatal("observation started an idle outbound")
++	}
++	live.setBackendInitialized(errors.New("synthetic startup failure"))
++	if live.readyForHandoff() {
++		t.Fatal("failed transport eligible for reuse")
++	}
++	next := preparedSlot(t, o)
++	candidate := profileMap(next)
++	ApplyTailscaleProfiles(current, candidate)
++	fresh := next.active.Load()
++	if live.ctx.Err() == nil || fresh == nil || fresh == live || fresh.serverStarted || fresh.observer.isStarted() || fresh.inbounds != nil {
++		t.Fatal("failed transport reused or replacement started")
++	}
++	ApplyTailscaleProfiles(candidate, nil)
++	if fresh.ctx.Err() == nil || next.active.Load() != nil {
++		t.Fatal("unstarted transport retained after removal")
++	}
++}
++
++// Exercise the same ownership transfer without a network, including a
++// late close on every replaced wrapper. Only the last owner may shut down.
++func TestTailscaleInbound_EphemeralOwner(t *testing.T) {
++	o := profileOption()
++	o.Inbounds, o.Ephemeral = nil, true
++	prev := preparedSlot(t, o)
++	current := profileMap(prev)
++	ApplyTailscaleProfiles(nil, current)
++	live := prev.active.Load()
++	live.setBackendInitialized(nil)
++	var wg sync.WaitGroup
++	defer wg.Wait()
++	for i := 0; i < 32; i++ {
++		o.Observer = nil
++		if i%2 == 0 {
++			o.Observer = &TailscaleObserverOption{Enabled: false}
++		}
++		next := preparedSlot(t, o)
++		candidate := profileMap(next)
++		ApplyTailscaleProfiles(current, candidate)
++		if prev.active.Load() != nil || next.active.Load() != live || live.inbounds != nil ||
++			live.ctx.Err() != nil || live.observer.isStarted() || !live.readyForHandoff() {
++			t.Fatal("lost ephemeral owner or added a listener")
++		}
++		if _, err := prev.DialContext(t.Context(), nil); !errors.Is(err, errInactiveTailscale) {
++			t.Fatal("replaced profile allowed a new dial")
++		}
++		adapter := current[o.Name].Adapter()
++		wg.Add(1)
++		go func() {
++			defer wg.Done()
++			if err := adapter.Close(); err != nil {
++				t.Error("late close failed")
++			}
++		}()
++		prev, current = next, candidate
++	}
++	wg.Wait()
++	if live.ctx.Err() != nil {
++		t.Fatal("late close reached active outbound")
++	}
++	changed := o
++	changed.Hostname = "changed"
++	final := preparedSlot(t, changed)
++	replacement := profileMap(final)
++	ApplyTailscaleProfiles(current, replacement)
++	if live.ctx.Err() == nil || final.active.Load() == live || final.active.Load().serverStarted {
++		t.Fatal("changed identity reused the old transport")
++	}
++	ApplyTailscaleProfiles(replacement, nil)
++}
++
++func TestTailscaleInbound_EphemeralLastRule(t *testing.T) {
++	o := profileOption()
++	o.Ephemeral = true
++	prev := preparedSlot(t, o)
++	plain := o
++	plain.Inbounds = nil
++	next := preparedSlot(t, plain)
++	live := newValidatedTailscale(plain, prev)
++	prev.active.Store(live)
++	live.inbounds = newTailscaleInboundRuntime(o.Name, o.Inbounds)
++	ln := trackInbound(t)
++	provider := &fakeTailscaleListenerProvider{listenerByEp: map[string]net.Listener{"tcp::18091": ln}}
++	live.inbounds.startAsync(live.ctx, nil, provider)
++	awaitInbound(t, ln.accepting, "listener not started")
++	live.setBackendInitialized(nil)
++	current := profileMap(next)
++	ApplyTailscaleProfiles(profileMap(prev), current)
++	awaitInbound(t, ln.closed, "removed listener still bound")
++	if prev.active.Load() != nil || next.active.Load() != live || live.inbounds != nil || !live.readyForHandoff() {
++		t.Fatal("last rule removal lost outbound ownership")
++	}
++	ApplyTailscaleProfiles(current, nil)
++	if live.ctx.Err() == nil || live.readyForHandoff() {
++		t.Fatal("removed outbound remained active")
++	}
++}

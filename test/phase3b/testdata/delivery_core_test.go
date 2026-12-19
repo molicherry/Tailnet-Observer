@@ -143,7 +143,7 @@ func (a *deliveryAdapter) echo(ctx context.Context) error {
 
 // Decode a single synthetic proxy in memory through the pinned Mihomo
 // YAML and proxy decoders. No profile or invitation is written to disk.
-func (a *deliveryAdapter) profile(t *testing.T, proof, ref string) embedded.Config {
+func (a *deliveryAdapter) profile(t *testing.T, role, value string) embedded.Config {
 	t.Helper()
 	server := "http://" + a.address.String() + ":8080"
 	observer := map[string]any{
@@ -151,14 +151,10 @@ func (a *deliveryAdapter) profile(t *testing.T, proof, ref string) embedded.Conf
 		"server-node-id": a.receiver, "server-tailnet-ip": a.address.String(),
 		"focus-peer-ids": a.focus,
 	}
-	if (proof == "") == (ref == "") {
-		t.Fatal("expected exactly one credential role")
+	if value == "" || (role != "bootstrap-token" && role != "token-ref" && role != "token") {
+		t.Fatal("expected one synthetic credential")
 	}
-	if proof != "" {
-		observer["bootstrap-token"] = proof
-	} else {
-		observer["token-ref"] = ref
-	}
+	observer[role] = value
 	proxy := map[string]any{
 		"type": "tailscale", "name": "DeliveryLab", "hostname": "delivery-phone",
 		"ephemeral": true, "control-url": a.controller, "observer": observer,
@@ -176,8 +172,13 @@ func (a *deliveryAdapter) profile(t *testing.T, proof, ref string) embedded.Conf
 	}
 	cfg, err := observerWriterConfig(opts.Observer)
 	if err != nil || cfg.Server != server || cfg.ServerNodeID != a.receiver || cfg.ServerTailnetIP != a.address.String() || cfg.Mode != protocol.ProbeModeAdaptive ||
-		len(cfg.FocusPeers) != 1 || cfg.FocusPeers[0] != a.focus || cfg.BootstrapToken.Value() != proof || cfg.TokenRef != ref || cfg.Token.IsSet() || cfg.PublicFallbackEnabled {
+		len(cfg.FocusPeers) != 1 || cfg.FocusPeers[0] != a.focus || cfg.PublicFallbackEnabled {
 		t.Fatal("unexpected writer profile")
+	}
+	for key, got := range map[string]string{"token": cfg.Token.Value(), "token-ref": cfg.TokenRef, "bootstrap-token": cfg.BootstrapToken.Value()} {
+		if key == role && got != value || key != role && got != "" {
+			t.Fatal("credential fields changed in the proxy decoder")
+		}
 	}
 	return cfg
 }
@@ -199,9 +200,9 @@ func (g *noContact) Dial(context.Context, string, string) (net.Conn, error) {
 	return nil, errObserverNode
 }
 
-func (a *deliveryAdapter) checkPendingBinding(t *testing.T, ctx context.Context, state, ref string) {
+func (a *deliveryAdapter) checkPendingBinding(t *testing.T, ctx context.Context, state string, base embedded.Config) {
 	t.Helper()
-	base := a.profile(t, "", ref)
+	defer base.Token.Clear()
 	// The new server is also a valid lab peer. Do not leave it in the
 	// focus list, where it would be rejected before the grant is checked.
 	base.Self, base.StateDir, base.FocusPeers = a.node, state, nil
@@ -224,6 +225,34 @@ func (a *deliveryAdapter) checkPendingBinding(t *testing.T, ctx context.Context,
 		if err == nil || expired != nil || guard.calls.Load() != 0 {
 			t.Fatal("pending writer followed a changed binding")
 		}
+	}
+}
+
+// A direct credential has no invitation receipt to check. Revocation is
+// observed at registration. Keep the writer running past the next sample,
+// while the host independently rejects any request after the first 401.
+func (a *deliveryAdapter) checkDirectRevocation(t *testing.T, ctx context.Context, cfg embedded.Config) {
+	t.Helper()
+	defer cfg.Token.Clear()
+	attempt, stop := context.WithCancel(ctx)
+	defer stop()
+	var paused time.Time
+	var timer *time.Timer
+	cfg.Notify = func(s string) {
+		if s != "Embedded delivery paused: authorization rejected" || !paused.IsZero() {
+			t.Error("unexpected delivery notification after revocation")
+			stop()
+			return
+		}
+		paused = time.Now()
+		timer = time.AfterFunc(34*time.Second, stop)
+	}
+	err := embedded.Run(attempt, cfg, a)
+	if timer != nil {
+		timer.Stop()
+	}
+	if !errors.Is(err, context.Canceled) || ctx.Err() != nil || paused.IsZero() || time.Since(paused) < 34*time.Second {
+		t.Fatal("direct writer did not remain paused")
 	}
 }
 
@@ -282,9 +311,13 @@ func TestObserverLabDelivery(t *testing.T) {
 		t.Fatal("missing socket state")
 	}
 	receipt("joined")
-	var addr, probe, proof, ref string
-	if n, err := fmt.Sscanln(line(), &a.receiver, &addr, &a.focus, &probe, &proof, &ref); n != 6 || err != nil || a.receiver == a.focus || a.focus == a.node {
+	var addr, probe, role, proof, ref string
+	if n, err := fmt.Sscanln(line(), &a.receiver, &addr, &a.focus, &probe, &role, &proof, &ref); n != 7 || err != nil || a.receiver == a.focus || a.focus == a.node {
 		t.Fatal("invalid peer assignment")
+	}
+	direct := role == "token"
+	if (!direct && role != "bootstrap-token") || direct != (ref == "-") {
+		t.Fatal("unexpected credential assignment")
 	}
 	a.address, err = netip.ParseAddr(addr)
 	if err != nil || !a.address.Is4() || !protocol.IsTailnetIP(a.address) {
@@ -319,6 +352,7 @@ func TestObserverLabDelivery(t *testing.T) {
 	state := t.TempDir()
 	run := func(cfg embedded.Config, want, failures int) {
 		t.Helper()
+		defer cfg.Token.Clear()
 		defer cfg.BootstrapToken.Clear()
 		cfg.Self, cfg.StateDir = a.node, state
 		attempt, cancel := context.WithCancel(ctx)
@@ -355,15 +389,21 @@ func TestObserverLabDelivery(t *testing.T) {
 			t.Fatal("unexpected delivery result")
 		}
 	}
-	invite := a.profile(t, proof, "")
-	proof = ""
-	run(invite, 3, 2)
-	invite.BootstrapToken.Clear()
+	run(a.profile(t, role, proof), 3, 2)
+	resume := func() embedded.Config {
+		if direct {
+			return a.profile(t, "token", proof)
+		}
+		return a.profile(t, "token-ref", ref)
+	}
+	if !direct {
+		proof = ""
+	}
 	if a.pings.Load() != 1 {
 		t.Fatal("expected one focus probe")
 	}
 	receipt("replayed")
-	run(a.profile(t, "", ref), 1, 0)
+	run(resume(), 1, 0)
 	if a.pings.Load() != 1 {
 		t.Fatal("focus repeated on reload")
 	}
@@ -373,15 +413,15 @@ func TestObserverLabDelivery(t *testing.T) {
 	}
 	// Stop the writer with one unacknowledged snapshot. A fresh writer
 	// must deliver the old snapshot before its new startup sample.
-	pending := a.profile(t, "", ref)
+	pending := resume()
 	pending.FocusPeers = nil
 	run(pending, 0, 1)
-	a.checkPendingBinding(t, ctx, state, ref)
+	a.checkPendingBinding(t, ctx, state, resume())
 	receipt("isolated")
 	if line() != "drain" {
 		t.Fatal("pending recovery order")
 	}
-	run(a.profile(t, "", ref), 2, 0)
+	run(resume(), 2, 0)
 	if a.pings.Load() != 1 {
 		t.Fatal("focus repeated on pending recovery")
 	}
@@ -389,10 +429,16 @@ func TestObserverLabDelivery(t *testing.T) {
 	if line() != "revoked" {
 		t.Fatal("revocation order")
 	}
-	cfg := a.profile(t, "", ref)
+	cfg := resume()
+	proof = ""
 	cfg.Self, cfg.StateDir = a.node, state
-	if embedded.Run(ctx, cfg, a) == nil || ctx.Err() != nil {
+	if direct {
+		a.checkDirectRevocation(t, ctx, cfg)
+	} else if embedded.Run(ctx, cfg, a) == nil || ctx.Err() != nil {
 		t.Fatal("revocation not enforced")
+	}
+	if a.pings.Load() != 1 {
+		t.Fatal("focus repeated after revocation")
 	}
 	receipt("revoked")
 }

@@ -58,6 +58,8 @@
    Disco Ping 及宿主保护接口。见 [Embedded 说明](PHASE3B-EMBEDDED.md)。
    [0008](../upstream/mihomo/0008-embedded-sample-clock.patch) 为同进程选路记录保留计算年龄时的
    时钟读数，供合并主动探测使用。该值不进入上报协议，见 [ADR-0040](adr/0040-embedded-sample-clock.md)。
+   [0009](../upstream/mihomo/0009-ephemeral-profile-handoff.patch) 将同一临时出站的归属交给新配置。
+   即使没有入站，旧配置释放时也不能注销已交接的临时节点，见 [ADR-0043](adr/0043-ephemeral-outbound-reload.md)。
    仅在临时模块增加两条本地替换。Go 模块和校验和增量随 0003 固定。禁止将官方核心混入该分支。
 3. FlClash 以 [0001](../upstream/flclash/0001-embedded-core-dependencies.patch) 单独维护外层核心的依赖锁。
    [0002](../upstream/flclash/0002-protected-observer-network.patch) 从当前 Go 宿主取得底层 DNS 与

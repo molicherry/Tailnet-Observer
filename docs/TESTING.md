@@ -189,6 +189,12 @@ Web 目录执行 `npm test`、`npm run build`、`npm run test:browser`。
 原节点身份、旧代理失效和子进程正常退出。每次拨号均限 12 秒。
 [运行说明](PHASE3B-EMBEDDED.md#windows-合成配置和双端口对照)
 与[手机实测](../test/phase3b/ANDROID-2026-12-15.md#单规则连接上限与空闲释放)分开记录。
+在同一脚本使用独立的 `-Subscription -Race` 先验证[无入站临时出站的重载](adr/0043-ephemeral-outbound-reload.md)。
+同一身份完成 5 次请求，旧包装器被关闭后无提前注销，退出时仅注销一次。
+再检查一次性交付、合并后的独立凭据和
+模拟控制下拒绝上报。须用端口变更证明更新已生效。见[订阅复核及实网限制](../test/phase3b/ANDROID-SUBSCRIPTION-2026-12-17.md)。
+另用 `-Delivery -DirectToken -Race` 通过测试适配器复核独立令牌、积压隔离与撤销后停止重试。
+基础的 `-Delivery -Race` 仍验证一次性引导和凭据引用恢复。
 另可按 [Android ARM64 核心重载](PHASE3B-EMBEDDED.md#android-arm64-核心重载)执行同一组首拨断言。
 `-AndroidArm64` 仅构建和检查模拟输入。增加 `-RunOnDevice` 才会访问 USB 设备。
 只有 8 次完整收发、同一节点身份、正常退出和清理回执齐全，才能记录真机 Go 核心通过。

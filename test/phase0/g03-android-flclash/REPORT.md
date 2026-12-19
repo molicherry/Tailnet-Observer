@@ -3,6 +3,11 @@
 - **Gate ID**：`G03`
 - **2026-12-17 更新**　[ADR-0042](../../../docs/adr/0042-android-device-eligibility.md) 确认已 root 真机可用。[开发 APK](../../phase3b/ANDROID-2026-12-16.md) 已完成组装，另用[专用测试包](../../phase3b/ANDROID-FOREGROUND-2026-12-16.md#第九次入网尝试)完成方案 A 注册、补传、撤销和注销。常规 APK 仍需按[评审清单](../../../docs/PHASE0-EXIT-REVIEW.md)补测，`G03` 保持 `IN_PROGRESS`。
 
+[同日订阅对照](../../phase3b/ANDROID-SUBSCRIPTION-2026-12-17.md)使用包含常规核心的开发 APK，
+从原界面完成 4 次配置读取和 8 次回显。模拟控制环境下无上报。
+官方网络直配注册通过，首次上传遇到预置 503 后没有重发，入库 0 批。
+[临时出站重载](../../../docs/adr/0043-ephemeral-outbound-reload.md)的修复已通过隔离对照，待真机实网复测。
+
 以下为原验证环境与当时的结论。
 
 - **2026-12-12 补充**　[设备条件检查](../LOCAL-2026-12-12.md)识别到 Android 10 ARM64 目标，未能确认当时要求的设备 root 状态。完整 APK 与真机验收仍待完成。

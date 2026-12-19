@@ -254,11 +254,14 @@ func exerciseWriter(t *testing.T, pin string, secure bool) {
 	type trace struct {
 		attempts, connected, namedHello, otherHello, proofs, authorized int32
 	}
+	snapshot := func() trace {
+		return trace{host.dials.Load(), host.connected.Load(), namedHello.Load(), otherHello.Load(), proof.Load(), authorized.Load()}
+	}
 	var want trace
 	verify := func(stage string, policy sdk.DialPolicyConfig) {
 		t.Helper()
 		err := policy.VerifyTailnetPeer(ctx, netip.MustParseAddr(pin), ns.ServerNodeID)
-		got := trace{host.dials.Load(), host.connected.Load(), namedHello.Load(), otherHello.Load(), proof.Load(), authorized.Load()}
+		got := snapshot()
 		if !errors.Is(err, sdk.ErrPeerVerificationFailed) || got != want {
 			t.Fatalf("rejection=%s expected_error=%t got=%+v want=%+v net_timeout_flags=%d deadlines=%d last_errno=%d",
 				stage, errors.Is(err, sdk.ErrPeerVerificationFailed), got, want, host.timeouts.Load(), host.deadlines.Load(), host.lastErrno.Load())
@@ -304,37 +307,77 @@ func exerciseWriter(t *testing.T, pin string, secure bool) {
 	want.proofs++
 	verify("rejected_proof", pol)
 	badProof.Store(false)
-	run := func(expected ...int) {
+	run := func(stage string, expected ...int) {
 		t.Helper()
 		live, cancel := context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
-		done := make(chan error, 1)
-		go func() { done <- Run(live, cfg, host) }()
-		for _, code := range expected {
+		before := snapshot()
+		var retries atomic.Int32
+		// The HTTP handler sees the result before the client can read it.
+		// Stop only after the queue commits the ACK or pauses on rejection.
+		processed := make(chan int, len(expected))
+		session := cfg
+		session.Notify = func(message string) {
+			var status int
+			switch message {
+			case "Embedded snapshot acknowledged":
+				status = http.StatusOK
+			case "Embedded delivery paused: authorization rejected":
+				status = http.StatusUnauthorized
+			case "Embedded delivery delayed: pending snapshots retained":
+				retries.Add(1)
+				return
+			default:
+				t.Error("unexpected writer notification", stage)
+				return
+			}
 			select {
-			case got := <-responses:
+			case processed <- status:
+			default:
+				t.Error("extra writer result", stage)
+			}
+		}
+		done := make(chan error, 1)
+		go func() { done <- Run(live, session, host) }()
+		defer func() {
+			t.Logf("stage=%s before=%+v after=%+v retries=%d net_timeout_flags=%d deadlines=%d last_errno=%d",
+				stage, before, snapshot(), retries.Load(), host.timeouts.Load(), host.deadlines.Load(), host.lastErrno.Load())
+		}()
+		wait := func(source string, results <-chan int, code int) {
+			t.Helper()
+			select {
+			case got := <-results:
 				if got != code {
 					cancel()
 					<-done
-					t.Fatalf("unexpected private response %d, want %d", got, code)
+					t.Fatalf("stage=%s unexpected %s response %d, want %d", stage, source, got, code)
 				}
 			case err := <-done:
-				t.Fatalf("early exit: %v", err)
+				t.Fatalf("stage=%s early exit waiting for %s: %v", stage, source, err)
 			case <-live.Done():
 				cancel()
 				<-done
-				t.Fatal("timeout waiting for private receipt")
+				t.Fatalf("stage=%s timeout waiting for %s", stage, source)
 			}
 		}
+		for _, code := range expected {
+			wait("server", responses, code)
+			wait("writer", processed, code)
+		}
 		if err := Run(live, cfg, host); !errors.Is(err, ingest.ErrEmbeddedBinding) {
+			cancel()
+			<-done
 			t.Fatal("duplicate shared outbound")
 		}
 		cancel()
 		if err := <-done; !errors.Is(err, context.Canceled) {
 			t.Fatal("stop failed", err)
 		}
+		if len(processed) != 0 || len(responses) != 0 {
+			t.Fatal("unconsumed writer or server response", stage)
+		}
 	}
-	run(http.StatusUnauthorized)
+	run("pending", http.StatusUnauthorized)
 	if uploads.Load() != 0 {
 		t.Fatal("pending writer submitted data")
 	}
@@ -356,7 +399,7 @@ func exerciseWriter(t *testing.T, pin string, secure bool) {
 	if err := access.Decide(ctx, g.Agent, "approve", time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	run(200, 200)
+	run("approved", http.StatusOK, http.StatusOK)
 	nodes, err := db.Nodes(ctx, "network")
 	if err != nil || len(nodes) != 1 || nodes[0].Snapshot == nil {
 		t.Fatal("embedded history missing", err)
@@ -368,7 +411,7 @@ func exerciseWriter(t *testing.T, pin string, secure bool) {
 	if err := access.Decide(ctx, g.Agent, "revoke", time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	run(http.StatusUnauthorized)
+	run("revoked", http.StatusUnauthorized)
 	if uploads.Load() != 2 || authorized.Load() != 6 || proof.Load() != 7 {
 		t.Fatalf("unexpected proof/replay/credential count %d/%d/%d", proof.Load(), uploads.Load(), authorized.Load())
 	}
