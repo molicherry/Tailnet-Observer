@@ -81,6 +81,14 @@ jobs:
           cache-dependency-path: integrations/tsnetserver/go.sum
       - name: Check both upstream patches and build the development kit
         run: go run -mod=readonly ./scripts/build-linux-full -race
+      - name: Exercise the migration journal and recovery in an offline container
+        run: |
+          CGO_ENABLED=0 go test -c -mod=readonly -trimpath -buildvcs=false -tags=integration,migrationlab -o build/migration.test ./cmd/observer-migrate
+          docker run --rm --network=none --read-only --cap-drop=ALL --security-opt=no-new-privileges:true \
+            --pids-limit=64 --memory=192m --tmpfs /lab:rw,exec,nosuid,nodev,mode=0700,size=64m \
+            --mount type=bind,src="$PWD/build/migration.test",dst=/fixture,readonly \
+            --env TMPDIR=/lab debian:bookworm-slim /bin/sh -ec \
+            'cp /fixture /lab/run && chmod 0700 /lab/run && exec /lab/run -test.v -test.timeout=45s'
       - name: Verify package layout and deployment examples without starting a VPN
         run: |
           go test -mod=readonly -count=1 -tags=integration ./scripts/build-linux-full
@@ -88,6 +96,9 @@ jobs:
           cd build/full-check
           sha256sum -c SHA256SUMS
           test -x bin/tailscaled && test -x bin/tailscale && test -x bin/observer-agent-full
+          test -x bin/observer-migrate
+          ./bin/observer-migrate --help
+          test -f systemd/observer-migrate-recover.timer && test -f systemd/observer-migrate-recover.service
           sh -n preflight.sh
           sh -n check-full.sh
           docker compose --profile monitor config --quiet

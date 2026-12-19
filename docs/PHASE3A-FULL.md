@@ -1,13 +1,14 @@
 # Linux Full 私网开发与实机验证
 
-依据 [PRD 第 14 节](../PRD.md) 的 D02、D04、D06、T17–T27、T35、T40、T42、T54、T66–T68、
-T77、T78、G01 和 [ADR-0021](adr/0021-linux-full-telemetry.md)。
+依据 [PRD 第 14 节](../PRD.md) 的 D02、D04、D06、T17–T27、T30、T35、T40、T42、T54、T66–T68、
+T77、T78、G01、[ADR-0021](adr/0021-linux-full-telemetry.md) 和 [ADR-0022](adr/0022-linux-full-migration.md)。
 
 **当前为首轮开发验证。** [本地记录](../test/phase3a/LOCAL-2026-12-14.md)覆盖补丁重放、交叉构建、
 合成上报、历史计算和看板操作。[隔离 Docker 实测](../test/phase3a/DOCKER-2026-12-14.md)已验证
 内核 TUN、重启后的身份保持、方案 A 私网上报和两条链路的独立历史。IPv4 直连和 DERP 的
 同层收发增量与原生指标相符。停采后核心仍在运行，采集前后均有探测超时。另在断网容器中
-通过 59 项 Linux 原生测试。仍需验证 IPv6 直连、Peer Relay、独立主机、迁移回退、故障恢复和性能。
+通过 59 项 Linux 原生测试。[迁移工具离线演练](../test/phase3a/MIGRATION-2026-12-15.md)验证了中断和超时后的恢复逻辑。
+仍需验证 IPv6 直连、Peer Relay、独立主机迁移回退、实际业务恢复和性能。
 [Phase 2 原验收项](PHASE2-EXIT-REVIEW.md)保留，不需要为本地开发改动任何现网开关。
 
 ## 组件和适用范围
@@ -16,10 +17,12 @@ T77、T78、G01 和 [ADR-0021](adr/0021-linux-full-telemetry.md)。
 |---|---|---|
 | `bin/tailscaled` 与 `bin/tailscale` | 固定官方上游 v1.106.4 加两份独立补丁，提供系统级核心和匹配的 CLI | Linux amd64，内核 TUN。部署时不得与既有客户端争用接口、套接字或节点状态 |
 | `bin/observer-agent-full` | 读取本机 LocalAPI，将筛选后的被动快照、选路事件和累计计数写入独立队列 | 专用非 root 身份，无控制平面写权限。停止采集时保留核心 |
+| `bin/observer-migrate` | [原版迁移和自动回退](../deploy/full/MIGRATION.md)，检查、备份、切换、限时确认和人工撤回 | 仅 Linux amd64 systemd 本机管理员。保留原状态，独立目录重登，不复用采集授权。容器镜像不包含此工具 |
 | 新版 `observer-server` | 私网方案 A 或 C 的独立审批、持久化、方向历史与 Web | 监控库 v4，授权库 v2，Web 账户库 v1。先做[完整备份](SYSTEMD.md#更新停止和恢复) |
 | 新版 `observer-lite.exe` 和私网 Web | 原读取节点查看已批准来源，按方向比较并查询历史 | 旧 Lite 可以继续上报。Full 只写，不继承原读取权限 |
 
-这里的 Linux Full 可执行程序来自 [独立模块](../integrations/tsnetserver/README.md)。
+Linux Full 采集程序来自 [独立模块](../integrations/tsnetserver/README.md)，
+主机上的迁移工具来自[独立命令](../cmd/observer-migrate)。
 根目录的 `cmd/observer-agent-full` 是另一条平台验证入口。两个开发包分开构建。生成 ZIP 不会安装程序、
 登录 Tailscale、批准设备或启用公网。Full 不参加公网备用上报或只读 Web 投影。
 
@@ -34,7 +37,7 @@ go test -mod=readonly -count=1 -tags=integration ./scripts/build-linux-full
 pwsh -NoProfile -File scripts/build-private-runtime.ps1
 ```
 
-1. `build/observer-full-linux-amd64.zip` 只包含开发核心、CLI、私网写入端、部署模板及许可。
+1. `build/observer-full-linux-amd64.zip` 只包含开发核心、CLI、私网写入端、迁移工具、部署模板、说明及许可。
    构建器从下载的 Go 模块 ZIP 重算 `h1`，按顺序检查并应用 [0001 与 0002](UPSTREAM.md)，
    执行补丁测试，用 `-trimpath`、`-buildvcs=false` 和 `CGO_ENABLED=0` 构建目标。
    `-race` 验证的是构建机原生测试。目标二进制不含竞态运行时。
@@ -76,7 +79,17 @@ sha256sum -c SHA256SUMS
 test -x bin/tailscaled
 test -x bin/tailscale
 test -x bin/observer-agent-full
+test -x bin/observer-migrate
+./bin/observer-migrate --help
 ```
+
+## 迁移原版系统客户端
+
+只在有独立控制台、已获准中断 VPN 的测试机按[包内指南](../deploy/full/MIGRATION.md)操作。
+`plan` 只读。`begin` 先备份并记录原启动策略，停稳后再次备份，随后启动独立的 Full。
+在官方页面重登后用 `verify` 核对新身份，复测原有应用后再 `confirm`。定时器独立于前台命令，
+超时、未确认重启、身份错误或切换失败会触发回退。`status` 可恢复查看事务号和阶段。
+已确认的切换仍可按条件用 `rollback` 撤回。没有身份保留承诺，保留身份为硬要求时继续使用原版。
 
 ## 接入和读取
 
@@ -115,7 +128,7 @@ TUN、测试账号、允许的访问范围和回退基线。宿主已有业务 V
 |---|---|
 | T18–T21、AT01 | 分别在独立 Linux 主机和隔离容器中登录、重启，确认身份持久化、路由与名称解析符合原配置。用普通应用与原版客户端双向通信。容器仅验证自身网络命名空间。A、C 和关闭官方两项功能的独立环境各自记录 |
 | T23、T24、AT02–AT05 | 两端使用已批准的合成业务对照。分别核对四类路径和首次协商、退化、恢复及混合窗口。用独立的同层计数核对字节和包数，记录测试时段、可解释差异和未覆盖能力。缺少独立对照的项保留待验 |
-| T22、T42、AT12 | 先在可恢复副本验证原核心版本、身份后端与完整备份。按包内步骤验证冲突中止、独立目录重登、失败后恢复原服务、身份与业务。当前无自动保留旧身份迁移，要求保留旧身份时暂停替换 |
+| T22、T30、T42、AT12 | 在可恢复副本验证冲突中止、两次备份、停稳后独立重登、超时与跨启动恢复、手工撤回和正常确认。核对原启动策略、原身份及业务，测试异常时不并行启动核心 |
 | T17、T25、T26、AT06、AT14、AT30 | 先停采不停 VPN，再分别验收服务不可达、持久队列满、超时、补传、重启与重复批次。验证业务仍通、旧样本不污染当前视图、重置不重复累计。核对同节点双模式和不同节点的两侧观测 |
 | T40、T66、AT24 | 核对单独批准、撤销、换目标的队列隔离及日志脱敏。仅记录匿名结果，禁止导出真实节点、网络标识、凭据、原始状态或业务内容 |
 | PRD 12.1、T26 | 执行[同版本性能对照](TESTING.md)，保持节点数、路径、负载与时间窗一致。记录吞吐、时延、CPU、内存与丢弃。系统核心和独立采集进程的新增开销合并计算，含采集关闭、开启和故障场景 |

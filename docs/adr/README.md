@@ -32,3 +32,4 @@
 - [0019-transient-field-identity.md](0019-transient-field-identity.md) — 方案 C 跨主机测试的临时非共享身份
 - [0020-tunnel-origins.md](0020-tunnel-origins.md) — 独立 Tunnel 入口与私网授权的短期上报凭据
 - [0021-linux-full-telemetry.md](0021-linux-full-telemetry.md) — Linux Full 核心只读采集、独立授权和方向流量
+- [0022-linux-full-migration.md](0022-linux-full-migration.md) — Linux 原版客户端的隔离重登、限时确认与自动回退

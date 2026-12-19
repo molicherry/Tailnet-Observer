@@ -29,6 +29,11 @@ func pack(ctx context.Context, work, src, bin, output string, transfer bool) err
 	var members []member
 	var info strings.Builder
 	fmt.Fprintf(&info, "Tailnet Observer Full, Linux amd64, development kit\nModified upstream %s\nBase commit %s\n%s\nToolchain %s\n", upstream, revision, moduleSum, toolchain)
+	vendor, err := os.ReadFile(filepath.Join(src, "cmd", "tailscaled", "tailscaled.service"))
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(&info, "Original service template SHA-256 %x\n", sha256.Sum256(vendor))
 	for _, patch := range patches {
 		raw, err := os.ReadFile(filepath.Join("upstream", "tailscale", patch))
 		if err != nil {
@@ -36,7 +41,7 @@ func pack(ctx context.Context, work, src, bin, output string, transfer bool) err
 		}
 		fmt.Fprintf(&info, "Patch %x  %s\n", sha256.Sum256(bytes.ReplaceAll(raw, []byte("\r\n"), []byte("\n"))), patch)
 	}
-	for _, name := range []string{"tailscaled", "tailscale", "observer-agent-full"} {
+	for _, name := range []string{"tailscaled", "tailscale", "observer-agent-full", "observer-migrate"} {
 		path := filepath.Join(bin, name)
 		meta, err := buildinfo.ReadFile(path)
 		if err != nil {
@@ -59,7 +64,8 @@ func pack(ctx context.Context, work, src, bin, output string, transfer bool) err
 		member{"licenses/Tailscale-LICENSE", filepath.Join(src, "LICENSE"), nil, 0644},
 		member{"licenses/Tailscale-PATENTS", filepath.Join(src, "PATENTS"), nil, 0644},
 		member{"licenses/tailscale.md", filepath.Join(src, "licenses", "tailscale.md"), nil, 0644})
-	for _, name := range []string{"README.md", "systemd/observer-tailscaled.service", "systemd/observer-agent-full.service",
+	for _, name := range []string{"README.md", "MIGRATION.md", "systemd/observer-tailscaled.service", "systemd/observer-agent-full.service",
+		"systemd/observer-migrate-recover.service", "systemd/observer-migrate-recover.timer",
 		".dockerignore", "Dockerfile", "compose.yaml", "preflight.sh", "check-full.sh"} {
 		mode := fs.FileMode(0644)
 		if strings.HasSuffix(name, ".sh") {

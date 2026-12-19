@@ -2,7 +2,7 @@
 
 # Tailnet Observer（简体中文简介）
 
-> **Phase 3A 已开始开发。** [Linux amd64 Full 开发包](../PHASE3A-FULL.md)包含带补丁的系统级 VPN、配套命令行和可单独停用的采集器。私网面板可查看选路、切换和按方向分类的加密字节数与包数。[本地验证](../../test/phase3a/LOCAL-2026-12-14.md)使用合成遥测并核对了打包内容。[隔离 Docker 实测](../../test/phase3a/DOCKER-2026-12-14.md)已验证私网上报、业务与监控链路独立历史、IPv4 直连和 DERP 流量计数。部分探测超时。IPv6 直连、Peer Relay、独立 Linux 主机、迁移回滚与性能仍待实测。
+> **Phase 3A 已开始开发。** [Linux amd64 Full 开发包](../PHASE3A-FULL.md)包含带补丁的系统级 VPN、配套命令行、可单独停用的采集器和适用于标准 systemd 主机的[本机迁移工具](../../deploy/full/MIGRATION.md)。迁移需要重新登录，核验失败或确认超时将触发回退。私网面板可查看选路、切换和按方向分类的加密字节数与包数。[本地验证](../../test/phase3a/LOCAL-2026-12-14.md)使用合成遥测并核对了打包内容。[隔离 Docker 实测](../../test/phase3a/DOCKER-2026-12-14.md)已验证私网上报、业务与监控链路独立历史、IPv4 直连和 DERP 流量计数。部分探测超时。IPv6 直连、Peer Relay、独立 Linux 主机、迁移回滚与性能仍待实测。
 >
 > [常驻试用包](../PRIVATE-RUNTIME.md)支持一个 Windows Lite 采集端与 [Linux systemd 服务](../SYSTEMD.md)配对。默认方案 A 仅通过已验证的 Tailnet 通道使用 HTTP。可选方案 C 使用自有域名和公共 CA 证书启用 HTTPS。[手动配对与服务重启](../../test/phase2/PRIVATE-RUNTIME-2026-12-13.md)已通过实测。方案 A 还支持使用 Talus Connect 0.5.0 完成首次配对。[临时方案 C 节点](../../test/phase2/SCHEME-C-2026-12-14.md)已使用 Talus Connect 0.6.0 通过 IPv4 和 IPv6 实测。常驻节点首次自动配对和长稳验证待完成。
 >

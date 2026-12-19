@@ -208,6 +208,7 @@ func build(parent context.Context, race bool, transfer string) (err error) {
 		{"tailscaled", src, "./cmd/tailscaled", "ts_omit_logtail,observer_full"},
 		{"tailscale", src, "./cmd/tailscale", "ts_omit_logtail"},
 		{"observer-agent-full", integration, ".", "ts_omit_logtail"},
+		{"observer-migrate", ".", "./cmd/observer-migrate", "ts_omit_logtail"},
 	} {
 		ld := "-s -w"
 		if b.dir == src {

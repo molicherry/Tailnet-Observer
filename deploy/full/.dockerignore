@@ -4,6 +4,7 @@
 !bin/tailscaled
 !bin/tailscale
 !bin/observer-agent-full
+bin/observer-migrate
 !licenses/
 !licenses/*
 !BUILD.txt

@@ -1,8 +1,8 @@
 # Linux Full 开发验证包
 
-依据仓库 PRD v1.4 的 D02、D04、T18–T27、T35、T40、T42、T54、T66–T68、T78、AT01–AT06、AT12 与 ADR-0021。
+依据仓库 PRD v1.4 的 D02、D04、T18–T27、T30、T35、T40、T42、T54、T66–T68、T78、AT01–AT06、AT12 与 ADR-0021、ADR-0022。
 本包是 Tailnet Observer 的开发构建。它基于修改过的 Tailscale 开源核心，不是 Tailscale 官方发行版。
-仅在可恢复的 Linux x86_64 测试机验证。未完成真实 TUN、迁移回退、互通和性能验收。
+仅在可恢复的 Linux x86_64 测试机验证。已在隔离容器验证内核 TUN，仍需完成独立主机、迁移回退、互通和性能验收。
 不含服务端升级、登录凭据、域名、可复用的节点身份或公网回退。
 
 ## 验证来源
@@ -16,13 +16,15 @@
 先准备 Linux 内核 TUN、systemd、iproute2、procps、CA 根证书、适用的防火墙工具和独立救援控制台。
 以下命令由本机管理员分步执行。仅在确认使用新测试机且没有冲突时执行安装。
 从当前解压目录运行 `sh ./preflight.sh`。检查会拒绝正在运行或仍将自动启动的原客户端。
-如果有旧身份或旧目录，先阅读下方迁移说明。下面的安装步骤只适用于全新的目录和账号。
+启动前若存在 `/run/tailscale`，先确认归属。新服务拒绝接管现有运行目录。
+原版客户端正在运行时请使用[迁移与自动回滚工具](MIGRATION.md)。下面的安装步骤只适用于全新的目录和账号。
 
 ```sh
 set -eu
 test ! -e /opt/observer-full && test ! -L /opt/observer-full || exit 1
 test ! -e /var/lib/observer-tailscaled && test ! -L /var/lib/observer-tailscaled || exit 1
 test ! -e /var/lib/observer-agent-full && test ! -L /var/lib/observer-agent-full || exit 1
+test ! -e /run/tailscale && test ! -L /run/tailscale || exit 1
 for unit in observer-tailscaled.service observer-agent-full.service; do
   test "$(systemctl show "$unit" -p LoadState --value)" = not-found
 done
@@ -42,7 +44,7 @@ set -eu
 cd /opt/observer-full
 sha256sum -c SHA256SUMS
 ./preflight.sh start
-install -m 0644 systemd/observer-*.service /etc/systemd/system/
+install -m 0644 systemd/observer-tailscaled.service systemd/observer-agent-full.service /etc/systemd/system/
 systemctl daemon-reload
 systemctl start observer-tailscaled.service
 ./bin/tailscale up
@@ -98,15 +100,7 @@ docker compose run --rm collector full-join /var/lib/observer-writer/profile SER
 
 ## 旧客户端与回滚
 
-1. 在独立控制台记录旧服务名、版本、是否启用、稳定节点和 Tailnet 标识以及既有业务基线。保留原版软件。
-   只记录核对结果，避免记录原始状态、地址、密钥或登录信息。远程唯一连接是被迁移 VPN 时停止操作。
-2. 先做受保护的状态与配置备份，确认可恢复。核对原版状态后端、版本、TPM 或其他加密方式。
-   **当前包不自动导入旧身份。** 缺少已验证的兼容矩阵时保留原目录不动，按新节点重新登录并重新审批。
-   若业务要求稳定身份完全不变，停止迁移。请勿让两个核心同时使用同一状态目录。
-3. 仅在独立授权的维护窗口，由本机管理员停止原服务并防止自动重启，完成一致性备份。
-   运行预检。确保原客户端不再使用设备或套接字后，才能在独立目录启动本包。任何冲突都应中止。
-4. 登录后核对预期身份、原有访问权限、普通应用双向通信、路由与名称解析。重启后再核对，
-   停止采集并重复通信验证。新节点不能直接继承原有授权和历史。
-5. 任意一步失败，先停新采集器，再停新核心，确认设备与套接字已释放，恢复原客户端的启用状态并启动。
-   使用原目录，只有在旧状态确实损坏且备份已验证时才由管理员恢复备份。核对原身份和业务。
-   保护新旧状态和备份，按授权撤销不再使用的测试节点与采集授权，禁止直接删除旧状态。
+对正在使用标准原版 Linux systemd 服务的测试机，先阅读[完整迁移与救援说明](MIGRATION.md)。
+`bin/observer-migrate` 先检查兼容性并保留两份私有备份。明确授权后才切换到独立目录，
+由用户通过官方流程重新登录。试用期间没有在 15 分钟内完成身份验证和业务确认会触发自动回退。
+需要保留原节点 ID 或缺少独立控制台时，请继续使用原版。不要将本工具放进 Docker 容器或交给采集账号。

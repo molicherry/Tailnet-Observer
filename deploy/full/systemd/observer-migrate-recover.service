@@ -1,0 +1,13 @@
+[Unit]
+Description=Recover an interrupted or unconfirmed local Observer VPN migration
+After=local-fs.target
+RequiresMountsFor=/opt/observer-full /var/lib/observer-migrate
+
+[Service]
+Type=oneshot
+ExecStart=/opt/observer-full/bin/observer-migrate watch
+UMask=0077
+LimitCORE=0
+NoNewPrivileges=yes
+TimeoutStartSec=4min
+TimeoutStopSec=3min

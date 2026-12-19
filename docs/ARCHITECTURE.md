@@ -3,6 +3,11 @@
 > [Phase 1 协议与 SDK](adr/0003-phase1-protocol-sdk-freeze.md) 已冻结。[Phase 2 首轮实现](adr/0004-phase2-local-ingest.md)含 Lite、私有 HTTP 处理器与 SQLite 存储。[ADR-0005](adr/0005-private-runtime-boundaries.md) 说明独立 tsnet 入口和 Windows 服务宿主的边界。下图描述完整目标架构。
 >
 > [Phase 3A](PHASE3A-FULL.md) 依据 [ADR-0021](adr/0021-linux-full-telemetry.md) 将 Linux 系统核心、只读采集进程和私网接收端分离。`internal/full` 只从固定上游补丁的脱敏快照生成被动观测。`internal/lite` 复用持久队列和 SDK。`internal/ingest` 核对模式及授权，`internal/storage` 按私有来源留存原始值，`internal/history` 查询时计算增量。没有新增另一个 VPN 实例。
+>
+> [ADR-0022](adr/0022-linux-full-migration.md) 将 T22、T30、T42 的服务切换权限限定在本机管理员命令
+> `cmd/observer-migrate` 与独立 systemd 恢复任务。它们不依赖上报通道或服务端在线。
+> 备份和恢复记录仅保留在本机，SDK、采集器、Web 和 Docker 镜像均不具备此权限。
+>
 > 权威依据：[PRD.md](../PRD.md)（第 4、6、7、8 节；`D01–D10`、`T1–T81`）
 
 ---

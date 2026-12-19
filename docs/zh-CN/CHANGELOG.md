@@ -11,6 +11,7 @@
 
 ### 新增（Added）
 
+- Linux amd64 Full 开发包新增 [observer-migrate](../../deploy/full/MIGRATION.md)，适用于受支持的 systemd 安装。工具保留原客户端，在本机备份状态和配置，使用独立目录重登，检查失败或试用超时自动恢复原服务。实际主机切换仍待验证。
 - 新增 [Linux amd64 Full 开发包](../PHASE3A-FULL.md)，包含固定核心补丁、systemd 和隔离 Compose 示例、本机只读检查与独立的私网采集器。私网 Web 和 CLI 支持分路径流量和切换记录。Full 和 Lite 独立授权。升级监控库 v4、采集授权库 v2 前请备份完整服务状态。系统级 VPN 联网和迁移仍待实测。
 - 新增分别授权的[只读面板和备用批次 Tunnel 入口](../TUNNEL.md)，默认关闭。已注册的 Lite 在收到私网 ACK 后可申请独立授权，连续三次确认连接不可达才切换到 HTTPS 备用上报。参见[隔离验证](../../test/phase2/TUNNEL-2026-12-14.md)与[私网套件升级记录](../../test/phase2/PRIVATE-UPGRADE-2026-12-14.md)。
 - 新增[被动诊断](../adr/0017-lite-diagnostics.md)、不发送凭据的私网通路检查和本机 CLI。[监控库 v3](../adr/0018-history-rollups.md)支持 7 天和自选时段、分层保留及迟到重算。升级前请备份完整服务状态。[方案 C 实测](../adr/0019-transient-field-identity.md)可使用 Linux 临时专用身份。

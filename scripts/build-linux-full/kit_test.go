@@ -41,10 +41,12 @@ func TestBuiltFullKit(t *testing.T) {
 	}()
 	expected := map[string]fs.FileMode{
 		"bin/tailscaled": 0755, "bin/tailscale": 0755, "bin/observer-agent-full": 0755,
+		"bin/observer-migrate": 0755, "MIGRATION.md": 0644,
 		"BUILD.txt": 0644, "SHA256SUMS": 0644, "licenses/Go-LICENSE": 0644, "licenses/Tailscale-LICENSE": 0644,
 		"licenses/Tailscale-PATENTS": 0644, "licenses/tailscale.md": 0644,
 		"README.md": 0644, "preflight.sh": 0755, "check-full.sh": 0755,
 		"systemd/observer-tailscaled.service": 0644, "systemd/observer-agent-full.service": 0644,
+		"systemd/observer-migrate-recover.service": 0644, "systemd/observer-migrate-recover.timer": 0644,
 		"Dockerfile": 0644, "compose.yaml": 0644, ".dockerignore": 0644,
 	}
 	var checks strings.Builder
@@ -73,7 +75,8 @@ func TestBuiltFullKit(t *testing.T) {
 			checkBinary(t, f.Name, data)
 		case f.Name == "BUILD.txt":
 			info := string(data)
-			for _, part := range []string{revision, moduleSum, upstream, toolchain} {
+			for _, part := range []string{revision, moduleSum, upstream, toolchain,
+				"Original service template SHA-256 b975caad21103ab3086998b56e0003181e7473819921226bb22d243a4df7e7f6"} {
 				if !strings.Contains(info, part) {
 					t.Errorf("missing provenance: %q", part)
 				}
@@ -198,6 +201,7 @@ func checkBinary(t *testing.T, name string, data []byte) {
 		"bin/tailscaled":          "tailscale.com/cmd/tailscaled",
 		"bin/tailscale":           "tailscale.com/cmd/tailscale",
 		"bin/observer-agent-full": "github.com/molicherry/Tailnet-Observer/integrations/tsnetserver",
+		"bin/observer-migrate":    "github.com/molicherry/Tailnet-Observer/cmd/observer-migrate",
 	}
 	if info.Path != paths[name] || info.GoVersion != toolchain {
 		t.Fatalf("wrong main or toolchain for %s", name)

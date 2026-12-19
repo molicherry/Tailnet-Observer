@@ -15,6 +15,19 @@
 分别描述合成数据与实机证据。AT01–AT06、AT12、AT14、AT24、AT30
 须按对应范围保留实机、对照、迁移和故障记录，继续使用下文第 3 节性能门槛。
 
+### 原版客户端迁移与回退
+
+按 [ADR-0022](adr/0022-linux-full-migration.md) 和 [迁移指南](../deploy/full/MIGRATION.md) 区分三层证据。
+
+1. `go test -race -count=1 ./cmd/observer-migrate` 使用合成身份和模拟的 systemd 管理器检查
+   备份先后、错误拒绝、试用时限、崩溃重入、原启动状态、人工撤回和回退失败处理。
+2. [Linux Full CI](../.github/workflows/ci.yml) 使用 `integration,migrationlab` 构建独立测试文件。
+   仅在断网、无能力、根文件系统只读的临时 Linux amd64 容器运行，使用独立的 root 私有
+   `/lab` 内存盘。核对文件锁、私有模式、原子写入、Unix 对端、故障后从持久记录恢复。
+   该环境不连接宿主服务管理器，不使用网络身份或 TUN。详见[离线演练记录](../test/phase3a/MIGRATION-2026-12-15.md)。
+3. AT12 实机验收另需在明确获准的可恢复主机验证实际登录、重启、超时、原服务与业务恢复。
+   不在普通 CI 中切换真实客户端，不上传身份、授权链接、原始服务输出和备份。
+
 ## Phase 2 定向回归
 
 T17、T40、T53、T76、AT13、AT23 的本机回归执行
@@ -89,7 +102,7 @@ T17、T40、T53、T76、AT13、AT23 的本机回归执行
 | `AT09` | P0 | 真机 E2E（未 root Android） | `test/phase0/g03-android-flclash/` | 改动 FlClash UI、任务泄漏、TUN 递归回环 |
 | `AT10` | P0 | 集成 / 安全测试 | `pkg/sdk`、`internal/server` | 换目标自动转发旧凭据/历史队列、未授权公网备用、日志泄漏凭据 |
 | `AT11` | P0 | 真机 E2E（Win10/11 x64） | `test/phase0/g04-windows-full/`、`desktop/` | 服务/驱动/`wintun.dll` 失败、要求关闭防护、清单验签失败 |
-| `AT12` | P0 | 集成 / 实机 | `cmd/observer-agent-full`、`desktop/` | 迁移失败未恢复旧服务或强行合并不同节点历史 |
+| `AT12` | P0 | 集成 / 实机 | `cmd/observer-migrate`、`cmd/observer-agent-full`、`desktop/` | 迁移失败未恢复旧服务或强行合并不同节点历史 |
 | `AT13` | P0 | 故障注入 | `pkg/sdk`、`internal/server` | 未授权回退公网、认证失败触发回退、队列未有界补传 |
 | `AT14` | P0 | 单元 / 故障注入 | `pkg/sdk`、`internal/storage` | 乱序/重启导致重复计数、死锁或无记录缺口 |
 | `AT15` | P0 | 集成 / 部署测试 | `deploy/`、`internal/server`、`internal/manager` | Server/Manager 共享凭据库、Manager 接入 Tunnel |
