@@ -10,14 +10,22 @@ const lite = 'lc-' + 'c'.repeat(32)
 const target = { server_ip: '100.64.0.2', server_url: 'http://100.64.0.2:8080', server_node_id: 'observer', tailnet_id: 'network' }
 const at = n => new Date(n).toISOString()
 
-test('Full requires a separate Linux profile and exact private reader route', () => {
+test('Windows and Linux Full require separate profiles and exact private reader routes', () => {
   assert.equal(modeName({ agent_id: source }), 'Full')
   assert.equal(modeName({ agent_id: lite }), 'Lite')
   assert.equal(sourceRoute(source, 'snapshot'), 'collectors/' + source + '/snapshot')
   for (const id of [source.slice(1), source + '/', 'fc-ABC', 'fc-' + 'z'.repeat(32)]) {
     assert.throws(() => sourceRoute(id, 'snapshot'))
   }
-  assert.equal(joinCommand(target, true, true), '')
+  const win = joinCommand(target, true, true)
+  assert.equal(win, '.\\observer-agent-full.exe full-join "$env:LOCALAPPDATA\\TailnetObserver-Full" 100.64.0.2 observer network; if ($LASTEXITCODE -eq 0) { .\\observer-agent-full.exe full-run "$env:LOCALAPPDATA\\TailnetObserver-Full" }')
+  assert.doesNotMatch(win, /lite|fallback|tailscale up|Collector|token|msiexec/i)
+  assert.match(joinCommand({ ...target, server_ip: 'fd7a:115c:a1e0::3', server_url: 'https://private.example.test:8080' }, true, true),
+    /fd7a:115c:a1e0::3 observer network --https private\.example\.test;/)
+  for (const change of [
+    { server_ip: '127.0.0.1' }, { server_node_id: 'observer; cmd' }, { tailnet_id: 'network$()' },
+    { server_url: 'https://private.example.test:8080/' }, { server_url: 'https://secret@private.example.test:8080' },
+  ]) assert.equal(joinCommand({ ...target, ...change }, true, true), '')
   const cmd = joinCommand(target, false, true)
   assert.match(cmd, /observer-agent-full full-join .*\.tailnet-observer-full.*100\.64\.0\.2 observer network && .*full-run/)
   assert.doesNotMatch(cmd, /lite|fallback|tailscale up/)

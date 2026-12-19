@@ -113,7 +113,7 @@ func (a *privateAPI) authorizeFallback(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if ingest.FullCollector(writer.agent) {
+	if ingest.CoreCollector(writer.agent) {
 		http.Error(w, "private collector only", http.StatusForbidden)
 		return
 	}

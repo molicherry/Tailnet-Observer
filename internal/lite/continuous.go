@@ -38,7 +38,7 @@ type ContinuousConfig struct {
 
 func (cfg *ContinuousConfig) valid() bool {
 	ns, p := cfg.Namespace, cfg.Policy
-	isFull := ingest.FullCollector(cfg.AgentID)
+	isFull := ingest.CoreCollector(cfg.AgentID)
 	if (isFull || cfg.MatchCore) != (cfg.ReadCore != nil) || (cfg.ReadCore != nil && cfg.FallbackHost != "") ||
 		(cfg.MatchCore && (isFull || !ingest.ValidCollectorID(cfg.AgentID))) {
 		return false
@@ -98,15 +98,15 @@ func (s *sampler) sample(ctx context.Context, q *outbox, cfg *ContinuousConfig) 
 	if cfg.ReadCore != nil {
 		before, err = cfg.ReadCore(attempt)
 	}
-	validCore := err == nil && (cfg.ReadCore == nil || before.Valid(q.ns.LocalNodeID))
+	validCore := err == nil && (cfg.ReadCore == nil || before.ValidFor(q.ns.LocalNodeID, q.agent))
 	node, err := cfg.Collect(attempt)
 	valid := validCore && err == nil && attempt.Err() == nil && node.Binding.NodeID == q.ns.LocalNodeID &&
 		node.Binding.TailnetID == q.ns.TailnetID && ingest.ValidSnapshot(node)
 	var frame full.Frame
 	if valid && cfg.ReadCore != nil {
 		frame, err = cfg.ReadCore(attempt)
-		valid = err == nil && attempt.Err() == nil && node.OS == "linux" &&
-			frame.Valid(q.ns.LocalNodeID) && frame.Source == before.Source && frame.Cursor >= before.Cursor && frame.Dropped >= before.Dropped
+		valid = err == nil && attempt.Err() == nil && (node.OS == "linux" || node.OS == "windows" && ingest.FullCollector(q.agent) || ingest.EmbeddedCollector(q.agent)) &&
+			frame.ValidFor(q.ns.LocalNodeID, q.agent) && frame.Source == before.Source && frame.Cursor >= before.Cursor && frame.Dropped >= before.Dropped
 	}
 	stop()
 	if ctx.Err() != nil {
@@ -179,9 +179,13 @@ func runContinuous(parent context.Context, cfg ContinuousConfig, ticks <-chan ti
 	if cfg.Notify == nil {
 		cfg.Notify = func(string) {}
 	}
-	if ingest.FullCollector(cfg.AgentID) {
+	if ingest.CoreCollector(cfg.AgentID) {
 		notify := cfg.Notify
-		cfg.Notify = func(status string) { notify(strings.ReplaceAll(status, "Lite ", "Full ")) }
+		mode := "Full "
+		if ingest.EmbeddedCollector(cfg.AgentID) {
+			mode = "Embedded "
+		}
+		cfg.Notify = func(status string) { notify(strings.ReplaceAll(status, "Lite ", mode)) }
 	}
 	q, err := openOutbox(parent, cfg.QueuePath, cfg.Namespace, cfg.AgentID, cfg.Policy.ServerTailnetIP)
 	if err != nil {

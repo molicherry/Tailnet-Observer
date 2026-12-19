@@ -81,6 +81,23 @@ jobs:
           cache-dependency-path: integrations/tsnetserver/go.sum
       - name: Check both upstream patches and build the development kit
         run: go run -mod=readonly ./scripts/build-linux-full -race
+      - name: Reconcile Linux Go inventories with the packaged programs
+        run: |
+          go build -mod=readonly -o build/phase3-bom ./scripts/phase3-bom
+          for binary in tailscaled tailscale observer-agent-full observer-migrate; do
+            build/phase3-bom -in build/observer-full-linux-amd64.zip -member "bin/$binary" -out "build/$binary.cdx.json"
+            build/phase3-bom -in build/observer-full-linux-amd64.zip -member "bin/$binary" -check "build/$binary.cdx.json"
+          done
+      - name: Verify private recovery and concurrent Full replay
+        run: go test -race -mod=readonly -count=1 -tags=integration -run '^TestFullOffline' ./internal/lite
+      - name: Compare upstream and patched userspace transport in an isolated namespace
+        run: |
+          go run -mod=readonly ./scripts/build-linux-full -lab-dir ci-lab
+          docker run --rm --network=none --read-only --cap-drop=ALL --security-opt=no-new-privileges:true \
+            --pids-limit=96 --memory=384m --cpus=1 --tmpfs /lab:rw,exec,nosuid,nodev,mode=0700,size=144m \
+            --mount type=bind,src="$PWD/build/ci-lab",dst=/tests,readonly \
+            --mount type=bind,src="$PWD/test/phase3a/offline.sh",dst=/offline.sh,readonly \
+            alpine:3.20 /bin/sh -ec 'cd /lab && cp /tests/*.test . && chmod 0700 ./*.test && exec sh /offline.sh all'
       - name: Exercise the migration journal and recovery in an offline container
         run: |
           CGO_ENABLED=0 go test -c -mod=readonly -trimpath -buildvcs=false -tags=integration,migrationlab -o build/migration.test ./cmd/observer-migrate
@@ -104,6 +121,127 @@ jobs:
           docker compose --profile monitor config --quiet
           ./bin/tailscale version
           ./bin/tailscaled --version
+
+  embedded:
+    name: Embedded journals, Mihomo and Android adapters
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: integrations/tsnetserver/go.mod
+          cache-dependency-path: |
+            go.sum
+            upstream/mihomo/0003-embedded-private-writer.patch
+            upstream/mihomo/0004-inbound-lifecycle.patch
+            upstream/mihomo/0005-inbound-profile-handoff.patch
+            upstream/flclash/0001-embedded-core-dependencies.patch
+      - run: go run -mod=readonly ./scripts/build-embedded -out embedded-ci
+      - name: Reconcile Mihomo Go inventories
+        run: |
+          go build -mod=readonly -o build/phase3-bom ./scripts/phase3-bom
+          for binary in mihomo-observer-windows-amd64.exe mihomo-observer-linux-amd64 mihomo-observer-linux-arm64; do
+            build/phase3-bom -in "build/embedded-ci/$binary" -out "build/$binary.cdx.json"
+            build/phase3-bom -in "build/embedded-ci/$binary" -check "build/$binary.cdx.json"
+          done
+      - run: go run -mod=readonly ./scripts/build-embedded -flclash
+      - name: Check first TCP dial and listener ownership after profile changes
+        run: |
+          go run -mod=readonly ./scripts/build-embedded -inbound-lab -out inbound-ci
+          for mode in profile profile-held profile-target profile-switch profile-repeat; do
+            docker run --rm --network=none --read-only --cap-drop=ALL --security-opt=no-new-privileges:true \
+              --pids-limit=96 --memory=384m --cpus=1 --tmpfs /lab:rw,exec,nosuid,nodev,mode=0700,size=160m \
+              --mount type=bind,src="$PWD/build/inbound-ci",dst=/tests,readonly \
+              --mount type=bind,src="$PWD/test/phase3b/inbound.sh",dst=/check.sh,readonly \
+              alpine:3.20 sh -ec 'cd /lab && cp /tests/caller.test /tests/inbound.test . && chmod 0500 ./*.test && exec sh /check.sh "$1"' sh "$mode"
+          done
+
+  windows-full:
+    name: Windows Full core, desktop and development kits
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: integrations/tsnetserver/go.mod
+          cache-dependency-path: |
+            go.sum
+            integrations/tsnetserver/go.sum
+            desktop/go.sum
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: desktop/frontend/package-lock.json
+      - name: Check service evidence, MSI plan and release verification
+        run: go test -race -mod=readonly ./internal/windowsfull ./cmd/observer-agent-full ./cmd/observer-migrate ./internal/release ./cmd/observer-verify ./scripts/...
+      - name: Exercise migration interruption in an isolated Windows fixture
+        run: go test -race -count=1 -timeout=3m -mod=readonly '-tags=integration,migrationlab' -run '^TestWindowsMigration(Interrupt|FailureBoundaries)$' ./cmd/observer-migrate
+      - name: Validate isolated Full and Embedded measurement pipelines
+        run: go test -race -count=1 -mod=readonly '-tags=integration,resourcelab,soaklab' -run '^Test(PassiveSmoke|RecoveryPipeline)$' ./test/phase3
+      - name: Check Windows Full entry points
+        working-directory: integrations/tsnetserver
+        run: go test -race -mod=readonly '-tags=ts_omit_logtail,observer_windows_full' -run '^Test(WindowsFullCLI|DesktopFull|DesktopMonitor|CollectorJoinAndPinnedReadback)' .
+      - name: Build and test desktop assets
+        working-directory: desktop/frontend
+        run: |
+          npm ci --ignore-scripts
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm test
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm run build
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npx --no-install playwright install chromium
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm run test:browser
+      - name: Check desktop and notification code without installing a client
+        working-directory: desktop
+        run: |
+          go vet -mod=readonly '-tags=desktop,production,ts_omit_logtail' ./...
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          go test -race -mod=readonly '-tags=desktop,production,ts_omit_logtail' ./...
+      - run: go run -mod=readonly ./scripts/build-windows-full -desktop -arch amd64 -out win-full-x64
+      - run: go run -mod=readonly ./scripts/build-windows-full -desktop -arch arm64 -out win-full-arm64
+
+      - name: Verify development version metadata without starting a service
+        run: |
+          $core = './build/win-full-x64/tailscaled.exe'
+          $cli = './build/win-full-x64/tailscale.exe'
+          $short = '1.106.4-dev'
+          $long = '1.106.4-dev-observer-full'
+          $commit = '495fc46e0376ace00c2c941cafd9d43a7be01e73'
+          $info = & $cli version --json | ConvertFrom-Json
+          if ($LASTEXITCODE -or $info.short -cne $short -or $info.long -cne $long -or
+              $info.isDev -ne $true -or $info.gitCommit -cne $commit) { throw 'Unexpected Windows CLI version' }
+          $lines = @(& $core --version)
+          if ($LASTEXITCODE -or $lines[0] -cne $short -or $lines -cnotcontains "  long version: $long" -or
+              $lines -cnotcontains "  tailscale commit: $commit") { throw 'Unexpected Windows core version' }
+
+      - name: Verify Windows Go inventories and bundled desktop notices
+        run: |
+          go build -mod=readonly -o build/phase3-bom.exe ./scripts/phase3-bom
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          foreach ($arch in @('x64', 'arm64')) {
+            foreach ($binary in @('tailscaled.exe', 'tailscale.exe', 'observer-agent-full.exe', 'observer-doctor.exe', 'Observer-Desktop.exe')) {
+              $file = "build/win-full-$arch/$binary"
+              $report = "build/$arch-$binary.cdx.json"
+              ./build/phase3-bom.exe -in $file -out $report
+              if ($LASTEXITCODE) { exit $LASTEXITCODE }
+              ./build/phase3-bom.exe -in $file -check $report
+              if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            }
+            $desktop = "build/win-full-$arch/Observer-Desktop.exe"
+            $mixed = "build/$arch-desktop-including-frontend.cdx.json"
+            $lock = "desktop/frontend/package-lock.json"
+            ./build/phase3-bom.exe -in $desktop -desktop-lock $lock -out $mixed
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            ./build/phase3-bom.exe -in $desktop -desktop-lock $lock -check $mixed
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
 
   docs-check:
     name: Docs & PRD Integrity

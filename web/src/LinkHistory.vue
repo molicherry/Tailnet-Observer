@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { ArrowRight, ChevronLeft, ChevronRight, CircleHelp, History, RefreshCw } from '@lucide/vue'
-import { ApiError, request, sourceRoute } from './api'
+import { ApiError, historyWaitSeconds, request, sourceRoute } from './api'
 import { day, hour, duration, label, metrics, series, validReport, type HistoryReport } from './history'
-import { timeText, type Link } from './model'
+import { modeName, timeText, type Link } from './model'
 import HistoryTrend from './HistoryTrend.vue'
 import CoreTraffic from './CoreTraffic.vue'
 
 const props = defineProps<{ source: string; agent: string; sourceName: string; targetName: string; link: Link; refreshed: string }>()
+const mode = computed(() => props.link.core ? modeName({ agent_id: props.agent }) : 'Lite')
 const emit = defineEmits<{ unauthorized: [] }>()
 const report = shallowRef<HistoryReport>()
 const busy = ref(false)
@@ -50,6 +51,14 @@ function applyRange() {
 const changes = computed(() => report.value?.changes.slice().reverse().slice(page.value * size, (page.value + 1) * size))
 const pages = computed(() => Math.ceil((report.value?.changes.length ?? 0) / size))
 let current: AbortController | undefined
+let retryTimer: number | undefined
+const retryIn = ref(0)
+
+function updateRetry() {
+  window.clearTimeout(retryTimer)
+  retryIn.value = historyWaitSeconds()
+  if (retryIn.value) retryTimer = window.setTimeout(updateRetry, 1000)
+}
 
 function eventEnd(previous: string, at: string) {
   return timeText(at, new Date(previous).toDateString() !== new Date(at).toDateString())
@@ -76,6 +85,7 @@ async function refresh() {
   } catch (e) {
     if (controller.signal.aborted) return
     const status = e instanceof ApiError ? e.status : 0
+    if (status === 429) updateRetry()
     if ([401, 403, 404, 502].includes(status)) report.value = undefined
     if (status === 401 || status === 403) return emit('unauthorized')
     message.value = status === 404 ? '当前没有此方向的可用历史。' :
@@ -86,7 +96,10 @@ async function refresh() {
   }
 }
 watch(() => props.refreshed, () => { void refresh() }, { immediate: true })
-onUnmounted(() => current?.abort())
+onUnmounted(() => {
+  current?.abort()
+  window.clearTimeout(retryTimer)
+})
 </script>
 
 <template>
@@ -111,11 +124,12 @@ onUnmounted(() => current?.abort())
       <span v-if="rangeError" role="alert">{{ rangeError }}</span>
     </form>
     <p v-if="message" class="history-message" role="alert">{{ message }}
-      <button class="text-link" :disabled="busy" @click="refresh"><RefreshCw/>重新读取</button></p>
+      <span v-if="retryIn">{{ retryIn }} 秒后可重试。</span>
+      <button class="text-link" :disabled="busy || retryIn > 0" @click="refresh"><RefreshCw/>重新读取</button></p>
     <p v-if="!report && busy" class="history-message" role="status">正在读取单侧记录…</p>
     <template v-if="report">
       <div class="history-context">
-        <span>{{ link.observer_server ? '监控链路' : '业务链路' }} · {{ link.core ? 'Full' : 'Lite' }} 单侧采样</span>
+        <span>{{ link.observer_server ? '监控链路' : '业务链路' }} · {{ mode }} 单侧采样</span>
         <span class="history-endpoints">{{ sourceName }} <ArrowRight/> {{ targetName }}</span>
         <span>{{ timeText(report.start, true) }} – {{ timeText(report.end, true) }}</span>
       </div>
@@ -149,7 +163,7 @@ onUnmounted(() => current?.abort())
           <dd v-else>{{ duration(report.totals_ms[s.key]) }}</dd>
         </div>
       </dl>
-      <CoreTraffic v-if="report.traffic" :key="report.start" :traffic="report.traffic" :monitor="link.observer_server"/>
+      <CoreTraffic v-if="report.traffic" :key="report.start" :mode="mode" :traffic="report.traffic" :monitor="link.observer_server"/>
       <p v-else-if="link.core && report.aggregated" class="history-message">小时汇总只保留选路时长。查看分路径流量和核心事件，请选择最近 7 天内的原始记录。</p>
       <div class="history-events">
         <div class="event-head">

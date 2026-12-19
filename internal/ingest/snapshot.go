@@ -60,7 +60,7 @@ func ValidBatch(b *protocol.TelemetryBatch) bool {
 		}
 		n.LatestDiagnostic = nil
 	}
-	if n.AgentMode == protocol.AgentModeFull {
+	if n.AgentMode == protocol.AgentModeFull || n.AgentMode == protocol.AgentModeEmbedded {
 		return validFullBatch(b, n)
 	}
 	if n.CoreRef != "" {

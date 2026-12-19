@@ -300,48 +300,67 @@ func additionalLiteWithFallback(ctx context.Context, root, command string, brows
 	if command != "lite-run" && command != "full-run" && command != "lite-core-run" {
 		return true, errProfile
 	}
+	return true, runWriter(ctx, root, new(local.Client), c, fallback, command == "lite-core-run", nil)
+}
+
+// The desktop child uses the very same lock, private proof and approval
+// loop as the console. Its output is restricted to status events.
+func runWriter(ctx context.Context, root string, lc *local.Client, c liteCredential, fallback string, match bool, notify func(string)) (err error) {
+	if notify != nil && (!windowsFullBuild || !ingest.FullCollector(c.AgentID) || fallback != "" || match) {
+		return errProfile
+	}
 	lock, err := lockLite(root)
 	if err != nil {
-		return true, err
+		return err
 	}
 	defer func() {
 		if lock.Close() != nil {
 			err = errors.Join(err, errProfile)
 		}
 	}()
-	lc := new(local.Client)
 	policy, err := collectorPolicy(lc, c)
 	if err != nil {
-		return true, err
+		return err
 	}
 	// Only an already-started, namespace-bound outbox may resume offline.
 	// A new writer must observe approval before creating its queue.
 	_, statErr := os.Lstat(filepath.Join(root, "pending.sqlite"))
 	if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
-		return true, errProfile
+		return errProfile
 	}
-	if err := awaitWriter(ctx, policy, c, statErr == nil); err != nil {
-		return true, err
+	if err := awaitWriter(ctx, policy, c, statErr == nil, notify); err != nil {
+		return err
 	}
-	return true, streamWriter(ctx, root, lc, c, policy, proofTailnet(c.Namespace.TailnetID), fallback, command == "lite-core-run")
+	return streamWriter(ctx, root, lc, c, policy, proofTailnet(c.Namespace.TailnetID), fallback, match, notify)
 }
 
-func awaitWriter(parent context.Context, policy sdk.DialPolicyConfig, c liteCredential, resuming bool) error {
+func awaitWriter(parent context.Context, policy sdk.DialPolicyConfig, c liteCredential, resuming bool, notify func(string)) error {
 	ctx, cancel := context.WithTimeout(parent, 10*time.Minute)
 	defer cancel()
 	for {
 		state, err := requestCollector(ctx, policy, c)
 		if err != nil {
 			if resuming && errors.Is(err, errJoin) && ctx.Err() == nil {
-				fmt.Println("Collector service unavailable. Resuming local buffering with pinned delivery.")
+				if notify != nil {
+					notify("buffering")
+				} else {
+					fmt.Println("Collector service unavailable. Resuming local buffering with pinned delivery.")
+				}
 				return nil
 			}
 			return err
 		}
 		if state == "active" {
+			if notify != nil {
+				notify("active")
+			}
 			return nil
 		}
-		fmt.Println("Waiting for approval of collector", c.AgentID)
+		if notify != nil {
+			notify("pending")
+		} else {
+			fmt.Println("Waiting for approval of collector", c.AgentID)
+		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()

@@ -1,7 +1,8 @@
 export type Activity = 'active' | 'idle' | 'unknown'
 export type PathKind = 'direct_ipv4' | 'direct_ipv6' | 'peer_relay' | 'derp' | 'unknown'
-type Mode = 'agent-lite' | 'agent-full'
+type Mode = 'agent-lite' | 'agent-full' | 'agent-embedded'
 export function modeName(source?: { agent_id: string; mode?: Mode } | null) {
+  if (source?.mode === 'agent-embedded' || /^ec-[a-f0-9]{32}$/.test(source?.agent_id ?? '')) return 'Embedded'
   return source?.mode === 'agent-full' || /^fc-[a-f0-9]{32}$/.test(source?.agent_id ?? '') ? 'Full' : 'Lite'
 }
 export type Cache = 'empty' | 'buffering' | 'degraded_dropped' | ''
@@ -14,6 +15,7 @@ interface Presence {
 }
 
 export interface Collector extends Presence {
+  underlay?: { sampled_at: string; total_dials: number; failed_dials: number }
   mode?: Mode
   agent_id: string
   instance_id: string
@@ -48,6 +50,7 @@ export interface Direction {
 }
 
 interface Reverse extends Direction {
+  mode?: Mode
   target: string
   evidence: 'observed' | 'unknown'
 }
@@ -245,8 +248,14 @@ export function project(snapshot: Snapshot, now: number) {
     byMode.set(modeName(s) + '/' + s.node_id, s)
   }
   const mode = modeName(c)
-  const peerSource = (l: Link) => l.reverse ? byMode.get((l.reverse.core ? 'Full/' : 'Lite/') + l.target) : sources.get(l.target)
+  const peerSource = (l: Link) => l.reverse
+    ? byMode.get((l.reverse.mode === 'agent-embedded' ? 'Embedded/' : l.reverse.core ? 'Full/' : 'Lite/') + l.target)
+    : sources.get(l.target)
   const fresh = current(c?.fresh_until, now)
+  const u = c?.underlay
+  const underlay = fresh && mode === 'Embedded' && u && u.sampled_at === c?.sampled_at &&
+    Number.isSafeInteger(u.total_dials) && Number.isSafeInteger(u.failed_dials) &&
+    u.failed_dials >= 0 && u.total_dials >= u.failed_dials ? u : undefined
   const stale = !!c?.sampled_at && !fresh
   const reporting = !c?.received_at ? 'unknown' : current(c.reporting_until, now) ? 'healthy' : 'unavailable'
   const collectorName = c?.machine_name || c?.hostname || c?.node_id || '未接入'
@@ -270,7 +279,7 @@ export function project(snapshot: Snapshot, now: number) {
   const business = links.filter(l => !l.observer_server)
   const active = business.filter(l => l.activity === 'active')
   const known = active.filter(l => l.path !== 'unknown').length
-  const groups = (Object.keys(paths) as PathKind[]).filter(key => key !== 'derp' || mode === 'Full').map(key => ({
+  const groups = (Object.keys(paths) as PathKind[]).filter(key => key !== 'derp' || mode !== 'Lite').map(key => ({
     ...paths[key], key, count: active.filter(l => l.path === key).length,
   }))
   const priority = { active: 0, unknown: 1, idle: 2 }
@@ -288,7 +297,7 @@ export function project(snapshot: Snapshot, now: number) {
   const findings = fresh && diagnosis?.state === 'observed' ? diagnosis.findings.filter(f =>
     f.version === diagnosis.version && f.rule === 'R15' && f.source === c?.node_id && evidence.has(f.target) &&
     current(f.until, now) && f.evidence.some(e => e.field === 'key_expired' && e.at === c?.sampled_at)) : []
-  return { c, mode, nodes, links, business, active, known, groups, preview, warnings, collectorName, fresh, stale, diagnosis, findings,
+  return { c, mode, underlay, nodes, links, business, active, known, groups, preview, warnings, collectorName, fresh, stale, diagnosis, findings,
     counts: statusCounts(nodes), roster, managed: nodes.filter(n => n.managed).length,
     covered: nodes.filter(n => {
       const anySource = sources.get(n.id)

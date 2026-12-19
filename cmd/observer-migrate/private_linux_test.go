@@ -204,7 +204,21 @@ type diskMachine struct {
 	units   services
 }
 
-func (m diskMachine) save(tx transaction) error { return m.journal.save(tx) }
+func (m diskMachine) save(tx transaction) error {
+	if err := m.journal.save(tx); err != nil {
+		return err
+	}
+	// Interruptions here must see an actual synchronized journal. Distinguish
+	// the two writes to each provisional phase without guessing their order.
+	if tx.Phase == switching && tx.Stopped != "" {
+		return m.event("sealed")
+	}
+	if tx.Phase == waiting && tx.Candidate != "" {
+		return m.event("pinned")
+	}
+	return m.event("saved " + tx.Phase)
+}
+
 func (m diskMachine) backup(ctx context.Context, tx transaction, stopped bool) (string, error) {
 	phase := "before"
 	if stopped {
@@ -220,13 +234,13 @@ func (m diskMachine) backup(ctx context.Context, tx transaction, stopped bool) (
 	return b.sum(), b.persist(ctx, filepath.Join(root, phase))
 }
 func (m diskMachine) stopOriginal(ctx context.Context, tx transaction) error {
-	if err := m.units.stopOriginal(ctx, tx); err != nil {
+	if err := m.units.duringTrial(m, tx).stopOriginal(ctx, tx); err != nil {
 		return err
 	}
 	return m.event("masked")
 }
 func (m diskMachine) startFull(ctx context.Context, tx transaction) (string, error) {
-	inv, err := m.units.startFull(ctx, tx)
+	inv, err := m.units.duringTrial(m, tx).startFull(ctx, tx)
 	if err != nil {
 		return "", err
 	}
@@ -236,7 +250,7 @@ func (m diskMachine) enableFull(ctx context.Context, tx transaction) error {
 	if err := m.journal.verifyBackups(ctx, tx); err != nil {
 		return err
 	}
-	if err := m.units.enableFull(ctx, tx); err != nil {
+	if err := m.units.duringTrial(m, tx).enableFull(ctx, tx); err != nil {
 		return err
 	}
 	return m.event("enabled")

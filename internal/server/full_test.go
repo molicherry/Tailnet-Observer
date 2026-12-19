@@ -91,6 +91,7 @@ func TestFullPrivateEndToEnd(t *testing.T) {
 				bat.Node.LatestDiagnostic.SnapshotID = bat.BatchID
 				bat.Node.LatestDiagnostic.MonotonicOffsetNS = int64(time.Duration(i+1) * 30 * time.Second)
 				bat.IdempotencyKey.Sequence = seq
+				bat.Node.OS = "linux"
 				if err := cursor.Attach(&bat, frame); err != nil {
 					t.Fatal(err)
 				}
@@ -214,6 +215,62 @@ func TestFullPrivateEndToEnd(t *testing.T) {
 	}
 }
 
+func TestWindowsFullPrivateLifecycle(t *testing.T) {
+	for _, secure := range []bool{false, true} {
+		t.Run(map[bool]string{false: "A", true: "C"}[secure], func(t *testing.T) {
+			f, b := collectorFixture(t, secure)
+			token := collectorToken()
+			agent, ns := ingest.WriterIdentity(f.cfg.Namespace, "second", sha256.Sum256([]byte(token)), true)
+			from := machinePeer("100.64.0.5", token)
+			decision := mustJSON(t, map[string]string{"agent_id": agent})
+			f.request(t, b, rosterPath+"/full/request", mustJSON(t, map[string]string{"value": ns.Key()}), 200, from)
+			at := time.Now().UTC().Add(-32 * time.Second)
+			reg, _ := collectorSample(ns, agent, "100.64.0.5", "peer", protocol.PathTypeDirectIPv4, at)
+			f.request(t, b, registerPath, mustJSON(t, reg), 401, from)
+			f.request(t, b, approvePath, decision, 204)
+			f.request(t, b, registerPath, mustJSON(t, reg), 204, from)
+			var cursor full.Cursor
+			var last protocol.TelemetryBatch
+			for i := range 2 {
+				_, sample := collectorSample(ns, agent, "100.64.0.5", "peer", protocol.PathTypeDirectIPv4, at.Add(time.Duration(i)*30*time.Second))
+				sample.BatchID = "windows-" + strconv.Itoa(i)
+				sample.Node.OS = "windows"
+				sample.Node.LatestDiagnostic.SnapshotID = sample.BatchID
+				sample.Node.LatestDiagnostic.MonotonicOffsetNS = int64(i+1) * int64(30*time.Second)
+				sample.IdempotencyKey.Sequence = uint64(i + 1)
+				if err := cursor.Attach(&sample, testCoreFrame(protocol.PathTypeDirectIPv4, uint64(i+1))); err != nil || sample.Node.AgentVersion != ingest.WindowsFullVersion {
+					t.Fatal("Windows Full envelope", err)
+				}
+				for _, badOS := range []string{"linux", "", "android"} {
+					bad := sample
+					bad.Node.OS = badOS
+					f.request(t, b, ingestPath, mustJSON(t, bad), 400, from)
+				}
+				f.request(t, b, ingestPath, mustJSON(t, sample), 200, from)
+				f.request(t, b, ingestPath, mustJSON(t, sample), 200, from)
+				last = sample
+			}
+			web := webPrefix + "collectors/" + agent
+			resp := f.request(t, b, web+"/links/peer/history", nil, 200)
+			var h LinkHistory
+			if json.Unmarshal(resp.Body.Bytes(), &h) != nil || h.Traffic == nil || strings.Contains(resp.Body.String(), token) || strings.Contains(resp.Body.String(), testCoreID) {
+				t.Fatal("missing or unredacted Windows history")
+			}
+			if h.Samples != 2 || h.Traffic.Intervals != 1 || h.Traffic.CoveredMS != 30000 || len(h.Traffic.Paths) != 4 ||
+				h.Traffic.Paths[0].TxBytes != 300 || h.Traffic.Paths[0].TxPackets != 3 || h.Traffic.Paths[3].RxBytes != 200 || h.Traffic.Paths[3].RxPackets != 1 {
+				t.Fatal("Windows retransmission or interval accounting mismatch")
+			}
+			var v dashboardView
+			if err := json.Unmarshal(f.request(t, b, web+"/snapshot", nil, 200).Body.Bytes(), &v); err != nil || v.Collector == nil || v.Collector.Mode != protocol.AgentModeFull || len(v.Links) != 2 || !v.Links[1].Core {
+				t.Fatal("missing Windows Full snapshot")
+			}
+			f.request(t, b, revokePath, decision, 204)
+			f.request(t, b, ingestPath, mustJSON(t, last), 401, from)
+			f.request(t, b, web+"/snapshot", nil, 404)
+		})
+	}
+}
+
 func TestFullPathArbitration(t *testing.T) {
 	f, b := collectorFixture(t, false)
 	const address = "100.64.0.5"
@@ -236,6 +293,7 @@ func TestFullPathArbitration(t *testing.T) {
 		f.request(t, b, registerPath, mustJSON(t, reg), 204, writer)
 		if isFull {
 			var c full.Cursor
+			bat.Node.OS = "linux"
 			if err := c.Attach(&bat, testCoreFrame(protocol.PathTypeDERP, 1)); err != nil {
 				t.Fatal(err)
 			}

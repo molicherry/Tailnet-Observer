@@ -66,6 +66,44 @@ func TestCursorFilteringAndNewCoreBaseline(t *testing.T) {
 	}
 }
 
+func TestCursorDetectsFilteredJournalEntries(t *testing.T) {
+	now := time.Now().UTC()
+	for _, test := range []struct {
+		name string
+		rows []uint64
+		gap  bool
+	}{
+		{"complete", []uint64{1, 2, 3, 4}, false},
+		{"old row already gone", []uint64{2, 3, 4}, false},
+		{"head", []uint64{3, 4}, true},
+		{"middle", []uint64{2, 4}, true},
+		{"tail", []uint64{1, 2, 3}, true},
+		{"empty", nil, true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			b, f := captureInput(now, 2)
+			c := Cursor{source: f.Source, last: 1}
+			e := f.Events[0]
+			f.Cursor, f.Events = 4, nil
+			want := 0
+			for _, seq := range test.rows {
+				e.Sequence = seq
+				f.Events = append(f.Events, e)
+				if seq > 1 {
+					want++
+				}
+			}
+			if err := c.Attach(b, f); err != nil || b.Node.Core.EventGap != test.gap || len(b.Events) != want {
+				t.Fatalf("incorrect filtered interval, err=%v", err)
+			}
+			next, _ := captureInput(now, b.IdempotencyKey.Sequence+1)
+			if err := c.Attach(next, f); err != nil || next.Node.Core.EventGap || len(next.Events) != 0 {
+				t.Fatal("previous interval leaked into next heartbeat", err)
+			}
+		})
+	}
+}
+
 func TestFrameValidation(t *testing.T) {
 	for name, mutate := range map[string]func(*Frame){
 		"self":     func(f *Frame) { f.Self = "wrong" },

@@ -194,6 +194,7 @@ func TestFullFrameExpiryPreservesReceipts(t *testing.T) {
 	capture := func(i int) *protocol.TelemetryBatch {
 		t.Helper()
 		b := frameBatch(start, i)
+		b.Node.OS = "linux"
 		b.IdempotencyKey.AgentID, b.IdempotencyKey.InstanceID, b.TargetNamespaceKey = agent, ns.InstanceID, ns.Key()
 		if err := cursor.Attach(b, frame); err != nil {
 			t.Fatal(err)

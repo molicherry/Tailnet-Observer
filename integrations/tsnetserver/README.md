@@ -12,6 +12,17 @@ Linux 的 [Full 开发包](../../docs/PHASE3A-FULL.md) 另带固定补丁的系�
 显式核对同核观测。以上模式仅支持私网。原读取端可用 `lite-collectors` 查找已批准的 `fc-` 来源，
 用 `lite-links` 和 `lite-history` 的 `--source` 读取。启动新核心前先核对[预检与回退步骤](../../deploy/full/README.md)。
 
+[Windows Full 开发套件](../../desktop/README.md)的监控程序用
+`-tags=ts_omit_logtail,observer_windows_full` 构建，仅开放同名的四个 `full-*` 命令。
+它要求增强核心和独立的用户私有目录。Windows Lite 安装和身份保留原样。
+仅已安装的桌面进程可以在本机以 `full-run --desktop` 启动它自己的采集子进程。
+该内部调用核对可执行文件、父进程、会话、管道端点、核心实例与本机节点。只读取当前用户
+已配对的默认 Full 配置。关闭输入结束本次采集，回传固定的单字节状态，不传原始事件或日志。
+普通命令行不能使用该参数。详见 [ADR-0029](../../docs/adr/0029-windows-desktop-monitor.md)。
+[Embedded](../../docs/PHASE3B-EMBEDDED.md) 使用 Linux Server 的
+`embedded-issue ABSOLUTE_DIR NODE_ID` 本机签发，待审批的 `ec-` 身份与 Lite、Full 分开。
+配置只写入专用目录的私有文件，不能作为网页下载内容或日志。只读用户可在批准后选择该来源。
+
 按 [T53/T76 的独立授权说明](../../docs/TUNNEL.md)，Linux `observer_web` 构建可选
 `origin-web-init ABSOLUTE_DIR HOST USERNAME` 和 `serve ABSOLUTE_DIR --origins`。
 Windows/Linux Lite 可单独选择 `lite-run ABSOLUTE_DIR --public-fallback HOST`。

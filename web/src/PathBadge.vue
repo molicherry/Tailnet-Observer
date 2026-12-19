@@ -8,7 +8,7 @@ defineProps<{ link: Direction; fresh: boolean }>()
   <span v-else-if="link.activity === 'idle'" class="neutral"><Minus/>空闲</span>
   <span v-else-if="link.selection?.outcome === 'conflict'" class="path-conflict">
     <span :class="['badge', paths[link.path].tone]"><Waypoints/>{{ paths[link.path].label }}</span>
-    <span title="同一方向的 Lite 和 Full 观测不同，详情中可比较证据">观测冲突</span>
+    <span title="不同采集器在同一方向的观测不同，详情中可比较证据">观测冲突</span>
   </span>
   <span v-else :class="['badge', paths[link.path].tone]">
     <CircleHelp v-if="link.path === 'unknown'"/><Waypoints v-else-if="link.path === 'peer_relay' || link.path === 'derp'"/><ArrowUpRight v-else/>

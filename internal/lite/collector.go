@@ -6,17 +6,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/molicherry/Tailnet-Observer/internal/ingest"
+	"github.com/molicherry/Tailnet-Observer/internal/statuspath"
 	"github.com/molicherry/Tailnet-Observer/pkg/protocol"
 )
 
@@ -247,7 +246,7 @@ func (p peer) sample(suffix string, now time.Time) protocol.PeerLinkSample {
 	s.Activity = protocol.ActivityActive
 	// Polling shows a selected path only. Relay alone can be a home DERP,
 	// and cumulative peer counters cannot be attributed to this path.
-	s.PathType = p.selectedPath()
+	s.PathType = statuspath.Selected(p.CurAddr, p.PeerRelay)
 	if s.PathType != protocol.PathTypeUnknown {
 		s.Observed = true
 		s.Source = protocol.SourceObserved
@@ -255,26 +254,4 @@ func (p peer) sample(suffix string, now time.Time) protocol.PeerLinkSample {
 		s.LastSeenAt = now
 	}
 	return s
-}
-
-func (p peer) selectedPath() protocol.PathType {
-	endpoint := p.CurAddr
-	if p.PeerRelay != "" {
-		addr, vni, ok := strings.Cut(p.PeerRelay, ":vni:")
-		if _, err := strconv.ParseUint(vni, 10, 24); !ok || err != nil || endpoint != "" {
-			return protocol.PathTypeUnknown
-		}
-		endpoint = addr
-	}
-	ap, err := netip.ParseAddrPort(endpoint)
-	if err != nil || ap.Port() == 0 || !ap.Addr().IsGlobalUnicast() || protocol.IsFakeIP(ap.Addr()) {
-		return protocol.PathTypeUnknown
-	}
-	if p.PeerRelay != "" {
-		return protocol.PathTypePeerRelay
-	}
-	if ap.Addr().Unmap().Is4() {
-		return protocol.PathTypeDirectIPv4
-	}
-	return protocol.PathTypeDirectIPv6
 }

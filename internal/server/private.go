@@ -50,7 +50,7 @@ func NewPrivateHandler(db *storage.Store, cfg PrivateConfig) (http.Handler, erro
 	empty := sha256.Sum256(nil)
 	target := ingest.Target(cfg.Namespace)
 	if db == nil || cfg.WhoIs == nil || target == nil ||
-		!ingest.ValidID(cfg.AgentID) || ingest.FullCollector(cfg.AgentID) || !ingest.ValidID(cfg.ReaderNodeID) ||
+		!ingest.ValidID(cfg.AgentID) || ingest.CoreCollector(cfg.AgentID) || !ingest.ValidID(cfg.ReaderNodeID) ||
 		cfg.AgentDigest == cfg.ReaderDigest || cfg.AgentDigest == zero || cfg.ReaderDigest == zero ||
 		cfg.AgentDigest == empty || cfg.ReaderDigest == empty {
 		return nil, errors.New("invalid private listener configuration")
@@ -79,6 +79,7 @@ func NewPrivateHandler(db *storage.Store, cfg PrivateConfig) (http.Handler, erro
 		mux.HandleFunc("POST /api/v1/collectors/request", api.enroll)
 		mux.HandleFunc("POST /api/v1/collectors/full/verify", api.enroll)
 		mux.HandleFunc("POST /api/v1/collectors/full/request", api.enroll)
+		mux.HandleFunc("POST /api/v1/collectors/embedded/verify", api.enroll)
 		mux.HandleFunc("GET /api/v1/collectors", api.collectors)
 		mux.HandleFunc("GET /api/v1/collectors/{agent}/links", api.currentLinks)
 		mux.HandleFunc("GET /api/v1/collectors/{agent}/topology", api.currentLinks)
@@ -239,7 +240,7 @@ func submitSnapshot(w http.ResponseWriter, r *http.Request, db *storage.Store, l
 		writeError(w, storage.ErrConflict)
 		return
 	}
-	if !ingest.ValidBatchForChannel(b, ns.Channel) || ((ingest.FullCollector(writer.agent) || b.Node.CoreRef != "") && (writer.access == nil || authorized != nil)) {
+	if !ingest.ValidBatchForChannel(b, ns.Channel) || ((ingest.CoreCollector(writer.agent) || b.Node.CoreRef != "") && (writer.access == nil || authorized != nil)) {
 		http.Error(w, "invalid collector snapshot", http.StatusBadRequest)
 		return
 	}

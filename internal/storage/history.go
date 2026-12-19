@@ -51,7 +51,7 @@ type frame struct {
 // visibility/activity/path combination, not one database row per peer per tick.
 func prepareFrame(b *protocol.TelemetryBatch, received time.Time) (*frame, error) {
 	d := b.Node.LatestDiagnostic
-	if d == nil || (b.Node.AgentMode != protocol.AgentModeLite && b.Node.AgentMode != protocol.AgentModeFull) ||
+	if d == nil || !b.Node.AgentMode.IsValid() ||
 		d.CapturedAt.Before(received.Add(-frameRetention)) || len(b.TargetNamespaceKey) != 64 {
 		return nil, nil
 	}
@@ -181,7 +181,7 @@ func (s *Store) HistoryRange(parent context.Context, ns protocol.NamespaceBindin
 			report, readErr = readArchive(ctx, tx, ns.Key(), agent, peer, start, end, now)
 		} else {
 			samples, limited, readErr = loadFrames(ctx, tx, ns, agent, peer, start, end)
-			if readErr == nil && ingest.FullCollector(agent) {
+			if readErr == nil && ingest.CoreCollector(agent) {
 				events, readErr = loadCoreEvents(ctx, tx, ns.Key(), agent, peer, start, end)
 			}
 		}
@@ -197,7 +197,7 @@ func (s *Store) HistoryRange(parent context.Context, ns protocol.NamespaceBindin
 		return report, nil
 	}
 	report, err = history.BuildWindow(ctx, samples, start, end, limited, false)
-	if err == nil && ingest.FullCollector(agent) {
+	if err == nil && ingest.CoreCollector(agent) {
 		report.Traffic, err = history.CoreTraffic(ctx, samples, events, start, end, limited)
 	}
 	return report, err

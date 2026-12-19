@@ -9,6 +9,10 @@
 
 ## [Unreleased]
 
+### 变更（Changed）
+
+- [Mihomo 和 FlClash 重载配置](../adr/0035-inbound-profile-handoff.md)时，身份、网络设置和受信根证书相同的直连 Tailscale 出站可保留已就绪的节点和未变更的 TCP 监听。更改规则会关闭原有转发。完全重启仍需重新建立连接。
+
 ### 新增（Added）
 
 - Linux amd64 Full 开发包新增 [observer-migrate](../../deploy/full/MIGRATION.md)，适用于受支持的 systemd 安装。工具保留原客户端，在本机备份状态和配置，使用独立目录重登，检查失败或试用超时自动恢复原服务。实际主机切换仍待验证。

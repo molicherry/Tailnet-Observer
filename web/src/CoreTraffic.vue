@@ -4,7 +4,7 @@ import { ArrowDownLeft, ArrowRight, ArrowUpRight, Route } from '@lucide/vue'
 import { changes, countText, duration, type Traffic } from './history'
 import { paths, timeText } from './model'
 
-const props = defineProps<{ traffic: Traffic; monitor: boolean }>()
+const props = defineProps<{ traffic: Traffic; monitor: boolean; mode: string }>()
 const recent = computed(() => [...props.traffic.events].reverse())
 </script>
 
@@ -12,7 +12,7 @@ const recent = computed(() => [...props.traffic.events].reverse())
   <section class="core-traffic" aria-label="分路径加密流量">
     <header>
       <h3><Route/>分路径加密流量</h3>
-      <span class="caption">Full · {{ monitor ? '含监控流量' : '本机视角' }}</span>
+      <span class="caption">{{ mode }} · {{ monitor ? '含监控流量' : '本机视角' }}</span>
     </header>
     <p class="hint" v-if="traffic.intervals">连续计数覆盖 {{ duration(traffic.covered_ms) }}，共 {{ traffic.intervals }} 个区间。收发方向以采集端为准。</p>
     <div v-if="traffic.intervals" class="traffic-rows" role="table" aria-label="收发字节数与数据包数">

@@ -7,16 +7,16 @@ import type { Decision } from './api'
 
 const props = defineProps<{ view: View; selected?: string; busy: boolean; message: string }>()
 const emit = defineEmits<{ choose: [source: Source]; decide: [action: Decision, agent: string] }>()
-const platform = ref<'windows' | 'linux' | 'linux-full'>('windows')
-const windows = computed(() => platform.value === 'windows')
-const full = computed(() => platform.value === 'linux-full')
+const platform = ref<'windows' | 'linux' | 'linux-full' | 'windows-full' | 'embedded'>('windows')
+const windows = computed(() => platform.value === 'windows' || platform.value === 'windows-full')
+const full = computed(() => platform.value === 'linux-full' || platform.value === 'windows-full')
 const confirmID = ref('')
 const guide = ref(false)
 const roster = computed(() => props.view.roster)
 const sources = computed(() => roster.value?.sources ?? [])
 const names = computed(() => new Map(props.view.nodes.map(n => [n.id, n.name])))
 const fresh = computed(() => sources.value.filter(s => s.registered && current(s.fresh_until, props.view.now)).length)
-const command = computed(() => joinCommand(roster.value?.target, windows.value, full.value))
+const command = computed(() => platform.value === 'embedded' ? '' : joinCommand(roster.value?.target, windows.value, full.value))
 function publish(decision: Decision, agent: string) {
   confirmID.value = ''
   emit('decide', decision, agent)
@@ -32,19 +32,27 @@ function minutes(iso: string) {
     <section class="panel enroll">
       <div class="enroll-intro">
         <span class="icon-tile large"><Radio/></span>
-        <div><h2>接入其他设备</h2><p>Lite 复用已有客户端。Linux Full 读取配套核心。每个采集器仅可写入自己的数据。</p></div>
+        <div><h2>接入其他设备</h2><p>Lite 复用已有客户端，Full 读取配套核心，Embedded 随对应出站运行。每个采集器只写入自己的数据。</p></div>
         <button class="primary" :aria-expanded="guide" aria-controls="join-guide" @click="guide = !guide">
           <X v-if="guide"/><Plus v-else/>{{ guide ? '收起步骤' : '添加采集器' }}
         </button>
       </div>
       <div v-if="guide" id="join-guide">
         <div class="platform" role="group" aria-label="新设备系统">
-          <button :aria-pressed="windows" @click="platform = 'windows'">Windows</button>
+          <button :aria-pressed="platform === 'windows'" @click="platform = 'windows'">Windows</button>
           <button :aria-pressed="platform === 'linux'" @click="platform = 'linux'">Linux</button>
-          <button :aria-pressed="full" @click="platform = 'linux-full'">Linux Full</button>
+          <button :aria-pressed="platform === 'linux-full'" @click="platform = 'linux-full'">Linux Full</button>
+          <button :aria-pressed="platform === 'windows-full'" @click="platform = 'windows-full'">Windows Full</button>
+          <button :aria-pressed="platform === 'embedded'" @click="platform = 'embedded'">Embedded</button>
         </div>
-        <ol>
-          <li v-if="full">确认 Linux Full 套件的系统服务已登录同一 Tailnet。使用独立的非 root 账号，在套件的 bin 目录打开终端。下方命令只申请私网上报权限，不能替换或迁移原客户端。</li>
+        <ol v-if="platform === 'embedded'">
+          <li>确认使用支持 Observer 的 Mihomo 内核，核对已登录的 Tailscale 出站和稳定节点 ID。</li>
+          <li>由服务端管理员在服务器本机通过 embedded-issue 签发独立配置。仅将配置交给受信的订阅或本地配置维护方。此页面不接收令牌。</li>
+          <li>将 observer 配置放入对应的 Tailscale 出站，核对本页的完整申请 ID 和节点 ID 后批准。重新加载配置并使用该出站后查看上报状态。</li>
+        </ol>
+        <ol v-else>
+          <li v-if="platform === 'windows-full'">仅用于已安装配套核心并登录同一 Tailnet 的 Windows Full 测试设备。用当前用户在套件目录打开 PowerShell。下方命令只申请私网上报权限，不会安装或迁移 VPN。</li>
+          <li v-else-if="full">确认 Linux Full 套件的系统服务已登录同一 Tailnet。使用独立的非 root 账号，在套件的 bin 目录打开终端。下方命令只申请私网上报权限，不能替换或迁移原客户端。</li>
           <li v-else>在新设备上确认已登录同一 Tailnet，并解压可信的运行包。
             {{ windows ? '在程序目录打开 PowerShell。' : '用独立的非 root 账号，在程序目录打开终端。需有可写的私有主目录和 tailscale0 接口。' }}</li>
           <li>运行下方命令，保持窗口打开。命令只包含目标参数，凭据由新设备自行生成。
@@ -57,8 +65,8 @@ function minutes(iso: string) {
           </li>
           <li>在本页核对新设备和终端显示的完整申请 ID，10 分钟内批准。首次上报后即可切换视角。</li>
         </ol>
-        <p class="hint">关闭终端会停止前台采集。原配对设备无需再次申请。更换设备或目标时需使用新目录。</p>
-        <p class="hint" v-if="full">如同机也运行新版 Linux Lite，可在它的 lite-run 命令后加 --match-core 比较同一核心的选路。两个模式需分别批准并使用独立目录，比较时仅走私网。</p>
+        <p class="hint" v-if="platform !== 'embedded'">关闭终端会停止前台采集。原配对设备无需再次申请。更换设备或目标时需使用新目录。</p>
+        <p class="hint" v-if="platform === 'linux-full'">如同机也运行新版 Linux Lite，可在它的 lite-run 命令后加 --match-core 比较同一核心的选路。两个模式需分别批准并使用独立目录，比较时仅走私网。</p>
       </div>
     </section>
     <div v-if="message" class="decision-message" role="status"><ShieldCheck/>{{ message }}</div>
@@ -68,7 +76,7 @@ function minutes(iso: string) {
       <div class="request-row" v-for="item in view.pending" :key="item.agent_id">
         <div class="source-identity">
           <b>{{ names.get(item.node_id) || item.node_id }}</b>
-          <span>{{ modeName(item) }} · {{ modeName(item) === 'Full' ? '核心选路与分路径计数' : '本机状态与选定路径' }}</span>
+          <span>{{ modeName(item) }} · {{ modeName(item) === 'Embedded' ? '出站选路、分路径计数与底层拨号统计' : modeName(item) === 'Full' ? '核心选路与分路径计数' : '本机状态与选定路径' }}</span>
           <span>节点 ID <code>{{ item.node_id }}</code></span>
           <span>申请 ID <code>{{ item.agent_id }}</code></span>
           <span class="request-time">约 {{ minutes(item.expires_at) }} 分钟后失效 · {{ timeText(item.expires_at) }}</span>
@@ -88,7 +96,7 @@ function minutes(iso: string) {
         <span :class="['icon-tile', { blue: !s.primary }]"><Laptop v-if="s.primary"/><Monitor v-else/></span>
         <div class="source-identity">
           <div><b>{{ s.machine_name || names.get(s.node_id) || s.node_id }}</b>
-            <span :class="['badge', modeName(s) === 'Full' ? 'green' : 'gray']">{{ modeName(s) }}</span>
+            <span :class="['badge', modeName(s) !== 'Lite' ? 'green' : 'gray']">{{ modeName(s) }}</span>
             <span v-if="s.primary" class="badge gray">主采集器</span>
             <span v-if="s.agent_id === selected" class="current-source">当前视角</span>
           </div>
@@ -116,6 +124,6 @@ function minutes(iso: string) {
         </div>
       </div>
     </section>
-    <p class="hint">同一节点可各授权一个 Lite 和一个 Full。撤销其中一个不会影响另一个。采集器失联仅表示未收到上报，设备的 VPN 状态需查看节点列表。</p>
+    <p class="hint">各采集模式分别授权和撤销。采集器失联仅表示未收到上报，设备的 VPN 状态需查看节点列表。</p>
   </template>
 </template>

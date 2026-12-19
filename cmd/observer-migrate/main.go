@@ -1,6 +1,6 @@
 // Command observer-migrate switches a supported Linux host from the original
-// system service to an independently enrolled Full core. It is never called by
-// an SDK, collector, web handler or server.
+// system service to an independently enrolled Full core. On Windows it only
+// checks the source installation. No SDK, collector or server can invoke it.
 package main
 
 import (
@@ -11,11 +11,16 @@ import (
 	"os"
 	"os/signal"
 	"regexp"
+	"runtime"
 	"syscall"
 	"time"
 
 	"github.com/molicherry/Tailnet-Observer/internal/ingest"
 )
+
+const windowsUsage = "observer-migrate.exe check-original (Windows read-only inventory, exit 3 means migration is blocked)"
+
+var errReadOnly = errors.New("migration blocked, read-only inventory only")
 
 const usage = `observer-migrate (Linux amd64, local administrator only)
   check-original  (read-only, before staging)
@@ -61,14 +66,25 @@ func parse(args []string) (command, bool) {
 	return command{}, false
 }
 
+func platformCommand(goos string, args []string) (command, bool) {
+	if goos == "windows" && (len(args) != 1 || args[0] != "check-original") {
+		return command{}, false
+	}
+	return parse(args)
+}
+
 func main() {
+	help := usage
+	if runtime.GOOS == "windows" {
+		help = windowsUsage
+	}
 	if len(os.Args) == 2 && (os.Args[1] == "-h" || os.Args[1] == "--help") {
-		fmt.Println(usage)
+		fmt.Println(help)
 		return
 	}
-	cmd, ok := parse(os.Args[1:])
+	cmd, ok := platformCommand(runtime.GOOS, os.Args[1:])
 	if !ok {
-		fmt.Fprintln(os.Stderr, usage)
+		fmt.Fprintln(os.Stderr, help)
 		os.Exit(2)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
@@ -76,6 +92,9 @@ func main() {
 	err := runLocal(ctx, cmd, os.Stdout)
 	cancel()
 	stop()
+	if errors.Is(err, errReadOnly) {
+		os.Exit(3)
+	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "observer-migrate:", err)
 		os.Exit(1)

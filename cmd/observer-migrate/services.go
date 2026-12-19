@@ -36,6 +36,23 @@ type services struct {
 	run func(context.Context, ...string) ([]byte, error)
 }
 
+// Bind only forward operations to the trial. In particular, checking a
+// service, hashing a kit or reading backups may outlast the earlier check.
+// Recovery always uses the original runner with its own context.
+func (s services) duringTrial(m machine, t transaction) services {
+	return services{run: func(ctx context.Context, args ...string) ([]byte, error) {
+		if len(args) == 0 {
+			return nil, errManager
+		}
+		if args[0] != "show" {
+			if err := checkTrial(ctx, m, t); err != nil {
+				return nil, err
+			}
+		}
+		return s.run(ctx, args...)
+	}}
+}
+
 type unit struct {
 	load, active, enabled, path, invocation string
 	pid                                     int
@@ -104,6 +121,12 @@ func (s services) query(ctx context.Context, name string) (unit, error) {
 
 func (s services) change(ctx context.Context, verb, name string) error {
 	if _, err := s.run(ctx, verb, name); err != nil {
+		if errors.Is(err, errExpired) {
+			return errExpired
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		return errManager
 	}
 	return nil

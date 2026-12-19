@@ -25,7 +25,12 @@ import (
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	err := run(ctx, os.Args[1:])
+	var err error
+	if windowsFullBuild {
+		err = windowsFullCLI(ctx, os.Args[1:])
+	} else {
+		err = run(ctx, os.Args[1:])
+	}
 	stop()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "tsnetserver:", err)
@@ -48,7 +53,7 @@ func run(ctx context.Context, args []string) (err error) {
 			return joinLite(ctx, args[1], args[2:])
 		case "full-join", "full-run", "full-check", "full-inspect":
 			return fullCommand(ctx, args)
-		case "collector-list", "collector-target", "collector-approve", "collector-deny", "collector-revoke":
+		case "collector-list", "collector-target", "collector-approve", "collector-deny", "collector-revoke", "embedded-issue":
 			return manageCollectors(ctx, args)
 		case "web-approve":
 			if len(args) != 3 || !localRoot(args[1]) {
@@ -169,7 +174,7 @@ func run(ctx context.Context, args []string) (err error) {
 			"Linux full-join ABSOLUTE_DIR SERVER_IP SERVER_NODE_ID TAILNET_ID [--https DOMAIN] | full-run or full-check ABSOLUTE_DIR | full-inspect NODE_ID TAILNET_ID | " +
 			"doctor ABSOLUTE_DIR [--browser-dns] | lite-diagnostics ABSOLUTE_DIR [--source AGENT_ID] | " +
 			"lite-collectors ABSOLUTE_DIR [--list] | lite-history ABSOLUTE_DIR [PEER_ID] [--week | --range FROM TO] [--source AGENT_ID] | lite-links ABSOLUTE_DIR [--list] [--source AGENT_ID] | " +
-			"collector-list or collector-target ABSOLUTE_DIR | collector-approve or collector-deny or collector-revoke ABSOLUTE_DIR COLLECTOR_ID | " +
+			"collector-list or collector-target ABSOLUTE_DIR | collector-approve or collector-deny or collector-revoke ABSOLUTE_DIR COLLECTOR_ID | embedded-issue ABSOLUTE_DIR NODE_ID | " +
 			"web-approve ABSOLUTE_DIR FINGERPRINT | live-check | field-host | field-host-c | field-cert-check DOMAIN | field-cert-check-c DOMAIN | field-plan [--https DOMAIN [--ipv6]] | " +
 			"field-send [--https DOMAIN [--ipv6]] | field-auto PLUGIN_DIR SERVER_ID NAME REMOTE_FILE SHA256 [--https DOMAIN [--ipv6]]")
 	}

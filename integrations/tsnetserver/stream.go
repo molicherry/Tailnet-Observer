@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strings"
 
 	"github.com/molicherry/Tailnet-Observer/internal/full"
 	"github.com/molicherry/Tailnet-Observer/internal/ingest"
@@ -28,6 +29,12 @@ func collectBound(ctx context.Context, client *local.Client, c liteCredential, p
 		if err == nil {
 			node, err = lite.ParseStatus(data, c.Namespace.TailnetID)
 			clear(data)
+			if windowsFullBuild && ingest.FullCollector(c.AgentID) {
+				if !strings.EqualFold(node.OS, "windows") {
+					return protocol.NodeSnapshot{}, errIdentity
+				}
+				node.OS = "windows"
+			}
 		}
 	} else {
 		node, err = lite.Collect(ctx, c.Namespace.TailnetID)
@@ -44,23 +51,26 @@ func collectBound(ctx context.Context, client *local.Client, c liteCredential, p
 }
 
 func streamLite(ctx context.Context, root string, client *local.Client, c liteCredential, policy sdk.DialPolicyConfig, proofTailnet, fallback string) error {
-	return streamWriter(ctx, root, client, c, policy, proofTailnet, fallback, false)
+	return streamWriter(ctx, root, client, c, policy, proofTailnet, fallback, false, nil)
 }
 
-func streamWriter(ctx context.Context, root string, client *local.Client, c liteCredential, policy sdk.DialPolicyConfig, proofTailnet, fallback string, match bool) error {
+func streamWriter(ctx context.Context, root string, client *local.Client, c liteCredential, policy sdk.DialPolicyConfig, proofTailnet, fallback string, match bool, notify func(string)) error {
 	if ingest.FullCollector(c.AgentID) || match {
 		if fallback != "" {
 			return errProfile
 		}
 		if match {
 			fmt.Println("Lite started. Matching the local core every 30 seconds. Only the paired Tailnet route is enabled.")
-		} else {
+		} else if notify == nil {
 			fmt.Println("Full started. Sampling the local core every 30 seconds. Only the paired Tailnet route is enabled.")
 		}
 	} else if fallback == "" {
 		fmt.Println("Lite started. Sampling every 30 seconds. Only the paired Tailnet route is enabled.")
 	} else {
 		fmt.Println("Lite started. Sampling every 30 seconds. Public HTTPS fallback requires separate private authorization.")
+	}
+	if notify == nil {
+		notify = func(message string) { fmt.Println(message) }
 	}
 	cfg := lite.ContinuousConfig{
 		MatchCore:    match,
@@ -70,7 +80,7 @@ func streamWriter(ctx context.Context, root string, client *local.Client, c lite
 		Collect: func(ctx context.Context) (protocol.NodeSnapshot, error) {
 			return collectBound(ctx, client, c, proofTailnet, match)
 		},
-		Notify: func(message string) { fmt.Println(message) },
+		Notify: notify,
 	}
 	c.Token = ""
 	if ingest.FullCollector(c.AgentID) || match {

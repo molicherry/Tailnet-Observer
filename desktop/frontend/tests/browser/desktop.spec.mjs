@@ -1,0 +1,495 @@
+import { test, expect } from '@playwright/test'
+import { readFile } from 'node:fs/promises'
+import { resolve } from 'node:path'
+
+// Only the compiled local files are served. No access to the user's account,
+// daemon, login pages, browser profile or general network.
+const sample = {
+  at: '2026-12-01T00:00:00Z',
+  platform: { windows_build: 26100, native_arch: 'amd64', binary_arch: 'amd64', windows_10_11_x64_target: true,
+    wintun_0_14_1_sha256: 'missing', wintun_signature: 'not_checked' },
+  service: { state: 'running', location: 'separate' },
+  network: { state: 'Running', peers: 7, active: 3, expired: 1 },
+  private_marker: 'must-never-appear',
+}
+test.beforeEach(async ({ page }) => {
+  await page.route('**/*', async route => {
+    const url = new URL(route.request().url())
+    if (url.origin !== 'http://desktop.invalid') return route.abort()
+    const rel = url.pathname === '/' ? 'index.html' : url.pathname.slice(1)
+    if (rel !== 'index.html' && !/^assets\/[a-zA-Z0-9_-]+\.(css|js)$/.test(rel)) return route.abort()
+    return route.fulfill({ path: resolve('dist', rel) })
+  })
+})
+
+test('fresh local service, responsive layout, private report and forced refresh error', async ({ page }) => {
+  await page.addInitScript(value => {
+    window.go = { main: { Desktop: {
+      Inspect() { return Promise.resolve(value) },
+    } } }
+  }, sample)
+  await page.goto('http://desktop.invalid')
+  await expect(page.getByRole('heading', { name: '已连接' })).toBeVisible()
+  await expect(page.locator('.metrics strong')).toHaveText(['7', '3', '1'])
+  await expect(page.getByText('其他目录的服务')).toBeVisible()
+  await expect(page.locator('body')).not.toContainText('must-never-appear')
+  for (const [width, height] of [[1080, 770], [730, 600]]) {
+    await page.setViewportSize({ width, height })
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+    if (process.env.OBSERVER_DESKTOP_PREVIEW === '1') await page.screenshot({ path: resolve('../../build/desktop-' + width + '.png'), fullPage: true })
+  }
+  await page.locator('summary').click()
+  await expect(page.getByText(/只校验程序目录/)).toBeVisible()
+  const download = page.waitForEvent('download')
+  await page.getByRole('button', { name: '导出脱敏摘要' }).click()
+  const file = await download
+  expect(file.suggestedFilename()).toBe('observer-local-check.txt')
+  const summary = await readFile(await file.path(), 'utf8')
+  expect(summary).toContain('可见对端　7')
+  expect(summary).not.toContain('must-never-appear')
+  await page.evaluate(() => { window.go = undefined })
+  await page.getByRole('button', { name: '刷新' }).click()
+  await expect(page.getByRole('heading', { name: '检查不可用' })).toBeVisible()
+  await expect(page.locator('.metrics strong')).toHaveText(['—', '—', '—'])
+  await expect(page.getByRole('button', { name: '导出脱敏摘要' })).toBeDisabled()
+})
+
+test('no native binding is never treated as a healthy client', async ({ page }) => {
+  await page.goto('http://desktop.invalid')
+  await expect(page.getByRole('heading', { name: '检查不可用' })).toBeVisible()
+  await expect(page.getByRole('button', { name: '导出脱敏摘要' })).toBeDisabled()
+})
+
+test('hiding during a check discards the old response and refreshes once on return', async ({ page }) => {
+  await page.addInitScript(value => {
+    window.calls = 0
+    window.go = { main: { Desktop: {
+      Inspect() {
+        window.calls++
+        if (window.calls === 1) return new Promise(resolve => { window.finishOld = () => resolve(value) })
+        return Promise.resolve({ ...value, network: { state: 'Stopped' } })
+      },
+    } } }
+    window.setHidden = hidden => {
+      Object.defineProperty(document, 'hidden', { configurable: true, value: hidden })
+      document.dispatchEvent(new Event('visibilitychange'))
+    }
+  }, sample)
+  await page.goto('http://desktop.invalid')
+  await expect(page.getByRole('heading', { name: '正在检查' })).toBeVisible()
+  await page.evaluate(() => { window.setHidden(true); window.setHidden(false); window.finishOld() })
+  await expect(page.getByRole('heading', { name: '已停止' })).toBeVisible()
+  await expect(page.locator('.metrics strong')).toHaveText(['—', '—', '—'])
+  expect(await page.evaluate(() => window.calls)).toBe(2)
+})
+
+test('approval, expiry, absent peers and an empty map stay distinct on refresh and export', async ({ page }) => {
+  await page.addInitScript(initial => {
+    window.report = initial
+    window.go = { main: { Desktop: { Inspect: async () => window.report } } }
+  }, sample)
+  await page.goto('http://desktop.invalid')
+  const counts = page.locator('.metrics strong')
+  const refresh = page.getByRole('button', { name: '刷新' })
+  const download = page.getByRole('button', { name: '导出脱敏摘要' })
+  await expect(counts).toHaveText(['7', '3', '1'])
+  const blank = ['—', '—', '—']
+  for (const [state, service, countsPatch, title, expected] of [
+    ['NeedsLogin', 'running', {}, '等待登录', blank],
+    ['NeedsMachineAuth', 'running', {}, '等待设备批准', blank],
+    ['expired', 'running', {}, '本机密钥已过期', blank],
+    ['Running', 'stopped', {}, '连接状态未知', blank],
+    ['Running', 'running', { peers: null, active: null, expired: null }, '已连接', blank],
+    ['Running', 'running', { peers: 0, active: 0, expired: 0 }, '已连接', ['0', '0', '0']],
+    ['Running', 'running', { peers: 2, active: 1, expired: 2 }, '已连接', blank],
+  ]) {
+    await page.evaluate(value => { window.report = value }, {
+      ...sample,
+      service: { ...sample.service, state: service },
+      network: { ...sample.network, ...countsPatch, state, private_marker: sample.private_marker },
+    })
+    await refresh.click()
+    await expect(page.getByRole('heading', { name: title, exact: true })).toBeVisible()
+    await expect(counts).toHaveText(expected)
+    const pending = page.waitForEvent('download')
+    await download.click()
+    const report = await readFile(await (await pending).path(), 'utf8')
+    expect(report).toContain('网络　' + title)
+    for (const [i, label] of ['可见对端', '活跃对端', '密钥过期'].entries()) {
+      expect(report).toContain(label + '　' + (expected[i] === '—' ? '未知' : expected[i]))
+    }
+    expect(report).toContain('上报授权　未核验')
+    expect(report).not.toContain(sample.private_marker)
+  }
+})
+
+test('the visible clock polls once per period and hiding clears the last report', async ({ page }) => {
+  await page.clock.install({ time: new Date('2026-12-01T00:00:00Z') })
+  await page.clock.pauseAt(new Date('2026-12-01T00:01:00Z'))
+  await page.addInitScript(value => {
+    window.calls = 0
+    window.go = { main: { Desktop: { Inspect: async () => {
+      window.calls++
+      if (window.calls === 3) throw new Error('private-failure')
+      return value
+    } } } }
+    window.setHidden = hidden => {
+      Object.defineProperty(document, 'hidden', { configurable: true, value: hidden })
+      document.dispatchEvent(new Event('visibilitychange'))
+    }
+  }, sample)
+  await page.goto('http://desktop.invalid')
+  const calls = () => page.evaluate(() => window.calls)
+  const counts = page.locator('.metrics strong')
+  const download = page.getByRole('button', { name: '导出脱敏摘要' })
+  await expect(counts).toHaveText(['7', '3', '1'])
+  await page.clock.runFor(29999)
+  expect(await calls()).toBe(1)
+  await page.clock.runFor(1)
+  expect(await calls()).toBe(2)
+  await page.evaluate(() => window.setHidden(true))
+  await expect(counts).toHaveText(['—', '—', '—'])
+  await expect(download).toBeDisabled()
+  await page.clock.runFor(90000)
+  expect(await calls()).toBe(2)
+  await page.evaluate(() => window.setHidden(false))
+  await expect(page.getByRole('heading', { name: '检查不可用' })).toBeVisible()
+  expect(await calls()).toBe(3)
+  await expect(download).toBeDisabled()
+  await expect(page.locator('body')).not.toContainText('private-failure')
+  await page.clock.runFor(30000)
+  expect(await calls()).toBe(4)
+  await expect(counts).toHaveText(['7', '3', '1'])
+  await expect(download).toBeEnabled()
+})
+
+const managed = {
+  ...sample,
+  service: { state: 'running', location: 'adjacent' },
+  platform: { ...sample.platform, wintun_0_14_1_sha256: 'match', wintun_signature: 'verified_cached' },
+  controls: {
+    revision: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', actions: ['disconnect', 'logout', 'dns-off', 'routes-on',
+      'unattended-on', 'advertise-on', 'exit-choose'],
+    dns: true, routes: false, unattended: false, usingExit: false, advertising: false,
+  },
+}
+
+test('installed controls require an explicit click and fresh status after each request', async ({ page }) => {
+  await page.addInitScript(value => {
+    window.actions = []
+    window.go = { main: { Desktop: {
+      Inspect: async () => structuredClone(value),
+      Control: async (name, revision) => {
+        window.actions.push([name, revision])
+        if (name === 'dns-off') {
+          value.controls.dns = false
+          value.controls.actions[2] = 'dns-on'
+          value.controls.revision = 'BCDEFGHIJKLMNOPQRSTUVWXYZA'
+          return 'requested'
+        }
+        if (name === 'exit-choose') return 'cancelled'
+        if (name === 'logout') throw new Error('never-show-backend-error')
+        return new Promise(resolve => { window.release = () => resolve('unconfirmed') })
+      },
+    } } }
+  }, managed)
+  await page.goto('http://desktop.invalid')
+  const disconnect = page.getByRole('button', { name: '断开连接' })
+  await expect(disconnect).toBeEnabled()
+  expect(await page.evaluate(() => window.actions)).toEqual([])
+  await page.locator('summary').filter({ hasText: '本机 VPN 设置' }).click()
+  const dns = page.getByRole('switch', { name: '使用 Tailnet DNS' })
+  await expect(dns).toHaveAttribute('aria-checked', 'true')
+  for (const width of [1080, 730]) {
+    await page.setViewportSize({ width, height: 770 })
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+    if (process.env.OBSERVER_DESKTOP_PREVIEW === '1') {
+      await page.screenshot({ path: resolve('../../build/desktop-local-' + width + '.png'), fullPage: true })
+    }
+  }
+  await dns.click()
+  await expect(dns).toHaveAttribute('aria-checked', 'false')
+  await expect(page.getByRole('status')).toContainText('已接收请求')
+  await page.getByRole('button', { name: '选择出口' }).click()
+  await expect(page.getByRole('status')).toContainText('已取消')
+  await page.getByRole('button', { name: '退出账号' }).click()
+  await expect(page.getByRole('status')).toContainText('未能确认')
+  await expect(page.locator('body')).not.toContainText('never-show-backend-error')
+  await disconnect.click()
+  await expect(disconnect).toBeDisabled()
+  await expect(page.getByRole('button', { name: '刷新' })).toBeDisabled()
+  await expect(dns).toBeDisabled()
+  await page.evaluate(() => window.release())
+  await expect(disconnect).toBeEnabled()
+  await expect(page.getByRole('heading', { name: '已连接' })).toBeVisible()
+  await expect(page.getByRole('status')).toContainText('未能确认')
+  expect(await page.evaluate(() => window.actions)).toEqual([
+    ['dns-off', managed.controls.revision],
+    ...['exit-choose', 'logout', 'disconnect'].map(name => [name, 'BCDEFGHIJKLMNOPQRSTUVWXYZA']),
+  ])
+  const download = page.waitForEvent('download')
+  await page.getByRole('button', { name: '导出脱敏摘要' }).click()
+  const report = await readFile(await (await download).path(), 'utf8')
+  expect(report).not.toMatch(/ABCDEF|BCDEFG|never-show|exit-choose|must-never-appear/)
+})
+
+test('login, approval and disconnected views never imply a connected VPN', async ({ page }) => {
+  const initial = structuredClone(managed)
+  initial.network = { state: 'NeedsLogin', active: null, peers: null, expired: null }
+  initial.controls.actions = ['login']
+  await page.addInitScript(value => {
+    window.go = { main: { Desktop: {
+      Inspect: async () => structuredClone(value),
+      Control: async name => {
+        if (name !== 'login') throw new Error('unexpected action')
+        value.network.state = 'NeedsMachineAuth'
+        value.controls.actions = ['disconnect', 'logout']
+        return 'browser'
+      },
+    } } }
+  }, initial)
+  await page.goto('http://desktop.invalid')
+  await expect(page.locator('.metrics strong')).toHaveText(['—', '—', '—'])
+  await page.getByRole('button', { name: '登录 Tailscale' }).click()
+  await expect(page.getByRole('heading', { name: '等待设备批准' })).toBeVisible()
+  await expect(page.getByRole('status')).toContainText('浏览器中授权')
+  await expect(page.locator('a')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '断开连接' })).toBeVisible()
+})
+
+test('another service stays read-only even if a control object is supplied', async ({ page }) => {
+  await page.addInitScript(value => {
+    window.go = { main: { Desktop: { Inspect: async () => value } } }
+  }, { ...managed, service: sample.service })
+  await page.goto('http://desktop.invalid')
+  await expect(page.getByText('其他目录的服务')).toBeVisible()
+  await expect(page.getByRole('button', { name: '断开连接' })).toHaveCount(0)
+  await expect(page.locator('.preferences')).toHaveCount(0)
+})
+
+test('current path counts, unknowns, stale refresh and local text export', async ({ page }) => {
+  await page.addInitScript(value => {
+    const state = { ...value, network: { ...value.network, active: 5,
+      paths: { direct4: 2, direct6: 1, peerRelay: 1, unknown: 1, endpoint: 'private-path-value' } } }
+    window.go = { main: { Desktop: { Inspect: async () => state } } }
+  }, sample)
+  await page.goto('http://desktop.invalid')
+  const section = page.getByRole('region', { name: '当前活跃链路' })
+  await expect(section.locator('b')).toHaveText(['2', '1', '1', '1'])
+  await expect(section).not.toContainText('private-path-value')
+  for (const width of [1080, 730, 580]) {
+    await page.setViewportSize({ width, height: 770 })
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+    if (process.env.OBSERVER_DESKTOP_PREVIEW === '1') {
+      await page.screenshot({ path: resolve('../../build/desktop-paths-' + width + '.png'), fullPage: true })
+    }
+  }
+  const saved = page.waitForEvent('download')
+  await page.getByRole('button', { name: '导出脱敏摘要' }).click()
+  const report = await readFile(await (await saved).path(), 'utf8')
+  expect(report).toContain('IPv4 直连　2')
+  expect(report).toContain('路径未确认　1')
+  expect(report).not.toContain('private-path-value')
+  await page.evaluate(() => { window.go.main.Desktop.Inspect = async () => {
+    throw new Error('private-path-value')
+  } })
+  await page.getByRole('button', { name: '刷新' }).click()
+  await expect(section).toHaveCount(0)
+  await expect(page.locator('body')).not.toContainText('private-path-value')
+})
+
+test('a private writer stays independent of VPN control, including after the service goes away', async ({ page }) => {
+  await page.addInitScript(value => {
+    window.actions = []
+    value.network.paths = { direct4: 1, direct6: 0, peerRelay: 1, unknown: 1 }
+    value.monitor = { state: 'stopped', registration: 'unknown', action: 'monitor-start',
+      revision: value.controls.revision, extra: 'private-agent-detail' }
+    window.go = { main: { Desktop: {
+      Inspect: async () => structuredClone(value),
+      Control: async (action, version) => {
+        window.actions.push([action, version])
+        if (action === 'monitor-start') {
+          value.monitor = { state: 'waiting', registration: 'pending', action: 'monitor-stop', revision: 'BCDEFGHIJKLMNOPQRSTUVWXYZA' }
+          value.controls.revision = value.monitor.revision
+          return 'monitoring'
+        }
+        if (action === 'monitor-stop') {
+          delete value.monitor
+          return 'stopping'
+        }
+        throw new Error('unexpected VPN action')
+      },
+    } } }
+    window.testAgent = (state, registration) => {
+      Object.assign(value.monitor, { state, registration, receipt: '2026-11-30T23:59:00Z' })
+      if (state === 'detached') {
+        value.service.state = 'stopped'
+        delete value.controls
+      }
+    }
+  }, managed)
+  await page.goto('http://desktop.invalid')
+  const area = page.getByRole('region', { name: '本窗口监控采集' })
+  const refresh = page.getByRole('button', { name: '刷新' })
+  await expect(area).toContainText('未启动')
+  await refresh.click()
+  expect(await page.evaluate(() => window.actions)).toEqual([])
+  await area.getByRole('button', { name: '启动采集' }).click()
+  await expect(area).toContainText('等待批准')
+  await expect(area).toContainText('最近批次回执 未确认')
+  await page.evaluate(() => window.testAgent('running', 'approved'))
+  await refresh.click()
+  await expect(area).toContainText('运行中')
+  await expect(page.getByRole('status')).toHaveCount(0)
+  await expect(area).not.toContainText('未确认')
+  await expect(page.locator('body')).not.toContainText('private-agent-detail')
+  for (const width of [1080, 730]) {
+    await page.setViewportSize({ width, height: 770 })
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+    if (process.env.OBSERVER_DESKTOP_PREVIEW === '1') {
+      await page.screenshot({ path: resolve('../../build/desktop-collector-' + width + '.png'), fullPage: true })
+    }
+  }
+  const saved = page.waitForEvent('download')
+  await page.getByRole('button', { name: '导出脱敏摘要' }).click()
+  const report = await readFile(await (await saved).path(), 'utf8')
+  expect(report).toContain('本窗口采集　运行中')
+  expect(report).toContain('上报授权　已确认')
+  expect(report).not.toContain('private-agent-detail')
+  expect(report).not.toContain('BCDEFGHIJKLMNOPQRSTUVWXYZA')
+  await page.evaluate(() => window.testAgent('detached', 'unknown'))
+  await refresh.click()
+  await expect(area).toContainText('连接状态已变化')
+  await expect(area).toContainText('最近批次回执 未确认')
+  await expect(page.getByRole('button', { name: '断开连接' })).toHaveCount(0)
+  await area.getByRole('button', { name: '停止采集' }).click()
+  await expect(area).toHaveCount(0)
+  expect(await page.evaluate(() => window.actions)).toEqual([
+    ['monitor-start', 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'], ['monitor-stop', 'BCDEFGHIJKLMNOPQRSTUVWXYZA'],
+  ])
+})
+
+test('monitor transitions poll briefly without replay, stale banners or background reads', async ({ page }) => {
+  await page.clock.install({ time: new Date('2026-12-01T00:00:00Z') })
+  await page.clock.pauseAt(new Date('2026-12-01T00:01:00Z'))
+  await page.addInitScript(value => {
+    window.reads = 0
+    window.actions = []
+    value.monitor = { state: 'stopped', registration: 'unknown', action: 'monitor-start', revision: value.controls.revision }
+    window.go = { main: { Desktop: {
+      Inspect: async () => {
+        window.reads++
+        return structuredClone(value)
+      },
+      Control: async action => {
+        window.actions.push(action)
+        if (action === 'monitor-start') {
+          value.monitor = { state: 'starting', registration: 'unknown', action: 'monitor-stop', revision: value.controls.revision }
+          return 'monitoring'
+        }
+        if (action === 'monitor-stop') {
+          value.monitor = { state: 'stopping', registration: 'unknown' }
+          return 'stopping'
+        }
+        throw new Error('unexpected action')
+      },
+    } } }
+    window.hideDesktop = () => {
+      Object.defineProperty(document, 'hidden', { value: true, configurable: true })
+      document.dispatchEvent(new Event('visibilitychange'))
+    }
+  }, managed)
+  await page.goto('http://desktop.invalid')
+  const area = page.getByRole('region', { name: '本窗口监控采集' })
+  await area.getByRole('button', { name: '启动采集' }).click()
+  await expect(area).toContainText('正在检查')
+  await expect(page.getByRole('status')).toContainText('已发起监控检查')
+  await page.clock.runFor(1999)
+  expect(await page.evaluate(() => window.reads)).toBe(2)
+  await page.clock.runFor(1)
+  await expect(page.getByRole('status')).toHaveCount(0)
+  expect(await page.evaluate(() => window.reads)).toBe(3)
+  await page.clock.runFor(13000)
+  expect(await page.evaluate(() => window.reads)).toBe(7)
+  await area.getByRole('button', { name: '停止采集' }).click()
+  await expect(area).toContainText('正在停止')
+  await expect(area.getByRole('button')).toHaveCount(0)
+  await page.clock.runFor(2000)
+  expect(await page.evaluate(() => window.reads)).toBe(9)
+  await page.evaluate(() => window.hideDesktop())
+  await page.clock.runFor(60000)
+  expect(await page.evaluate(() => [window.reads, window.actions])).toEqual([9, ['monitor-start', 'monitor-stop']])
+  await expect(area).toHaveCount(0)
+})
+
+test('versions, startup and upgrade status stay local, current and sanitized', async ({ page }) => {
+  const report = {
+    ...sample,
+    service: { state: 'running', location: 'separate', startup: 'delayed', path: 'must-never-appear' },
+    versions: { desktop: 'v0.0.0-dev', base: '1.106.4', core: '1.106.4', kind: 'reported', revision: 'must-never-appear' },
+  }
+  await page.addInitScript(value => {
+    window.current = value
+    // Wails decodes a separate JSON message for every completed inspection.
+    window.go = { main: { Desktop: { Inspect: async () => structuredClone(window.current) } } }
+  }, report)
+  await page.goto('http://desktop.invalid')
+  const panels = page.locator('.panels')
+  const row = label => panels.locator('dl div').filter({ has: page.getByText(label, { exact: true }) }).locator('dd')
+  const refresh = () => page.getByRole('button', { name: '刷新' }).click()
+  await expect(row('桌面版本')).toHaveText('v0.0.0-dev')
+  await expect(row('本机升级状态')).toHaveText('需单独迁移')
+  await expect(row('服务启动方式')).toHaveText('自动（延迟启动）')
+  await expect(row('核心报告版本')).toHaveText('1.106.4')
+  await expect(page.getByRole('switch', { name: '无人值守' })).toHaveCount(0)
+  await page.evaluate(() => {
+    window.current.service.location = 'adjacent'
+    window.current.versions.kind = 'unstamped'
+  })
+  await refresh()
+  await expect(row('核心报告版本')).toHaveText('1.106.4 · 标识不完整')
+  await expect(row('本机升级状态')).toHaveText('需核对构建来源')
+  await page.evaluate(() => {
+    window.current.versions.kind = 'observer-dev'
+    window.current.service.startup = 'automatic'
+  })
+  await refresh()
+  await expect(row('核心报告版本')).toHaveText('1.106.4 · Full 开发版')
+  await expect(row('本机升级状态')).toHaveText('开发版不支持升级')
+  await expect(page.getByRole('button', { name: /升级|接管|迁移/ })).toHaveCount(0)
+  for (const [width, height] of [[1080, 770], [730, 600], [580, 720]]) {
+    await page.setViewportSize({ width, height })
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth &&
+      [...document.querySelectorAll('dd')].every(el => el.scrollWidth <= el.clientWidth))).toBe(true)
+    if (width === 1080) {
+      await page.setViewportSize({ width, height: 720 })
+      await expect(page.getByRole('button', { name: '导出脱敏摘要' })).toBeInViewport({ ratio: 1 })
+      await page.setViewportSize({ width, height })
+    }
+    if (process.env.OBSERVER_VERSION_PREVIEW === '1') await page.screenshot({ path: resolve('../../build/desktop-version-' + width + '.png'), fullPage: true })
+  }
+  const download = page.waitForEvent('download')
+  await page.getByRole('button', { name: '导出脱敏摘要' }).click()
+  const text = await readFile(await (await download).path(), 'utf8')
+  expect(text).toContain('服务启动方式　自动')
+  expect(text).toContain('核心报告版本　1.106.4 · Full 开发版')
+  expect(text).toContain('桌面版本　v0.0.0-dev')
+  expect(text).toContain('本机升级状态　开发版不支持升级')
+  expect(text).not.toContain('must-never-appear')
+  await page.evaluate(() => {
+    window.current.versions.core = '1.106.4-must-never-appear'
+    window.current.versions.kind = 'reported'
+    window.current.service.startup = 'must-never-appear'
+  })
+  await refresh()
+  await expect(row('核心报告版本')).toHaveText('未知')
+  await expect(row('本机升级状态')).toHaveText('未核验')
+  await expect(row('服务启动方式')).toHaveText('未知')
+  await expect(page.locator('body')).not.toContainText('must-never-appear')
+  const retry = page.waitForEvent('download')
+  await page.getByRole('button', { name: '导出脱敏摘要' }).click()
+  const clean = await readFile(await (await retry).path(), 'utf8')
+  expect(clean).toContain('核心报告版本　未知')
+  expect(clean).not.toContain('Full 开发版')
+  expect(clean).not.toContain('must-never-appear')
+})

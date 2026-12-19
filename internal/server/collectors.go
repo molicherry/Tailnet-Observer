@@ -50,11 +50,11 @@ func sources(ctx context.Context, cfg PrivateConfig, now time.Time) ([]PrivateCo
 	active := []PrivateConfig{cfg}
 	var pending []storage.CollectorGrant
 	for _, g := range grants {
-		if cfg.liteOnly && ingest.FullCollector(g.AgentID) {
+		if cfg.liteOnly && ingest.CoreCollector(g.AgentID) {
 			continue
 		}
 		if !ingest.ValidCollectorID(g.AgentID) || !ingest.ValidID(g.InstanceID) || !ingest.ValidID(g.NodeID) ||
-			(!ingest.FullCollector(g.AgentID) && (g.NodeID == cfg.Namespace.LocalNodeID || g.NodeID == cfg.ReaderNodeID)) || g.NodeID == cfg.Namespace.ServerNodeID {
+			(!ingest.CoreCollector(g.AgentID) && (g.NodeID == cfg.Namespace.LocalNodeID || g.NodeID == cfg.ReaderNodeID)) || g.NodeID == cfg.Namespace.ServerNodeID {
 			return nil, nil, storage.ErrConflict
 		}
 		if g.State == "pending" {
@@ -134,8 +134,8 @@ func sourceSnapshot(ctx context.Context, db *storage.Store, cfg PrivateConfig, a
 			return dashboardView{}, err
 		}
 		s := CollectorSummary{AgentID: c.AgentID, InstanceID: c.Namespace.InstanceID, NodeID: c.Namespace.LocalNodeID, Primary: c.AgentID == cfg.AgentID}
-		if ingest.FullCollector(s.AgentID) {
-			s.Mode = protocol.AgentModeFull
+		if ingest.CoreCollector(s.AgentID) {
+			s.Mode = ingest.WriterMode(s.AgentID)
 		}
 		if source := v.Collector; source != nil {
 			s.Registered = true

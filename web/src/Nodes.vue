@@ -51,7 +51,7 @@ function reset() {
             <option value="">全部链路</option>
             <option value="active">活跃</option><option value="idle">空闲</option>
             <option value="direct_ipv4">直连 IPv4</option><option value="direct_ipv6">直连 IPv6</option>
-            <option value="peer_relay">Peer Relay</option><option v-if="view.mode === 'Full'" value="derp">DERP</option><option value="unknown">未知路径</option>
+            <option value="peer_relay">Peer Relay</option><option v-if="view.mode !== 'Lite'" value="derp">DERP</option><option value="unknown">未知路径</option>
             <option value="monitor">监控链路</option>
           </select>
         </label>

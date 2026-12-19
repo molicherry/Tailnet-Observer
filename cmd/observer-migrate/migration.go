@@ -165,10 +165,15 @@ func execute(ctx context.Context, m machine, t *transaction, cmd command) error 
 	if cmd.action == "verify" && t.Phase != waiting || cmd.action == "confirm" && t.Phase != verified {
 		return errState
 	}
-	if err := checkDeadline(m, *t); err != nil {
+	if err := checkTrial(ctx, m, *t); err != nil {
 		return revert(m, t, err)
 	}
 	fresh, err := m.inspect(ctx, *t)
+	// An inspection may use the very last seconds of the trial. Recheck
+	// before the pending-login or already-pinned fast path can return.
+	if check := checkTrial(ctx, m, *t); check != nil {
+		return revert(m, t, check)
+	}
 	if errors.Is(err, errPending) && t.Phase == waiting && t.Candidate == "" {
 		if cmd.action == "watch" {
 			return nil
@@ -201,6 +206,9 @@ func execute(ctx context.Context, m machine, t *transaction, cmd command) error 
 			return revert(m, t, err)
 		}
 		*t = next
+		if err := checkTrial(ctx, m, *t); err != nil {
+			return revert(m, t, err)
+		}
 		if err := m.enableFull(ctx, *t); err != nil {
 			return revert(m, t, err)
 		}
@@ -215,25 +223,32 @@ func execute(ctx context.Context, m machine, t *transaction, cmd command) error 
 	default:
 		return errState
 	}
-	if err := checkDeadline(m, *t); err != nil {
-		return revert(m, t, err)
-	}
-	if err := ctx.Err(); err != nil {
+	if err := checkTrial(ctx, m, *t); err != nil {
 		return revert(m, t, err)
 	}
 	if err := m.save(next); err != nil {
 		return revert(m, t, err)
 	}
 	*t = next
+	// The final commit is a durable decision, not another trial record.
+	// Check all provisional writes again before returning to the caller.
+	if t.Phase != committed {
+		if err := checkTrial(ctx, m, *t); err != nil {
+			return revert(m, t, err)
+		}
+	}
 	return nil
 }
 
-func checkDeadline(m machine, t transaction) error {
+func checkTrial(ctx context.Context, m machine, t transaction) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	now, err := m.now()
 	if err != nil || !t.Start.live(now) {
 		return errExpired
 	}
-	return nil
+	return ctx.Err()
 }
 
 func begin(ctx context.Context, m machine, t *transaction, old baseline) error {
@@ -262,6 +277,9 @@ func begin(ctx context.Context, m machine, t *transaction, old baseline) error {
 		return err
 	}
 	*t = next
+	if err = checkTrial(ctx, m, *t); err != nil {
+		return revert(m, t, err)
+	}
 	if err = m.stopOriginal(ctx, *t); err != nil {
 		return revert(m, t, err)
 	}
@@ -271,20 +289,20 @@ func begin(ctx context.Context, m machine, t *transaction, old baseline) error {
 	if err = m.save(*t); err != nil {
 		return revert(m, t, err)
 	}
-	if err = checkDeadline(m, *t); err != nil {
+	if err = checkTrial(ctx, m, *t); err != nil {
 		return revert(m, t, err)
 	}
 	if t.Invocation, err = m.startFull(ctx, *t); err != nil {
 		return revert(m, t, err)
 	}
-	if err = ctx.Err(); err != nil {
-		return revert(m, t, err)
-	}
-	if err = checkDeadline(m, *t); err != nil {
+	if err = checkTrial(ctx, m, *t); err != nil {
 		return revert(m, t, err)
 	}
 	t.Phase = waiting
 	if err = m.save(*t); err != nil {
+		return revert(m, t, err)
+	}
+	if err = checkTrial(ctx, m, *t); err != nil {
 		return revert(m, t, err)
 	}
 	return nil

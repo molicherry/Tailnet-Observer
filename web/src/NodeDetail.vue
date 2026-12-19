@@ -50,7 +50,7 @@ const report = computed(() => ({ healthy: '近期有上报', unavailable: '采�
           <template v-else>
             <div><dt>采集器上报</dt><dd>{{ report }}</dd></div>
             <div><dt>采样时缓存</dt><dd>{{ caches[c.cache] }}</dd></div>
-            <div><dt>采集能力</dt><dd>{{ c.can_read_path ? view.mode === 'Full' ? '选定路径、切换事件、分路径流量' : '读取选定路径' : '未上报' }}</dd></div>
+            <div><dt>采集能力</dt><dd>{{ c.can_read_path ? view.mode !== 'Lite' ? '选定路径、切换事件、分路径流量' : '读取选定路径' : '未上报' }}</dd></div>
           </template>
         </dl>
       </section>

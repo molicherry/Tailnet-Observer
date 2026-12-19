@@ -1,4 +1,4 @@
-//go:build !linux || !amd64
+//go:build !windows && (!linux || !amd64)
 
 package main
 
@@ -9,5 +9,5 @@ import (
 )
 
 func runLocal(context.Context, command, io.Writer) error {
-	return errors.New("only Linux amd64 with systemd is supported, no changes made")
+	return errors.New("this platform is unsupported, no changes made")
 }

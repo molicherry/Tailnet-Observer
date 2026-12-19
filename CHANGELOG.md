@@ -9,6 +9,10 @@ Format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+
+- [Mihomo and FlClash profile reloads](docs/adr/0035-inbound-profile-handoff.md) can keep a ready, direct Tailscale outbound and its unchanged TCP listeners when the identity, network settings and trust roots match. Changing the rules closes prior forwards. A full restart still requires a fresh connection.
+
 ### Added
 
 - Added [observer-migrate](deploy/full/MIGRATION.md) to the Linux amd64 Full kit for supported systemd installations. It keeps the original client, takes private backups, requires a separate login and restores the original service if checks fail or the trial expires. Live host validation is pending.

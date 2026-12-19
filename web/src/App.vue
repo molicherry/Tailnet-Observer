@@ -186,7 +186,7 @@ function chooseSource(event: Event) {
 }
 
 async function decide(action: Decision, agent: string) {
-  if (readOnly.value || !session.value || !signedIn.value || deciding.value || !/^[lf]c-[a-f0-9]{32}$/.test(agent)) return
+  if (readOnly.value || !session.value || !signedIn.value || deciding.value || !/^[lfe]c-[a-f0-9]{32}$/.test(agent)) return
   const active = ++epoch
   pendingRead?.abort()
   deciding.value = true
@@ -198,7 +198,9 @@ async function decide(action: Decision, agent: string) {
     if (active !== epoch) return
     revoked = action === 'revoke'
     const run = agent.startsWith('fc-') ? 'full-run' : 'lite-run'
-    decisionMessage.value = { approve: '已批准。新设备运行 ' + run + ' 后可独立上报。', deny: '已拒绝申请。', revoke: '已撤销上报权限。' }[action]
+    const approve = agent.startsWith('ec-') ? '已批准。在受信配置中启用 Observer，重新加载并使用对应的 Tailscale 出站后即可上报。'
+      : '已批准。新设备运行 ' + run + ' 后可独立上报。'
+    decisionMessage.value = { approve, deny: '已拒绝申请。', revoke: '已撤销上报权限。' }[action]
   } catch (err) {
     if (active !== epoch) return
     const code = err instanceof ApiError ? err.status : 0
@@ -371,7 +373,7 @@ onUnmounted(() => {
       <p v-else>方案 A 通过 WireGuard 保护私网传输。HTTP 没有独立的应用层 TLS 身份验证，Cookie 不带 Secure 属性。请仅从可信设备访问并确认目标地址和 Tailnet 连接。</p>
       <p>会话 30 分钟后到期。页面每 15 秒读取一次数据库，采集器每 30 秒采样。刷新不会触发网络探测。</p>
       <p>每个视角展示该采集器看见的设备和选定路径。反向链路来自对端自己的上报。仅对端表示当前服务没有该设备的本机注册记录，无法判断设备是否安装软件。在线状态独立于流量活动和密钥到期时间。快照过期后，节点状态显示未知。</p>
-      <p v-if="!readOnly">同一节点可有独立的 Lite 和 Full 视角。Full 的路径流量和切换事件见链路详情。两个采集器的流量不会相加。</p>
+      <p v-if="!readOnly">同一节点可有独立的 Lite、Full 和 Embedded 视角。Full 和 Embedded 的路径流量和切换事件见链路详情。各采集器的流量不会相加。</p>
       <p><a class="text-link" href="/licenses.txt" rel="noopener" target="_blank">前端依赖许可</a> · <a class="text-link" href="/notices.txt" rel="noopener" target="_blank">第三方声明</a></p>
     </dialog>
   </div>

@@ -25,6 +25,7 @@ type outbox struct {
 	ns       protocol.NamespaceBinding
 	agent    string
 	maxBytes int64
+	maxPages int64
 }
 
 var (
@@ -65,6 +66,15 @@ func openOutbox(ctx context.Context, path string, ns protocol.NamespaceBinding, 
 	if err := q.initialize(ctx, target[:]); err != nil {
 		return nil, errors.Join(err, q.close())
 	}
+	// All v1 outboxes use FULL auto-vacuum. A free page is reclaimable at
+	// commit only in that mode. Never rewrite an unknown store to enable it.
+	var pageSize, vacuum int64
+	if db.QueryRowContext(ctx, "PRAGMA page_size").Scan(&pageSize) != nil ||
+		db.QueryRowContext(ctx, "PRAGMA auto_vacuum").Scan(&vacuum) != nil ||
+		pageSize <= 0 || pageSize > protocol.DefaultDiskSpoolBytes || vacuum != 1 {
+		return nil, errors.Join(errOutbox, q.close())
+	}
+	q.maxPages = protocol.DefaultDiskSpoolBytes / pageSize
 	return q, nil
 }
 
@@ -203,7 +213,15 @@ func (q *outbox) record(ctx context.Context, now time.Time, b *protocol.Telemetr
 						return err
 					}
 				}
-				if _, err := tx.ExecContext(ctx, "INSERT INTO pending(captured,payload) VALUES(?,?)", now.UnixNano(), data); err != nil {
+				row, err := tx.ExecContext(ctx, "INSERT INTO pending(captured,payload) VALUES(?,?)", now.UnixNano(), data)
+				if err != nil {
+					return err
+				}
+				id, err := row.LastInsertId()
+				if err != nil {
+					return err
+				}
+				if err := q.fitPages(ctx, tx, id, b, &gap); err != nil {
 					return err
 				}
 				_, err = tx.ExecContext(ctx, "UPDATE binding SET last_sample=?,gap=0 WHERE id=1", now.UnixNano())
@@ -215,6 +233,42 @@ func (q *outbox) record(ctx context.Context, now time.Time, b *protocol.Telemetr
 		return err
 	})
 	return gap, err
+}
+
+// fitPages includes SQLite metadata and internal fragmentation in the
+// committed file limit (ADR-0025). The serialized payload limit alone
+// cannot bound those pages. A rollback leaves the previous queue intact.
+func (q *outbox) fitPages(ctx context.Context, tx *sql.Tx, latest int64, b *protocol.TelemetryBatch, gap *bool) error {
+	for {
+		var used int64
+		if err := tx.QueryRowContext(ctx, "SELECT page_count-freelist_count FROM pragma_page_count(), pragma_freelist_count()").Scan(&used); err != nil {
+			return err
+		}
+		if used <= q.maxPages {
+			return nil
+		}
+		if !*gap {
+			// The marker changes both length and digest. Recompute the
+			// footprint after updating the new row, never an in-flight one.
+			*gap = true
+			b.Node.LatestDiagnostic.OfflineCacheStatus = protocol.OfflineCacheDegradedDropped
+			marked, err := encodePending(b)
+			if err != nil || int64(len(marked)) > q.maxBytes {
+				return errOutbox
+			}
+			if _, err := tx.ExecContext(ctx, "UPDATE pending SET payload=? WHERE id=?", marked, latest); err != nil {
+				return err
+			}
+			continue
+		}
+		r, err := tx.ExecContext(ctx, "DELETE FROM pending WHERE id=(SELECT min(id) FROM pending) AND id<?", latest)
+		if err != nil {
+			return err
+		}
+		if n, err := r.RowsAffected(); err != nil || n != 1 {
+			return errOutbox
+		}
+	}
 }
 
 func (q *outbox) matches(b *protocol.TelemetryBatch) bool {

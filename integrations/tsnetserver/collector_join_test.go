@@ -275,7 +275,7 @@ func TestCollectorJoinAndPinnedReadback(t *testing.T) {
 	if err := cfg.Collectors.Decide(ctx, c.AgentID, "approve", time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if err := awaitWriter(ctx, policy, c, false); err != nil {
+	if err := awaitWriter(ctx, policy, c, false, nil); err != nil {
 		t.Fatal(err)
 	}
 	node, err := lite.ParseStatus([]byte(`{"BackendState":"Running","Self":{"ID":"second","TailscaleIPs":["100.64.0.4"]},"Peer":{"a":{"ID":"sender","Active":true,"CurAddr":"192.0.2.1:1234"}}}`), "tn")
@@ -330,11 +330,23 @@ func TestCollectorJoinAndPinnedReadback(t *testing.T) {
 		if state, err := requestCollector(ctx, fullPolicy, fc); err != nil || state != "pending" || auth.Load() != before+1 {
 			t.Fatalf("Full enrollment %q: %v", state, err)
 		}
+		pendingCtx, cancelWait := context.WithCancel(ctx)
+		defer cancelWait()
+		var events []string
+		report := func(state string) {
+			events = append(events, state)
+			if state == "pending" {
+				cancelWait()
+			}
+		}
+		if err := awaitWriter(pendingCtx, fullPolicy, fc, false, report); !errors.Is(err, context.Canceled) || strings.Join(events, ",") != "pending" {
+			t.Fatal("pending writer incorrectly approved or failed to stop")
+		}
 		if err := cfg.Collectors.Decide(ctx, fc.AgentID, "approve", time.Now()); err != nil {
 			t.Fatal(err)
 		}
-		if err := awaitWriter(ctx, fullPolicy, fc, false); err != nil {
-			t.Fatal(err)
+		if err := awaitWriter(ctx, fullPolicy, fc, false, report); err != nil || strings.Join(events, ",") != "pending,active" {
+			t.Fatal("confirmed approval event", err)
 		}
 		var cursor full.Cursor
 		b := fullReadbackBatch(t, batch, fc, &cursor, 1)
@@ -389,17 +401,19 @@ func TestCollectorJoinAndPinnedReadback(t *testing.T) {
 	}
 	lies.Store(false)
 	offline.Store(true)
-	if err := awaitWriter(ctx, policy, c, true); err != nil || auth.Load() != before {
+	var notices []string
+	report := func(state string) { notices = append(notices, state) }
+	if err := awaitWriter(ctx, policy, c, true, report); err != nil || auth.Load() != before || strings.Join(notices, ",") != "buffering" {
 		t.Fatalf("offline restart did not buffer locally: %v", err)
 	}
-	if err := awaitWriter(ctx, policy, c, false); !errors.Is(err, errJoin) || auth.Load() != before {
+	if err := awaitWriter(ctx, policy, c, false, report); !errors.Is(err, errJoin) || auth.Load() != before || len(notices) != 1 {
 		t.Fatal("unapproved writer entered offline mode")
 	}
 	offline.Store(false)
 	if err := cfg.Collectors.Decide(ctx, c.AgentID, "revoke", time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if err := awaitWriter(ctx, policy, c, true); !errors.Is(err, errDenied) {
+	if err := awaitWriter(ctx, policy, c, true, report); !errors.Is(err, errDenied) || len(notices) != 1 {
 		t.Fatal("resumed revoked writer")
 	}
 	if _, err := readerSource(ctx, base, reader, c.AgentID); err == nil {
@@ -411,6 +425,7 @@ func TestCollectorJoinAndPinnedReadback(t *testing.T) {
 // different rates make it observable if either peer contributes to the other.
 func fullReadbackBatch(t *testing.T, b protocol.TelemetryBatch, writer liteCredential, cursor *full.Cursor, seq uint64) protocol.TelemetryBatch {
 	t.Helper()
+	b.Node.OS = "linux"
 	monitor := b.Node.Peers[0]
 	monitor.PeerNodeID = writer.Namespace.ServerNodeID
 	b.Node.Peers = []protocol.PeerLinkSample{b.Node.Peers[0], monitor}

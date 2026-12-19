@@ -22,6 +22,7 @@ type CurrentLinks struct {
 // DirectedLink is always outbound from CurrentLinks.Source. A visible target
 // does not imply a current path or an observation in the opposite direction.
 type DirectedLink struct {
+	Mode           protocol.AgentMode        `json:"mode,omitempty"`
 	Core           bool                      `json:"core,omitempty"`
 	Selection      *SelectionView            `json:"selection,omitempty"`
 	Target         string                    `json:"target"`
@@ -65,7 +66,11 @@ func projectLinks(v dashboardView, topology bool) CurrentLinks {
 }
 
 func directed(link dashboardLink) DirectedLink {
-	return DirectedLink{Target: link.Target, ObserverServer: link.ObserverServer, Core: link.Core, Selection: link.Selection,
+	var mode protocol.AgentMode
+	if link.mode == protocol.AgentModeEmbedded {
+		mode = link.mode
+	}
+	return DirectedLink{Mode: mode, Target: link.Target, ObserverServer: link.ObserverServer, Core: link.Core, Selection: link.Selection,
 		Activity: link.Activity, Path: link.Path, Evidence: link.Source, Confidence: link.Confidence,
 		ObservedAt: link.ObservedAt, PathUntil: link.PathUntil}
 }

@@ -109,11 +109,11 @@ func (a *privateAPI) writer(w http.ResponseWriter, r *http.Request) (privateWrit
 	}
 	// A request body can never choose the grant type. Each candidate must
 	// match the approved identity, instance, digest and WhoIs node.
-	for _, full := range []bool{false, true} {
-		if !full && (node == a.cfg.Namespace.LocalNodeID || node == a.cfg.ReaderNodeID) {
+	for _, mode := range []protocol.AgentMode{protocol.AgentModeLite, protocol.AgentModeFull, protocol.AgentModeEmbedded} {
+		if mode == protocol.AgentModeLite && (node == a.cfg.Namespace.LocalNodeID || node == a.cfg.ReaderNodeID) {
 			continue
 		}
-		agent, ns := ingest.WriterIdentity(a.cfg.Namespace, node, hash, full)
+		agent, ns := ingest.IdentityForMode(a.cfg.Namespace, node, hash, mode)
 		err := a.cfg.Collectors.Check(r.Context(), agent, ns.InstanceID, node, hash)
 		if err == nil {
 			return privateWriter{ns: ns, agent: agent, digest: hash, access: a.cfg.Collectors}, true
@@ -162,7 +162,12 @@ func (a *privateAPI) enroll(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid collector request", http.StatusForbidden)
 		return
 	}
-	full := strings.HasPrefix(r.URL.Path, "/api/v1/collectors/full/")
+	mode := protocol.AgentModeLite
+	if strings.HasPrefix(r.URL.Path, "/api/v1/collectors/full/") {
+		mode = protocol.AgentModeFull
+	} else if r.URL.Path == "/api/v1/collectors/embedded/verify" {
+		mode = protocol.AgentModeEmbedded
+	}
 	verify := strings.HasSuffix(r.URL.Path, "/verify")
 	hash, ok, canonical := bearer(r)
 	if (verify && len(r.Header.Values("Authorization")) != 0) || (!verify && (!ok || !canonical || hash == a.cfg.AgentDigest || hash == a.cfg.ReaderDigest)) {
@@ -179,7 +184,7 @@ func (a *privateAPI) enroll(w http.ResponseWriter, r *http.Request) {
 	}
 	node, err := a.cfg.WhoIs(r.Context(), r.RemoteAddr)
 	ns := a.cfg.Namespace
-	if err != nil || !ingest.ValidID(node) || node == ns.ServerNodeID || (!full && (node == ns.LocalNodeID || node == a.cfg.ReaderNodeID)) {
+	if err != nil || !ingest.ValidID(node) || node == ns.ServerNodeID || (mode == protocol.AgentModeLite && (node == ns.LocalNodeID || node == a.cfg.ReaderNodeID)) {
 		http.Error(w, "peer rejected", http.StatusForbidden)
 		return
 	}
@@ -188,10 +193,10 @@ func (a *privateAPI) enroll(w http.ResponseWriter, r *http.Request) {
 			slowDown(w)
 			return
 		}
-		respond(w, map[string]string{"proof": ingest.WriterProof(ns, node, value, full)})
+		respond(w, map[string]string{"proof": ingest.ProofForMode(ns, node, value, mode)})
 		return
 	}
-	agent, binding := ingest.WriterIdentity(ns, node, hash, full)
+	agent, binding := ingest.IdentityForMode(ns, node, hash, mode)
 	if binding.Key() != value || agent == a.cfg.AgentID || binding.InstanceID == ns.InstanceID {
 		http.Error(w, "binding mismatch", http.StatusForbidden)
 		return
@@ -201,7 +206,7 @@ func (a *privateAPI) enroll(w http.ResponseWriter, r *http.Request) {
 		slowDown(w)
 		return
 	}
-	state, err := a.cfg.Collectors.RequestWriter(r.Context(), ns, node, hash, now, full)
+	state, err := a.cfg.Collectors.RequestMode(r.Context(), ns, node, hash, now, mode)
 	if err != nil {
 		writeError(w, err)
 		return

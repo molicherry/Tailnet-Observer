@@ -36,6 +36,13 @@ var wintun = map[string]dllPin{
 	"arm64": {222488, "f7ba89005544be9d85231a9e0d5f23b2d15b3311667e2dad0debd344918a3f80"},
 }
 
+// MatchesPinnedWintun binds an inventory entry to the reviewed DLL data.
+// Authenticity is a separate check performed on the staged file.
+func MatchesPinnedWintun(arch string, size int64, sum [sha256.Size]byte) bool {
+	pin, ok := wintun[arch]
+	return ok && pin.size == size && hex.EncodeToString(sum[:]) == pin.digest
+}
+
 // Read only the adjacent regular file. Never search PATH, load the DLL or
 // follow links out of the installation directory. Bound reads even on replacement.
 func inspectDLL(ctx context.Context, dir string, pin dllPin) (string, error) {

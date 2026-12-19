@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { paths, timeText, type Comparison } from './model'
+import { modeName, paths, timeText, type Comparison } from './model'
 defineProps<{ selection: Comparison; from: string; to: string }>()
 const outcomes = { conflict: '观测冲突', dual_corroborated: '观测一致', single_observed: '单一有效观测' }
 </script>
@@ -14,7 +14,7 @@ const outcomes = { conflict: '观测冲突', dual_corroborated: '观测一致', 
     </div>
     <ul>
       <li v-for="item in selection.observations" :key="item.agent">
-        <b>{{ item.mode === 'agent-full' ? 'Full' : 'Lite' }}</b>
+        <b>{{ modeName({ agent_id: item.agent, mode: item.mode }) }}</b>
         <span>{{ paths[item.path].label }}</span>
         <span>{{ timeText(item.observed_at) }}</span>
         <span v-if="item.agent === selection.preferred" class="badge green">优先参考</span>

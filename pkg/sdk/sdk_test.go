@@ -548,7 +548,7 @@ func TestSchemeCTLSDirectDialHTTPUploaderProbeGovernanceAndTargetIsolation(t *te
 		if status != 200 {
 			w.Header().Set("Retry-After", "5")
 			w.WriteHeader(status)
-			if _, wErr := w.Write([]byte("error with Authorization: Bearer obs_agent_leak_in_resp")); wErr != nil {
+			if _, wErr := w.Write([]byte("synthetic-business-body Authorization: Bearer obs_agent_leak_in_resp")); wErr != nil {
 				t.Errorf("write error response: %v", wErr)
 			}
 			return
@@ -686,19 +686,19 @@ func TestSchemeCTLSDirectDialHTTPUploaderProbeGovernanceAndTargetIsolation(t *te
 	if !errors.As(err, &uErr) || uErr.Kind != FailureAuthRejected {
 		t.Fatalf("expected FailureAuthRejected on 401, got %v", err)
 	}
-	if strings.Contains(err.Error(), "obs_agent_leak_in_resp") {
+	if strings.Contains(err.Error(), "obs_agent_leak_in_resp") || strings.Contains(err.Error(), "synthetic-business-body") {
 		t.Fatalf("401 error leaked response token: %v", err)
 	}
 
 	modeStatus.Store(http.StatusTooManyRequests)
 	_, err = client.FlushNextBatch(context.Background(), nodeSnap, 10)
-	if !errors.As(err, &uErr) || uErr.Kind != FailureServerTransient || uErr.RetryAfter != 5*time.Second {
+	if !errors.As(err, &uErr) || uErr.Kind != FailureServerTransient || uErr.RetryAfter != 5*time.Second || strings.Contains(err.Error(), "synthetic-business-body") {
 		t.Fatalf("expected 429 FailureServerTransient with Retry-After=5s, got %v", err)
 	}
 
 	modeStatus.Store(http.StatusConflict)
 	_, err = client.FlushNextBatch(context.Background(), nodeSnap, 10)
-	if !errors.As(err, &uErr) || uErr.Kind != FailureConflict {
+	if !errors.As(err, &uErr) || uErr.Kind != FailureConflict || strings.Contains(err.Error(), "synthetic-business-body") {
 		t.Fatalf("expected 409 FailureConflict, got %v", err)
 	}
 

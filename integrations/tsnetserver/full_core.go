@@ -59,11 +59,12 @@ func readFullCore(ctx context.Context, lc *local.Client, node string) (full.Fram
 }
 
 func fullCommand(ctx context.Context, args []string) error {
-	if runtime.GOOS != "linux" || len(args) < 2 {
+	if len(args) < 2 || (runtime.GOOS != "linux" && !windowsFullBuild) {
 		return errProfile
 	}
 	if args[0] == "full-inspect" {
-		if len(args) != 3 || !ingest.ValidID(args[1]) || !ingest.ValidID(args[2]) || os.Geteuid() == 0 || os.Geteuid() == 65534 || os.Geteuid() != os.Getuid() {
+		if len(args) != 3 || !ingest.ValidID(args[1]) || !ingest.ValidID(args[2]) ||
+			(runtime.GOOS == "linux" && (os.Geteuid() == 0 || os.Geteuid() == 65534 || os.Geteuid() != os.Getuid())) {
 			return errProfile
 		}
 		if err := checkEnvironment(); err != nil {
@@ -77,13 +78,16 @@ func fullCommand(ctx context.Context, args []string) error {
 	if args[0] == "full-join" {
 		return joinWriter(ctx, args[1], args[2:], true)
 	}
-	if len(args) != 2 || (args[0] != "full-run" && args[0] != "full-check" && args[0] != "lite-core-run") {
+	if len(args) != 2 || (args[0] != "full-run" && args[0] != "full-check" && (args[0] != "lite-core-run" || windowsFullBuild)) {
 		return errProfile
 	}
 	if err := checkEnvironment(); err != nil {
 		return err
 	}
-	_, err := additionalLiteWithFallback(ctx, args[1], args[0], false, "")
+	handled, err := additionalLiteWithFallback(ctx, args[1], args[0], false, "")
+	if !handled {
+		return errProfile
+	}
 	return err
 }
 
@@ -109,7 +113,7 @@ func inspectFull(parent context.Context, node, network string) error {
 		if err != nil || after != before {
 			return errIdentity
 		}
-		_, err = fmt.Printf("Full local identity, Tailnet, kernel interface and core verified. Peers with counters: %d. Server reachability untested.\n", len(f.Peers))
+		_, err = fmt.Printf("Full local identity, Tailnet, kernel interface and core verified. Found %d peers with counters. Server reachability untested.\n", len(f.Peers))
 		return err
 	}
 	return errIdentity

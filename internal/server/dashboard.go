@@ -35,6 +35,7 @@ func (v dashboardView) diagnose() diagnostics.Report {
 
 type dashboardCollector struct {
 	dashboardPresence
+	Underlay       *dialSummary                `json:"underlay,omitempty"`
 	Mode           protocol.AgentMode          `json:"mode"`
 	AgentID        string                      `json:"agent_id"`
 	InstanceID     string                      `json:"instance_id"`
@@ -51,8 +52,16 @@ type dashboardCollector struct {
 	Lifecycle      protocol.LifecycleState     `json:"lifecycle"`
 }
 
+// Counts only. Never export raw dial targets, proxy names or error details.
+type dialSummary struct {
+	SampledAt time.Time `json:"sampled_at"`
+	Total     uint64    `json:"total_dials"`
+	Failed    uint64    `json:"failed_dials"`
+}
+
 type dashboardLink struct {
 	dashboardPresence
+	mode           protocol.AgentMode
 	Selection      *SelectionView            `json:"selection,omitempty"`
 	Core           bool                      `json:"core,omitempty"`
 	Target         string                    `json:"target"`
@@ -114,7 +123,7 @@ func projectSnapshot(nodes []storage.Node, cfg PrivateConfig, now time.Time) (da
 		if s == nil || n.ReceivedAt == nil {
 			break
 		}
-		if s.AgentMode != c.Mode || (s.AgentMode == protocol.AgentModeFull) != (s.Core != nil) || s.Binding.TailnetID != ns.TailnetID || s.Binding.NodeID != n.NodeID {
+		if s.AgentMode != c.Mode || ingest.CoreCollector(n.AgentID) != (s.Core != nil) || s.Binding.TailnetID != ns.TailnetID || s.Binding.NodeID != n.NodeID {
 			return dashboardView{}, errors.New("unexpected dashboard source")
 		}
 		c.Hostname, c.OS, c.ReceivedAt, c.CanReadPath = s.Hostname, s.OS, n.ReceivedAt, s.Capabilities.CanReadPathKind
@@ -137,10 +146,15 @@ func projectSnapshot(nodes []storage.Node, cfg PrivateConfig, now time.Time) (da
 			}
 		}
 		fresh := c.FreshUntil != nil && now.Before(*c.FreshUntil)
+		if u := s.Underlay; fresh && c.Mode == protocol.AgentModeEmbedded && u != nil &&
+			u.SampledAt.Equal(*c.SampledAt) && u.FailedDials <= u.TotalDials {
+			c.Underlay = &dialSummary{SampledAt: u.SampledAt, Total: u.TotalDials, Failed: u.FailedDials}
+		}
 		c.dashboardPresence = projectPresence(s.Presence, fresh)
 		for _, p := range s.Peers {
 			l := dashboardLink{Target: p.PeerNodeID, IPs: append([]string{}, p.PeerTailnetIPs...),
-				Core:              s.AgentMode == protocol.AgentModeFull,
+				mode:              s.AgentMode,
+				Core:              s.Core != nil,
 				dashboardPresence: projectPresence(p.Presence, fresh),
 				ObserverServer:    p.PeerNodeID == ns.ServerNodeID, Activity: protocol.ActivityUnknown,
 				Path: protocol.PathTypeUnknown, Source: protocol.SourceUnknown, Confidence: protocol.ConfidenceUnknown}

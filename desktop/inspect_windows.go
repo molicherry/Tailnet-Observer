@@ -1,0 +1,165 @@
+package main
+
+import (
+	"context"
+	"sync"
+	"time"
+
+	"github.com/molicherry/Tailnet-Observer/internal/statuspath"
+	"github.com/molicherry/Tailnet-Observer/internal/windowsfull"
+	"github.com/molicherry/Tailnet-Observer/pkg/protocol"
+	"tailscale.com/client/local"
+	"tailscale.com/ipn/ipnstate"
+)
+
+type Desktop struct {
+	monitor *desktopMonitor
+	mu      sync.Mutex
+	ctx     context.Context
+	cancel  context.CancelFunc
+	busy    bool
+	actions *localActions
+	last    *observation // accessed exclusively while busy
+}
+
+type Overview struct {
+	Versions LocalVersions               `json:"versions"`
+	Monitor  *MonitorView                `json:"monitor,omitempty"`
+	At       time.Time                   `json:"at"`
+	Platform windowsfull.Report          `json:"platform"`
+	Service  windowsfull.ServiceSnapshot `json:"service"`
+	Network  Network                     `json:"network"`
+	Controls *ControlView                `json:"controls,omitempty"`
+}
+
+// Paths is a partition of the active peers. Unknown means a current
+// transport was not evidenced, even if the node has a preferred DERP.
+type Paths struct {
+	Direct4   int `json:"direct4"`
+	Direct6   int `json:"direct6"`
+	PeerRelay int `json:"peerRelay"`
+	Unknown   int `json:"unknown"`
+}
+
+type Network struct {
+	Paths   *Paths `json:"paths,omitempty"`
+	State   string `json:"state"`
+	Peers   *int   `json:"peers"`
+	Active  *int   `json:"active"`
+	Expired *int   `json:"expired"`
+}
+
+// Node keys, DNS names, IPs, login URLs and raw status are never passed to
+// JavaScript. nil counts mean the local service could not report this set.
+func summarize(st *ipnstate.Status, now time.Time) Network {
+	v := Network{State: "unknown"}
+	if st == nil {
+		return v
+	}
+	switch st.BackendState {
+	case "NeedsLogin", "NeedsMachineAuth", "Starting", "Stopped", "NoState":
+		v.State = st.BackendState
+	case "Running":
+		if st.Self == nil || st.Self.ID == "" || !st.HaveNodeKey {
+			return v
+		}
+		v.State = "Running"
+		if expired(st.Self, now) {
+			v.State = "expired"
+			return v
+		}
+		if st.Peer == nil {
+			return v
+		}
+		seen := map[string]bool{}
+		active, expiredCount := 0, 0
+		var paths Paths
+		for _, p := range st.Peer {
+			if p == nil || p.ID == "" || p.ID == st.Self.ID || seen[string(p.ID)] {
+				return v
+			}
+			seen[string(p.ID)] = true
+			if expired(p, now) {
+				expiredCount++
+			} else if p.Active {
+				active++
+				switch statuspath.Selected(p.CurAddr, p.PeerRelay) {
+				case protocol.PathTypeDirectIPv4:
+					paths.Direct4++
+				case protocol.PathTypeDirectIPv6:
+					paths.Direct6++
+				case protocol.PathTypePeerRelay:
+					paths.PeerRelay++
+				default:
+					paths.Unknown++
+				}
+			}
+		}
+		n := len(seen)
+		v.Paths = &paths
+		v.Peers, v.Active, v.Expired = &n, &active, &expiredCount
+	}
+	return v
+}
+
+func expired(p *ipnstate.PeerStatus, now time.Time) bool {
+	return p.Expired || p.KeyExpiry != nil && !p.KeyExpiry.IsZero() && !p.KeyExpiry.After(now)
+}
+
+func (d *Desktop) start(ctx context.Context) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.ctx, d.cancel = context.WithCancel(ctx)
+}
+func (d *Desktop) stop(context.Context) {
+	d.mu.Lock()
+	cancel := d.cancel
+	d.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	if d.monitor != nil {
+		select {
+		case <-d.monitor.exited():
+		case <-time.After(10 * time.Second):
+			// The parent process closing will also close the inherited pipe.
+		}
+	}
+}
+
+// Inspect only reads local state and invalidates the previous view.
+func (d *Desktop) Inspect() (Overview, error) {
+	ctx, finish, err := d.begin(7 * time.Second)
+	if err != nil {
+		return Overview{}, err
+	}
+	defer finish()
+	d.last = nil
+	platform, err := windowsfull.Inspect(ctx)
+	if err != nil {
+		return d.withoutService("local platform unavailable")
+	}
+	service, err := windowsfull.LocalService(ctx)
+	if err != nil {
+		return d.withoutService("local service unavailable")
+	}
+	out := Overview{Platform: platform, Service: service, Network: Network{State: "unknown"}, Versions: localVersions("")}
+	if service.State == "running" {
+		lc := &local.Client{UseSocketOnly: true}
+		if st, err := lc.Status(ctx); err == nil {
+			out.Network = summarize(st, time.Now())
+			if st != nil {
+				out.Versions = localVersions(st.Version)
+			}
+		}
+	}
+	if eligible(platform, service) {
+		out.Controls = d.preview(ctx, out.Network)
+	}
+	if ctx.Err() != nil {
+		return d.withoutService("local check timed out")
+	}
+	out.Monitor = d.monitorView()
+	out.At = time.Now().UTC()
+	return out, nil
+}

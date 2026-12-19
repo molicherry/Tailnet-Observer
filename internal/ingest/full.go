@@ -10,18 +10,28 @@ import (
 // These identify the fixed build and the bounded, read-only profile. No
 // active probes, external dialers, endpoint addresses or VPN controls.
 const (
-	FullRevision    = "495fc46e0376ace00c2c941cafd9d43a7be01e73"
-	FullVersion     = "full-1"
-	MaxCorePeers    = 512
-	MaxCoreChanges  = protocol.MaxAgentEventsPerSec
-	MaxCoreEventAge = time.Minute
+	FullRevision       = "495fc46e0376ace00c2c941cafd9d43a7be01e73"
+	FullVersion        = "full-1"
+	WindowsFullVersion = "full-windows-1"
+	EmbeddedRevision   = "ff0ecd81818198276db45f60d6912b4ef518fac4"
+	EmbeddedVersion    = "embedded-1"
+	MaxCorePeers       = 512
+	MaxCoreChanges     = protocol.MaxAgentEventsPerSec
+	MaxCoreEventAge    = time.Minute
 )
 
 var coreSource = regexp.MustCompile("^mc-[0-9a-f]{32}$")
 var fullInstance = regexp.MustCompile("^fi-[0-9a-f]{32}$")
+var embeddedInstance = regexp.MustCompile("^ei-[0-9a-f]{32}$")
 
 func FullCapabilities() protocol.Capabilities {
 	return protocol.Capabilities{CanReadPathKind: true, CanReadPeerTraffic: true, CanReadOverlay: true, SupportsDiskSpool: true}
+}
+
+func EmbeddedCapabilities() protocol.Capabilities {
+	c := FullCapabilities()
+	c.CanReadUnderlay = true
+	return c
 }
 
 func ValidCoreID(id string) bool { return coreSource.MatchString(id) }
@@ -39,9 +49,29 @@ func ValidCounter(c protocol.CorePeer) bool {
 }
 
 func ValidFullSnapshot(n protocol.NodeSnapshot) bool {
+	return n.AgentMode == protocol.AgentModeFull && validCoreSnapshot(n)
+}
+
+func validCoreSnapshot(n protocol.NodeSnapshot) bool {
 	c := n.Core
-	if n.AgentMode != protocol.AgentModeFull || n.OS != "linux" || n.CoreRef != "" || n.UpstreamCommit != FullRevision ||
-		n.AgentVersion != FullVersion || n.Capabilities != FullCapabilities() || c == nil ||
+	switch n.AgentMode {
+	case protocol.AgentModeFull:
+		linux := n.OS == "linux" && n.AgentVersion == FullVersion
+		windows := n.OS == "windows" && n.AgentVersion == WindowsFullVersion
+		if (!linux && !windows) || n.UpstreamCommit != FullRevision || n.Capabilities != FullCapabilities() {
+			return false
+		}
+	case protocol.AgentModeEmbedded:
+		if (n.OS != "linux" && n.OS != "android" && n.OS != "windows") || n.UpstreamCommit != EmbeddedRevision ||
+			n.AgentVersion != EmbeddedVersion || n.Capabilities != EmbeddedCapabilities() || n.Underlay == nil ||
+			n.Underlay.Records != nil || n.Underlay.SampledAt.IsZero() || n.Underlay.FailedDials > n.Underlay.TotalDials {
+			return false
+		}
+		n.Underlay = nil
+	default:
+		return false
+	}
+	if n.CoreRef != "" || c == nil ||
 		!ValidCoreID(c.SourceID) || c.Peers == nil || len(n.Peers) > MaxCorePeers || len(c.Peers) > len(n.Peers) ||
 		!validPassive(n, true) {
 		return false
@@ -65,8 +95,15 @@ func ValidFullSnapshot(n protocol.NodeSnapshot) bool {
 
 func validFullBatch(b *protocol.TelemetryBatch, n protocol.NodeSnapshot) bool {
 	d, k := b.Node.LatestDiagnostic, b.IdempotencyKey
-	if d == nil || !ValidFullSnapshot(n) || len(b.Events) > MaxCoreChanges ||
-		!fullInstance.MatchString(k.InstanceID) || k.Sequence == 0 || k.Sequence < uint64(len(b.Events)) {
+	if d == nil || !validCoreSnapshot(n) || len(b.Events) > MaxCoreChanges ||
+		k.Sequence == 0 || k.Sequence < uint64(len(b.Events)) {
+		return false
+	}
+	if n.AgentMode == protocol.AgentModeEmbedded {
+		if !embeddedInstance.MatchString(k.InstanceID) || !n.Underlay.SampledAt.Equal(d.CapturedAt) {
+			return false
+		}
+	} else if !fullInstance.MatchString(k.InstanceID) {
 		return false
 	}
 	for _, p := range n.Peers {

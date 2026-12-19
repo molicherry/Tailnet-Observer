@@ -15,18 +15,439 @@
 分别描述合成数据与实机证据。AT01–AT06、AT12、AT14、AT24、AT30
 须按对应范围保留实机、对照、迁移和故障记录，继续使用下文第 3 节性能门槛。
 
+### 在授权的 Tailnet 内停用测试接收端
+
+按 T26、T40、T45、AT06、AT14、AT30 和[现场步骤及实测记录](../test/phase3a/RECOVERY-FIELD-2026-12-15.md)
+准备独立 Full 容器与 Windows 测试接收端，先用 `e2e,ts_omit_logtail` 标签运行
+`TestFullRecoveryLedger` 的本地反例。实网用例 `TestDockerFullRecovery` 只适用于有人值守、
+已核对双方身份的隔离环境。保持客户端在线，只暂停测试接收服务及数据库。
+采集时间、提交时间、唯一批次和两条历史都要核对。计数增长不能单独证明补传完整。
+重启后首次互通测试和重复测试分别保留，结束后核对注销、临时文件和原有客户端身份。
+
+### 断网故障与传输对照
+
+在根目录运行 `go test -race -mod=readonly -tags=integration -count=1 -run '^TestFullOffline' ./internal/lite`。
+Go 1.27.4 另执行 `go run -mod=readonly ./scripts/build-linux-full -lab-dir ci-lab` 生成三个测试程序。
+按 [CI 中的隔离容器命令](../.github/workflows/ci.yml)在仅回环网络里运行。
+见[五轮记录与限制](../test/phase3a/RECOVERY-2026-12-15.md)。不在宿主机运行测试控制服务。
+
+按 T26、T45、AT25 使用同一对测试程序进行[持续传输对照](../test/phase3a/STREAM-2026-12-15.md)。
+先完成上面的 `ci-lab` 构建，以下示例从根目录使用本地已有镜像。每个参数单独运行。
+第一组依次选择 `1` 至 `4` 并轮换批次，每个参数都包含四种方式，每向 256 MiB。
+第二组逐次指定 `periodic-stock`、`periodic-off` 或 `periodic-read`，
+每向 2 GiB。在半个 CPU 的测试配额下，每次计时须覆盖至少 30 秒，
+周期读取须实际跨过下一次读取，否则该次不能采用。不要同时在该主机做其他压测。
+
+```sh
+run_full_stream() {
+  case "$1" in
+    1|2|3|4) cpu=1 ;;
+    periodic-stock|periodic-off|periodic-read) cpu=0.5 ;;
+    *) return 2 ;;
+  esac
+  docker run --rm --pull=never --network none --read-only --cap-drop ALL \
+    --security-opt no-new-privileges:true --pids-limit 96 --cpus "$cpu" --memory 384m \
+    --tmpfs /lab:rw,exec,nosuid,nodev,mode=0700,size=128m \
+    --mount "type=bind,src=$PWD/build/ci-lab,dst=/tests,readonly" \
+    --mount "type=bind,src=$PWD/test/phase3a/stream.sh,dst=/stream.sh,readonly" \
+    alpine:3.20 sh -eu -c 'cd /lab && cp /tests/stock.test /tests/full.test . && chmod 0500 ./*.test && exec sh /stream.sh "$1"' lab "$1"
+}
+run_full_stream 1
+run_full_stream periodic-read
+```
+
+比较原版与补丁、同一补丁读取与停读时都用同组原始时长计算吞吐损失。
+这个用户态实验只覆盖快照读取和回显，不能代替配置真实 SDK 的独立宿主开关测试。
+
 ### 原版客户端迁移与回退
 
 按 [ADR-0022](adr/0022-linux-full-migration.md) 和 [迁移指南](../deploy/full/MIGRATION.md) 区分三层证据。
 
 1. `go test -race -count=1 ./cmd/observer-migrate` 使用合成身份和模拟的 systemd 管理器检查
    备份先后、错误拒绝、试用时限、崩溃重入、原启动状态、人工撤回和回退失败处理。
+   用 `-run '^Test(TrialClock|ServiceClock)'` 可单独复核等待登录、写入恢复意图、最后有效时刻、
+   取消和模拟服务操作时的[时限边界](../test/phase3a/MIGRATION-2026-12-15.md#操作期间到期的复核)。
 2. [Linux Full CI](../.github/workflows/ci.yml) 使用 `integration,migrationlab` 构建独立测试文件。
    仅在断网、无能力、根文件系统只读的临时 Linux amd64 容器运行，使用独立的 root 私有
    `/lab` 内存盘。核对文件锁、私有模式、原子写入、Unix 对端、故障后从持久记录恢复。
+   进程中断覆盖[从屏蔽原版到最终恢复的 11 个位置](../test/phase3a/MIGRATION-2026-12-15.md#linux-时限与恢复复测)，
+   各验证两种原版启动策略。检查未完成的切换、等待期间到期以及最终决定已同步三类状态。
+   父进程先核实排他锁，再中断测试子进程，重读真实记录并验证重复监护不再操作服务。
    该环境不连接宿主服务管理器，不使用网络身份或 TUN。详见[离线演练记录](../test/phase3a/MIGRATION-2026-12-15.md)。
 3. AT12 实机验收另需在明确获准的可恢复主机验证实际登录、重启、超时、原服务与业务恢复。
    不在普通 CI 中切换真实客户端，不上传身份、授权链接、原始服务输出和备份。
+
+## Phase 3B Embedded 定向回归
+
+遵循 [ADR-0023](adr/0023-embedded-private-writer.md) 和 [验证说明](PHASE3B-EMBEDDED.md)。
+执行 `go test -race -count=1 -run '^TestEmbedded' ./internal/ingest ./internal/server ./integrations/embedded`，
+在私网服务端独立模块执行 `go test -race -mod=readonly -tags=ts_omit_logtail -run '^TestEmbeddedIssueLocal$' .`。
+从仓库根目录使用 Go 1.27.4 执行 `go run -mod=readonly ./scripts/build-embedded`。
+再运行 `go run -mod=readonly ./scripts/build-embedded -flclash`，核验独立子模块、
+移动核心的两种标签、八项订阅解析与合并，以及原版和增强版 Java、Go、JNI 绑定的一致性。
+方案 C 用两个测试进程分别检查固定地址、Host、SNI、证书拒绝和临时 SQLite 入库。
+纯 Go 验证使用测试进程内的临时证书，不写系统信任库。
+在[拒绝路径复核](../test/phase3b/LOCAL-2026-12-15.md#拒绝路径复核)中，分别核实建连、
+TLS ClientHello 与匿名请求次数。只有实际到达对应阶段的拒绝才能作为证据。
+Web 目录执行 `npm test`、`npm run build`、`npm run test:browser`。
+构建 Android 开发包后，按[移动端说明](PHASE3B-EMBEDDED.md#独立复核-flclash-android-核心)
+核对 JVM 测试、AAR 和 ARM64 APK。见[独立验包脚本](../test/phase3b/check-android.ps1)
+及[本轮正反例](../test/phase3b/ANDROID-2026-12-15.md)。
+另用[合成对照脚本](../test/phase3b/check-mobile-core.ps1)在 Windows 回环环境验证测试设施、
+固定版本 FlClash 核心、双端口限流和[同进程配置重载](../test/phase3b/PROFILE-2026-12-16.md)。
+第四组逐轮核对监控关闭、开启、再关闭和移除时的两次新建连接，检查 8 条原始回包、
+原节点身份、旧代理失效和子进程正常退出。每次拨号均限 12 秒。
+[运行说明](PHASE3B-EMBEDDED.md#windows-合成配置和双端口对照)
+与[手机实测](../test/phase3b/ANDROID-2026-12-15.md#单规则连接上限与空闲释放)分开记录。
+达到单规则上限后验证第三条连接未到达回显处理器，另一条规则仍可用。两条空闲连接必须在
+12 秒至不足 18 秒内由对端关闭，之后原端口可再次使用。暂停系统 VPN 不能作为入站规则已释放的证据。
+保留 G03、AT08–AT10、AT33、AT35 的真机门槛，不能以交叉编译代替。
+
+T81 的本地 TCP 生命周期和双栈回环由 Mihomo 定向测试覆盖。另按
+[隔离容器复测说明](PHASE3B-EMBEDDED.md#隔离环境复核入站和重载)核对真实用户态协议栈、
+两个入站端口和同一出站的重载。仅允许在只含回环接口和临时内存盘的容器中运行测试程序。
+逐项保留直接监听、双端重启与先有流量的[实测结果](../test/phase3b/INBOUND-2026-12-15.md)。
+另做[单端重载及释放对照](../test/phase3b/RELOAD-2026-12-15.md)，分开记录首次 TCP、
+第二个端口、旧连接、文件描述符、协程和关闭后的堆。没有业务的轮次只核对生命周期。
+单端重载后首次拨号失败时，其他对照通过也不能关闭该项。
+按 [ADR-0035](adr/0035-inbound-profile-handoff.md) 另跑 `profile`、`profile-held`、
+`profile-target`、`profile-switch`、`profile-repeat`。这些用例经过固定核心的
+[解析和应用入口](../test/phase3b/testdata/profile_apply_test.go)，逐轮检查
+[所有权、双端口和退出](../test/phase3b/testdata/profile_inbound_test.go)。
+每次首拨仍限 12 秒，保留连接上的追加业务在新拨号完成之后。禁用预热、静默重试和固定等待。
+只有冷重建对照能说明显式关闭后重启的结果。
+
+另按[同一调用端的现场验证](../test/phase3b/FIELD-2026-12-15.md)使用 Windows 专用程序。
+先做不接入现网的三组注册和存储对照，再验证独占目录、子进程退出和残留清理。
+只有获准后才能单独运行现场用例。要求相同调用端、相同接收身份与地址，首拨前没有预热流量。
+按 T40 只保留阶段和数值，结束后复核注销、临时状态及原客户端。
+
+## Phase 3C Windows Full 定向回归
+
+按 [Windows 预检设计](adr/0030-windows-migration-preflight.md) 核对 T22、T42 和 AT12。
+根目录下 `go test -race -count=1 ./internal/windowsfull ./cmd/observer-migrate`
+覆盖系统类型、路径属性、服务变更、版本范围、拒绝访问、参数和输出白名单。
+[只读入口](../desktop/README.md#已有原版客户端时)单独执行，Windows 不接受任何服务变更参数。
+
+Windows x64 在仓库根目录单独运行下列[Windows 中断实验](../test/phase3c/LOCAL-2026-12-15.md#原版迁移预检与中断实验)。只授权测试程序中断自己拉起的子进程。
+[补充测试](../test/phase3c/LOCAL-2026-12-15.md#试用时限与最终决定)覆盖 17 个中断位置的两种启动策略和 13 个失败边界。
+
+```powershell
+go test -race -count=1 -timeout=3m -mod=readonly '-tags=integration,migrationlab' -run '^TestWindowsMigration(Interrupt|FailureBoundaries)$' ./cmd/observer-migrate
+```
+
+核对以上两种启动策略下的全部中断点及边界场景。必须看到进程独占、
+中断后重新获得锁、状态重读、恢复后的幂等和损坏记录拒绝。只用临时文件与模拟服务。
+缺少真实安装、重启、业务和恢复对照时保留 AT12。
+
+在 Windows 上参照 [ADR-0024](adr/0024-windows-full-local.md)、[本机控制约束](adr/0027-windows-local-control.md)和 [开发构建](../desktop/README.md)。
+先在 `desktop/frontend` 运行 `npm ci --ignore-scripts`、`npm test`、`npm run build` 和
+`npm run test:browser`。Playwright 需要 Chromium 或设置 `OBSERVER_TEST_BROWSER=chrome`
+以使用已安装的 Chrome。然后从根目录运行下面的命令。独立模块使用 Go 1.27.4。
+
+```powershell
+go test -race -mod=readonly ./internal/full ./internal/lite ./internal/windowsfull ./internal/release ./cmd/observer-verify ./cmd/observer-agent-full ./scripts/...
+Set-Location integrations/tsnetserver
+go test -race -count=1 -mod=readonly '-tags=ts_omit_logtail,observer_windows_full' -run '^Test(WindowsFullCLI|DesktopFull|DesktopMonitor|CollectorJoinAndPinnedReadback)' .
+Set-Location ../../desktop
+go vet -mod=readonly '-tags=desktop,production,ts_omit_logtail' ./...
+go test -race -count=1 -mod=readonly '-tags=desktop,production,ts_omit_logtail' ./...
+Set-Location ..
+```
+
+Windows 包使用自身的临时子进程和仅本机可用的命名管道核对进程归属及退出信号。
+桌面包用合成数据检查固定动作的提交字段、同一用户与实例、过期和重复请求、原生确认取消、登录通知
+与脱敏。前端覆盖未批准、失联、原版只读和退出后刷新。对照本机活跃路径分桶和未知值，检查启动与停止后的
+短时刷新次数、隐藏和再次显示、过期回执与导出脱敏。桌面测试子进程仅收一次绑定消息，收到 EOF 退出。
+Windows 采集器测试使用独立的管道、受限目录与合成配置，核对拒绝未验证父进程、取消、批准、撤销、
+离线缓冲、背压与异常输入。上述用例不向现有客户端提交任何 VPN 操作。
+
+按 [ADR-0033](adr/0033-windows-build-status.md) 在构建后复查本机版本。使用自己刚刚从固定源码
+构建并核对过摘要的 x64 目录，执行 `tailscale.exe version --json` 和 `tailscaled.exe --version`。
+两者应报告 `1.106.4-dev`、`1.106.4-dev-observer-full` 和固定上游提交。CLI 必须标识为开发版。
+核对启动类型、服务报告版本、桌面版本、升级条件、错误与刷新后的导出。
+另核对 ARM64 的构建信息，不能以 x64 运行结果代替 ARM64 实机。
+[版本复核记录](../test/phase3c/LOCAL-2026-12-15.md#版本和启动状态复核)区分当前开发包与旧版本。
+
+可选的本机实验需在各自授权环境分开运行。以下命令从根目录开始。
+
+```powershell
+Set-Location desktop
+go test -race -count=1 -mod=readonly '-tags=desktop,production,ts_omit_logtail,integration,desktoplab' -run '^(TestLocalReadOnly|TestTrayWindowLifecycle)$' .
+go test -count=1 -timeout 75s -mod=readonly '-tags=desktop,production,ts_omit_logtail,integration,wailslab' -run '^TestWailsLocalBinding$' .
+Set-Location ..
+go test -count=1 -mod=readonly '-tags=integration,msilab' -run '^TestOfflineMSI$' ./scripts/internal/winmsi -args -kit "$PWD\build\win-full-x64" -archive "$PWD\build\wintun-0.14.1.zip"
+```
+
+第一组只查看可读的本机状态并测试隐藏窗口消息，第二组需要已安装的 WebView2，
+使用临时配置加载嵌入资源。第三组的 `-kit` 指向包含五个独立 EXE 的 x64 桌面开发目录，
+`-archive` 指向固定上游 Wintun 压缩包。只有 MSI 的输出目录缺少此次打包所需的原始文件。
+只在临时副本上测试[安装器文件清单](../test/phase3c/LOCAL-2026-12-15.md#安装器文件清单复核)。
+检查最终 MSI 和 15 个文件的摘要、长度及文件编号。先验证无签名被拒绝，再用仅在内存中的
+测试密钥对清单签名。单独修改 `Observer-Setup-x64.cdx.json` 必须拒绝，恢复后须通过，
+再单独修改 MSI 并确认拒绝。按 [ADR-0034](adr/0034-windows-payload-check.md) 另建程序目录，
+由[文件核对工具](../desktop/README.md#核对解包后的程序文件)的同一核对函数检查签名材料与目录是否一致。
+15 次逐件等长修改必须分别失败，恢复后再核对。签名有效但安装器、清单或外部构建记录
+与目录不一致的三种情况也要分别拒绝。测试只用临时副本，不注册服务、加载驱动或运行安装器。
+[实测记录](../test/phase3c/LOCAL-2026-12-15.md#签名发行目录与程序文件的核对)另列命令行结果。
+普通 CI 无需驱动和系统账户。真实登录、安装、切换、重启和无人值守仍按
+[AT11、AT12 补测步骤](../test/phase3c/LOCAL-2026-12-15.md)执行。
+
+另可从原版压缩包离线核对 amd64 和 arm64 两个文件。此项无需已安装的客户端。
+[归档测试](../internal/windowsfull/archive_windows_test.go)先核对整包的大小和摘要，
+再读取两个指定成员，检查 PE 架构、DLL 标记、逐文件摘要、Windows 缓存信任、交叉错配和
+x64 安装器的架构限制。仅在各自临时目录写入已核对的文件，不动态加载或安装驱动。
+
+```powershell
+go vet -mod=readonly '-tags=integration,wintunarchive' ./internal/windowsfull
+go test -race -count=3 -v -mod=readonly '-tags=integration,wintunarchive' -run '^TestOriginalArchiveDrivers$' ./internal/windowsfull -args "-wintun-archive=$PWD\build\wintun-0.14.1.zip"
+```
+
+## Phase 3 开发程序的 Go 组件清单
+
+按 T41、T55、T56、AT24、AT28，先完成相应开发构建，再从根目录调用
+[清单工具](../scripts/phase3-bom/main.go)。以下示例的输入分别是压缩包内的程序与普通文件。
+输出使用新文件，放在开发包目录以外。参数 `-check` 从程序重新生成 JSON 并逐字节比对。
+
+```powershell
+go test -race -count=1 -mod=readonly ./scripts/phase3-bom
+go run -mod=readonly ./scripts/phase3-bom -in build/observer-full-linux-amd64.zip -member bin/tailscaled -out build/linux-tailscaled.cdx.json
+go run -mod=readonly ./scripts/phase3-bom -in build/observer-full-linux-amd64.zip -member bin/tailscaled -check build/linux-tailscaled.cdx.json
+go run -mod=readonly ./scripts/phase3-bom -in build/win-full-x64/Observer-Desktop.exe -out build/desktop-x64.cdx.json
+go run -mod=readonly ./scripts/phase3-bom -in build/win-full-x64/Observer-Desktop.exe -check build/desktop-x64.cdx.json
+```
+
+对[已验过包的 Android 开发产物](PHASE3B-EMBEDDED.md#独立复核-flclash-android-核心)，另核对两个原生库。
+`$aar` 为独立 AAR，`$apk` 为 ARM64 分包。两份清单的模块列表应相同，库摘要按各自实际字节计算。
+只读识别固定构建的 `gobind/gobind`、ARM64、CGO、共享库、标签及四处替换目录的关系。
+不会打开或导出二进制中记录的本地路径。其他架构、上游版本或构建布局需另行验证。
+
+```powershell
+go run -mod=readonly ./scripts/phase3-bom -in $aar -member jni/arm64-v8a/libgojni.so -out build/android-aar.cdx.json
+go run -mod=readonly ./scripts/phase3-bom -in $aar -member jni/arm64-v8a/libgojni.so -check build/android-aar.cdx.json
+go run -mod=readonly ./scripts/phase3-bom -in $apk -member lib/arm64-v8a/libclash.so -out build/android-apk.cdx.json
+go run -mod=readonly ./scripts/phase3-bom -in $apk -member lib/arm64-v8a/libclash.so -check build/android-apk.cdx.json
+```
+
+桌面程序还可按 [ADR-0031](adr/0031-windows-frontend-inventory.md) 核对程序中的 Vite 公告和锁文件，
+同时保留默认的 Go 清单。使用同一份签出源码中的锁文件，输出选用新路径。
+
+```powershell
+foreach ($arch in @('x64','arm64')) {
+    $exe = "build/win-full-$arch/Observer-Desktop.exe"
+    $report = "build/$arch-desktop-including-frontend.cdx.json"
+    $lock = 'desktop/frontend/package-lock.json'
+    go run -mod=readonly ./scripts/phase3-bom -in $exe -desktop-lock $lock -out $report
+    if ($LASTEXITCODE) { throw 'desktop inventory' }
+    go run -mod=readonly ./scripts/phase3-bom -in $exe -desktop-lock $lock -check $report
+    if ($LASTEXITCODE) { throw 'desktop check' }
+}
+```
+
+[桌面联合清单](../test/phase3/GO-INVENTORY-2026-12-15.md#迁移预检后的双架构制品与前端)校验同目录
+`Desktop-Notices.txt` 与嵌入内容相同，核对名称、版本、许可标记和 npm 完整性字段的格式。
+不会下载 npm 压缩包或执行被检查程序。升级依赖后重新审核组件集合与声明。
+每份清单都声明范围不完整。默认模式只核对 Go 模块、替换和程序本身，不能用于证明发行人。
+CI 对 Linux 开发包的四个程序、三个 Mihomo 程序及 Windows 两种架构各五个程序分别生成并回读。
+Windows 还分别核对两份桌面联合清单。带原版驱动的安装器清单单独在 Windows 离线构建时生成。
+独立的官方 JSON Schema 校验、输入摘要和拒绝测试见[本机记录](../test/phase3/GO-INVENTORY-2026-12-15.md)。
+
+## Phase 3 本机回环对照
+
+Windows 上遇到回环连接超时，可从根目录单独运行以下用例。只传这两个标签。
+每次请求使用同一进程持有的独立临时监听器，不连接运行中的 Observer 或外部服务器。
+出现失败时保留结果，与[本机回归记录](../test/phase3/CHECKS-2026-12-15.md)按环境区分。
+
+```powershell
+go vet -mod=readonly '-tags=integration,loopbacklab' ./test/phase3
+go test -count=5 -timeout=7m -mod=readonly -v '-tags=integration,loopbacklab' -run '^TestOnlyLocalHTTPOwner$' ./test/phase3
+go test -race -count=1 -timeout=3m -mod=readonly -v '-tags=integration,loopbacklab' -run '^TestOnlyLocalHTTPOwner$' ./test/phase3
+```
+
+另可在只含标准库和测试包的进程中，用相同的 30 秒间隔连续检查八次，每次新建
+十个临时回环服务，一条连接只访问其对应的服务。此时额外添加 `soaklab`，
+不得与 `resourcelab` 同时编译。出现失败单列 Windows 套接字错误、上下文到期和处理器接收数。
+另有固定监听组 `TestFixedClockedLoopback`，对应[采集器的测试监听方式](../test/phase3/LOOPBACK-2026-12-16.md)。
+固定 10 个 IPv4 回环服务，在相同八轮中每次新建连接，每轮逐个核对每个服务只收到一次请求。
+可在另一进程中运行短时 `TestMixedPipeline`，分别记录起点和每轮结果，不将并发请求逐一配对。
+
+```powershell
+go list -deps -test -mod=readonly '-tags=integration,loopbacklab,soaklab' -f '{{if not .Standard}}{{.ImportPath}}{{end}}' ./test/phase3
+go test -race -v -count=1 -timeout=7m -mod=readonly '-tags=integration,loopbacklab,soaklab' -run '^TestClockedLoopback$' ./test/phase3
+go test -race -v -count=1 -timeout=6m -mod=readonly '-tags=integration,loopbacklab,soaklab' -run '^TestFixedClockedLoopback$' ./test/phase3
+go test -race -v -count=1 -timeout=19m -mod=readonly '-tags=integration,loopbacklab,soaklab' -run '^TestClockedConnectionPair$' ./test/phase3
+```
+
+最后一项在同一个临时监听器上每 30 秒同时使用原连接和新连接，共 32 轮。
+它用标准库直接写入 HTTP 请求、核对带序号的响应，避免自动重连掩盖首次失败。
+原连接耗时包括收发，新连接的拨号耗时只算建连。记录新连接失败的阶段、
+系统超时、上下文时限和两类请求在处理器的计数。任一次失败均保留。
+
+要在同一时刻比较 IPv4、IPv6 和进程内通信，单独运行[短时对照](../test/phase3/dual_stack_windows_test.go)。
+两种 TCP 各有一条保留连接和每轮新建的一条连接，另有一条内存管道。每轮发送并原样回读
+一个测试序号。记录开始、拨号、配对完成、写完、对端读完、结束的时间和第一个失败阶段。
+不经过 DNS、代理或 SDK。第一个用例每 3 秒一次共 31 次，第二个每 30 秒一次共 8 次。
+第三个用例每 10 秒一次共 10 次，每轮为 IPv4 和 IPv6 各并发新建十条连接，保留
+每种协议各一条旧连接和内存管道。分别核对各路接收和错误类型，不能用同轮成功覆盖失败。
+仅在支持两种回环地址的 Windows 上运行，任一保留连接未建立均判失败。
+
+```powershell
+go test -race -v -count=1 -timeout=160s -mod=readonly '-tags=integration,loopbacklab,soaklab' -run '^TestLocalFamilyTiming$' ./test/phase3
+go test -race -v -count=1 -timeout=5m -mod=readonly '-tags=integration,loopbacklab,soaklab' -run '^TestSpacedFamilyTiming$' ./test/phase3
+go test -race -v -count=1 -timeout=150s -mod=readonly '-tags=integration,loopbacklab,soaklab' -run '^TestConcurrentFamilyBurst$' ./test/phase3
+```
+
+若在新建连接时出现 Windows 10060，再单独比较[监听端的时序](../test/phase3/listener_windows_test.go)。
+IPv4 和 IPv6 各自区分固定监听与本轮新建监听、拨号成功后再接受与并发接受。
+每种组合两路并发，每 4 秒一轮，共 20 轮。所有连接都新建，不重试。两端地址必须彼此匹配，
+随后按原顺序回读本轮序号。并发组只确认 Go 接收任务已启动，不推断系统调用先后。
+遇到拨号失败时，停止该轮未完成的接收并单独记录是否已接受连接。清理产生的预期超时
+不能当作拨号失败的原因。只输出轮次、分组、耗时和结果，任何失败仍会使整个用例失败。
+
+```powershell
+go test -race -v -count=1 -timeout=135s -mod=readonly '-tags=integration,loopbacklab,soaklab' -run '^TestListenerLifetime$' ./test/phase3
+```
+
+## Phase 3 被动采集进程对照
+
+在 Windows x64 根目录分别执行以下命令，对应 T6、T17、T26、T31、T45、AT25、G08。
+
+```powershell
+go vet -mod=readonly '-tags=integration,resourcelab' ./test/phase3
+go test -race -count=1 -mod=readonly '-tags=integration,resourcelab' -run '^TestPassiveSmoke$' ./test/phase3
+go test -count=1 -v -timeout=12m -mod=readonly '-tags=integration,resourcelab' -run '^TestPassiveBudget$' ./test/phase3
+```
+
+第一项核对编译和静态检查，第二项在竞态检测下逐种验证一次实际入库和回读。
+最后一项只用本机回环和临时 SQLite，Full 与 Embedded 各启动 10 个同版本子进程，
+每个进程先记录未启动采集时的基线，再按原周期上报。约需 6 分钟。采样中请避免并行构建。
+核对 50 个合成节点和 100 条活跃方向的连续计数、子进程工作集、进程 CPU 时间、
+HTTP 双向字节差和测试接收进程的工作集。读回历史在资源采样窗口之外。
+上报估算不含加密隧道、IP/TCP 或探测。单机合成负载不能代替相同宿主 VPN 上的实网对照。
+见[同版本进程对照](../test/phase3/PASSIVE-2026-12-15.md)的计量范围、数值和误差。
+
+### Full 和 Embedded 队列的容量与过期
+
+按 T17、T64、AT14、AT26 在临时目录运行。以下检查使用默认载荷和文件上限，
+以合成时间推进采样，不用改变本机时钟。独立的文件上限单测还会故意让一次事务无法提交。
+
+```powershell
+go test -race -count=3 -mod=readonly -run '^TestOutbox(FileLimit|LimitFailureRollsBack|LossAndTargetIsolation)$' ./internal/lite
+go vet -mod=readonly '-tags=integration,resourcelab' ./internal/lite
+go test -count=1 -v -mod=readonly -timeout=40m '-tags=integration,resourcelab' -run '^TestCoreOutboxCapacity$' ./internal/lite
+go test -race -count=1 -v -mod=readonly -timeout=40m '-tags=integration,resourcelab' -run '^TestCoreOutboxCapacity$' ./internal/lite
+```
+
+核对每次提交后主文件与队列载荷、过期时间、保留编号、缺口、摘要、重开和迟到确认。
+见[容量与边界实测](../test/phase3/CAPACITY-2026-12-15.md)。该组不替代下列真实计时测试。
+
+### Full 和 Embedded 离线队列的持续计时测试
+
+按 T17、T40、T77、T78、AT06、AT14、AT30，在 Windows 上运行以下命令。
+两项使用同一套[恢复断言](../test/phase3/recovery_test.go)。常规 CI 只跑短周期。
+
+```powershell
+go test -race -count=1 -mod=readonly '-tags=integration,resourcelab,soaklab' -run '^TestRecoveryPipeline$' ./test/phase3
+go test -v -count=1 -mod=readonly -timeout=2h12m '-tags=integration,resourcelab,soaklab' -run '^TestTwoHourRecovery$' ./test/phase3
+```
+
+持续测试使用真实时钟和每 30 秒一次的生产采集循环，启动即采样，最后一轮再留 5 秒落盘。
+测试拨号器只对本次的两个临时实例返回私网不可达，保持系统网络和已经运行的客户端不变。
+本机应保持唤醒，不能调快时钟。两小时后逐端要求 241 条待投递记录、没有成功传输。
+恢复回环 HTTP 后校验第一条原始观测时间、当次时钟交换、队列排空、新心跳及十条方向的
+完整区间与包、字节计数。合成核心帧和单机回环无法验证实际 VPN 故障及外网恢复。
+实际时长、首条回执与积压排空情况见[连续两小时离线与恢复](../test/phase3/RECOVERY-2026-12-15.md)。
+
+### 十个采集器的混合运行与分组断连
+
+对应 T17、T26、T40、T45、T67、T77、T78、AT06、AT14、AT25、AT30 与 PRD 12.1。
+在 Windows x64 启用 CGO 并配置 Go 竞态检测所需的编译器，先跑短周期，
+再预留至少 12 小时连续运行时间。两者均使用[同一个测试](../test/phase3/mixed_test.go)。
+[Windows 十二小时记录](../test/phase3/MIXED-2026-12-15.md#十二小时混合断报实测)按写入端和检查点统计在线积压，
+将计划阻断与终值分开。两组最终各提交 14,410 批。管道组通过，TCP 组在四个检查点有额外待发，
+仍按失败保留。Linux 也可运行相同的测试，
+用独立的 [Linux 进程计量](../test/phase3/meter_linux_test.go)采集常驻集和 CPU 时间。
+
+```powershell
+go test -v -race -count=1 -mod=readonly -timeout=12m '-tags=integration,resourcelab,soaklab' -run '^TestMixedPipeline$' ./test/phase3
+go test -v -race -count=1 -mod=readonly -timeout=12m '-tags=integration,resourcelab,soaklab' -run '^TestMixedPipePipeline$' ./test/phase3
+go test -v -count=1 -mod=readonly -timeout=12h15m '-tags=integration,resourcelab,soaklab' -run '^TestTwelveHourMixed$' ./test/phase3
+go test -v -count=1 -mod=readonly -timeout=12h15m '-tags=integration,resourcelab,soaklab' -run '^TestTwelveHourMixedPipe$' ./test/phase3
+```
+
+- TCP 组只拨本机临时回环监听器。`Pipe` 组在独立进程使用[内存管道](../test/phase3/pipe_test.go)
+  代替操作系统套接字，保留相同的 HTTP 请求、认证、存储、回放与时限。
+  每条命令独立执行，需要对照同一时间窗时在两个终端分别启动。
+- 五个 Full 与五个 Embedded 共用一套临时私网处理器和监控库。各自使用独立合成身份、
+  监听器和 SQLite 队列。全网 50 个逻辑节点，每个采集器的活跃方向为 10 个。
+- 使用生产采样循环，每 30 秒采样一次。长测每 15 分钟在采样点后 10 秒核对一次。
+  第 2 至第 4 小时阻断第一对的测试拨号器，第 8 至第 9 小时阻断第二对。
+  同一对包含两种采集器。短测仍按真实 30 秒周期执行，只缩短两次阻断与总时长。
+- 检查已收序号、每条 ACK 的时钟顺序、离线积压与期间无收发、其余采集器正常提交。
+  补传计时须包含新的心跳。最终回读 100 个方向，每个方向独立核对连续区间与路径计数。
+- 内存和 CPU 来自包含十个写入器、接收端、临时数据库和测试代码的同一进程。
+  网络计数覆盖测试 HTTP 连接上的收发字节。不能将结果与单个 SDK 或独立服务端的预算直接比较。
+
+如果短测在在线状态出现积压，可在同一短测命令末尾增加 `-args -trace-short-dials`。
+
+```powershell
+go test -v -count=1 -mod=readonly -timeout=6m '-tags=integration,resourcelab,soaklab' -run '^TestMixedPipeline$' ./test/phase3 -args -trace-short-dials
+```
+
+[诊断窗口](../test/phase3/dial_window_test.go)仅在短测显式启用。每个采集器只保留最近 8 次
+完成的拨号。仅在在线积压时输出已完成拨号的序号、相对开始时刻的完成时间、建连耗时、
+结果分类和最老积压的年龄。相同拨号可能出现在多个检查点，须按采集器与拨号序号去重。
+未完成的连接不在窗口内，序号不等同于上报批序号。间隔可能还包含采样、校验、排队和退避时间。
+不记录地址、系统错误原文、凭据或报文。该选项不改变重试、断言与长测行为。
+
+另可在短测上启用[收发时间记录](../test/phase3/short_events_test.go)，与上面的
+`TestSpacedFamilyTiming` 分进程运行。每端最多保留 256 条固定类别和时间，超出即报错。
+两进程用各自的起始时刻估算启动差，单进程耗时使用单调时钟。人工阻断、实际拨号开始、
+结果、接收端收到挑战、注册、上传和核对服务端回执分别记录。服务端回执不能单独证明
+客户端已收到或已清空队列，仍须通过原来的逐次检查与历史回读。
+
+```powershell
+go test -v -count=1 -mod=readonly -timeout=6m '-tags=integration,resourcelab,soaklab' -run '^TestMixedPipeline$' ./test/phase3 -args -trace-short-dials -trace-short-events
+```
+
+### 不重启进程的退避和补传
+
+按 T17、T40、T67、T77、T78、AT06、AT30，用合成输入、临时数据库与内存管道对照
+Full 和 Embedded。保持 30 秒采样节奏，前四次尝试在测试拨号器阻断，随后两次分别
+延迟一秒并返回模拟的系统超时。等待原进程自行恢复，核对六个重试间隔下界、积压、
+恢复后的新心跳、服务端回执、队列清空以及十个方向的连续性。每端预留三分钟。
+
+```powershell
+go test -race -v -count=1 -mod=readonly -timeout=230s '-tags=integration,resourcelab,soaklab' -run '^TestRetryQueueInPlace$' ./test/phase3
+```
+
+另用[十端短故障对照](../test/phase3/retry_burst_test.go)模拟已成功上报的端同时遇到
+三次系统建连超时。第二批在 HTTP 前失败，每次持续一秒。分别用内存管道和本机 TCP
+运行，故障注入器不改变目标或传输方式。核对每端落盘、三次退避、原会话补传、无重复的回执、
+下一次采样，以及 100 个方向的计数。若首批未能提交，不能记成已完成故障注入。
+真实 TCP 额外失败必须单独保留。该测试独立于
+[实际 TCP 失败轮次](../test/phase3/TIMING-2026-12-15.md#最后一轮并发建连失败)。
+
+```powershell
+go test -race -v -count=1 -mod=readonly -timeout=120s '-tags=integration,resourcelab,soaklab' -run '^TestRetryThreeTimeoutsWithoutRestart$' ./test/phase3
+go test -race -v -count=1 -mod=readonly -timeout=120s '-tags=integration,resourcelab,soaklab' -run '^TestRetryThreeTimeoutsLoopback$' ./test/phase3
+```
+
+### 积压后的跨进程恢复
+
+按 T17、T40、T67、T77、T78、AT06、AT30，在 Windows 或 Linux 单独运行
+[写入进程退出与重启](../test/phase3/queue_restart_test.go)。两个模式都使用合成数据，
+每个子进程依次经历四次拨号阻断和两次注入的超时。等待三次 30 秒周期的实际采样，
+其中首批立即采集。进程正常退出后，另一进程应能补传三批并按新会话提交一批心跳。
+使用内存管道，不需要真实 VPN、操作系统监听端口或外部授权。预留约两分钟。
+
+```powershell
+go test -v -count=1 -mod=readonly -timeout=150s '-tags=integration,resourcelab,soaklab' -run '^TestRetryQueueAfterProcessExit$' ./test/phase3
+go test -v -race -count=1 -mod=readonly -timeout=150s '-tags=integration,resourcelab,soaklab' -run '^TestRetryQueueAfterProcessExit$' ./test/phase3
+```
+
+核对原时间、旧会话与新会话的独立序号、队列清空、重复提交、各方向有效区间及断点。
+[复测记录](../test/phase3/MIXED-2026-12-15.md#三批积压跨进程补传)不替代短测或长测的在线检查。
 
 ## Phase 2 定向回归
 

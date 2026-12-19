@@ -196,7 +196,7 @@ func (m linuxHost) checkOriginal(ctx context.Context) (baseline, error) {
 }
 
 func (m linuxHost) stopOriginal(ctx context.Context, t transaction) error {
-	if err := m.services.stopOriginal(ctx, t); err != nil {
+	if err := m.services.duringTrial(m, t).stopOriginal(ctx, t); err != nil {
 		return err
 	}
 	// Do not label a snapshot as quiescent while a daemon, interface or
@@ -223,7 +223,7 @@ func (m linuxHost) startFull(ctx context.Context, t transaction) (string, error)
 	if err := checkKit(ctx); err != nil {
 		return "", err
 	}
-	inv, err := m.services.startFull(ctx, t)
+	inv, err := m.services.duringTrial(m, t).startFull(ctx, t)
 	if err != nil {
 		return "", err
 	}
@@ -282,7 +282,7 @@ func (m linuxHost) enableFull(ctx context.Context, t transaction) error {
 	if err := m.journal.verifyBackups(ctx, t); err != nil {
 		return err
 	}
-	return m.services.enableFull(ctx, t)
+	return m.services.duringTrial(m, t).enableFull(ctx, t)
 }
 
 func (m linuxHost) prepareRevert(ctx context.Context, t transaction) error {

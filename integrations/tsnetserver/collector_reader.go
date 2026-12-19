@@ -35,7 +35,7 @@ func validRoster(r server.CollectorRoster, c liteCredential) bool {
 		identity := string(mode) + "/" + s.NodeID
 		if !ingest.ValidID(s.AgentID) || !ingest.ValidID(s.InstanceID) || !ingest.ValidID(s.NodeID) ||
 			s.NodeID == c.Namespace.ServerNodeID || nodes[identity] || agents[s.AgentID] || s.Primary != (i == 0) ||
-			(s.Mode != "" && s.Mode != mode) || (ingest.FullCollector(s.AgentID) && (s.Mode != protocol.AgentModeFull || s.Primary)) ||
+			(s.Mode != "" && s.Mode != mode) || (ingest.CoreCollector(s.AgentID) && (s.Mode != mode || s.Primary)) ||
 			(s.MachineName != "" && !protocol.ValidMachineName(s.MachineName)) ||
 			(s.SampledAt == nil) != (s.FreshUntil == nil) || (!s.Registered && (s.SampledAt != nil || s.ReportingUntil != nil || s.MachineName != "")) {
 			return false
@@ -77,6 +77,8 @@ func showCollectors(ctx context.Context, policy sdk.DialPolicyConfig, c liteCred
 			label := "additional"
 			if s.Primary {
 				label = "primary"
+			} else if s.Mode == protocol.AgentModeEmbedded {
+				label = "embedded"
 			} else if s.Mode == protocol.AgentModeFull {
 				label = "full"
 			}
@@ -119,7 +121,7 @@ func readerSource(ctx context.Context, policy sdk.DialPolicyConfig, c liteCreden
 		if s.AgentID == id {
 			ns := c.Namespace
 			ns.LocalNodeID, ns.InstanceID = s.NodeID, s.InstanceID
-			return readSelection{ns: ns, prefix: "api/v1/collectors/" + id + "/", full: ingest.FullCollector(s.AgentID)}, nil
+			return readSelection{ns: ns, prefix: "api/v1/collectors/" + id + "/", full: ingest.CoreCollector(s.AgentID)}, nil
 		}
 	}
 	return readSelection{}, errRoster

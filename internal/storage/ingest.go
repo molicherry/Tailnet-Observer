@@ -31,7 +31,7 @@ func (s *Store) Ingest(ctx context.Context, b *protocol.TelemetryBatch) (protoco
 	if err != nil {
 		return protocol.BatchAck{}, err
 	}
-	full := b.Node.AgentMode == protocol.AgentModeFull
+	full := ingest.CoreCollector(b.IdempotencyKey.AgentID)
 	if full && frame == nil {
 		return protocol.BatchAck{}, ErrInvalid
 	}
@@ -175,7 +175,7 @@ func checkBatch(b *protocol.TelemetryBatch) (string, error) {
 		return "", ErrInvalid
 	}
 	key, binding := b.IdempotencyKey, b.Node.Binding
-	if (b.Node.AgentMode == protocol.AgentModeFull || b.Node.Core != nil || b.Node.CoreRef != "" || ingest.FullCollector(key.AgentID)) && !ingest.ValidBatch(b) {
+	if (b.Node.AgentMode == protocol.AgentModeFull || b.Node.AgentMode == protocol.AgentModeEmbedded || b.Node.Core != nil || b.Node.CoreRef != "" || ingest.CoreCollector(key.AgentID)) && !ingest.ValidBatch(b) {
 		return "", ErrInvalid
 	}
 	var previous uint64

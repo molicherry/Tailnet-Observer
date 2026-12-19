@@ -78,6 +78,10 @@ const monitor = computed(() => v.value.nodes.find(n => n.link?.observer_server))
         <dl class="status-lines">
           <div><dt><Radio/>最近采样</dt><dd :title="timeText(v.c.sampled_at, true)">{{ age(v.c.sampled_at, v.now) }} <span>· {{ v.freshness }}</span></dd></div>
           <div><dt><Cpu/>采样时缓存</dt><dd>{{ caches[v.c.cache] }}</dd></div>
+          <div v-if="v.mode === 'Embedded'"><dt><Network/>底层拨号</dt><dd>
+            <template v-if="v.underlay">出站累计 {{ v.underlay.total_dials }} 次 · 失败 {{ v.underlay.failed_dials }} 次</template>
+            <template v-else>暂无当前统计</template>
+          </dd></div>
           <div><dt><Server/>Observer Server</dt><dd>{{ error ? '读取失败' : '上次读取成功' }}</dd></div>
           <div><dt><Unplug/>DERP Manager</dt><dd class="subtle">未接入</dd></div>
         </dl>

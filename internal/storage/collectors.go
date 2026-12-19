@@ -201,11 +201,19 @@ func (s *CollectorAccess) Request(ctx context.Context, target protocol.Namespace
 }
 
 func (s *CollectorAccess) RequestWriter(ctx context.Context, target protocol.NamespaceBinding, node string, digest [32]byte, now time.Time, full bool) (string, error) {
-	if !ingest.ValidID(node) || (!full && node == target.LocalNodeID) || node == target.ServerNodeID || ingest.Target(target) == nil ||
+	mode := protocol.AgentModeLite
+	if full {
+		mode = protocol.AgentModeFull
+	}
+	return s.RequestMode(ctx, target, node, digest, now, mode)
+}
+
+func (s *CollectorAccess) RequestMode(ctx context.Context, target protocol.NamespaceBinding, node string, digest [32]byte, now time.Time, mode protocol.AgentMode) (string, error) {
+	agent, ns := ingest.IdentityForMode(target, node, digest, mode)
+	if agent == "" || !ingest.ValidID(node) || (mode == protocol.AgentModeLite && node == target.LocalNodeID) || node == target.ServerNodeID || ingest.Target(target) == nil ||
 		digest == [32]byte{} || digest == sha256.Sum256(nil) || now.IsZero() {
 		return "", ErrInvalid
 	}
-	agent, ns := ingest.WriterIdentity(target, node, digest, full)
 	var state string
 	err := transact(ctx, s.db, func(tx *sql.Tx) error {
 		var prevNode, prevAgent string

@@ -19,7 +19,12 @@ type Frame struct {
 	Cursor, Dropped        uint64
 	Peers                  map[string]protocol.CorePeer
 	Events                 []Change
+	// Populated inside the Embedded adapter only. A daemon response
+	// cannot add a new telemetry field or arbitrary underlay records.
+	Dials *DialCounts `json:"-"`
 }
+
+type DialCounts struct{ Total, Failed uint64 }
 type Change struct {
 	Initial           bool
 	Peer              string
@@ -30,7 +35,22 @@ type Change struct {
 }
 
 func (f Frame) Valid(self string) bool {
-	if f.Revision != ingest.FullRevision || f.Self != self || !ingest.ValidID(self) || !ingest.ValidCoreID(f.Source) ||
+	return f.valid(self, false)
+}
+
+func (f Frame) ValidFor(self, agent string) bool {
+	return f.valid(self, ingest.EmbeddedCollector(agent))
+}
+
+func (f Frame) valid(self string, embedded bool) bool {
+	if embedded {
+		if f.Revision != ingest.EmbeddedRevision || f.Dials == nil || f.Dials.Failed > f.Dials.Total {
+			return false
+		}
+	} else if f.Revision != ingest.FullRevision || f.Dials != nil {
+		return false
+	}
+	if f.Self != self || !ingest.ValidID(self) || !ingest.ValidCoreID(f.Source) ||
 		f.Peers == nil || len(f.Peers) > ingest.MaxCorePeers || len(f.Events) > ingest.MaxCoreChanges {
 		return false
 	}
@@ -64,7 +84,7 @@ type Cursor struct {
 // reads removes the unmatched peer's measurements, never its identity.
 func (c *Cursor) Attach(b *protocol.TelemetryBatch, f Frame) error {
 	if b == nil || b.Node.LatestDiagnostic == nil || b.Node.Core != nil || len(b.Events) != 0 ||
-		!ingest.FullCollector(b.IdempotencyKey.AgentID) || !f.Valid(b.Node.Binding.NodeID) {
+		!ingest.CoreCollector(b.IdempotencyKey.AgentID) || !f.ValidFor(b.Node.Binding.NodeID, b.IdempotencyKey.AgentID) {
 		return ErrCore
 	}
 	n, d, k := &b.Node, b.Node.LatestDiagnostic, &b.IdempotencyKey
@@ -72,8 +92,17 @@ func (c *Cursor) Attach(b *protocol.TelemetryBatch, f Frame) error {
 		return ErrCore
 	}
 	core := &protocol.CoreSnapshot{SourceID: f.Source, Peers: make(map[string]protocol.CorePeer, len(f.Peers))}
-	n.AgentMode, n.AgentVersion, n.UpstreamCommit = protocol.AgentModeFull, ingest.FullVersion, ingest.FullRevision
-	n.OS, n.Core, n.Capabilities = "linux", core, ingest.FullCapabilities()
+	n.AgentMode, n.UpstreamCommit, n.Core = ingest.WriterMode(k.AgentID), f.Revision, core
+	if n.AgentMode == protocol.AgentModeEmbedded {
+		n.AgentVersion, n.Capabilities = ingest.EmbeddedVersion, ingest.EmbeddedCapabilities()
+		n.Underlay = &protocol.UnderlaySnapshot{SampledAt: d.CapturedAt, TotalDials: f.Dials.Total, FailedDials: f.Dials.Failed}
+	} else if n.OS == "windows" {
+		n.AgentVersion, n.Capabilities = ingest.WindowsFullVersion, ingest.FullCapabilities()
+	} else if n.OS == "linux" {
+		n.AgentVersion, n.Capabilities = ingest.FullVersion, ingest.FullCapabilities()
+	} else {
+		return ErrCore
+	}
 	d.Capabilities = n.Capabilities
 	for i := range n.Peers {
 		p := &n.Peers[i]
@@ -89,12 +118,20 @@ func (c *Cursor) Attach(b *protocol.TelemetryBatch, f Frame) error {
 	}
 	if c.source == f.Source {
 		core.EventGap = f.Dropped != c.dropped || f.Cursor-c.last > ingest.MaxCoreChanges
+		// LocalAPI omits retired generations and changes outside the
+		// current peer map. The journal cursor advances even for omitted
+		// rows, so a small delta alone cannot prove a complete interval.
+		seen := c.last
 		last := time.Time{}
 		var mono int64
 		for _, e := range f.Events {
 			if e.Sequence <= c.last {
 				continue
 			}
+			if e.Sequence-seen != 1 {
+				core.EventGap = true
+			}
+			seen = e.Sequence
 			age := d.CapturedAt.Sub(e.At)
 			offset := d.MonotonicOffsetNS - e.AgeNS
 			if core.Peers[e.Peer].Generation == 0 || age < 0 || age >= ingest.MaxCoreEventAge || offset < mono ||
@@ -118,6 +155,7 @@ func (c *Cursor) Attach(b *protocol.TelemetryBatch, f Frame) error {
 				Source: protocol.SourceObserved, Confidence: protocol.ConfidenceHigh,
 			})
 		}
+		core.EventGap = core.EventGap || seen != f.Cursor
 	} else if c.source != "" {
 		core.EventGap = true
 	}
