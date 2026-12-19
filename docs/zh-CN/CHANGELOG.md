@@ -9,6 +9,11 @@
 
 ## [Unreleased]
 
+### 修复（Fixed）
+
+- [Embedded 探测和链路历史](../adr/0040-embedded-sample-clock.md)使用同一采样时刻为探测和选路变化排序，避免采集过程中的延迟导致有效探测被遗漏。服务端和仪表盘保留查询边界的小数毫秒精度，使样本数与流量统计一致。
+- [Windows Full 驱动检查](../../test/phase3c/MSI-READBACK-2026-12-16.md)现在分别提示文件缺失或摘要不符、签名不受信任、缺少吊销信息等情况。仍须同时通过文件摘要与本机缓存签名验证。
+
 ### 变更（Changed）
 
 - [Mihomo 和 FlClash 重载配置](../adr/0035-inbound-profile-handoff.md)时，身份、网络设置和受信根证书相同的直连 Tailscale 出站可保留已就绪的节点和未变更的 TCP 监听。更改规则会关闭原有转发。完全重启仍需重新建立连接。

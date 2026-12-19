@@ -66,6 +66,68 @@ func TestCursorFilteringAndNewCoreBaseline(t *testing.T) {
 	}
 }
 
+func TestEmbeddedProjectionClock(t *testing.T) {
+	captured := time.Now()
+	const lag = 50 * time.Millisecond
+	fixture := func() (*protocol.TelemetryBatch, Frame, Cursor) {
+		b, f := captureInput(captured.UTC(), 2)
+		ns := protocol.NamespaceBinding{ServerNodeID: "server", TailnetID: "network", ServerURL: "http://100.64.0.1:8080", Channel: protocol.TransportModeSchemeATailnetHTTP}
+		id, ns := ingest.IdentityForMode(ns, f.Self, sha256.Sum256([]byte("projected")), protocol.AgentModeEmbedded)
+		b.IdempotencyKey.AgentID, b.IdempotencyKey.InstanceID, b.TargetNamespaceKey = id, ns.InstanceID, ns.Key()
+		b.Node.OS = "android"
+		f.Revision, f.Dials = ingest.EmbeddedRevision, &DialCounts{}
+		f.AgeMeasuredAt = captured.Add(-lag)
+		f.Events[0].AgeNS = int64(time.Second - lag)
+		return b, f, Cursor{source: f.Source}
+	}
+	t.Run("valid", func(t *testing.T) {
+		b, f, c := fixture()
+		raw, err := json.Marshal(f)
+		if err != nil || strings.Contains(string(raw), "AgeMeasuredAt") {
+			t.Fatal("local reference crossed the daemon boundary", err)
+		}
+		if err := c.AttachAt(b, f, captured); err != nil || len(b.Events) != 1 || b.Node.Core.EventGap ||
+			b.Events[0].MonotonicOffsetNS != b.Node.LatestDiagnostic.MonotonicOffsetNS-int64(time.Second) ||
+			!b.Events[0].ObservedAt.Equal(f.Events[0].At) || !ingest.ValidBatch(b) {
+			t.Fatal("wrong projection instant", err)
+		}
+	})
+	for name, offset := range map[string]time.Duration{
+		"future": time.Nanosecond,
+		"stale":  -ingest.MaxCoreEventAge,
+	} {
+		t.Run(name, func(t *testing.T) {
+			b, f, c := fixture()
+			f.AgeMeasuredAt = captured.Add(offset)
+			if c.AttachAt(b, f, captured) != ErrCore || b.Node.Core != nil || c.last != 0 {
+				t.Fatal("invalid projection instant advanced the cursor")
+			}
+		})
+	}
+	t.Run("unmatched-capture", func(t *testing.T) {
+		b, f, c := fixture()
+		if c.Attach(b, f) != ErrCore || c.AttachAt(b, f, captured.Add(time.Nanosecond)) != ErrCore || c.last != 0 || b.Node.Core != nil {
+			t.Fatal("missing or different batch instant accepted")
+		}
+	})
+	for name, age := range map[string]int64{
+		"wall-clock-jump":    int64(2*time.Second - lag + time.Nanosecond),
+		"expires-in-transit": int64(ingest.MaxCoreEventAge - lag),
+		"overflow":           math.MaxInt64,
+	} {
+		t.Run(name, func(t *testing.T) {
+			b, f, c := fixture()
+			f.Events[0].AgeNS = age
+			if name == "expires-in-transit" {
+				f.Events[0].At = captured.UTC().Add(-ingest.MaxCoreEventAge + time.Nanosecond)
+			}
+			if err := c.AttachAt(b, f, captured); err != nil || len(b.Events) != 0 || !b.Node.Core.EventGap || c.last != 1 {
+				t.Fatal("invalid age was not isolated", err)
+			}
+		})
+	}
+}
+
 func TestCursorDetectsFilteredJournalEntries(t *testing.T) {
 	now := time.Now().UTC()
 	for _, test := range []struct {
@@ -114,6 +176,7 @@ func TestFrameValidation(t *testing.T) {
 		"counter":  func(f *Frame) { delete(f.Peers["peer"].Paths, protocol.PathTypeDERP) },
 		"cursor":   func(f *Frame) { f.Cursor = 0 },
 		"age":      func(f *Frame) { f.Events[0].AgeNS = -1 },
+		"anchor":   func(f *Frame) { f.AgeMeasuredAt = time.Now() },
 		"order":    func(f *Frame) { f.Events = append(f.Events, f.Events[0]) },
 		"reason":   func(f *Frame) { f.Events[0].Current = protocol.PathTypeMixed },
 		"unknown":  func(f *Frame) { f.Events[0].Peer = "removed" },

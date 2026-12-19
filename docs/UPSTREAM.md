@@ -56,6 +56,8 @@
    按文本输出，保留其中的百分号。现有订阅分发和配置字段保持不变。
    [0007](../upstream/mihomo/0007-embedded-enrollment-and-probes.patch) 接入独立凭据、当前出站的
    Disco Ping 及宿主保护接口。见 [Embedded 说明](PHASE3B-EMBEDDED.md)。
+   [0008](../upstream/mihomo/0008-embedded-sample-clock.patch) 为同进程选路记录保留计算年龄时的
+   时钟读数，供合并主动探测使用。该值不进入上报协议，见 [ADR-0040](adr/0040-embedded-sample-clock.md)。
    仅在临时模块增加两条本地替换。Go 模块和校验和增量随 0003 固定。禁止将官方核心混入该分支。
 3. FlClash 以 [0001](../upstream/flclash/0001-embedded-core-dependencies.patch) 单独维护外层核心的依赖锁。
    [0002](../upstream/flclash/0002-protected-observer-network.patch) 从当前 Go 宿主取得底层 DNS 与

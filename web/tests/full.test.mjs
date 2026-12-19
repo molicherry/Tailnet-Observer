@@ -104,3 +104,31 @@ test('Full traffic enforces source, bounded windows, exact integers and observed
   ]) assert.equal(validReport({ ...r, traffic: { ...traffic, ...change } }, 'collector', link), false)
   assert.equal(validReport({ ...r, traffic: { ...traffic, paths: [], intervals: 0, covered_ms: 0 } }, 'collector', link), true)
 })
+
+test('history keeps sub-millisecond ordering and the different event and probe endpoints', () => {
+  const link = { target: 'other', core: true, observer_server: false }
+  const start = '2026-01-01T00:00:00.0005Z'
+  const end = '2026-01-02T00:00:00.0005Z'
+  const before = '2026-01-02T00:00:00.000499999Z'
+  const after = '2026-01-02T00:00:00.000500001Z'
+  const event = { event: 'path.selected', at: end, previous: 'unknown', current: 'derp' }
+  const probe = { at: before, method: 'disco', trigger: 'focus', outcome: 'received',
+    path: 'derp', attempt: 1, hourly_session: 1, rtt_ms: 12 }
+  const traffic = { intervals: 0, covered_ms: 0, breaks: 0, resets: 0, event_gaps: 0, events_limited: false,
+    paths: [], events: [event] }
+  const report = { ...link, source: 'collector', start, end, samples: 1, excluded: 0, clock_lead: 0,
+    limited: false, change_count: 0, changes: [], traffic, probes: [probe], totals_ms: { gap: day },
+    hours_ms: Array.from({ length: 24 }, () => ({ gap: hour })), minutes_ms: Array.from({ length: 60 }, () => ({ gap: minute })) }
+  const valid = patch => validReport({ ...report, ...patch }, 'collector', link, day, undefined, true)
+  assert.equal(valid({}), true)
+  assert.equal(valid({ probes: [{ ...probe, at: start }] }), true)
+  assert.equal(valid({ probes: [{ ...probe, at: end }] }), false)
+  assert.equal(valid({ probes: [{ ...probe, at: '2026-01-01T00:00:00.000499999Z' }] }), false)
+  assert.equal(valid({ traffic: { ...traffic, events: [{ ...event, at: after }] } }), false)
+  assert.equal(valid({ traffic: { ...traffic, events: [event, { ...event, at: before }] } }), false)
+  assert.equal(valid({ end: after }), false)
+  assert.equal(valid({ end: '2026-01-02T00:00:00.0005000001Z' }), false)
+  const change = { previous: before, at: end, from: 'derp', to: 'direct_ipv4', return_after_ms: null }
+  assert.equal(valid({ change_count: 1, changes: [change] }), true)
+  assert.equal(valid({ change_count: 1, changes: [{ ...change, previous: after }] }), false)
+})

@@ -12,6 +12,8 @@ AT08–AT10、AT24、AT30、AT33、AT35、G02、G03 和 [ADR-0023](adr/0023-embe
 [Android 前一轮构建](../test/phase3b/ANDROID-2026-12-15.md)已核验当时的 AAR 和 ARM64 开发 APK，
 当时的包不含后续重载、引导、探测和备用上报改动。
 [已 root 手机补测](../test/phase3b/ANDROID-2026-12-15.md#手机实测)核实安装、启动和强停重开。
+[新版开发包](../test/phase3b/ANDROID-2026-12-16.md)已包含重载、引导、探测和采样时钟修复。
+[三节点复核](../test/phase3b/DELIVERY-2026-12-16.md)单列普通 USB 上的测试核心与隔离接收端结果。
 G03 仍需未 root 设备上的运行与原版对照。
 
 ## 在开发机复现
@@ -173,9 +175,15 @@ Pop-Location
 `go run -mod=readonly ./scripts/build-embedded -flclash -stage-dir flclash-review`，
 该命令只准备新目录。进入 `build/flclash-review/flclash/core` 后可在已配置的独立
 Android 构建环境使用 NDK r28c、SDK、JDK 和同版本 `gomobile`、`gobind` 继续验证。
+独立构建 AAR 时需与固定上游的 `build_config.yaml` 和 Gradle 的 `bindCore` 参数保持一致，
+包括链接器选项、核心版本和 Go 默认运行时配置，才能与 APK 的原生库逐字节比较。
 
-```sh
-gomobile bind -trimpath -target=android/arm64 -androidapi=24 -javapkg=com.follow.clash.core -tags=with_gvisor -o core.aar ./mobile
+```powershell
+$godebug = (go list -mod=readonly -f '{{.DefaultGODEBUG}}' ./cmd/core).Trim()
+if ($LASTEXITCODE) { throw 'Cannot read Go defaults' }
+$flags = "-w -s -X=github.com/metacubex/mihomo/constant.Version=v1.19.34 -X=runtime.godebugDefault=$godebug"
+gomobile bind -trimpath '-target=android/arm64' '-androidapi=24' `
+  '-javapkg=com.follow.clash.core' '-tags=with_gvisor' "-ldflags=$flags" -o core.aar ./mobile
 ```
 
 这个命令只面向已有相应许可和环境的机器。核对 AAR 的 Java 类、`arm64-v8a/libgojni.so`、
@@ -255,6 +263,33 @@ ADB 反向映射。工具不在 PATH 时，用 `-AdbTool` 指定受信任的 And
 不调用系统 VPN，也不使用个人账号。结果不涵盖 JNI、Flutter 界面、Android VpnService 或正式控制面。
 各次实测的逐端口耗时、清理结果及跨机未通过项见[手机核心重载记录](../test/phase3b/ANDROID-RELOAD-2026-12-16.md)。
 
+### Embedded 三节点投递对照
+
+D07、T39、T40、T65、T66、T73、T79 的短测通过 `-Delivery` 单独运行。
+沿用上面的阶段目录和工具链。先执行 Windows 双端对照，再按相同的 USB 要求运行真机版。
+手机需要支持毫秒时间读取。只加 `-AndroidArm64` 时仍只构建和校验模拟输入。
+`-HoldAcrossReload` 使用独立的配置重载用例，两者分别执行。
+
+```powershell
+.\test\phase3b\check-mobile-core.ps1 -Stage flclash-review -Output delivery-host -Delivery -Race
+.\test\phase3b\check-mobile-core.ps1 -Stage flclash-review -Output delivery-device -Delivery -AndroidArm64 -RunOnDevice -Race
+```
+
+[接收端](../test/phase3b/testdata/delivery_windows_test.go)在独立的用户态节点中运行私网服务，
+与另一个重点测试节点各自核对发送方身份。手机只映射回环控制和固定指纹的 DERP，
+通过[测试专用适配器](../test/phase3b/testdata/delivery_core_test.go)绑定唯一测试出站和这两个节点。
+适配器仅编入测试程序。测试首先确认生产适配器仍拒绝实验控制地址，
+再用合成 YAML 验证一次性引导、待批授权、重点探测、引用凭据重启及撤销。
+注册材料来自本次测试服务，通过子进程标准输入传递，不需要真实账号、订阅或设备 VPN。
+
+在第一次上传时注入 HTTP 503，核对下一次请求仍是同一批次、同一内容摘要。
+要求 4 个批次确认、4 个历史样本、2 个连续区间、1 个重启断点及 1 次成功重点探测。
+保留首次查询结果和窗口的 UTC 精度。若最新采集时间仍在窗口之后，等到真实时间越过该毫秒
+再查一次，给计时误差留出余量。测试不调整时钟或补造样本。控制服务提供合成在线标记，
+延迟来自实际 Disco 回执。
+结果和限制见[投递复核](../test/phase3b/DELIVERY-2026-12-16.md)。
+正式控制面、真实订阅、Android 宿主保护与 G03 仍需独立验收。
+
 ### Android 离线验包
 
 Windows 下用 PowerShell 7.2 或更高版本运行[离线验包](../test/phase3b/check-android.ps1)。
@@ -263,10 +298,17 @@ Windows 下用 PowerShell 7.2 或更高版本运行[离线验包](../test/phase3
 
 ```powershell
 .\test\phase3b\check-android.ps1 -Apk $apk -ApkSha256 $expectedApk `
-  -Aar $aar -AarSha256 $expectedAar -Sdk $sdkRoot -Jdk $jdkRoot
+  -Aar $aar -AarSha256 $expectedAar -Sdk $sdkRoot -Jdk $jdkRoot -CheckImports
 ```
 
 脚本核对开发签名形式、包名、ABI、绑定类、Go 构建信息、库文件与 NDK 精简后的核心摘要。
+另用同一 NDK 的 `llvm-readelf` 和 `llvm-nm` 确认 AAR 中的 ARM64 共享库与 18 个 Mobile JNI 导出名。
+可选的 `-CheckImports` 逐库检查 APK 的 ARM64 文件头和直接强符号依赖，
+先查同包库，再核对最低版本 API 24 和测试机 API 29 的 NDK 符号名。
+此检查不判断符号版本、运行时动态加载或 Java 回调。
+本轮用独立构建的 AAR 对照完整应用，并对两个 Go 核心核对开发清单，
+详见 [Android 绑定复核](../test/phase3b/ANDROID-2026-12-16.md)。
+动态链接、Java 回调和应用行为仍需单独运行验证。
 签名主体名称只用于识别开发包类型，不能代替可信摘要或发布者身份校验。
 检查期间仅将待比较的原生库写入两个新临时文件，结束后移除。不会调用 ADB、访问设备、
 生成签名或更改 SDK。另按[构建和实测记录](../test/phase3b/ANDROID-2026-12-15.md)

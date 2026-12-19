@@ -60,6 +60,25 @@ func (run usbRun) shell(ctx context.Context, line string) (string, error) {
 	return run(ctx, "shell", "-n", "-T", line)
 }
 
+// Bracket the phone's clock by both host times. Only emit the differences.
+// ADB scheduling delays widen the bound and are not interpreted as skew.
+func (run usbRun) clockBounds(t *testing.T, stage string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	for n := 1; n <= 3; n++ {
+		start := time.Now().UnixMilli()
+		s, err := run.shell(ctx, "date +%s%3N")
+		end := time.Now().UnixMilli()
+		at, parseErr := strconv.ParseInt(s, 10, 64)
+		if err != nil || parseErr != nil || len(s) != 13 || end < start {
+			t.Error("USB clock measurement unavailable")
+			return
+		}
+		fmt.Printf("CLOCK stage=%s sample=%d phone_minus_host_min_ms=%d max_ms=%d\n", stage, n, at-end, at-start)
+	}
+}
+
 // A name alone does not prove ownership. Don't remove a reverse mapping
 // whose destination was replaced or a file with changed contents.
 type usbLab struct {
@@ -119,11 +138,18 @@ func (d *usbLab) cleanup() error {
 	return err
 }
 
-func (d *usbLab) bind(ctx context.Context, ports [4]int) error {
+func (d *usbLab) reserve(ctx context.Context, ports []int) error {
+	if len(ports) != 2 && len(ports) != 4 {
+		return errors.New("unexpected USB port count")
+	}
+	seen := make(map[int]bool, len(ports))
 	for _, p := range ports {
-		if p < 1024 || p > 65535 {
+		if p < 1024 || p > 65535 || seen[p] {
 			return errors.New("invalid local port")
 		}
+		seen[p] = true
+	}
+	for _, p := range ports {
 		spec := "tcp:" + strconv.Itoa(p)
 		if _, err := d.run(ctx, "reverse", "--no-rebind", spec, spec); err != nil {
 			return errors.New("cannot reserve USB reverse")
@@ -142,6 +168,13 @@ func TestMobileAndroidActiveReload(t *testing.T) {
 }
 
 func runUSBReload(t *testing.T, hold bool) {
+	t.Helper()
+	runReload(t, prepareUSBCore(t, false), hold)
+}
+
+// Delivery and reload use different test executables, each pinned by the
+// caller before any USB access. They share the same transfer and cleanup.
+func prepareUSBCore(t *testing.T, delivery bool) deviceCommand {
 	t.Helper()
 	file, digest := pinnedMobileCore(t, usbCore)
 	adb := os.Getenv("OBSERVER_TEST_ADB_TOOL")
@@ -191,22 +224,40 @@ func runUSBReload(t *testing.T, hold bool) {
 	if _, err := run.shell(ctx, "chmod 700 "+dst); err != nil {
 		t.Fatal("device core permissions")
 	}
-	runReload(t, func(child context.Context, ports [4]int) *exec.Cmd {
-		if err := d.bind(child, ports); err != nil {
+	return func(child context.Context, ports [4]int) *exec.Cmd {
+		bindings := ports[:]
+		if delivery {
+			if ports[2] != 0 || ports[3] != 0 {
+				t.Fatal("unexpected delivery port")
+			}
+			bindings = ports[:2]
+			run.clockBounds(t, "before")
+			t.Cleanup(func() { run.clockBounds(t, "after") })
+		}
+		if err := d.reserve(child, bindings); err != nil {
 			t.Fatal(err)
 		}
 		if !d.matches(child) {
 			t.Fatal("device core changed")
 		}
-		fmt.Println("USB android_arm64=true digest_verified=true reverse_count=4")
-		line := "cd " + dir + " && export HOME=" + dir + " TMPDIR=" + dir + " && exec ./" + usbCore + " -test.run=^TestObserverMobileReload$ -test.timeout=105s"
+		fmt.Printf("USB android_arm64=true digest_verified=true reverse_count=%d\n", len(bindings))
+		args := " -test.run=^TestObserverMobileReload$ -test.timeout=105s"
+		if delivery {
+			args = " -test.run=^TestObserverLabDelivery$ -test.timeout=195s"
+		}
+		line := "cd " + dir + " && export HOME=" + dir + " TMPDIR=" + dir + " && exec ./" + usbCore + args
 		return exec.CommandContext(child, adb, "-t", id, "shell", "-T", line)
-	}, hold)
+	}
 }
 
 // No device access. Simulate interrupted setup, foreign mappings and partial
 // uploads to exercise the same cleanup code as the live fixture.
 func TestMobileUSBGuards(t *testing.T) {
+	for _, invalid := range [][]int{nil, {2000}, {2000, 3000, 4000}, {2000, 2000}, {2000, 80}, {2000, 65536}} {
+		if (&usbLab{}).reserve(t.Context(), invalid) == nil {
+			t.Fatal("accepted unexpected USB mapping")
+		}
+	}
 	const header = "List of devices attached\n"
 	const one = "sample device usb:1-1 transport_id:42"
 	if id, err := uniqueUSB("sample", header+one); err != nil || id != "42" {
@@ -224,11 +275,13 @@ func TestMobileUSBGuards(t *testing.T) {
 	}
 	for _, test := range []struct {
 		name              string
+		ports             int
 		failAt            int
 		replaced, changed bool
 	}{
-		{"normal", 0, false, false}, {"second reservation fails", 2, false, false},
-		{"changed reverse", 0, true, false}, {"changed file", 0, false, true},
+		{"normal", 4, 0, false, false}, {"second reservation fails", 4, 2, false, false},
+		{"changed reverse", 4, 0, true, false}, {"changed file", 4, 0, false, true},
+		{"delivery", 2, 0, false, false}, {"delivery interrupted", 2, 2, false, false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			d := &usbLab{dir: usbRoot + "abcdefghijkl", digest: strings.Repeat("a", 64)}
@@ -277,8 +330,8 @@ func TestMobileUSBGuards(t *testing.T) {
 				}
 				return "", nil
 			}
-			err := d.bind(t.Context(), [4]int{26401, 26402, 26403, 26404})
-			if (err != nil) != (test.failAt != 0) {
+			err := d.reserve(t.Context(), []int{26401, 26402, 26403, 26404}[:test.ports])
+			if (err != nil) != (test.failAt != 0) || err == nil && len(reserved) != test.ports {
 				t.Fatal("reservation outcome")
 			}
 			if test.replaced {

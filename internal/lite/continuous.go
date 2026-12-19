@@ -130,12 +130,12 @@ func (s *sampler) sample(ctx context.Context, q *outbox, cfg *ContinuousConfig) 
 			b.Node.CoreRef = frame.Source
 		} else if cfg.ReadCore != nil {
 			b.Node.LatestDiagnostic.OfflineCacheStatus = protocol.OfflineCacheEmpty
-			if err := s.core.Attach(b, frame); err != nil {
+			if err := s.core.AttachAt(b, frame, now); err != nil {
 				b = nil
 				valid = false
 			} else {
 				if s.probes != nil {
-					s.probes.attach(b)
+					s.probes.attach(b, now)
 				}
 				s.seq = b.IdempotencyKey.Sequence
 			}

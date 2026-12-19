@@ -170,7 +170,9 @@ func BuildWindow(ctx context.Context, samples []Sample, start, end time.Time, li
 	if err := ctx.Err(); err != nil {
 		return Report{}, err
 	}
-	start, end = start.UTC().Truncate(time.Millisecond), end.UTC().Truncate(time.Millisecond)
+	// Samples, counter pairs and journal entries must be selected against
+	// the exact same instants, including sub-millisecond query boundaries.
+	start, end = start.UTC(), end.UTC()
 	width := end.Sub(start)
 	if width < time.Hour || width > Week || width%time.Hour != 0 || archive && width != time.Hour {
 		return Report{}, errors.New("invalid history interval")
@@ -209,8 +211,11 @@ func BuildWindow(ctx context.Context, samples []Sample, start, end time.Time, li
 		}
 		// Limit a monotonic duration to its observed wall-time bounds so a
 		// system clock adjustment cannot double-count a millisecond.
-		to := p.At.UnixMilli()
-		from := max(a.At.UnixMilli(), to-elapsed.Round(time.Millisecond).Milliseconds())
+		// Quantize only durations relative to the requested window. Moving
+		// the whole window by a fraction of a millisecond must not move a
+		// millisecond of coverage from one bucket to the next.
+		to := p.At.Sub(start).Milliseconds()
+		from := max(a.At.Sub(start).Milliseconds(), to-elapsed.Round(time.Millisecond).Milliseconds())
 		before, after := a.evidence(p.At), p.evidence(p.At)
 		kind := interval(before, after)
 		if p.EventGap || p.Counters != nil && p.Counters.Changes > 0 {
@@ -222,9 +227,9 @@ func BuildWindow(ctx context.Context, samples []Sample, start, end time.Time, li
 			}
 			departed = nil
 		}
-		to = min(to, end.UnixMilli())
-		place(result.Hours, time.Hour, end.UnixMilli(), from, to, kind)
-		place(result.Minutes, time.Minute, end.UnixMilli(), from, to, kind)
+		to = min(to, width.Milliseconds())
+		place(result.Hours, time.Hour, width.Milliseconds(), from, to, kind)
+		place(result.Minutes, time.Minute, width.Milliseconds(), from, to, kind)
 		if !before.known() || !after.known() || before == Mixed || after == Mixed {
 			departed = nil
 		}

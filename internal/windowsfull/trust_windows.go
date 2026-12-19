@@ -29,10 +29,25 @@ func CheckPackageDriver(ctx context.Context, dir string) error {
 	if err != nil {
 		return err
 	}
-	if d != "match" || s != "verified_cached" {
-		return errors.New("pinned driver or cached Authenticode trust unavailable")
+	return packageDriverResult(d, s)
+}
+
+// A missing revocation record and a mismatched binary require different
+// investigation. Only a matching pin and verified cached trust can pass.
+func packageDriverResult(digest, signature string) error {
+	if digest != "match" {
+		return errors.New("pinned driver unavailable or mismatched")
 	}
-	return nil
+	switch signature {
+	case "verified_cached":
+		return nil
+	case "revocation_unknown":
+		return errors.New("driver revocation status unknown in local cache")
+	case "untrusted":
+		return errors.New("driver signature untrusted by local Windows policy")
+	default:
+		return errors.New("driver cached Authenticode check unavailable")
+	}
 }
 
 // inspectDriver limits trust evaluation to the exact pinned release. Keep

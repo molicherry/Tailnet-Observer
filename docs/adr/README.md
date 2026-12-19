@@ -50,3 +50,4 @@
 - [0037-embedded-protected-fallback.md](0037-embedded-protected-fallback.md) — Embedded 备用上报与宿主保护
 - [0038-embedded-adaptive.md](0038-embedded-adaptive.md) — Embedded 有界自适应诊断
 - [0039-windows-migration-trial.md](0039-windows-migration-trial.md) — Windows Full 独立状态、限时试用与本机恢复
+- [0040-embedded-sample-clock.md](0040-embedded-sample-clock.md) — Embedded 事件采样时刻与原始历史边界

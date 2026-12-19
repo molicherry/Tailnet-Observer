@@ -110,6 +110,7 @@ try {
 } finally {
     Pop-Location
     foreach ($key in $backup.Keys) {
-        [Environment]::SetEnvironmentVariable($key, $backup[$key])
+        # Preserve the distinction between absent and explicitly empty values.
+        Set-Item -LiteralPath "Env:$key" -Value $backup[$key]
     }
 }

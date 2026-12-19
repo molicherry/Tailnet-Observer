@@ -20,6 +20,13 @@ import (
 )
 
 func TestProbeEventsMixedBatchAndHistory(t *testing.T) {
+	for _, lag := range []time.Duration{0, 5 * time.Millisecond, 50 * time.Millisecond} {
+		t.Run(lag.String(), func(t *testing.T) { checkMixedBatchAndHistory(t, lag) })
+	}
+}
+
+func checkMixedBatchAndHistory(t *testing.T, lag time.Duration) {
+	t.Helper()
 	ctx := t.Context()
 	c, f, clk := probeFixture(t)
 	d := openTestDiagnostics(t, c, clk)
@@ -60,12 +67,15 @@ func TestProbeEventsMixedBatchAndHistory(t *testing.T) {
 	if _, err := db.Ingest(ctx, first); err != nil {
 		t.Fatal(err)
 	}
-	now := time.Now().UTC()
+	// The adapter projected the change before the sampler built the batch.
+	// Model a scheduling delay without sleeping or changing the event order.
+	now := time.Now().Add(-lag)
+	f.AgeMeasuredAt = now
 	peer := f.Peers["other"]
 	peer.Selected = protocol.PathTypeDERP
 	f.Peers["other"] = peer
 	f.Cursor = 1
-	f.Events = []full.Change{{Peer: "other", Previous: protocol.PathTypePeerRelay, Current: protocol.PathTypeDERP, At: now.Add(-time.Millisecond), AgeNS: int64(time.Millisecond), Sequence: 1}}
+	f.Events = []full.Change{{Peer: "other", Previous: protocol.PathTypePeerRelay, Current: protocol.PathTypeDERP, At: now.Add(-time.Millisecond).UTC(), AgeNS: int64(time.Millisecond), Sequence: 1}}
 	target := probeTarget{id: "other", source: f.Source, reason: ingest.ProbeReasonDERP, generation: 1}
 	d.results <- probeReading{probeTarget: target, at: now.Add(-2 * time.Millisecond), attempt: 1, used: 1, outcome: ingest.ProbeTimeout, path: protocol.PathTypeUnknown}
 	d.results <- probeReading{probeTarget: target, at: now, attempt: 2, used: 1, outcome: ingest.ProbeReceived, path: protocol.PathTypeDERP, rtt: 12500 * time.Microsecond}
@@ -73,6 +83,11 @@ func TestProbeEventsMixedBatchAndHistory(t *testing.T) {
 	if len(b.Events) != 3 || b.Events[1].Event == protocol.EventProbeCompleted || b.Events[0].RTTMs != nil ||
 		b.Events[2].RTTMs == nil || *b.Events[2].RTTMs != 12.5 || b.IdempotencyKey.Sequence != 4 {
 		t.Fatal("unsafe event merge", len(b.Events), b.IdempotencyKey.Sequence)
+	}
+	for i := 1; i < len(b.Events); i++ {
+		if delta := b.Events[i].MonotonicOffsetNS - b.Events[i-1].MonotonicOffsetNS; delta != int64(time.Millisecond) {
+			t.Fatalf("monotonic gap before event %d = %d ns, want 1 ms", i, delta)
+		}
 	}
 	for _, change := range []func(*protocol.Event){
 		func(e *protocol.Event) { e.Attributes["remote"] = "synthetic" },
@@ -121,6 +136,68 @@ func TestProbeEventsMixedBatchAndHistory(t *testing.T) {
 	}
 	if _, err := db.LinkHistory(ctx, c.Namespace, c.AgentID, "absent", end); !errors.Is(err, storage.ErrLinkUnavailable) {
 		t.Fatal("invisible history")
+	}
+}
+
+// UTC can have coarser resolution than the process clock. Only a genuine
+// tie may be resolved with monotonic time. Conflicting evidence must not
+// affect either the journal or the local latency baseline.
+func TestProbeProjectionOrder(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		wallAge time.Duration
+		keep    bool
+	}{
+		{"equal-utc", 2 * time.Millisecond, true},
+		{"opposite-order", 3 * time.Millisecond, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			cfg, f, clk := probeFixture(t)
+			var missed int
+			cfg.Notify = func(string) { missed++ }
+			d := openTestDiagnostics(t, cfg, clk)
+			d.tracks = map[string]linkObservation{"other": {source: f.Source, generation: 1}}
+			s, q := newSampler(), testOutbox(t, cfg)
+			s.start = s.start.Add(-time.Minute)
+			node, err := cfg.Collect(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			captured := time.Now()
+			batch := func() *protocol.TelemetryBatch {
+				t.Helper()
+				b := s.batch(q, node, captured)
+				b.Node.LatestDiagnostic.OfflineCacheStatus = protocol.OfflineCacheEmpty
+				if err := s.core.AttachAt(b, *f, captured); err != nil {
+					t.Fatal(err)
+				}
+				return b
+			}
+			batch()
+			f.Cursor, f.AgeMeasuredAt = 1, captured
+			f.Events = []full.Change{{Peer: "other", Previous: protocol.PathTypeDERP, Current: protocol.PathTypePeerRelay,
+				At: captured.Add(-tc.wallAge).UTC(), AgeNS: int64(2*time.Millisecond - time.Nanosecond), Sequence: 1}}
+			b := batch()
+			if len(b.Events) != 1 {
+				t.Fatal("missing core change")
+			}
+			d.results <- probeReading{probeTarget: probeTarget{id: "other", source: f.Source, reason: ingest.ProbeReasonFocus, generation: 1},
+				at: captured.Add(-2 * time.Millisecond), attempt: 1, used: 1, outcome: ingest.ProbeReceived, path: protocol.PathTypeDERP, rtt: time.Millisecond}
+			d.attach(b, captured)
+			if !ingest.ValidBatch(b) {
+				t.Fatal("invalid merged batch")
+			}
+			h := d.tracks["other"].delay
+			if tc.keep {
+				if len(b.Events) != 2 || b.Events[0].Event != protocol.EventProbeCompleted || b.Events[1].Path == nil ||
+					b.Events[1].MonotonicOffsetNS-b.Events[0].MonotonicOffsetNS != 1 || h == nil || len(h.samples) != 1 || missed != 0 {
+					t.Fatal("lost an ordered probe at the same UTC timestamp")
+				}
+			} else if len(b.Events) != 1 || b.Events[0].Path == nil || b.IdempotencyKey.Sequence != 2 || h != nil || missed != 1 {
+				t.Fatal("inconsistent probe affected the journal or baseline")
+			}
+		})
 	}
 }
 

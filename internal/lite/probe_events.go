@@ -1,6 +1,7 @@
 package lite
 
 import (
+	"cmp"
 	"math"
 	"slices"
 	"strconv"
@@ -12,7 +13,7 @@ import (
 
 // On the next sample, merge completed measurements with the core journal.
 // Never evict an actual selection change in order to include a probe.
-func (d *diagnostics) attach(b *protocol.TelemetryBatch) {
+func (d *diagnostics) attach(b *protocol.TelemetryBatch, captured time.Time) {
 	n, k := &b.Node, &b.IdempotencyKey
 	n.ProbeMode = protocol.ProbeModeAdaptive
 	n.Capabilities.CanRunActiveRTTProbe = true
@@ -21,15 +22,19 @@ func (d *diagnostics) attach(b *protocol.TelemetryBatch) {
 	old := b.Events
 	events := slices.Clone(old)
 	missed := false
-	for range len(d.results) {
+	count := len(d.results)
+	pending := make([]probeReading, 0, count)
+	for range count {
 		r := <-d.results
-		age := diag.CapturedAt.Sub(r.at)
-		offset := diag.MonotonicOffsetNS - age.Nanoseconds()
-		if len(events) >= ingest.MaxCoreChanges || age < 0 || age >= ingest.MaxCoreEventAge || offset < 0 ||
+		age := captured.Sub(r.at)
+		wallAge := diag.CapturedAt.Sub(r.at.UTC())
+		if len(events) >= ingest.MaxCoreChanges || age < 0 || age >= ingest.MaxCoreEventAge || age.Nanoseconds() > diag.MonotonicOffsetNS ||
+			wallAge < 0 || wallAge >= ingest.MaxCoreEventAge || (wallAge-age).Abs() > time.Second ||
 			r.source != n.Core.SourceID || r.generation != n.Core.Peers[r.id].Generation || r.generation == 0 {
 			missed = true
 			continue
 		}
+		offset := diag.MonotonicOffsetNS - age.Nanoseconds()
 		e := protocol.Event{SchemaVersion: b.SchemaVersion, AgentID: k.AgentID, InstanceID: k.InstanceID, SessionID: k.SessionID,
 			TailnetID: n.Binding.TailnetID, SourceNodeID: n.Binding.NodeID, TargetNodeID: r.id,
 			CounterSourceID: r.source, ObservedAt: r.at.UTC(), MonotonicOffsetNS: offset, Event: protocol.EventProbeCompleted,
@@ -44,17 +49,18 @@ func (d *diagnostics) attach(b *protocol.TelemetryBatch) {
 			missed = true
 			continue
 		}
-		if record, ok := d.tracks[r.id]; ok && record.source == r.source && record.generation == r.generation {
-			if record.delay == nil {
-				record.delay = &delayHistory{}
-			}
-			record.delay.add(r)
-			d.tracks[r.id] = record
-		}
+		pending = append(pending, r)
 		events = append(events, e)
 	}
 	if len(events) > len(old) {
-		slices.SortStableFunc(events, func(a, b protocol.Event) int { return a.ObservedAt.Compare(b.ObservedAt) })
+		// The wall clock may have coarser resolution than the monotonic
+		// clock. Break exact UTC ties only, never mask a clock reversal.
+		slices.SortStableFunc(events, func(a, b protocol.Event) int {
+			if order := a.ObservedAt.Compare(b.ObservedAt); order != 0 {
+				return order
+			}
+			return cmp.Compare(a.MonotonicOffsetNS, b.MonotonicOffsetNS)
+		})
 		prior := k.Sequence
 		start := prior - uint64(max(len(old)-1, 0))
 		for i := range events {
@@ -64,7 +70,18 @@ func (d *diagnostics) attach(b *protocol.TelemetryBatch) {
 		b.Events = events
 		if k.Sequence > math.MaxInt64 || !ingest.ValidBatchForChannel(b, diag.TransportMode) {
 			k.Sequence, b.Events = prior, old
+			pending = nil
 			missed = true
+		}
+	}
+	// A rejected merge must not contribute to future adaptive decisions.
+	for _, r := range pending {
+		if record, ok := d.tracks[r.id]; ok && record.source == r.source && record.generation == r.generation {
+			if record.delay == nil {
+				record.delay = &delayHistory{}
+			}
+			record.delay.add(r)
+			d.tracks[r.id] = record
 		}
 	}
 	if missed {

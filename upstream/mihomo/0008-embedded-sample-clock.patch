@@ -1,0 +1,24 @@
+diff --git a/adapter/outbound/tailscale_observer_writer.go b/adapter/outbound/tailscale_observer_writer.go
+--- a/adapter/outbound/tailscale_observer_writer.go
++++ b/adapter/outbound/tailscale_observer_writer.go
+@@ -347,6 +347,7 @@ func projectEmbedded(st *ipnstate.Status, rows []magicsock.ObserverPeerTraffic, c
+ 		}}
+ 	}
+ 	now := time.Now()
++	f.AgeMeasuredAt = now
+ 	for _, e := range changes {
+ 		p := st.Peer[e.NodeKey]
+ 		if p == nil || p.ShareeNode || p.AltSharerUserID != 0 || expiredObserverPeer(p) || e.Generation == 0 || f.Peers[string(p.ID)].Generation != e.Generation {
+diff --git a/adapter/outbound/tailscale_observer_writer_test.go b/adapter/outbound/tailscale_observer_writer_test.go
+--- a/adapter/outbound/tailscale_observer_writer_test.go
++++ b/adapter/outbound/tailscale_observer_writer_test.go
+@@ -170,6 +170,9 @@
+ 	if projectEmbedded(st, rows, changes, &frame) != nil || len(frame.Peers) != 1 || len(frame.Events) != 1 || frame.Events[0].Sequence != 4 || frame.Events[0].Peer != "server" {
+ 		t.Fatal("peer, generation or normalized path mismatch")
+ 	}
++	if frame.AgeMeasuredAt.Before(now) || frame.Events[0].AgeNS != frame.AgeMeasuredAt.Sub(now).Nanoseconds() {
++		t.Fatal("event age and projection instant disagree")
++	}
+ 	r := frame.Peers["server"]
+ 	if r.Selected != protocol.PathTypePeerRelay || r.Paths[protocol.PathTypePeerRelay].TxBytes != 12 || r.Paths[protocol.PathTypeDERP].RxPackets != 8 {
+ 		t.Fatal("counters")

@@ -22,6 +22,9 @@ type Frame struct {
 	// Populated inside the Embedded adapter only. A daemon response
 	// cannot add a new telemetry field or arbitrary underlay records.
 	Dials *DialCounts `json:"-"`
+	// AgeMeasuredAt is the in-process instant used to compute AgeNS.
+	// A separate daemon cannot share the sampler's monotonic clock.
+	AgeMeasuredAt time.Time `json:"-"`
 }
 
 type DialCounts struct{ Total, Failed uint64 }
@@ -47,7 +50,7 @@ func (f Frame) valid(self string, embedded bool) bool {
 		if f.Revision != ingest.EmbeddedRevision || f.Dials == nil || f.Dials.Failed > f.Dials.Total {
 			return false
 		}
-	} else if f.Revision != ingest.FullRevision || f.Dials != nil {
+	} else if f.Revision != ingest.FullRevision || f.Dials != nil || !f.AgeMeasuredAt.IsZero() {
 		return false
 	}
 	if f.Self != self || !ingest.ValidID(self) || !ingest.ValidCoreID(f.Source) ||
@@ -83,11 +86,24 @@ type Cursor struct {
 // is inferred from a peer's configured relay. A map change between LocalAPI
 // reads removes the unmatched peer's measurements, never its identity.
 func (c *Cursor) Attach(b *protocol.TelemetryBatch, f Frame) error {
+	return c.AttachAt(b, f, time.Time{})
+}
+
+// AttachAt keeps the sampler's original monotonic reading. Converting the
+// diagnostic's capture time to UTC has already discarded that reading.
+func (c *Cursor) AttachAt(b *protocol.TelemetryBatch, f Frame, captured time.Time) error {
 	if b == nil || b.Node.LatestDiagnostic == nil || b.Node.Core != nil || len(b.Events) != 0 ||
 		!ingest.CoreCollector(b.IdempotencyKey.AgentID) || !f.ValidFor(b.Node.Binding.NodeID, b.IdempotencyKey.AgentID) {
 		return ErrCore
 	}
 	n, d, k := &b.Node, b.Node.LatestDiagnostic, &b.IdempotencyKey
+	var lag time.Duration
+	if !f.AgeMeasuredAt.IsZero() {
+		lag = captured.Sub(f.AgeMeasuredAt)
+		if !captured.Equal(d.CapturedAt) || lag < 0 || lag >= ingest.MaxCoreEventAge {
+			return ErrCore
+		}
+	}
 	if c.source == f.Source && (f.Cursor < c.last || f.Dropped < c.dropped) {
 		return ErrCore
 	}
@@ -132,10 +148,15 @@ func (c *Cursor) Attach(b *protocol.TelemetryBatch, f Frame) error {
 				core.EventGap = true
 			}
 			seen = e.Sequence
+			if e.AgeNS >= int64(ingest.MaxCoreEventAge-lag) {
+				core.EventGap = true
+				continue
+			}
+			elapsed := time.Duration(e.AgeNS) + lag
 			age := d.CapturedAt.Sub(e.At)
-			offset := d.MonotonicOffsetNS - e.AgeNS
+			offset := d.MonotonicOffsetNS - int64(elapsed)
 			if core.Peers[e.Peer].Generation == 0 || age < 0 || age >= ingest.MaxCoreEventAge || offset < mono ||
-				e.AgeNS >= int64(ingest.MaxCoreEventAge) || (age-time.Duration(e.AgeNS)).Abs() > time.Second || e.At.Before(last) {
+				(age-elapsed).Abs() > time.Second || e.At.Before(last) {
 				core.EventGap = true
 				continue
 			}

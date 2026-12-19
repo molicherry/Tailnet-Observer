@@ -19,6 +19,25 @@ func TestSignatureClassification(t *testing.T) {
 	}
 }
 
+func TestPackageDriverResult(t *testing.T) {
+	if err := packageDriverResult("match", "verified_cached"); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ digest, signature, want string }{
+		{"mismatch", "verified_cached", "pinned driver unavailable or mismatched"},
+		{"unknown", "verified_cached", "pinned driver unavailable or mismatched"},
+		{"match", "untrusted", "driver signature untrusted by local Windows policy"},
+		{"match", "revocation_unknown", "driver revocation status unknown in local cache"},
+		{"match", "verification_error", "driver cached Authenticode check unavailable"},
+		{"match", "not_checked", "driver cached Authenticode check unavailable"},
+		{"match", "unrecognized private detail", "driver cached Authenticode check unavailable"},
+	} {
+		if err := packageDriverResult(tc.digest, tc.signature); err == nil || err.Error() != tc.want {
+			t.Fatalf("unexpected driver result %v", err)
+		}
+	}
+}
+
 func TestUnsignedFileCannotPass(t *testing.T) {
 	dir := t.TempDir()
 	data := []byte("synthetic, not a driver")

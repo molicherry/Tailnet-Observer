@@ -74,7 +74,9 @@ run_full_stream periodic-read
    各验证两种原版启动策略。检查未完成的切换、等待期间到期以及最终决定已同步三类状态。
    父进程先核实排他锁，再中断测试子进程，重读真实记录并验证重复监护不再操作服务。
    该环境不连接宿主服务管理器，不使用网络身份或 TUN。详见[离线演练记录](../test/phase3a/MIGRATION-2026-12-15.md)。
-3. AT12 实机验收另需在明确获准的可恢复主机验证实际登录、重启、超时、原服务与业务恢复。
+3. [断网客机复核](../test/phase3a/SYSTEMD-2026-12-16.md)使用真实 systemd、内核 TUN 和恢复定时器，
+   在独立磁盘副本上检查开机时序、异常中断、重复恢复和备份保护。已登录的原服务由合成进程代替。
+4. AT12 实机验收另需在明确获准的可恢复主机验证实际登录、重启、超时、原服务与业务恢复。
    不在普通 CI 中切换真实客户端，不上传身份、授权链接、原始服务输出和备份。
 
 ## Phase 3B Embedded 定向回归
@@ -83,6 +85,10 @@ run_full_stream periodic-read
 执行 `go test -race -count=1 ./internal/ingest ./internal/server ./internal/lite ./internal/storage ./integrations/embedded ./pkg/sdk`，
 覆盖一次性引导、并发批准、丢失回执、预算争用、探测取消、按来源展示、受保护投递与私网恢复。
 参见[本轮边界与复现](../test/phase3b/EMBEDDED-2026-12-16.md)。
+T37、T77、T78、AT06 另按[采样时刻与原始历史对照](../test/phase3/SAMPLE-CLOCK-2026-12-16.md)
+复测固定延迟、同一 UTC 时刻的排序、冲突样本隔离与精确查询边界。方案 A 和 C 均保留
+发生在查询末端的选路变化。另按[移动端投递步骤](../test/phase3b/DELIVERY-2026-12-16.md)
+分别核对重传摘要、入库回执、超前帧的两次查询、重启断点和撤销。
 在私网服务端独立模块执行 `go test -race -mod=readonly -tags=ts_omit_logtail -run '^TestEmbedded' .`。
 从仓库根目录使用 Go 1.27.4 执行 `go run -mod=readonly ./scripts/build-embedded`。
 再运行 `go run -mod=readonly ./scripts/build-embedded -flclash`，核验独立子模块、
@@ -210,6 +216,36 @@ go test -count=1 -mod=readonly '-tags=integration,msilab' -run '^TestOfflineMSI$
 15 次逐件等长修改必须分别失败，恢复后再核对。签名有效但安装器、清单或外部构建记录
 与目录不一致的三种情况也要分别拒绝。测试只用临时副本，不注册服务、加载驱动或运行安装器。
 [实测记录](../test/phase3c/LOCAL-2026-12-15.md#签名发行目录与程序文件的核对)另列命令行结果。
+
+在另一台 Windows x64 复核同一份开发 MSI 时，先核对[构建说明](../desktop/README.md)中的
+版本和固定 Wintun 来源。只检查自己刚构建、核过摘要的开发包。构建机先用 Go 1.27.4 构建
+未签名的 MSI 到 `build/win-msi`。再用 PowerShell 7.3 以上、Go 1.26.1 和项目竞态测试所需的
+C 编译器，在仓库根目录运行[准备与自检脚本](../scripts/build-windows-readback-lab.ps1)。
+
+```powershell
+./scripts/build-windows-readback-lab.ps1 -Kit win-msi -Name msi-readback
+```
+
+两个参数均为 `build` 下的单层目录名，输出目录必须不存在。脚本先验证固定的传输格式，
+用一次性测试密钥给开发清单的副本签名，再单独构建不含签名步骤的检查程序。测试私钥只在
+构建进程内存中。脚本不执行安装或上传。只有本机自检成功才输出两份传输文件的大小与 SHA-256。
+
+如需跨机验证，仅传输 `build/msi-readback` 下的 `observer-msi-check.exe` 和 `test-only.zip`。
+在另一台 Windows 机器上通过独立可信渠道核对两份文件的大小和 SHA-256，另行取得
+`test-public.hex` 中本轮的测试公钥。切换到已核对的测试目录，将公钥设为 `$key` 后执行以下命令。
+
+```powershell
+$archive = (Resolve-Path -LiteralPath ./test-only.zip).Path
+& ./observer-msi-check.exe '-test.run=^TestSignedMSIReadback$' '-test.timeout=160s' '-test.count=1' '-test.v' "-readback-zip=$archive" "-readback-key=$key"
+if ($LASTEXITCODE) { throw 'readback failed' }
+```
+
+只运行指定测试，确认主测试、`PayloadChange` 和 `CachedDriverTrust` 均通过且无跳过。
+错误公钥、改动过的 MSI 和等长变更的文件都应被拒绝。驱动摘要不匹配、吊销状态未知、
+本地签名不受信任或查验失败均应停止。见[跨机回读记录](../test/phase3c/MSI-READBACK-2026-12-16.md)。
+本实验只读核对已知构建，不能用于处理陌生安装包、导入发行信任或执行安装。
+
+[Windows CI](../.github/workflows/ci.yml) 仅用合成文件执行 `TestReadbackEnvelope`，不生成测试签名或安装器。
 普通 CI 无需驱动和系统账户。真实登录、安装、切换、重启和无人值守仍按
 [AT11、AT12 补测步骤](../test/phase3c/LOCAL-2026-12-15.md)执行。
 

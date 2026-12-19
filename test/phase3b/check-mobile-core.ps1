@@ -1,5 +1,5 @@
 #requires -Version 7.2
-# D07 / T33 / T44 / T81. Run only against the fixed source tree produced
+# D07 / T33 / T39 / T44 / T66 / T73 / T79 / T81. Run only against the fixed source tree produced
 # by scripts/build-embedded -flclash. Only -RunOnDevice accesses a phone.
 [CmdletBinding()]
 param(
@@ -10,13 +10,15 @@ param(
     [switch]$AndroidArm64,
     [switch]$RunOnDevice,
     [switch]$HoldAcrossReload,
+    [switch]$Delivery,
     [string]$AdbTool = 'adb.exe'
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 if (!$IsWindows) { throw 'This control requires a Windows workstation' }
-if ($RunOnDevice -and !$AndroidArm64) { throw 'Select -AndroidArm64 for the USB reload check' }
+if ($RunOnDevice -and !$AndroidArm64) { throw 'Select -AndroidArm64 for the USB check' }
+if ($Delivery -and $HoldAcrossReload) { throw 'Delivery and active profile reload are separate controls' }
 if ($RunOnDevice) {
     $adb = (Get-Command -CommandType Application -Name $AdbTool -ErrorAction Stop | Select-Object -First 1).Source
     if ([IO.Path]::GetFileName($adb) -ine 'adb.exe') { throw 'Expected Android platform-tools adb.exe' }
@@ -36,10 +38,21 @@ foreach ($path in @($build, $stagePath, "$stagePath\flclash", $core, "$core\Clas
 }
 $target = if ($AndroidArm64) { 'android' } else { 'windows' }
 $virtual = Join-Path $core "observer_mobile_lab_${target}_test.go"
-if ((Test-Path -LiteralPath $outDir) -or (Test-Path -LiteralPath $virtual)) { throw 'Output or virtual file already exists' }
 $hostSources = @(Join-Path $PSScriptRoot 'testdata\android_app_windows_test.go')
-if ($AndroidArm64) { $hostSources += Join-Path $PSScriptRoot 'testdata\usb_reload_windows_test.go' }
+if ($AndroidArm64 -or $Delivery) { $hostSources += Join-Path $PSScriptRoot 'testdata\usb_reload_windows_test.go' }
 $coreSource = Join-Path $PSScriptRoot 'testdata\staged_profile_windows_test.go'
+$corePackage = '.'
+$coreTags = '-tags=integration,with_gvisor,ts_omit_logtail,androidapp'
+$hostTags = '-tags=integration,ts_omit_logtail,androidapp'
+if ($Delivery) {
+    $virtual = Join-Path $core 'Clash.Meta\adapter\outbound\observer_delivery_lab_test.go'
+    $coreSource = Join-Path $PSScriptRoot 'testdata\delivery_core_test.go'
+    $corePackage = 'github.com/metacubex/mihomo/adapter/outbound'
+    $hostSources += Join-Path $PSScriptRoot 'testdata\delivery_windows_test.go'
+    $coreTags += ',observer_delivery'
+    $hostTags += ',observer_delivery'
+}
+if ((Test-Path -LiteralPath $outDir) -or (Test-Path -LiteralPath $virtual)) { throw 'Output or virtual file already exists' }
 $overlay = Join-Path $outDir 'overlay.json'
 $hostExe = Join-Path $outDir 'mobile-app-t81.test.exe'
 $coreName = if ($AndroidArm64) { 'mobile-core-arm64.test' } else { 'mobile-core-3b.test.exe' }
@@ -65,15 +78,36 @@ try {
         } else {
             $shared = $hostOptions
         }
-        & $go "-C=$core" @shared '-tags=integration,with_gvisor,ts_omit_logtail,androidapp' "-overlay=$overlay" -o $coreExe .
+        & $go "-C=$core" @shared $coreTags "-overlay=$overlay" -o $coreExe $corePackage
         if ($LASTEXITCODE) { throw 'Patched core build failed' }
     } finally {
         $env:GOOS, $env:GOARCH, $env:CGO_ENABLED = $prevOS, $prevArch, $prevCGO
     }
-    & $go "-C=$hostModule" @hostOptions '-tags=integration,ts_omit_logtail,androidapp' -o $hostExe @hostSources
+    if ($Delivery) {
+        # A named-files test is outside the module's internal/server boundary.
+        # Materialize this test-only module at the same depth so its ../..
+        # replacement stays identical. Offline graph pruning adds indirect
+        # test dependencies to this copy only. Require unchanged checksums.
+        Copy-Item -LiteralPath (@("$hostModule\go.mod","$hostModule\go.sum") + $hostSources) -Destination $outDir
+        & $go "-C=$outDir" list -test -mod=mod $hostTags . | Out-Null
+        if ($LASTEXITCODE -or (Get-FileHash "$outDir\go.sum").Hash -ne (Get-FileHash "$hostModule\go.sum").Hash) {
+            throw 'Delivery fixture dependency checksums changed'
+        }
+        $hostModule = $outDir
+        $hostSources = @('.')
+    }
+    & $go "-C=$hostModule" @hostOptions $hostTags -o $hostExe @hostSources
     if ($LASTEXITCODE) { throw 'Test control build failed' }
     $env:OBSERVER_TEST_STAGED_SHA256 = (Get-FileHash -LiteralPath $coreExe -Algorithm SHA256).Hash.ToLowerInvariant()
     $cases = @('TestMobileFixtureSelfCheck','TestMobileStagedCore','TestMobileStagedLimits','TestMobileStagedReload')
+    if ($Delivery) {
+        $guard = @(& $hostExe '-test.v' '-test.timeout=30s' '-test.run=^TestMobileDeliveryGuards$')
+        $guardCode = $LASTEXITCODE
+        $guard | Write-Output
+        if ($guardCode -ne 0 -or @($guard -cmatch '^--- PASS: TestMobileDeliveryGuards ').Count -ne 1) {
+            throw 'Delivery replay integrity checks failed'
+        }
+    }
     if ($HoldAcrossReload) {
         $gate = @(& $hostExe '-test.v' '-test.timeout=20s' '-test.run=^TestMobileActiveReloadGuards$')
         $gateCode = $LASTEXITCODE
@@ -101,12 +135,30 @@ try {
     if ($HoldAcrossReload) {
         $cases = if ($RunOnDevice) { 'TestMobileAndroidActiveReload' } else { 'TestMobileStagedActiveReload' }
     }
+    if ($Delivery) {
+        $cases = if ($RunOnDevice) { 'TestMobileAndroidDelivery' } else { 'TestMobileStagedDelivery' }
+    }
     foreach ($case in $cases) {
         $label = if ($case -eq 'TestMobileFixtureSelfCheck') { 'FIXTURE' } else { 'STAGED' }
-        $timeout = if ($RunOnDevice) { '-test.timeout=240s' } else { '-test.timeout=120s' }
+        $timeout = if ($Delivery) { '-test.timeout=360s' } elseif ($RunOnDevice) { '-test.timeout=240s' } else { '-test.timeout=120s' }
         $result = @(& $hostExe '-test.v' $timeout ("-test.run=^" + $case + '$'))
         $code = $LASTEXITCODE
         $result | Write-Output
+        if ($Delivery) {
+            if ($RunOnDevice -and (
+                $result -cnotcontains 'USB android_arm64=true digest_verified=true reverse_count=2' -or
+                $result -cnotcontains 'USB core_removed=true directory_removed=true reverse_count=0')) {
+                throw 'Delivery USB identity or cleanup check failed'
+            }
+            $stages = @($result -cmatch '^DELIVERY stage=')
+            if ($code -ne 0 -or @($result -cmatch "^--- PASS: $case ").Count -ne 1 -or
+                ($stages -join ',') -cne 'DELIVERY stage=joined,DELIVERY stage=verified,DELIVERY stage=replayed,DELIVERY stage=resumed,DELIVERY stage=revoked' -or
+                @($result -cmatch '^DELIVERY samples=4 intervals=2 breaks=1 probes=1 tx=[1-9][0-9]* rx=[1-9][0-9]*$').Count -ne 1 -or
+                $result -cnotcontains 'DELIVERY claims=1 unavailable=1 replayed=1 acknowledged=4 focus=1 revoked=1') {
+                throw 'Delivery check did not confirm every required stage'
+            }
+            continue
+        }
         if ($case -in @('TestMobileStagedReload','TestMobileAndroidReload','TestMobileStagedActiveReload','TestMobileAndroidActiveReload')) {
             if ($RunOnDevice -and (
                 $result -cnotcontains 'USB android_arm64=true digest_verified=true reverse_count=4' -or

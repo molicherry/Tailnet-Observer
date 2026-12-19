@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -13,6 +14,20 @@ import (
 )
 
 var binding = protocol.TailnetBinding{ControlURL: "https://control.example.invalid", TailnetID: "test-tailnet", NodeID: "test-node"}
+
+// go:embed includes the original bytes in the build inputs. A Windows
+// checkout and a source archive must agree even with core.autocrlf=true.
+func TestEmbeddedMigrationsUseLF(t *testing.T) {
+	for name, script := range map[string]string{
+		"server_v1.sql": serverV1, "server_v2.sql": serverV2,
+		"server_v3.sql": serverV3, "server_v4.sql": serverV4,
+		"collectors_v2.sql": collectorsV2, "collectors_v3.sql": collectorsV3,
+	} {
+		if strings.ContainsRune(script, '\r') {
+			t.Errorf("%s must use LF to keep builds reproducible", name)
+		}
+	}
+}
 
 func mustOpen(t *testing.T, path string) *Store {
 	t.Helper()

@@ -46,12 +46,7 @@ func checkTable(ctx context.Context, db handle, t table) error {
 	return nil
 }
 
-func checkDatabase(ctx context.Context, path, dir string, files []file) (err error) {
-	db, err := open(path, false)
-	if err != nil {
-		return err
-	}
-	defer db.close(&err)
+func checkLayout(ctx context.Context, db handle, files []file) error {
 	if err := checkSummary(db); err != nil {
 		return err
 	}
@@ -68,6 +63,18 @@ func checkDatabase(ctx context.Context, path, dir string, files []file) (err err
 			return err
 		}
 	}
+	return ctx.Err()
+}
+
+func checkDatabase(ctx context.Context, path, dir string, files []file) (err error) {
+	db, err := open(path, false)
+	if err != nil {
+		return err
+	}
+	defer db.close(&err)
+	if err := checkLayout(ctx, db, files); err != nil {
+		return err
+	}
 	copyPath := filepath.Join(dir, "readback.cab")
 	if err := query(ctx, db, "SELECT `Data` FROM `_Streams` WHERE `Name`='"+cabinet+"'", func(row handle) error { return saveCabinet(ctx, row, copyPath) }); err != nil {
 		return err
@@ -80,19 +87,10 @@ func checkDatabase(ctx context.Context, path, dir string, files []file) (err err
 	if err != nil || len(a) == 0 || sha256.Sum256(a) != sha256.Sum256(b) {
 		return errors.New("MSI cabinet mismatch")
 	}
+	if err := expandCabinet(ctx, dir); err != nil {
+		return err
+	}
 	target := filepath.Join(dir, "checked")
-	if err := os.Mkdir(target, 0700); err != nil {
-		return err
-	}
-	system, err := windows.GetSystemDirectory()
-	if err != nil {
-		return err
-	}
-	c := exec.CommandContext(ctx, filepath.Join(system, "expand.exe"), "readback.cab", "-F:*", "checked")
-	c.Dir = dir
-	if err := c.Run(); err != nil {
-		return fmt.Errorf("expand MSI payload: %w", err)
-	}
 	members, err := os.ReadDir(target)
 	if err != nil || len(members) != len(files) {
 		return errors.New("unexpected extracted cabinet file set")
@@ -107,5 +105,23 @@ func checkDatabase(ctx context.Context, path, dir string, files []file) (err err
 		}
 	}
 	fmt.Printf("Verified all MSI tables and %d embedded files. No installation performed.\n", len(files))
+	return ctx.Err()
+}
+
+// Only use a builder-verified cabinet or an authenticated copy of that
+// cabinet. The input and output names stay fixed in a new private directory.
+func expandCabinet(ctx context.Context, dir string) error {
+	if err := os.Mkdir(filepath.Join(dir, "checked"), 0700); err != nil {
+		return err
+	}
+	system, err := windows.GetSystemDirectory()
+	if err != nil {
+		return err
+	}
+	c := exec.CommandContext(ctx, filepath.Join(system, "expand.exe"), "readback.cab", "-F:*", "checked")
+	c.Dir = dir
+	if err := c.Run(); err != nil {
+		return fmt.Errorf("expand MSI payload: %w", err)
+	}
 	return ctx.Err()
 }
