@@ -99,6 +99,9 @@ Web 目录执行 `npm test`、`npm run build`、`npm run test:browser`。
 原节点身份、旧代理失效和子进程正常退出。每次拨号均限 12 秒。
 [运行说明](PHASE3B-EMBEDDED.md#windows-合成配置和双端口对照)
 与[手机实测](../test/phase3b/ANDROID-2026-12-15.md#单规则连接上限与空闲释放)分开记录。
+另可按 [Android ARM64 核心重载](PHASE3B-EMBEDDED.md#android-arm64-核心重载)执行同一组首拨断言。
+`-AndroidArm64` 仅构建和检查模拟输入。增加 `-RunOnDevice` 才会访问 USB 设备。
+只有 8 次完整收发、同一节点身份、正常退出和清理回执齐全，才能记录真机 Go 核心通过。
 达到单规则上限后验证第三条连接未到达回显处理器，另一条规则仍可用。两条空闲连接必须在
 12 秒至不足 18 秒内由对端关闭，之后原端口可再次使用。暂停系统 VPN 不能作为入站规则已释放的证据。
 保留 G03、AT08–AT10、AT33、AT35 的真机门槛，不能以交叉编译代替。

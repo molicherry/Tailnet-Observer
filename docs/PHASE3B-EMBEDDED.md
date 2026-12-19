@@ -208,13 +208,35 @@ Android 平台和实际运行记录。再使用固定 FlClash 项目的原有打
 只有子进程成功退出才记为完成。此项不启动宿主控制监听、系统代理或 TUN，
 不能替代 Android 的后台、系统 VPN 或耗电验证。
 
-该脚本不操作设备。实机实验另需获得授权，确认无其他 VPN，限制到测试应用并关闭系统代理。
+以上默认命令不操作设备。完整开发包实机实验另需获得授权，确认无其他 VPN，限制到测试应用并关闭系统代理。
 只对测试用四个临时回环端口建立独占 USB 反向映射，禁止覆盖已有映射。测试后只撤销本轮端口。
 实机选择 `TestIsolatedMobileApp` 或 `TestIsolatedMobileLimits`。只连接本次实验的合成配置、
 控制服务、中继和回显端。总预算 12 分钟，外层超时至少 13 分钟，包含在预算内的
 `detach_now=true` 表示进入 90 秒清理窗口。立即停止开发包并逐一解除映射，再核对端口和退出码。
 应在测试端退出前清理，避免设备对已结束的中继重复建连而拖慢 ADB。窗口开启本身不代表通过。
 不传入订阅、账号、真实 Auth Key 或已有状态。详情见[测试记录](../test/phase3b/ANDROID-2026-12-15.md)。
+
+### Android ARM64 核心重载
+
+按 D07、T33、T44、T81、AT35 在同一份固定 FlClash 源码上运行。准备 Windows 端 Go 工具链和
+模块缓存，沿用前面的阶段目录，每次指定未使用过的输出目录。第一条只交叉编译和模拟 USB 异常。
+第二条仅在已获准的 ARM64 测试机上执行，要求一台且仅一台已授权的 USB 设备，且没有已有的
+ADB 反向映射。工具不在 PATH 时，用 `-AdbTool` 指定受信任的 Android Platform Tools 中的 `adb.exe`。
+
+```powershell
+.\test\phase3b\check-mobile-core.ps1 -Stage flclash-review -Output arm-build -AndroidArm64
+.\test\phase3b\check-mobile-core.ps1 -Stage flclash-review -Output arm-device -AndroidArm64 -RunOnDevice
+```
+
+[USB 用例](../test/phase3b/testdata/usb_reload_windows_test.go)固定设备连接，在独占临时目录
+核对核心 SHA-256，映射四个回环端口。Windows 运行一次性控制服务、证书固定的 DERP、合成配置和
+回显服务。受测设备直接执行 Android ARM64 Go 测试进程，在同一核心中依次应用四份配置。
+使用上面的双端口和 12 秒首拨断言，另要求设备进程成功退出、临时文件和目录移除、映射数归零。
+摘要、映射目标或连接发生变化时，保留无法核实的对象并报告失败。测试不可强制中断后直接判为通过。
+
+该模式使用 `CGO_ENABLED=0`。附加 `-Race` 时只检查 Windows 调用端。无需 root，不安装 APK，
+不调用系统 VPN，也不使用个人账号。结果不涵盖 JNI、Flutter 界面、Android VpnService 或正式控制面。
+两次实测的逐端口耗时、清理结果及跨机未通过项见[手机核心重载记录](../test/phase3b/ANDROID-RELOAD-2026-12-16.md)。
 
 ### Android 离线验包
 

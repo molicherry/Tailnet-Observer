@@ -1,4 +1,4 @@
-//go:build windows && integration && androidapp && with_gvisor && ts_omit_logtail && !no_tailscale
+//go:build (windows || android) && integration && androidapp && with_gvisor && ts_omit_logtail && !no_tailscale
 
 // Mount into the pinned FlClash core with go test -overlay. Only the local
 // fixture supplies the exact profile digest and the three loopback ports.

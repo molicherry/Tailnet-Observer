@@ -1,7 +1,7 @@
 //go:build windows && integration && androidapp && ts_omit_logtail
 
-// Run this fixture on Windows, separately from the real Android app. Only
-// the operator's four temporary ADB reverse bindings bridge the two devices.
+// Run this fixture on Windows, separately from the real Android app. Four
+// temporary ADB reverse bindings bridge the two devices in the mobile cases.
 // No production tenant, login key, subscription or app-private file is used.
 package mobileapp_test
 
@@ -107,7 +107,12 @@ func TestMobileStagedLimits(t *testing.T) {
 }
 
 func TestMobileStagedReload(t *testing.T) {
-	runLab(t, "RELOAD", false)
+	runReload(t, nil)
+}
+
+func runReload(t *testing.T, device deviceCommand) {
+	t.Helper()
+	runLabWithDevice(t, "RELOAD", false, device)
 	if !t.Failed() {
 		fmt.Println("RELOAD verified=8 one_remote_peer=true shutdown=confirmed")
 	}
@@ -121,6 +126,18 @@ func TestIsolatedMobileLimits(t *testing.T) {
 
 func runLab(t *testing.T, label string, limits bool) {
 	t.Helper()
+	runLabWithDevice(t, label, limits, nil)
+}
+
+// Device execution is supplied only by the opt-in USB test. The normal
+// workstation suite cannot turn into a phone test via the environment.
+type deviceCommand func(context.Context, [4]int) *exec.Cmd
+
+func runLabWithDevice(t *testing.T, label string, limits bool, device deviceCommand) {
+	t.Helper()
+	if device != nil && (label != "RELOAD" || limits) {
+		t.Fatal("device outside reload fixture")
+	}
 	for _, name := range []string{"TS_AUTHKEY", "TS_AUTH_KEY", "TS_CONTROL_URL", "TS_CLIENT_ID", "TS_CLIENT_SECRET", "TS_ID_TOKEN", "TS_AUDIENCE"} {
 		t.Setenv(name, "")
 	}
@@ -216,7 +233,8 @@ func runLab(t *testing.T, label string, limits bool) {
 		cleanup := startLocalControl(t, ctx, ctl.URL, source.URL, profile, echo.Config.Handler)
 		defer cleanup()
 	case "STAGED", "RELOAD":
-		done, step, cleanup := startStagedCore(t, ctx, sourcePort, controlPort, echoPort, profile, label == "RELOAD")
+		ports := [4]int{sourcePort, controlPort, echoPort, relayPort}
+		done, step, cleanup := startStagedCore(t, ctx, ports, profile, label == "RELOAD", device)
 		exited = done
 		defer cleanup()
 		if label == "RELOAD" {
@@ -368,16 +386,13 @@ func runLab(t *testing.T, label string, limits bool) {
 	fmt.Println(label, "verified=4 one_remote_peer=true")
 }
 
-// Only an explicitly pinned sibling test binary can receive the local
-// profile. After the port numbers and digest, only the reload case accepts
-// five ordered single-byte signals. No endpoint or secret is sent back.
-func startStagedCore(t *testing.T, ctx context.Context, source, control, echo int, profile string, reload bool) (<-chan struct{}, func(int), func()) {
+func pinnedMobileCore(t *testing.T, name string) (string, string) {
 	t.Helper()
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal("fixture location")
 	}
-	file := filepath.Join(filepath.Dir(exe), "mobile-core-3b.test.exe")
+	file := filepath.Join(filepath.Dir(exe), name)
 	info, err := os.Lstat(file)
 	if err != nil || !info.Mode().IsRegular() {
 		t.Fatal("staged core missing")
@@ -388,15 +403,31 @@ func startStagedCore(t *testing.T, ctx context.Context, source, control, echo in
 	}
 	hash := sha256.New()
 	_, err = io.Copy(hash, f)
-	if errors.Join(err, f.Close()) != nil || fmt.Sprintf("%x", hash.Sum(nil)) != os.Getenv("OBSERVER_TEST_STAGED_SHA256") {
+	digest := fmt.Sprintf("%x", hash.Sum(nil))
+	if errors.Join(err, f.Close()) != nil || digest != os.Getenv("OBSERVER_TEST_STAGED_SHA256") {
 		t.Fatal("staged core digest")
 	}
+	return file, digest
+}
+
+// Only an explicitly pinned sibling test binary can receive the local
+// profile. After the port numbers and digest, only the reload case accepts
+// five ordered single-byte signals. No endpoint or secret is sent back.
+func startStagedCore(t *testing.T, ctx context.Context, ports [4]int, profile string, reload bool, device deviceCommand) (<-chan struct{}, func(int), func()) {
+	t.Helper()
 	child, cancel := context.WithCancel(ctx)
-	test := "TestObserverMobileStage"
-	if reload {
-		test = "TestObserverMobileReload"
+	t.Cleanup(cancel)
+	var cmd *exec.Cmd
+	if device != nil {
+		cmd = device(child, ports)
+	} else {
+		file, _ := pinnedMobileCore(t, "mobile-core-3b.test.exe")
+		test := "TestObserverMobileStage"
+		if reload {
+			test = "TestObserverMobileReload"
+		}
+		cmd = exec.CommandContext(child, file, "-test.run=^"+test+"$", "-test.timeout=105s")
 	}
-	cmd := exec.CommandContext(child, file, "-test.run=^"+test+"$", "-test.timeout=105s")
 	cmd.Dir = t.TempDir()
 	input, err := cmd.StdinPipe()
 	if err != nil {
@@ -494,7 +525,7 @@ func startStagedCore(t *testing.T, ctx context.Context, source, control, echo in
 			}
 		}
 	}
-	if _, err := fmt.Fprintf(input, "%d %d %d %x\n", source, control, echo, sha256.Sum256([]byte(profile))); err != nil {
+	if _, err := fmt.Fprintf(input, "%d %d %d %x\n", ports[0], ports[1], ports[2], sha256.Sum256([]byte(profile))); err != nil {
 		cleanup()
 		t.Fatal("staged setup")
 	}
