@@ -51,9 +51,10 @@ const maxHourPeers = 512
 const maxHourBytes = 4 << 20
 
 type archivedFrame struct {
-	sample history.Sample
-	states map[string]history.Kind
-	seen   map[string]int64
+	sample   history.Sample
+	states   map[string]history.Kind
+	seen     map[string]int64
+	counters map[string]history.CounterFrame
 }
 
 // Read a complete source frame once and share it across peer reductions.
@@ -61,7 +62,8 @@ type archivedFrame struct {
 func (s *Store) hourFrames(ctx context.Context, h pendingHour) ([]archivedFrame, map[string]bool, bool, error) {
 	start := time.Unix(h.second, 0).UTC()
 	rows, err := s.reader.QueryContext(ctx, `SELECT f.captured_ns,b.received_ns,f.monotonic_ns,f.session_id,f.sequence,
- f.boot_id,f.gap_before,f.state_digest IS NULL,coalesce(s.states,'{}'),f.observed
+ f.boot_id,f.gap_before,f.state_digest IS NULL,coalesce(s.states,'{}'),f.observed,f.event_count,
+ coalesce(f.core_source,''),f.event_gap,f.core_counters
  FROM link_frames f JOIN batches b USING(agent_id,session_id,sequence)
  LEFT JOIN link_states s ON s.digest=f.state_digest
  WHERE f.agent_id=? AND f.namespace=? AND f.captured_ns>=? AND f.captured_ns<=?
@@ -76,12 +78,12 @@ func (s *Store) hourFrames(ctx context.Context, h pendingHour) ([]archivedFrame,
 	for rows.Next() {
 		var f archivedFrame
 		var at, recv int64
-		var states, seen []byte
+		var states, seen, counters []byte
 		p := &f.sample
-		if err := rows.Scan(&at, &recv, &p.OffsetNS, &p.Session, &p.Sequence, &p.Boot, &p.GapBefore, &p.Omitted, &states, &seen); err != nil {
+		if err := rows.Scan(&at, &recv, &p.OffsetNS, &p.Session, &p.Sequence, &p.Boot, &p.GapBefore, &p.Omitted, &states, &seen, &p.EventCount, &p.CoreSource, &p.EventGap, &counters); err != nil {
 			return nil, nil, false, err
 		}
-		size += len(states) + len(seen)
+		size += len(states) + len(seen) + len(counters)
 		if len(frames) == maxHourFrames || size > maxHourBytes {
 			return nil, nil, true, nil
 		}
@@ -90,6 +92,20 @@ func (s *Store) hourFrames(ctx context.Context, h pendingHour) ([]archivedFrame,
 		}
 		if err := json.Unmarshal(seen, &f.seen); err != nil {
 			return nil, nil, false, err
+		}
+		if len(counters) > 0 {
+			var entries map[string]json.RawMessage
+			if err := json.Unmarshal(counters, &entries); err != nil {
+				return nil, nil, false, err
+			}
+			f.counters = make(map[string]history.CounterFrame, len(entries))
+			for id, data := range entries {
+				value, err := unpackCounters(data)
+				if err != nil {
+					return nil, nil, false, err
+				}
+				f.counters[id] = value
+			}
 		}
 		for peer := range f.states {
 			peers[peer] = true
@@ -115,6 +131,9 @@ func reduceHour(ctx context.Context, h pendingHour, frames []archivedFrame, peer
 		for i, f := range frames {
 			samples[i] = f.sample
 			samples[i].Kind = f.states[id]
+			if counter, ok := f.counters[id]; ok {
+				samples[i].Counters = &counter
+			}
 			if at, ok := f.seen[id]; ok {
 				samples[i].Observed = time.Unix(0, at).UTC()
 			}

@@ -1,0 +1,256 @@
+package server
+
+import (
+	"crypto/sha256"
+	"encoding/json"
+	"net/http"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/molicherry/Tailnet-Observer/internal/diagnostics"
+	"github.com/molicherry/Tailnet-Observer/internal/full"
+	"github.com/molicherry/Tailnet-Observer/internal/ingest"
+	"github.com/molicherry/Tailnet-Observer/pkg/protocol"
+)
+
+const testCoreID = "mc-0123456789abcdef0123456789abcdef"
+
+func TestReverseSelectionRequiresMatchingCore(t *testing.T) {
+	now := time.Now().UTC()
+	view := func(id string, full bool) pathEvidence {
+		at, until := now.Add(-time.Second), now.Add(time.Second)
+		l := dashboardLink{Target: "target", Core: full, ObservedAt: &at, PathUntil: &until, Path: protocol.PathTypeDirectIPv4,
+			Confidence: protocol.ConfidenceMedium, Source: protocol.SourceObserved, Activity: protocol.ActivityActive}
+		mode := protocol.AgentModeLite
+		if full {
+			at = now.Add(-5 * time.Second)
+			l.Path, l.Confidence, mode = protocol.PathTypeDERP, protocol.ConfidenceHigh, protocol.AgentModeFull
+		}
+		return pathEvidence{link: l, binding: diagnostics.Binding{
+			Direction: diagnostics.Direction{Tailnet: "lab", Node: "source", Core: testCoreID, Peer: "target"},
+			Session:   diagnostics.Session{Agent: id, Instance: id, ID: "session"}, Mode: mode}}
+	}
+	full, lite := view("full", true), view("lite", false)
+	for _, same := range []bool{true, false} {
+		if !same {
+			lite.binding.Core = ""
+		}
+		for _, order := range [][]pathEvidence{{full, lite}, {lite, full}} {
+			got := reverseLink(order, now)
+			if got.Core != same || got.Selection == nil || got.Selection.Comparable != same ||
+				(same && got.Selection.Preferred != "full") || (!same && got.Selection.Preferred != "") {
+				t.Fatalf("same core %t: %+v", same, got.Selection)
+			}
+		}
+	}
+}
+
+func testCoreFrame(kind protocol.PathType, n uint64) full.Frame {
+	paths := make(map[protocol.PathType]protocol.PathCounters)
+	for _, path := range protocol.CorePaths() {
+		paths[path] = protocol.PathCounters{}
+	}
+	paths[protocol.PathTypeDirectIPv4] = protocol.PathCounters{TxBytes: 1<<60 + 300*n, TxPackets: 3 * n}
+	paths[protocol.PathTypeDERP] = protocol.PathCounters{RxBytes: 200 * n, RxPackets: n}
+	return full.Frame{Self: "second", Revision: ingest.FullRevision, Source: testCoreID,
+		Peers: map[string]protocol.CorePeer{"peer": {Generation: 1, Selected: kind, Paths: paths}}}
+}
+
+func TestFullPrivateEndToEnd(t *testing.T) {
+	for _, secure := range []bool{false, true} {
+		t.Run(map[bool]string{false: "A", true: "C"}[secure], func(t *testing.T) {
+			f, b := collectorFixture(t, secure)
+			token := collectorToken()
+			agent, ns := ingest.WriterIdentity(f.cfg.Namespace, "second", sha256.Sum256([]byte(token)), true)
+			writer := machinePeer("100.64.0.5", token)
+			reader := machinePeer("100.64.0.3", f.reader)
+			request := mustJSON(t, map[string]string{"value": ns.Key()})
+			decision := mustJSON(t, map[string]string{"agent_id": agent})
+			const enroll = rosterPath + "/full"
+			challenge := collectorToken()
+			proof := f.request(t, b, enroll+"/verify", mustJSON(t, map[string]string{"value": challenge}), 200, machinePeer("100.64.0.5", ""))
+			if !strings.Contains(proof.Body.String(), ingest.WriterProof(ns, "second", challenge, true)) ||
+				strings.Contains(proof.Body.String(), ingest.CollectorProof(ns, "second", challenge)) {
+				t.Fatal("mode proof")
+			}
+			f.request(t, b, rosterPath+"/request", request, 403, writer)
+			f.request(t, b, enroll+"/request", request, 200, writer)
+			at := time.Now().UTC().Add(-63 * time.Second)
+			reg, _ := collectorSample(ns, agent, "100.64.0.5", "peer", protocol.PathTypeDirectIPv4, at)
+			f.request(t, b, registerPath, mustJSON(t, reg), 401, writer)
+			f.request(t, b, approvePath, decision, 204)
+			f.request(t, b, registerPath, mustJSON(t, reg), 204, writer)
+			f.request(t, b, rosterPath, nil, 401, writer)
+			var cursor full.Cursor
+			makeBatch := func(i int, seq uint64, frame full.Frame) protocol.TelemetryBatch {
+				t.Helper()
+				_, bat := collectorSample(ns, agent, "100.64.0.5", "peer", protocol.PathTypeDirectIPv4, at.Add(time.Duration(i)*30*time.Second))
+				bat.BatchID = "frame-" + strconv.Itoa(i)
+				bat.Node.LatestDiagnostic.SnapshotID = bat.BatchID
+				bat.Node.LatestDiagnostic.MonotonicOffsetNS = int64(time.Duration(i+1) * 30 * time.Second)
+				bat.IdempotencyKey.Sequence = seq
+				if err := cursor.Attach(&bat, frame); err != nil {
+					t.Fatal(err)
+				}
+				return bat
+			}
+			base := makeBatch(0, 1, testCoreFrame(protocol.PathTypeDirectIPv4, 1))
+			frame := testCoreFrame(protocol.PathTypeDERP, 2)
+			frame.Cursor = 2
+			frame.Events = []full.Change{
+				{Peer: "peer", Sequence: 1, At: at.Add(24 * time.Second), AgeNS: int64(6 * time.Second), Previous: protocol.PathTypeDirectIPv4, Current: protocol.PathTypePeerRelay},
+				{Peer: "peer", Sequence: 2, At: at.Add(25 * time.Second), AgeNS: int64(5 * time.Second), Previous: protocol.PathTypePeerRelay, Current: protocol.PathTypeDERP},
+			}
+			middle := makeBatch(1, 2, frame)
+			frame = testCoreFrame(protocol.PathTypeDERP, 3)
+			frame.Cursor = 2
+			last := makeBatch(2, 4, frame)
+			if middle.IdempotencyKey.Sequence != 3 || len(middle.Events) != 2 {
+				t.Fatal("event sequence range")
+			}
+			web := webPrefix + "collectors/" + agent
+			load := func() LinkHistory {
+				t.Helper()
+				w := f.request(t, b, web+"/links/peer/history", nil, 200)
+				var h LinkHistory
+				if err := json.Unmarshal(w.Body.Bytes(), &h); err != nil || h.Traffic == nil || strings.Contains(w.Body.String(), testCoreID) ||
+					strings.Contains(w.Body.String(), token) || strings.Contains(w.Body.String(), "same-session") {
+					t.Fatalf("unsafe/missing history: %v", err)
+				}
+				return h
+			}
+			push := func(bat protocol.TelemetryBatch, want int) protocol.BatchAck {
+				t.Helper()
+				w := f.request(t, b, ingestPath, mustJSON(t, bat), want, writer)
+				var ack protocol.BatchAck
+				if want == 200 && json.Unmarshal(w.Body.Bytes(), &ack) != nil {
+					t.Fatal("malformed ack")
+				}
+				return ack
+			}
+			push(base, 200)
+			push(last, 200)
+			if h := load(); h.Samples != 2 || len(h.Traffic.Paths) != 0 || h.Traffic.Breaks != 1 {
+				t.Fatalf("gap not respected: %+v", h.Traffic)
+			}
+			if ack := push(middle, 200); ack.AcceptedCount != 2 || ack.AckedThroughSeq != 3 {
+				t.Fatal("missing accepted events")
+			}
+			if ack := push(middle, 200); ack.DuplicateCount != 2 || ack.AcceptedCount != 0 {
+				t.Fatal("duplicate event ACK")
+			}
+			overlap := base
+			overlap.IdempotencyKey.Sequence = 2
+			push(overlap, 409)
+			h := load()
+			// The events happened before the next snapshot. Limit by event
+			// time, even when only the first change falls in the window.
+			for offset, expected := range map[int]int{23: 0, 24: 1, 26: 2} {
+				end := at.Add(time.Duration(offset) * time.Second)
+				past, err := f.db.HistoryRange(t.Context(), ns, agent, "peer", end.Add(-time.Hour), end, time.Now().UTC())
+				if err != nil || past.Traffic == nil || len(past.Traffic.Events) != expected || len(past.Traffic.Paths) != 0 {
+					t.Fatalf("event boundary at %ds: %+v, %v", offset, past.Traffic, err)
+				}
+			}
+			if h.Samples != 3 || h.Traffic.Intervals != 2 || h.Traffic.CoveredMS != 60000 || len(h.Traffic.Paths) != 4 ||
+				h.Traffic.Paths[0].TxBytes != 600 || h.Traffic.Paths[3].RxBytes != 400 || h.Traffic.Paths[3].RxPackets != 2 ||
+				len(h.Traffic.Events) != 2 || h.Traffic.Events[0].Event != protocol.EventPathDegraded || h.Traffic.Events[1].Current != protocol.PathTypeDERP {
+				t.Fatalf("late batch or uint64 precision: %+v", h.Traffic)
+			}
+			raw := f.request(t, b, rosterPath+"/"+agent+"/links/peer/history", nil, 200, reader)
+			if !strings.Contains(raw.Body.String(), `"tx_bytes":"600"`) {
+				t.Fatal("precision not preserved on wire")
+			}
+			bad := last
+			bad.Node.CoreRef = testCoreID
+			push(bad, 400)
+			bad = last
+			bad.Node.AgentMode = protocol.AgentModeLite
+			push(bad, 400)
+			bad = middle
+			bad.Events[0].ReasonCode = "guessed"
+			push(bad, 400)
+			// The same node must acquire a separate Lite grant. Neither its
+			// credential nor its counters can stand in for the other writer.
+			liteToken := collectorToken()
+			other, liteNS := ingest.CollectorIdentity(f.cfg.Namespace, "second", sha256.Sum256([]byte(liteToken)))
+			lw := machinePeer("100.64.0.5", liteToken)
+			f.request(t, b, rosterPath+"/request", mustJSON(t, map[string]string{"value": liteNS.Key()}), 200, lw)
+			f.request(t, b, approvePath, mustJSON(t, map[string]string{"agent_id": other}), 204)
+			lreg, lb := collectorSample(liteNS, other, "100.64.0.5", "peer", protocol.PathTypeDirectIPv4, at.Add(time.Minute))
+			lb.Node.OS, lb.Node.CoreRef = "linux", testCoreID
+			f.request(t, b, registerPath, mustJSON(t, lreg), 204, lw)
+			f.request(t, b, ingestPath, mustJSON(t, last), 409, lw)
+			f.request(t, b, ingestPath, mustJSON(t, lb), 200, lw)
+			w := f.request(t, b, web+"/snapshot", nil, 200)
+			var v dashboardView
+			if json.Unmarshal(w.Body.Bytes(), &v) != nil || strings.Contains(w.Body.String(), testCoreID) || v.Roster == nil ||
+				len(v.Roster.Sources) != 3 || v.Collector == nil || v.Collector.Mode != protocol.AgentModeFull || len(v.Links) != 2 ||
+				!v.Collector.SampledAt.Equal(last.SentAt) || !v.Links[1].Core || v.Links[1].Path != protocol.PathTypeDERP {
+				t.Fatal("Full projection lost current state or exposed core information")
+			}
+			s := v.Links[1].Selection
+			if s == nil || s.Preferred != agent || !s.Comparable || s.Outcome != protocol.ArbitrationConflict || len(s.Observations) != 2 {
+				t.Fatalf("same core selection: %+v", s)
+			}
+			liteWeb := webPrefix + "collectors/" + other
+			if w := f.request(t, b, liteWeb+"/links/peer/history", nil, 200); strings.Contains(w.Body.String(), `"traffic"`) {
+				t.Fatal("counters escaped source")
+			}
+			public := f.cfg
+			public.liteOnly = true
+			pv, err := sourceSnapshot(t.Context(), f.db, public, other, time.Now, false)
+			if err != nil || len(pv.Roster.Sources) != 2 || len(pv.Links) != 2 || pv.Links[1].Selection != nil {
+				t.Fatal("Full leaked into public roster")
+			}
+			f.request(t, b, revokePath, decision, 204)
+			f.request(t, b, ingestPath, mustJSON(t, last), 401, writer)
+			f.request(t, b, web+"/snapshot", nil, 404)
+			f.request(t, b, ingestPath, mustJSON(t, lb), 200, lw)
+			f.request(t, b, liteWeb+"/snapshot", nil, 200)
+		})
+	}
+}
+
+func TestFullPathArbitration(t *testing.T) {
+	f, b := collectorFixture(t, false)
+	const address = "100.64.0.5"
+	var liteWeb string
+	now := time.Now().UTC()
+	for _, isFull := range []bool{false, true} {
+		token := collectorToken()
+		agent, ns := ingest.WriterIdentity(f.cfg.Namespace, "second", sha256.Sum256([]byte(token)), isFull)
+		var writer func(*http.Request) = machinePeer(address, token)
+		path, at := rosterPath, now.Add(-time.Second)
+		if isFull {
+			path += "/full"
+			at = now.Add(-2 * time.Minute)
+		} else {
+			liteWeb = webPrefix + "collectors/" + agent
+		}
+		f.request(t, b, path+"/request", mustJSON(t, map[string]string{"value": ns.Key()}), 200, writer)
+		f.request(t, b, approvePath, mustJSON(t, map[string]string{"agent_id": agent}), 204)
+		reg, bat := collectorSample(ns, agent, address, "peer", protocol.PathTypeDirectIPv4, at)
+		f.request(t, b, registerPath, mustJSON(t, reg), 204, writer)
+		if isFull {
+			var c full.Cursor
+			if err := c.Attach(&bat, testCoreFrame(protocol.PathTypeDERP, 1)); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			bat.Node.CoreRef, bat.Node.OS = testCoreID, "linux"
+		}
+		f.request(t, b, ingestPath, mustJSON(t, bat), 200, writer)
+	}
+	w := f.request(t, b, liteWeb+"/snapshot", nil, 200)
+	var v dashboardView
+	if json.Unmarshal(w.Body.Bytes(), &v) != nil || len(v.Links) != 2 {
+		t.Fatal("missing link")
+	}
+	s := v.Links[1].Selection
+	if s == nil || !s.Comparable || s.Outcome != protocol.ArbitrationSingleObserved || s.Preferred != v.Collector.AgentID {
+		t.Fatalf("stale core superseded Lite: %+v", s)
+	}
+}

@@ -1,5 +1,7 @@
 # Tailnet Observer 私网监控面板
 
+私网 Full 在链路详情中区分路径选择、切换记录、有效计数区间及缺口。同一设备的两份新鲜快照只计一次覆盖。同源观测冲突保留两份证据。公网只读入口仅投影 Lite。
+
 Phase 2 首批页面使用 Vue 3、TypeScript、Vite 和 ECharts。依据 [PRD](../PRD.md)
 D06、T1、T11、T35、T37、T40、T54、T67、AT04、AT05、AT27、G07 及
 [ADR-0012](../docs/adr/0012-private-dashboard.md)。安装与首次登录见
@@ -31,7 +33,7 @@ D06、T1、T11、T35、T37、T40、T54、T67、AT04、AT05、AT27、G07 及
 反向未观测，不能计算非对称路径、实际流量或缺失的 RTT。见[操作说明](../docs/PRIVATE-RUNTIME.md#链路拓扑和方向矩阵)。
 
 按 T2、T35、T54、T66、T78 和 [ADR-0016](../docs/adr/0016-private-collectors.md)，
-`#collectors` 提供只写 Lite 接入命令下载、申请审批、撤销和上报状态。切换视角会清空旧快照和历史。
+`#collectors` 提供只写 Lite 和 [Linux Full](../docs/PHASE3A-FULL.md) 的接入命令下载、可选文本、申请审批、撤销和上报状态。切换视角会清空旧快照和历史。
 每个视角独立显示可见集合与覆盖率，反向证据必须来自对端自己的快照。两个方向可分别点开历史。
 已授权但未登记、未首报、样本过期和采集器失联分别显示。未接入本服务不能证明设备未安装软件。
 详见[多采集器接入](../docs/PRIVATE-RUNTIME.md#多采集器接入)。

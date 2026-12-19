@@ -60,7 +60,7 @@ const monitor = computed(() => v.value.nodes.find(n => n.link?.observer_server))
         </ul>
       </div>
       <div class="chart-note"><CircleHelp/>
-        <span v-if="v.active.length">Lite → 业务对端，按本次选定路径计数。无法确认的中继归入未知。</span>
+        <span v-if="v.active.length">{{ v.mode }} → 业务对端，按本次选定路径计数。无法确认的中继归入未知。</span>
         <span v-else>暂无可统计的活跃业务链路。空闲和监控链路未计入。</span>
       </div>
     </section>
@@ -72,7 +72,7 @@ const monitor = computed(() => v.value.nodes.find(n => n.link?.observer_server))
       <template v-if="v.c">
         <a class="source" :href="nodeUrl(v.c.node_id)">
           <span class="icon-tile"><Laptop/></span>
-          <div><strong>{{ v.collectorName }}</strong><p>Lite · {{ v.c.os || '系统未知' }} · 被动采集</p></div>
+          <div><strong>{{ v.collectorName }}</strong><p>{{ v.mode }} · {{ v.c.os || '系统未知' }} · 被动采集</p></div>
           <NodeStatus :node="v.nodes[0]!"/><ChevronRight/>
         </a>
         <dl class="status-lines">
@@ -82,7 +82,7 @@ const monitor = computed(() => v.value.nodes.find(n => n.link?.observer_server))
           <div><dt><Unplug/>DERP Manager</dt><dd class="subtle">未接入</dd></div>
         </dl>
       </template>
-      <div v-else class="empty"><Radio/>等待 Lite 注册</div>
+      <div v-else class="empty"><Radio/>等待采集器注册</div>
     </section>
   </div>
   <section class="panel preview">

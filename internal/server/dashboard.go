@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/molicherry/Tailnet-Observer/internal/diagnostics"
+	"github.com/molicherry/Tailnet-Observer/internal/ingest"
 	"github.com/molicherry/Tailnet-Observer/internal/storage"
 	"github.com/molicherry/Tailnet-Observer/pkg/protocol"
 )
@@ -34,6 +35,7 @@ func (v dashboardView) diagnose() diagnostics.Report {
 
 type dashboardCollector struct {
 	dashboardPresence
+	Mode           protocol.AgentMode          `json:"mode"`
 	AgentID        string                      `json:"agent_id"`
 	InstanceID     string                      `json:"instance_id"`
 	NodeID         string                      `json:"node_id"`
@@ -51,6 +53,8 @@ type dashboardCollector struct {
 
 type dashboardLink struct {
 	dashboardPresence
+	Selection      *SelectionView            `json:"selection,omitempty"`
+	Core           bool                      `json:"core,omitempty"`
 	Target         string                    `json:"target"`
 	IPs            []string                  `json:"ips"`
 	ObserverServer bool                      `json:"observer_server"`
@@ -105,11 +109,12 @@ func projectSnapshot(nodes []storage.Node, cfg PrivateConfig, now time.Time) (da
 		}
 		c := &dashboardCollector{AgentID: n.AgentID, InstanceID: n.InstanceID, NodeID: n.NodeID, IPs: []string{}, Lifecycle: protocol.LifecycleUnknown}
 		v.Collector = c
+		c.Mode = ingest.WriterMode(n.AgentID)
 		s := n.Snapshot
 		if s == nil || n.ReceivedAt == nil {
 			break
 		}
-		if s.AgentMode != protocol.AgentModeLite || s.Binding.TailnetID != ns.TailnetID || s.Binding.NodeID != n.NodeID {
+		if s.AgentMode != c.Mode || (s.AgentMode == protocol.AgentModeFull) != (s.Core != nil) || s.Binding.TailnetID != ns.TailnetID || s.Binding.NodeID != n.NodeID {
 			return dashboardView{}, errors.New("unexpected dashboard source")
 		}
 		c.Hostname, c.OS, c.ReceivedAt, c.CanReadPath = s.Hostname, s.OS, n.ReceivedAt, s.Capabilities.CanReadPathKind
@@ -135,6 +140,7 @@ func projectSnapshot(nodes []storage.Node, cfg PrivateConfig, now time.Time) (da
 		c.dashboardPresence = projectPresence(s.Presence, fresh)
 		for _, p := range s.Peers {
 			l := dashboardLink{Target: p.PeerNodeID, IPs: append([]string{}, p.PeerTailnetIPs...),
+				Core:              s.AgentMode == protocol.AgentModeFull,
 				dashboardPresence: projectPresence(p.Presence, fresh),
 				ObserverServer:    p.PeerNodeID == ns.ServerNodeID, Activity: protocol.ActivityUnknown,
 				Path: protocol.PathTypeUnknown, Source: protocol.SourceUnknown, Confidence: protocol.ConfidenceUnknown}

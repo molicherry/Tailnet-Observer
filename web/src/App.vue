@@ -2,7 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, shallowRef } from 'vue'
 import { AlertTriangle, ArrowLeft, ChevronRight, CircleHelp, LayoutDashboard, LogOut, Monitor, Network, Radio, RefreshCw, Server, ShieldCheck, WifiOff, X } from '@lucide/vue'
 import { ApiError, request, sourceRoute, type Decision, type Session } from './api'
-import { project, sourceState, timeText, type Snapshot, type Source } from './model'
+import { modeName, project, sourceState, timeText, type Snapshot, type Source } from './model'
 import SignIn from './SignIn.vue'
 import Overview from './Overview.vue'
 import Nodes from './Nodes.vue'
@@ -186,7 +186,7 @@ function chooseSource(event: Event) {
 }
 
 async function decide(action: Decision, agent: string) {
-  if (readOnly.value || !session.value || !signedIn.value || deciding.value || !/^lc-[a-f0-9]{32}$/.test(agent)) return
+  if (readOnly.value || !session.value || !signedIn.value || deciding.value || !/^[lf]c-[a-f0-9]{32}$/.test(agent)) return
   const active = ++epoch
   pendingRead?.abort()
   deciding.value = true
@@ -197,7 +197,8 @@ async function decide(action: Decision, agent: string) {
     await request(`collectors/${action}`, session.value.csrf, { agent_id: agent })
     if (active !== epoch) return
     revoked = action === 'revoke'
-    decisionMessage.value = { approve: '已批准。新设备运行 lite-run 后可独立上报。', deny: '已拒绝申请。', revoke: '已撤销上报权限。' }[action]
+    const run = agent.startsWith('fc-') ? 'full-run' : 'lite-run'
+    decisionMessage.value = { approve: '已批准。新设备运行 ' + run + ' 后可独立上报。', deny: '已拒绝申请。', revoke: '已撤销上报权限。' }[action]
   } catch (err) {
     if (active !== epoch) return
     const code = err instanceof ApiError ? err.status : 0
@@ -341,7 +342,7 @@ onUnmounted(() => {
         <div v-if="page !== 'collectors' && sources.length > 1 && activeSource" class="source-bar">
           <label><Radio/>采集视角
             <select aria-label="采集视角" :value="activeSource.agent_id" :disabled="deciding" @change="chooseSource">
-              <option v-for="s in sources" :key="s.agent_id" :value="s.agent_id">{{ s.machine_name ? s.machine_name + ' · ' : '' }}{{ s.node_id }}{{ s.primary ? '（主）' : '' }}</option>
+              <option v-for="s in sources" :key="s.agent_id" :value="s.agent_id">{{ modeName(s) }} · {{ s.machine_name ? s.machine_name + ' · ' : '' }}{{ s.node_id }}{{ s.primary ? '（主）' : '' }}</option>
             </select>
           </label>
           <span>{{ sourceState(activeSource, view.now) }}</span>
@@ -361,15 +362,16 @@ onUnmounted(() => {
         {{ loading ? '正在读取节点和链路…' : '暂时无法读取快照' }}
         <button class="text-link" v-if="!loading && selected" @click="changeSource('')">返回主采集器</button>
       </div>
-      <footer>Observer Lite <ChevronRight/> 被动采集 <span class="divider"></span> 时间按浏览器本地时区显示</footer>
+      <footer>Observer {{ modeName(activeSource) }} <ChevronRight/> 被动采集 <span class="divider"></span> 时间按浏览器本地时区显示</footer>
     </main>
     <dialog ref="help" aria-labelledby="private-title">
       <div class="panel-head"><h2 id="private-title">{{ readOnly ? '公网只读访问说明' : '私网访问说明' }}</h2><button class="icon-button" aria-label="关闭" @click="help?.close()"><X/></button></div>
       <p v-if="readOnly">当前经 Tunnel 访问。此账号仅可查看监控数据。请在受信任的私网入口批准或撤销采集器。</p>
       <p v-else-if="secure">方案 C 使用 Tailnet 内的 HTTPS。请核对域名、证书及私网连接。</p>
       <p v-else>方案 A 通过 WireGuard 保护私网传输。HTTP 没有独立的应用层 TLS 身份验证，Cookie 不带 Secure 属性。请仅从可信设备访问并确认目标地址和 Tailnet 连接。</p>
-      <p>会话 30 分钟后到期。页面每 15 秒读取一次数据库，Lite 每 30 秒采样。刷新不会触发网络探测。</p>
-      <p>每个视角展示对应 Lite 看见的设备和选定路径。反向链路来自对端自己的上报。仅对端表示当前服务没有该设备的本机注册记录，无法判断设备是否安装软件。在线状态独立于流量活动和密钥到期时间。快照过期后，节点状态显示未知。</p>
+      <p>会话 30 分钟后到期。页面每 15 秒读取一次数据库，采集器每 30 秒采样。刷新不会触发网络探测。</p>
+      <p>每个视角展示该采集器看见的设备和选定路径。反向链路来自对端自己的上报。仅对端表示当前服务没有该设备的本机注册记录，无法判断设备是否安装软件。在线状态独立于流量活动和密钥到期时间。快照过期后，节点状态显示未知。</p>
+      <p v-if="!readOnly">同一节点可有独立的 Lite 和 Full 视角。Full 的路径流量和切换事件见链路详情。两个采集器的流量不会相加。</p>
       <p><a class="text-link" href="/licenses.txt" rel="noopener" target="_blank">前端依赖许可</a> · <a class="text-link" href="/notices.txt" rel="noopener" target="_blank">第三方声明</a></p>
     </dialog>
   </div>

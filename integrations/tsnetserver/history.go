@@ -63,7 +63,8 @@ func historyFor(ctx context.Context, policy sdk.DialPolicyConfig, c liteCredenti
 	}
 	var r server.LinkHistory
 	suffix, width := filter.parameters()
-	if !readPinnedJSON(ctx, policy, c.Token, sel.prefix+"links/"+peer+"/history"+suffix, 200, &r) || !validHistoryRange(r, sel.ns, peer, filter) {
+	if !readPinnedJSON(ctx, policy, c.Token, sel.prefix+"links/"+peer+"/history"+suffix, 200, &r) ||
+		!validHistoryRange(r, sel.ns, peer, filter) || !validTraffic(r, sel.full) {
 		return errors.New("cannot confirm the paired link history. Check the server version, current peer visibility and reader permissions")
 	}
 	kind := "peer"
@@ -73,7 +74,45 @@ func historyFor(ctx context.Context, policy sdk.DialPolicyConfig, c liteCredenti
 	_, err := fmt.Printf("%dh, outbound %s link, through %s. Samples %d, covered %s, known active %s, changes %d, excluded %d, limited %t.\n",
 		width/time.Hour, kind, r.End.UTC().Format(time.RFC3339), r.Samples, width-time.Duration(r.Totals[history.Gap])*time.Millisecond,
 		time.Duration(r.Totals.KnownMS())*time.Millisecond, r.ChangeCount, r.Excluded, r.Limited)
+	if t := r.Traffic; err == nil && t != nil {
+		_, err = fmt.Printf("Full encrypted traffic: %d complete intervals (%s), %d breaks, %d resets. Selection events %d, gaps %d, limited %t.\n",
+			t.Intervals, time.Duration(t.CoveredMS)*time.Millisecond, t.Breaks, t.Resets, len(t.Events), t.EventGaps, t.EventsLimited)
+		if err == nil && t.Intervals == 0 {
+			_, err = fmt.Println("Traffic unknown. No continuous counter interval.")
+		}
+		for _, p := range t.Paths {
+			if err != nil {
+				break
+			}
+			_, err = fmt.Printf("%s  TX %d bytes / %d packets  RX %d bytes / %d packets\n", p.Path, p.TxBytes, p.TxPackets, p.RxBytes, p.RxPackets)
+		}
+	}
 	return err
+}
+
+func validTraffic(r server.LinkHistory, full bool) bool {
+	t := r.Traffic
+	if !full || r.Aggregated {
+		return t == nil
+	}
+	if t == nil || t.Intervals < 0 || t.Intervals > r.Samples || t.Breaks < 0 || t.Breaks > history.MaxWeekSamples || t.Resets < 0 || t.Resets > t.Breaks ||
+		t.EventGaps < 0 || t.EventGaps > history.MaxWeekSamples || t.CoveredMS < 0 || t.CoveredMS > r.End.Sub(r.Start).Milliseconds() || len(t.Events) > history.MaxChanges ||
+		(t.Intervals == 0 && (len(t.Paths) != 0 || t.CoveredMS != 0)) || (t.Intervals != 0 && len(t.Paths) != len(protocol.CorePaths())) {
+		return false
+	}
+	for i, p := range t.Paths {
+		if p.Path != protocol.CorePaths()[i] {
+			return false
+		}
+	}
+	for _, e := range t.Events {
+		kind, _ := protocol.SelectionChange(e.Previous, e.Current, e.Event == protocol.EventPathSelected)
+		if !e.Previous.IsValid() || !e.Current.IsValid() || e.Previous == e.Current || e.Previous == protocol.PathTypeMixed || e.Current == protocol.PathTypeMixed ||
+			e.At.Before(r.Start) || e.At.After(r.End) || e.Event != kind {
+			return false
+		}
+	}
+	return true
 }
 
 func expectedHistory(r server.LinkHistory, ns protocol.NamespaceBinding, peer string) bool {

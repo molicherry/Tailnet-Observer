@@ -1,6 +1,7 @@
 # UPSTREAM.md — 上游补丁链、固定版本与合规矩阵
 
-> 状态：Phase 0 准备中（具体 commit 将在 Phase 0 实测冻结）  
+> 上游版本见下表，Linux Full 第二个补丁进入开发验证。
+>
 > 权威依据：[PRD.md](../PRD.md)（`T27`、`T41`、`T55`、`T56`；第 7.5、11.4 节）
 
 ---
@@ -18,6 +19,16 @@
 | 驱动预编译二进制 | `wintun.net` | Windows Full 复用微软 WHQL 签名的 `wintun.dll` | `TBD (G04 Windows 实机验证)` |
 
 ---
+
+### 1.1 Linux Full 补丁顺序（G01、T18、T23、T24、T26、T27）
+
+[构建器](../scripts/build-linux-full/main.go) 核对 `tailscale.com@v1.106.4` 的 Go 模块内容摘要，
+在一次性目录依次检查并应用 [0001](../upstream/tailscale/0001-magicsock-observer-hooks.patch) 和
+[0002](../upstream/tailscale/0002-linux-full-localapi.patch)。0001 计数 MagicSock 收发，
+0002 增加按实例隔离的选路日志，只有 `observer_full` 构建才注册本机只读投影。
+不向 MetaCubeX、Mihomo 或 FlClash 补丁链传播。更新上游时须同步核对真实 revision、模块摘要、
+构建版本、协议允许列表及测试。重放和退回步骤见 [Phase 3A](PHASE3A-FULL.md)。
+开发包附上游许可、专利声明、Go 许可和组件清单，正式发行前须另行完成第三方分发审核。
 
 ## 2. 开源许可证与分发义务核对（`T55`, `T56`）
 

@@ -14,7 +14,7 @@ import (
 	"github.com/molicherry/Tailnet-Observer/pkg/sdk"
 )
 
-// Report submits one snapshot. A retry must pass the same batch (including
+// Report submits one collector batch. A retry must pass the same batch (including
 // BatchID, sequence and snapshot). Only the SDK refreshes transport timestamps.
 // The host must supply an instance-bound dialer and an independent peer check.
 func Report(ctx context.Context, policy sdk.DialPolicyConfig, token protocol.SecretString, batch protocol.TelemetryBatch) (protocol.BatchAck, error) {
@@ -26,7 +26,7 @@ func Report(ctx context.Context, policy sdk.DialPolicyConfig, token protocol.Sec
 	}
 	if ingest.Target(ns) == nil || policy.VerifyTailnetPeer == nil || !token.IsSet() || batch.TargetNamespaceKey != ns.Key() ||
 		batch.Validate() != nil || !ingest.ValidBatchForChannel(&batch, policy.TransportMode) {
-		return empty, errors.New("invalid Lite report or target binding")
+		return empty, errors.New("invalid collector report or target binding")
 	}
 	client, err := sdk.NewVerifiedHTTPClient(policy)
 	if err != nil {
@@ -88,8 +88,10 @@ func uploadSnapshot(ctx context.Context, client *sdk.VerifiedHTTPClient, token p
 	}
 	if ack.SchemaVersion != batch.SchemaVersion || ack.IdempotencyKey != batch.IdempotencyKey ||
 		ack.BatchID != batch.BatchID || ack.AckedThroughSeq != batch.IdempotencyKey.Sequence ||
-		ack.ConflictCount != 0 || ack.AcceptedCount != 0 || ack.DuplicateCount != 0 || ack.QuarantinedCount != 0 {
-		return empty, errors.New("server did not confirm this Lite snapshot")
+		ack.ConflictCount != 0 || ack.AcceptedCount < 0 || ack.DuplicateCount < 0 || ack.QuarantinedCount < 0 ||
+		ack.AcceptedCount > len(batch.Events) || ack.DuplicateCount > len(batch.Events) ||
+		ack.QuarantinedCount > len(batch.Events) || ack.AcceptedCount+ack.DuplicateCount+ack.QuarantinedCount != len(batch.Events) {
+		return empty, errors.New("server did not confirm this collector batch")
 	}
 	return ack, nil
 }

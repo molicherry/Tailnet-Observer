@@ -23,6 +23,7 @@ import (
 // PrivateConfig is supplied by the trusted listener, never decoded from a request.
 // A grant is valid for exactly one agent instance and one server target.
 type PrivateConfig struct {
+	liteOnly                  bool // public read projection cannot select private Full sources
 	WhoIs                     func(context.Context, string) (nodeID string, err error)
 	Namespace                 protocol.NamespaceBinding
 	AgentID, ReaderNodeID     string
@@ -49,7 +50,7 @@ func NewPrivateHandler(db *storage.Store, cfg PrivateConfig) (http.Handler, erro
 	empty := sha256.Sum256(nil)
 	target := ingest.Target(cfg.Namespace)
 	if db == nil || cfg.WhoIs == nil || target == nil ||
-		!ingest.ValidID(cfg.AgentID) || !ingest.ValidID(cfg.ReaderNodeID) ||
+		!ingest.ValidID(cfg.AgentID) || ingest.FullCollector(cfg.AgentID) || !ingest.ValidID(cfg.ReaderNodeID) ||
 		cfg.AgentDigest == cfg.ReaderDigest || cfg.AgentDigest == zero || cfg.ReaderDigest == zero ||
 		cfg.AgentDigest == empty || cfg.ReaderDigest == empty {
 		return nil, errors.New("invalid private listener configuration")
@@ -76,6 +77,8 @@ func NewPrivateHandler(db *storage.Store, cfg PrivateConfig) (http.Handler, erro
 	if cfg.Collectors != nil {
 		mux.HandleFunc("POST /api/v1/collectors/verify", api.enroll)
 		mux.HandleFunc("POST /api/v1/collectors/request", api.enroll)
+		mux.HandleFunc("POST /api/v1/collectors/full/verify", api.enroll)
+		mux.HandleFunc("POST /api/v1/collectors/full/request", api.enroll)
 		mux.HandleFunc("GET /api/v1/collectors", api.collectors)
 		mux.HandleFunc("GET /api/v1/collectors/{agent}/links", api.currentLinks)
 		mux.HandleFunc("GET /api/v1/collectors/{agent}/topology", api.currentLinks)
@@ -160,6 +163,10 @@ type uploadBudget struct {
 }
 
 func (a *uploadBudget) allowAgentUpload(agent string, now time.Time) bool {
+	return a.consume(agent, now, 1)
+}
+
+func (a *uploadBudget) consume(agent string, now time.Time, units int) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	const rate = protocol.MaxAgentEventsPerSec
@@ -178,10 +185,10 @@ func (a *uploadBudget) allowAgentUpload(agent string, now time.Time) bool {
 		b.available = min(rate, b.available+now.Sub(b.last).Seconds()*rate)
 		b.last = now
 	}
-	if b.available < 1 {
+	if units < 1 || b.available < float64(units) {
 		return false
 	}
-	b.available--
+	b.available -= float64(units)
 	a.uploads[agent] = b
 	return true
 }
@@ -232,8 +239,13 @@ func submitSnapshot(w http.ResponseWriter, r *http.Request, db *storage.Store, l
 		writeError(w, storage.ErrConflict)
 		return
 	}
-	if !ingest.ValidBatchForChannel(b, ns.Channel) {
-		http.Error(w, "invalid Lite snapshot", http.StatusBadRequest)
+	if !ingest.ValidBatchForChannel(b, ns.Channel) || ((ingest.FullCollector(writer.agent) || b.Node.CoreRef != "") && (writer.access == nil || authorized != nil)) {
+		http.Error(w, "invalid collector snapshot", http.StatusBadRequest)
+		return
+	}
+	if len(b.Events) > 1 && !limit.consume(writer.agent, time.Now(), len(b.Events)-1) {
+		w.Header().Set("Retry-After", "1")
+		http.Error(w, "slow down", http.StatusTooManyRequests)
 		return
 	}
 	var ack protocol.BatchAck

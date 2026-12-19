@@ -46,6 +46,8 @@ func run(ctx context.Context, args []string) (err error) {
 			return initOriginWeb(ctx, args[1], args[2], args[3])
 		case "lite-join":
 			return joinLite(ctx, args[1], args[2:])
+		case "full-join", "full-run", "full-check", "full-inspect":
+			return fullCommand(ctx, args)
 		case "collector-list", "collector-target", "collector-approve", "collector-deny", "collector-revoke":
 			return manageCollectors(ctx, args)
 		case "web-approve":
@@ -71,6 +73,9 @@ func run(ctx context.Context, args []string) (err error) {
 			}
 			return initLite(ctx, args[1], opts)
 		case "lite-run", "lite-status", "lite-check", "lite-web", "lite-history", "lite-links", "lite-collectors", "doctor", "lite-diagnostics":
+			if args[0] == "lite-run" && len(args) == 3 && args[2] == "--match-core" {
+				return fullCommand(ctx, []string{"lite-core-run", args[1]})
+			}
 			argument, source := "", ""
 			if args[0] == "lite-run" && len(args) == 4 && args[2] == "--public-fallback" && protocol.ValidTunnelHost(args[3]) {
 				argument = args[3]
@@ -160,7 +165,8 @@ func run(ctx context.Context, args []string) (err error) {
 	withOrigins := len(args) == 3 && args[2] == "--origins"
 	if len(args) == 0 || args[0] != "serve" || len(args) != 2 && !withOrigins {
 		return errors.New("usage: server-init or lite-init ABSOLUTE_DIR [--https DOMAIN [--ipv6]] | lite-auto ABSOLUTE_DIR PLUGIN_DIR SERVER_ID NAME SHA256 | " +
-			"serve ABSOLUTE_DIR [--origins] | origin-web-init ABSOLUTE_DIR HOST USERNAME | lite-run ABSOLUTE_DIR [--public-fallback HOST] | lite-status or lite-check or lite-web ABSOLUTE_DIR | lite-join ABSOLUTE_DIR SERVER_IP SERVER_NODE_ID TAILNET_ID [--https DOMAIN] | " +
+			"serve ABSOLUTE_DIR [--origins] | origin-web-init ABSOLUTE_DIR HOST USERNAME | lite-run ABSOLUTE_DIR [--public-fallback HOST | --match-core] | lite-status or lite-check or lite-web ABSOLUTE_DIR | lite-join ABSOLUTE_DIR SERVER_IP SERVER_NODE_ID TAILNET_ID [--https DOMAIN] | " +
+			"Linux full-join ABSOLUTE_DIR SERVER_IP SERVER_NODE_ID TAILNET_ID [--https DOMAIN] | full-run or full-check ABSOLUTE_DIR | full-inspect NODE_ID TAILNET_ID | " +
 			"doctor ABSOLUTE_DIR [--browser-dns] | lite-diagnostics ABSOLUTE_DIR [--source AGENT_ID] | " +
 			"lite-collectors ABSOLUTE_DIR [--list] | lite-history ABSOLUTE_DIR [PEER_ID] [--week | --range FROM TO] [--source AGENT_ID] | lite-links ABSOLUTE_DIR [--list] [--source AGENT_ID] | " +
 			"collector-list or collector-target ABSOLUTE_DIR | collector-approve or collector-deny or collector-revoke ABSOLUTE_DIR COLLECTOR_ID | " +

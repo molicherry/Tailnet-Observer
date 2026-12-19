@@ -1,5 +1,13 @@
 # TESTING.md — 测试策略、性能基准与发布准入规范
 
+## Phase 3A Linux Full 定向回归
+
+依 [ADR-0021](adr/0021-linux-full-telemetry.md) 和 [验证方案](PHASE3A-FULL.md)，分别执行根模块、
+独立 Go 模块、上游补丁、Web 与浏览器测试。在根目录运行 `go run -mod=readonly ./scripts/build-linux-full -race`，
+再运行 `go test -mod=readonly -count=1 -tags=integration ./scripts/build-linux-full` 核实实际 ZIP。
+[本地记录](../test/phase3a/LOCAL-2026-12-14.md) 仅覆盖开发环境。AT01–AT06、AT12、AT14、AT24、AT30
+须按对应范围保留实机、对照、迁移和故障记录，继续使用下文第 3 节性能门槛。
+
 ## Phase 2 定向回归
 
 T17、T40、T53、T76、AT13、AT23 的本机回归执行

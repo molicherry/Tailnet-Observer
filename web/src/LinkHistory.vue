@@ -5,6 +5,7 @@ import { ApiError, request, sourceRoute } from './api'
 import { day, hour, duration, label, metrics, series, validReport, type HistoryReport } from './history'
 import { timeText, type Link } from './model'
 import HistoryTrend from './HistoryTrend.vue'
+import CoreTraffic from './CoreTraffic.vue'
 
 const props = defineProps<{ source: string; agent: string; sourceName: string; targetName: string; link: Link; refreshed: string }>()
 const emit = defineEmits<{ unauthorized: [] }>()
@@ -25,7 +26,7 @@ const until = ref(inputTime(latest.value))
 const rangeError = ref('')
 const period = computed(() => range.value === 'day' ? '24 小时' : range.value === 'week' ? '7 天' : '自定义')
 const width = computed(() => range.value === 'day' ? day : range.value === 'week' ? 7 * day : range.value.until - range.value.from)
-const totals = computed(() => metrics(report.value?.totals_ms ?? {}, width.value))
+const totals = computed(() => metrics(report.value?.totals_ms ?? {}, width.value, props.link.core))
 function selectRange(next: Range) {
   custom.value = typeof next !== 'string'
   rangeError.value = ''
@@ -114,7 +115,7 @@ onUnmounted(() => current?.abort())
     <p v-if="!report && busy" class="history-message" role="status">正在读取单侧记录…</p>
     <template v-if="report">
       <div class="history-context">
-        <span>{{ link.observer_server ? '监控链路' : '业务链路' }} · Lite 单侧采样</span>
+        <span>{{ link.observer_server ? '监控链路' : '业务链路' }} · {{ link.core ? 'Full' : 'Lite' }} 单侧采样</span>
         <span class="history-endpoints">{{ sourceName }} <ArrowRight/> {{ targetName }}</span>
         <span>{{ timeText(report.start, true) }} – {{ timeText(report.end, true) }}</span>
       </div>
@@ -132,7 +133,7 @@ onUnmounted(() => current?.abort())
         <div><dt>{{ period }}覆盖率</dt><dd>{{ totals.coverage }}</dd><span>连续观测 <span>{{ duration(totals.covered || undefined) }}</span></span></div>
         <div><dt>活跃路径已知比例</dt><dd>{{ totals.knownShare }}</dd><span>活跃 <span>{{ duration(totals.active || undefined) }}</span></span></div>
         <div><dt>直连时间占比</dt><dd>{{ totals.directShare }}</dd><span>已知活跃 <span>{{ duration(totals.known || undefined) }}</span></span></div>
-        <div><dt>DERP 时间占比</dt><dd>{{ totals.derpShare }}</dd><span>Lite <span>无法确认 DERP</span></span></div>
+        <div><dt>DERP 时间占比</dt><dd>{{ totals.derpShare }}</dd><span v-if="link.core">已知活跃时长内</span><span v-else>Lite <span>无法确认 DERP</span></span></div>
       </dl>
       <HistoryTrend v-if="totals.covered" :key="width + ':' + report.minutes_ms.length" :report="report"/>
       <div v-else class="history-empty">
@@ -143,13 +144,16 @@ onUnmounted(() => current?.abort())
         <div v-for="s in series" :key="s.key">
           <dt><svg width="11" height="11" aria-hidden="true"><rect x="0.5" y="0.5" width="10" height="10" rx="2" :fill="s.color"/></svg>
             {{ s.label }}</dt>
-          <dd v-if="(s.key === 'derp' || s.key === 'mixed') && !report.totals_ms[s.key]" class="unavailable">未提供</dd>
+          <dd v-if="s.key === 'derp' && link.core && totals.known">{{ duration(report.totals_ms.derp ?? 0) }}</dd>
+          <dd v-else-if="(s.key === 'derp' || s.key === 'mixed') && !report.totals_ms[s.key]" class="unavailable">未提供</dd>
           <dd v-else>{{ duration(report.totals_ms[s.key]) }}</dd>
         </div>
       </dl>
+      <CoreTraffic v-if="report.traffic" :key="report.start" :traffic="report.traffic" :monitor="link.observer_server"/>
+      <p v-else-if="link.core && report.aggregated" class="history-message">小时汇总只保留选路时长。查看分路径流量和核心事件，请选择最近 7 天内的原始记录。</p>
       <div class="history-events">
         <div class="event-head">
-          <h3>路径切换 <span>{{ report.change_count }} 次</span></h3>
+          <h3>{{ link.core ? '相邻采样的路径变化' : '路径切换' }} <span>{{ report.change_count }} 次</span></h3>
           <div v-if="pages > 1" class="trend-nav">
             <button class="icon-button" aria-label="上一页切换记录" :disabled="page === 0" @click="page--"><ChevronLeft/></button>
             {{ page + 1 }} / {{ pages }}

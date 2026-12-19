@@ -163,6 +163,10 @@ func (s *deliveryState) deliver(ctx context.Context, c *ContinuousConfig, b prot
 		s.scrub()
 	}
 	_, err := Report(ctx, c.Policy, c.Token, b)
+	if b.Node.AgentMode == protocol.AgentModeFull || b.Node.CoreRef != "" {
+		s.scrub()
+		return deliveryResult{err: err}
+	}
 	if err == nil {
 		return s.onPrivate(ctx, c)
 	}

@@ -1,6 +1,12 @@
 # VERSIONING.md — 版本、兼容性与发布规范
 
-> 状态：Phase 0 规范基线  
+[Phase 3A 开发构建](PHASE3A-FULL.md) 使用 v1 私网封装，Full 写入配置为 `full-1`，只兼容
+[ADR-0021](adr/0021-linux-full-telemetry.md) 对应的固定核心和新版 Server。旧 Lite 可继续上报。
+监控库 v4、采集授权库 v2 和 Web 账户库 v1 的[停服备份与回退](SYSTEMD.md#更新停止和恢复)须一起核对。
+该 ZIP 附构建信息和文件摘要，不提供发布签名。系统联网、迁移、性能和分发审查仍为发布前置项。
+
+> 版本规范基线含 Phase 3A 开发兼容说明。
+>
 > 权威依据：[PRD.md](../PRD.md)（`T27`、`T30`、`T41`、`T55–T57`；第 11.3、11.4 节）
 
 ---

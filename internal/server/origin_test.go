@@ -227,7 +227,7 @@ func TestFallbackPrivateGrantAndRevocation(t *testing.T) {
 	}
 	token := issue(primary)
 	data := mustJSON(t, batch)
-	for _, p := range []string{webPrefix + "session", registerPath, nodesPath, fallbackPath, approvePath, rosterPath + "/verify", "/api/v1/diagnostics", "/api/v1/policy"} {
+	for _, p := range []string{webPrefix + "session", registerPath, nodesPath, fallbackPath, approvePath, rosterPath + "/verify", rosterPath + "/full/verify", rosterPath + "/full/request", "/api/v1/diagnostics", "/api/v1/policy"} {
 		originCall(t, h, e, p, nil, 404, auth(token))
 		originCall(t, h, e, p, data, 404, auth(token))
 	}
@@ -273,7 +273,30 @@ func TestFallbackPrivateGrantAndRevocation(t *testing.T) {
 	f.request(t, browser, registerPath, mustJSON(t, reg), 204, from)
 	otherTicket := issue(from)
 	originCall(t, h, e, ingestPath, data, 409, auth(otherTicket))
+	// The additional Lite may read the same core in private, but its
+	// opt-in core reference cannot be delivered via the fallback origin.
+	matched := second
+	matched.Node.OS, matched.Node.CoreRef = "linux", testCoreID
+	if !ingest.ValidBatchForChannel(&matched, ns.Channel) {
+		t.Fatal("invalid private Lite comparison fixture")
+	}
+	originCall(t, h, e, ingestPath, mustJSON(t, matched), 400, auth(otherTicket))
 	originCall(t, h, e, ingestPath, mustJSON(t, second), 200, auth(otherTicket))
+	// Approve a real second mode for the same node. Registration succeeds
+	// in private but cannot issue a public ticket, even with an active origin.
+	fullToken := collectorToken()
+	fullDigest := sha256.Sum256([]byte(fullToken))
+	fullAgent, fullNS := ingest.WriterIdentity(f.cfg.Namespace, "second", fullDigest, true)
+	if _, err := f.cfg.Collectors.RequestWriter(t.Context(), f.cfg.Namespace, "second", fullDigest, now, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.cfg.Collectors.Decide(t.Context(), fullAgent, "approve", now); err != nil {
+		t.Fatal(err)
+	}
+	fullWriter := machinePeer("100.64.0.5", fullToken)
+	fullReg, _ := collectorSample(fullNS, fullAgent, "100.64.0.5", "source", protocol.PathTypePeerRelay, time.Now().UTC())
+	f.request(t, browser, registerPath, mustJSON(t, fullReg), 204, fullWriter)
+	f.request(t, browser, fallbackPath, req, 403, fullWriter)
 	if err := f.cfg.Collectors.Decide(t.Context(), agent, "revoke", now); err != nil {
 		t.Fatal(err)
 	}

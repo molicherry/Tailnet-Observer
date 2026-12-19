@@ -18,8 +18,8 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-// The SDK spool holds individual events. A passive Lite sample is instead
-// one indivisible zero-event batch with its own idempotency key (ADR-0010).
+// Keep each private heartbeat and its optional Full selection changes
+// together as one immutable retry unit (ADR-0010, ADR-0021).
 type outbox struct {
 	db       *sql.DB
 	ns       protocol.NamespaceBinding

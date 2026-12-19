@@ -43,6 +43,9 @@ func collectorStore(ctx context.Context, root string, cfg *listenerConfig, exist
 	if err != nil || cfg.grant.ServerIP == "" {
 		return nil, errProfile
 	}
+	if existing {
+		return storage.OpenExistingCollectorAccess(ctx, path, server.WebScope(cfg.grant))
+	}
 	return storage.OpenCollectorAccess(ctx, path, server.WebScope(cfg.grant))
 }
 
@@ -87,7 +90,7 @@ func manageCollectors(parent context.Context, args []string) (err error) {
 		}
 		fmt.Println("primary", cfg.grant.AgentID, cfg.grant.Namespace.LocalNodeID)
 		for _, g := range list {
-			fmt.Print(g.State, " ", g.AgentID, " ", g.NodeID, " requested=", g.RequestedAt.Format(time.RFC3339))
+			fmt.Print(g.State, " ", g.AgentID, " ", g.NodeID, " mode=", ingest.WriterMode(g.AgentID), " requested=", g.RequestedAt.Format(time.RFC3339))
 			if g.ExpiresAt != nil {
 				fmt.Print(" deadline=", g.ExpiresAt.Format(time.RFC3339))
 			}
@@ -104,7 +107,7 @@ func manageCollectors(parent context.Context, args []string) (err error) {
 	if err := access.Decide(ctx, args[2], strings.TrimPrefix(args[0], "collector-"), time.Now()); err != nil {
 		switch {
 		case errors.Is(err, storage.ErrConflict):
-			return errors.New("a collector is already active on that node")
+			return errors.New("a collector of that mode is already active on that node")
 		case errors.Is(err, storage.ErrCollectorLimit):
 			return storage.ErrCollectorLimit
 		}

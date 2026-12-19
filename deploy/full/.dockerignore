@@ -1,0 +1,10 @@
+**
+!Dockerfile
+!bin/
+!bin/tailscaled
+!bin/tailscale
+!bin/observer-agent-full
+!licenses/
+!licenses/*
+!BUILD.txt
+!README.md

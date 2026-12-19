@@ -1,0 +1,129 @@
+// Package full translates a pinned local daemon's read-only MagicSock
+// projection into the common telemetry protocol. No direct network access.
+package full
+
+import (
+	"errors"
+	"math"
+	"time"
+
+	"github.com/molicherry/Tailnet-Observer/internal/ingest"
+	"github.com/molicherry/Tailnet-Observer/pkg/protocol"
+)
+
+var ErrCore = errors.New("verified Full core snapshot unavailable")
+
+// Frame never contains a public key, control URL, endpoint or payload.
+type Frame struct {
+	Revision, Self, Source string
+	Cursor, Dropped        uint64
+	Peers                  map[string]protocol.CorePeer
+	Events                 []Change
+}
+type Change struct {
+	Initial           bool
+	Peer              string
+	Sequence          uint64
+	At                time.Time
+	AgeNS             int64
+	Previous, Current protocol.PathType
+}
+
+func (f Frame) Valid(self string) bool {
+	if f.Revision != ingest.FullRevision || f.Self != self || !ingest.ValidID(self) || !ingest.ValidCoreID(f.Source) ||
+		f.Peers == nil || len(f.Peers) > ingest.MaxCorePeers || len(f.Events) > ingest.MaxCoreChanges {
+		return false
+	}
+	for id, p := range f.Peers {
+		if id == self || !ingest.ValidID(id) || !ingest.ValidCounter(p) {
+			return false
+		}
+	}
+	var prev uint64
+	for _, e := range f.Events {
+		if e.Sequence <= prev || e.Sequence > f.Cursor || e.At.IsZero() || e.AgeNS < 0 || (e.Initial && e.Previous != protocol.PathTypeUnknown) ||
+			f.Peers[e.Peer].Generation == 0 || !e.Previous.IsValid() || !e.Current.IsValid() ||
+			e.Previous == protocol.PathTypeMixed || e.Current == protocol.PathTypeMixed || e.Previous == e.Current {
+			return false
+		}
+		prev = e.Sequence
+	}
+	return true
+}
+
+// Cursor belongs to one process/session and is used by the sampling loop.
+// Start with a baseline. A service restart must never adopt journal entries
+// from before the new authorization, session or target.
+type Cursor struct {
+	source        string
+	last, dropped uint64
+}
+
+// Attach receives a freshly captured private envelope. No path or activity
+// is inferred from a peer's configured relay. A map change between LocalAPI
+// reads removes the unmatched peer's measurements, never its identity.
+func (c *Cursor) Attach(b *protocol.TelemetryBatch, f Frame) error {
+	if b == nil || b.Node.LatestDiagnostic == nil || b.Node.Core != nil || len(b.Events) != 0 ||
+		!ingest.FullCollector(b.IdempotencyKey.AgentID) || !f.Valid(b.Node.Binding.NodeID) {
+		return ErrCore
+	}
+	n, d, k := &b.Node, b.Node.LatestDiagnostic, &b.IdempotencyKey
+	if c.source == f.Source && (f.Cursor < c.last || f.Dropped < c.dropped) {
+		return ErrCore
+	}
+	core := &protocol.CoreSnapshot{SourceID: f.Source, Peers: make(map[string]protocol.CorePeer, len(f.Peers))}
+	n.AgentMode, n.AgentVersion, n.UpstreamCommit = protocol.AgentModeFull, ingest.FullVersion, ingest.FullRevision
+	n.OS, n.Core, n.Capabilities = "linux", core, ingest.FullCapabilities()
+	d.Capabilities = n.Capabilities
+	for i := range n.Peers {
+		p := &n.Peers[i]
+		p.PathType, p.Source, p.Confidence = protocol.PathTypeUnknown, protocol.SourceUnknown, protocol.ConfidenceUnknown
+		p.LastSeenAt, p.Observed = time.Time{}, false
+		if sample, ok := f.Peers[p.PeerNodeID]; ok && !p.Presence.KeyExpired {
+			core.Peers[p.PeerNodeID] = sample
+			if p.Activity == protocol.ActivityActive && sample.Selected.IsCorePath() {
+				p.Observed, p.LastSeenAt, p.PathType = true, d.CapturedAt, sample.Selected
+				p.Source, p.Confidence = protocol.SourceObserved, protocol.ConfidenceHigh
+			}
+		}
+	}
+	if c.source == f.Source {
+		core.EventGap = f.Dropped != c.dropped || f.Cursor-c.last > ingest.MaxCoreChanges
+		last := time.Time{}
+		var mono int64
+		for _, e := range f.Events {
+			if e.Sequence <= c.last {
+				continue
+			}
+			age := d.CapturedAt.Sub(e.At)
+			offset := d.MonotonicOffsetNS - e.AgeNS
+			if core.Peers[e.Peer].Generation == 0 || age < 0 || age >= ingest.MaxCoreEventAge || offset < mono ||
+				e.AgeNS >= int64(ingest.MaxCoreEventAge) || (age-time.Duration(e.AgeNS)).Abs() > time.Second || e.At.Before(last) {
+				core.EventGap = true
+				continue
+			}
+			last, mono = e.At, offset
+			if len(b.Events) > 0 {
+				if k.Sequence >= math.MaxInt64 {
+					return ErrCore
+				}
+				k.Sequence++
+			}
+			kind, severity := protocol.SelectionChange(e.Previous, e.Current, e.Initial)
+			b.Events = append(b.Events, protocol.Event{
+				SchemaVersion: protocol.CurrentSchemaVersion, AgentID: k.AgentID, InstanceID: k.InstanceID, SessionID: k.SessionID,
+				TailnetID: n.Binding.TailnetID, SourceNodeID: f.Self, TargetNodeID: e.Peer, Sequence: k.Sequence,
+				ObservedAt: e.At.UTC(), MonotonicOffsetNS: offset, CounterSourceID: f.Source, Event: kind, Severity: severity,
+				Path: &protocol.PathTransition{Previous: e.Previous, Current: e.Current}, ReasonCode: "unknown",
+				Source: protocol.SourceObserved, Confidence: protocol.ConfidenceHigh,
+			})
+		}
+	} else if c.source != "" {
+		core.EventGap = true
+	}
+	if !ingest.ValidBatchForChannel(b, d.TransportMode) {
+		return ErrCore
+	}
+	c.source, c.last, c.dropped = f.Source, f.Cursor, f.Dropped
+	return nil
+}

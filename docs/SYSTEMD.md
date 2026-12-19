@@ -98,18 +98,19 @@ systemctl show observer-server.service -p User -p Group -p MainPID -p NRestarts 
 ## 更新、停止和恢复
 
 - 按 [ADR-0016](adr/0016-private-collectors.md)，已有固定目标的常驻服务升级时自动创建
-  `collectors.sqlite` 版本 1，保存新增采集器的授权绑定、凭据摘要、决定和撤销时刻。
-  该库必须由服务账号私有，目录 0700，数据库 0600。它与 `private.sqlite` 版本 2、
+  `collectors.sqlite` 版本 2，保存新增采集器的授权绑定、凭据摘要、决定和撤销时刻。
+  该库必须由服务账号私有，目录 0700，数据库 0600。它与 `private.sqlite` 版本 4、
   `web.sqlite` 版本 1 分开保存，恢复时一起核对。升级本身不授权任何新设备。
   [只写 Lite 单元](PRIVATE-RUNTIME.md#linux-追加采集器常驻)是独立选项，不随服务自动安装。
 - 备份和恢复期间暂停本机授权命令。恢复旧授权库可能重新启用已撤销的凭据。
   隔离监听并核对所有授权，先补齐撤销记录，再开放服务。回退到只支持单来源的版本前，
-  停止附加 Lite，保留当前状态，并恢复对应的单来源监控库和配套状态。旧版的节点查询
+  停止附加 Lite 与 Full，保留当前状态，并恢复对应的单来源监控库和配套状态。旧版的节点查询
   无法按新增授权过滤多来源数据，不能直接用它读取已接入新采集器的库。
 
-- [节点名称和状态](PRIVATE-RUNTIME.md#节点名称和状态)沿用版本 2 监控库与版本 1 账户库。
-  先更新 Linux 程序，确认旧版 Lite 上报正常后再升级 Windows Lite。
-- 历史功能兼容原有配对和服务单元，监控数据库需从版本 1 升级到版本 2。先更新 Linux 程序，再按
+- 本分支支持 [Linux Full 只写采集器](PHASE3A-FULL.md)。监控库为 v4，采集授权库为 v2，
+  账户库仍为 v1。先更新 Linux Server，核对[原有节点和状态](PRIVATE-RUNTIME.md#节点名称和状态)
+  与旧 Lite 上报后再升级 Lite。单独部署 Full 需要系统级联网验证，升级 Server 不会替换 VPN。
+- 历史功能兼容原有配对和服务单元。先更新 Linux 程序，再按
   [私网监控面板](PRIVATE-RUNTIME.md#私网监控面板)验证。不要重新配对或运行首装脚本。
   服务会创建独立的 `web.sqlite`，仅限专用账号访问。它保存目标绑定、建号授权、
   用户名、随机盐与口令派生值，必须作为敏感状态单独保护。禁止放进遥测或诊断导出。
@@ -117,16 +118,17 @@ systemctl show observer-server.service -p User -p Group -p MainPID -p NRestarts 
 - 更新前核对协议、数据库和 tsnet 状态兼容性，保留已验证的原二进制和服务单元。
   先用 SQLite 原生在线备份或 `VACUUM INTO` 制作一致快照并验证可读性。停止服务后，
   单独备份完整私有状态和配置，保留所有者与权限。不能仅在运行时复制主数据库文件。
-- 预留备份、临时文件和后续历史数据的空间。新版 Server 在目录锁内首次打开版本 1 或 2 的
-  `private.sqlite` 时，用 SQLite `VACUUM INTO` 创建同目录 0600 的
-  `private.sqlite.before-v2-*.sqlite`（来自 v1）或 `private.sqlite.before-v3-*.sqlite`（来自 v2）。
-  验证应用标识、版本、表结构与 `quick_check` 后才在事务中迁移。失败时停止启动，不删除原库
-  或备份。新库直接初始化为版本 3。自动备份仅含监控库，
-  不包含 `web.sqlite`、`collectors.sqlite`、节点状态或配置，不能取代完整备份。禁止将备份放入安装包或诊断导出。
+- 预留备份、临时文件和后续历史数据的空间。新版 Server 启动时使用 SQLite `VACUUM INTO`，
+  在旧库目录创建 0600 的恢复点。`private.sqlite` 按起始版本 v1、v2、v3 分别生成
+  `private.sqlite.before-v2-*.sqlite`、`private.sqlite.before-v3-*.sqlite` 或
+  `private.sqlite.before-v4-*.sqlite`。`collectors.sqlite` v1 另存为 `collectors.sqlite.before-v2-*.sqlite`。
+  各库分别核对应用标识、版本、结构和 `quick_check` 后再执行迁移。管理命令不升级旧授权库。
+  任一库失败停止启动，保留原始备份。各库事务独立，前一个库可能已经升级。
+  必须保留停服时完整一致的备份，含 `web.sqlite`、节点状态和配置。禁止将备份放入安装包或诊断导出。
 - 启动后核对服务专用账号、原绑定身份、`lite-status` 和 `lite-web`。使用新版客户端的
   `lite-history` 核对两次连续观察后样本及覆盖时长增加。升级不会从旧快照推造历史。
-  旧程序拒绝版本 3，禁止直接修改 `user_version` 或将旧主库与新 WAL、SHM 文件混用。
-  v3 后台按来源回填仍保留的原始帧。若日志出现 `link history maintenance delayed`，
+  旧程序无法读取新版库，禁止直接修改 `user_version` 或将旧主库与新 WAL、SHM 文件混用。
+  后台按来源回填仍保留的原始帧。若日志出现 `link history maintenance delayed`，
   核对磁盘空间与数据库状态。等待重算的小时暂时显示缺口。保留时间见 [ADR-0018](adr/0018-history-rollups.md)。
 - 需暂停时执行 `systemctl stop observer-server.service`。若同时取消开机启动，执行
   `systemctl disable observer-server.service`。停止后保留专用账号、私有目录、节点和数据。

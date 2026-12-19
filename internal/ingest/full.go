@@ -1,0 +1,106 @@
+package ingest
+
+import (
+	"regexp"
+	"time"
+
+	"github.com/molicherry/Tailnet-Observer/pkg/protocol"
+)
+
+// These identify the fixed build and the bounded, read-only profile. No
+// active probes, external dialers, endpoint addresses or VPN controls.
+const (
+	FullRevision    = "495fc46e0376ace00c2c941cafd9d43a7be01e73"
+	FullVersion     = "full-1"
+	MaxCorePeers    = 512
+	MaxCoreChanges  = protocol.MaxAgentEventsPerSec
+	MaxCoreEventAge = time.Minute
+)
+
+var coreSource = regexp.MustCompile("^mc-[0-9a-f]{32}$")
+var fullInstance = regexp.MustCompile("^fi-[0-9a-f]{32}$")
+
+func FullCapabilities() protocol.Capabilities {
+	return protocol.Capabilities{CanReadPathKind: true, CanReadPeerTraffic: true, CanReadOverlay: true, SupportsDiskSpool: true}
+}
+
+func ValidCoreID(id string) bool { return coreSource.MatchString(id) }
+
+func ValidCounter(c protocol.CorePeer) bool {
+	if c.Generation == 0 || (!c.Selected.IsCorePath() && c.Selected != protocol.PathTypeUnknown) || len(c.Paths) != len(protocol.CorePaths()) {
+		return false
+	}
+	for _, path := range protocol.CorePaths() {
+		if _, ok := c.Paths[path]; !ok {
+			return false
+		}
+	}
+	return true
+}
+
+func ValidFullSnapshot(n protocol.NodeSnapshot) bool {
+	c := n.Core
+	if n.AgentMode != protocol.AgentModeFull || n.OS != "linux" || n.CoreRef != "" || n.UpstreamCommit != FullRevision ||
+		n.AgentVersion != FullVersion || n.Capabilities != FullCapabilities() || c == nil ||
+		!ValidCoreID(c.SourceID) || c.Peers == nil || len(n.Peers) > MaxCorePeers || len(c.Peers) > len(n.Peers) ||
+		!validPassive(n, true) {
+		return false
+	}
+	// Only attach a counter to a peer in the filtered, current network map.
+	matched := 0
+	for _, p := range n.Peers {
+		metric, ok := c.Peers[p.PeerNodeID]
+		if ok {
+			if p.Presence.KeyExpired || !ValidCounter(metric) {
+				return false
+			}
+			matched++
+		}
+		if p.Observed && (!ok || metric.Selected != p.PathType) {
+			return false
+		}
+	}
+	return matched == len(c.Peers)
+}
+
+func validFullBatch(b *protocol.TelemetryBatch, n protocol.NodeSnapshot) bool {
+	d, k := b.Node.LatestDiagnostic, b.IdempotencyKey
+	if d == nil || !ValidFullSnapshot(n) || len(b.Events) > MaxCoreChanges ||
+		!fullInstance.MatchString(k.InstanceID) || k.Sequence == 0 || k.Sequence < uint64(len(b.Events)) {
+		return false
+	}
+	for _, p := range n.Peers {
+		if p.Observed && (!p.LastSeenAt.Equal(d.CapturedAt) || p.Presence.KeyExpired) {
+			return false
+		}
+	}
+	var last time.Time
+	var mono int64
+	for i, e := range b.Events {
+		_, offset := e.ObservedAt.Zone()
+		if e.SchemaVersion != protocol.CurrentSchemaVersion || e.AgentID != k.AgentID || e.InstanceID != k.InstanceID ||
+			e.SessionID != k.SessionID || e.Sequence != k.Sequence-uint64(len(b.Events)-1-i) ||
+			e.TailnetID != n.Binding.TailnetID || e.SourceNodeID != n.Binding.NodeID ||
+			e.CounterSourceID != n.Core.SourceID || n.Core.Peers[e.TargetNodeID].Generation == 0 ||
+			e.Path == nil || e.Path.DERPRegionID != 0 || e.Path.Previous == e.Path.Current ||
+			!validSelection(e.Path.Previous) || !validSelection(e.Path.Current) ||
+			e.Source != protocol.SourceObserved || e.Confidence != protocol.ConfidenceHigh ||
+			e.ObservedAt.IsZero() || offset != 0 || e.ObservedAt.Before(last) || e.ObservedAt.After(d.CapturedAt) ||
+			d.CapturedAt.Sub(e.ObservedAt) >= MaxCoreEventAge || e.MonotonicOffsetNS < mono || e.MonotonicOffsetNS > d.MonotonicOffsetNS ||
+			(time.Duration(d.MonotonicOffsetNS-e.MonotonicOffsetNS)-d.CapturedAt.Sub(e.ObservedAt)).Abs() > time.Second ||
+			!e.SentAt.IsZero() || e.Traffic != nil || e.Diagnostic != nil || e.Underlay != nil ||
+			e.Attributes != nil || e.RTTMs != nil || e.Message != "" || e.Activity != "" ||
+			e.ArbitrationCause != "" || e.ReasonCode != "unknown" {
+			return false
+		}
+		event, severity := protocol.SelectionChange(e.Path.Previous, e.Path.Current, e.Event == protocol.EventPathSelected)
+		if e.Event != event || e.Severity != severity {
+			return false
+		}
+		last = e.ObservedAt
+		mono = e.MonotonicOffsetNS
+	}
+	return true
+}
+
+func validSelection(p protocol.PathType) bool { return p.IsCorePath() || p == protocol.PathTypeUnknown }

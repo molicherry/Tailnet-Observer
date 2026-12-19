@@ -1,0 +1,458 @@
+diff --git a/ipn/localapi/observer_full.go b/ipn/localapi/observer_full.go
+new file mode 100644
+index 0000000..91bd2aa
+--- /dev/null
++++ b/ipn/localapi/observer_full.go
+@@ -0,0 +1,131 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++//go:build observer_full
++
++package localapi
++
++import (
++	"encoding/json"
++	"net/http"
++	"time"
++
++	"tailscale.com/ipn/ipnstate"
++	"tailscale.com/wgengine/magicsock"
++)
++
++func init() { Register("observer/full", (*Handler).serveObserverFull) }
++
++type observerFullCounts struct {
++	TxBytes   uint64 `json:"tx_bytes"`
++	RxBytes   uint64 `json:"rx_bytes"`
++	TxPackets uint64 `json:"tx_packets"`
++	RxPackets uint64 `json:"rx_packets"`
++}
++
++type observerFullPeer struct {
++	Generation uint64                        `json:"generation"`
++	Selected   string                        `json:"selected"`
++	Paths      map[string]observerFullCounts `json:"paths"`
++}
++
++type observerFullEvent struct {
++	Initial           bool
++	Peer              string
++	Sequence          uint64
++	At                time.Time
++	Previous, Current string
++	AgeNS             int64
++}
++
++type observerFullSnapshot struct {
++	Revision        string
++	Self            string
++	Source          string
++	Cursor, Dropped uint64
++	Peers           map[string]observerFullPeer
++	Events          []observerFullEvent
++}
++
++func observerFullKind(k magicsock.ObserverPathKind) string {
++	if k == magicsock.ObserverPathPeerRelayIPv4 || k == magicsock.ObserverPathPeerRelayIPv6 {
++		return "peer_relay"
++	}
++	return k.String()
++}
++
++// Stable IDs come from the same backend as the counters. Neither keys nor
++// endpoint addresses are included in this local projection.
++func projectObserverFull(st *ipnstate.Status, rows []magicsock.ObserverPeerTraffic, changes []magicsock.ObserverChoice) (observerFullSnapshot, bool) {
++	out := observerFullSnapshot{Revision: "495fc46e0376ace00c2c941cafd9d43a7be01e73", Peers: make(map[string]observerFullPeer)}
++	if st == nil || st.Self == nil || st.Self.ID == "" || st.Self.Expired || st.BackendState != "Running" {
++		return out, false
++	}
++	out.Self = string(st.Self.ID)
++	for _, r := range rows {
++		p := st.Peer[r.NodeKey]
++		if p == nil || p.ID == "" || p.ID == st.Self.ID || p.ShareeNode || p.AltSharerUserID != 0 || p.Expired {
++			continue
++		}
++		id := string(p.ID)
++		if _, duplicate := out.Peers[id]; duplicate || len(out.Peers) >= 512 {
++			return out, false
++		}
++		out.Peers[id] = observerFullPeer{
++			Generation: r.Generation, Selected: observerFullKind(r.Selected),
++			Paths: map[string]observerFullCounts{
++				"direct_ipv4": {r.TxBytesDirectIPv4, r.RxBytesDirectIPv4, r.TxPacketsDirectIPv4, r.RxPacketsDirectIPv4},
++				"direct_ipv6": {r.TxBytesDirectIPv6, r.RxBytesDirectIPv6, r.TxPacketsDirectIPv6, r.RxPacketsDirectIPv6},
++				"derp":        {r.TxBytesDERP, r.RxBytesDERP, r.TxPacketsDERP, r.RxPacketsDERP},
++				"peer_relay":  {r.TxBytesPeerRelayIPv4 + r.TxBytesPeerRelayIPv6, r.RxBytesPeerRelayIPv4 + r.RxBytesPeerRelayIPv6, r.TxPacketsPeerRelayIPv4 + r.TxPacketsPeerRelayIPv6, r.RxPacketsPeerRelayIPv4 + r.RxPacketsPeerRelayIPv6},
++			},
++		}
++	}
++	at := time.Now()
++	for _, e := range changes {
++		p := st.Peer[e.NodeKey]
++		if p == nil || p.ID == "" || e.Generation == 0 || out.Peers[string(p.ID)].Generation != e.Generation {
++			continue
++		}
++		from, to := observerFullKind(e.Previous), observerFullKind(e.Current)
++		if from == to {
++			continue
++		}
++		out.Events = append(out.Events, observerFullEvent{e.Initial, string(p.ID), e.Sequence, e.At.UTC(), from, to, at.Sub(e.At).Nanoseconds()})
++	}
++	return out, true
++}
++
++func (h *Handler) serveObserverFull(w http.ResponseWriter, r *http.Request) {
++	w.Header().Set("Cache-Control", "no-store")
++	if !h.PermitRead {
++		http.Error(w, "read permission required", http.StatusForbidden)
++		return
++	}
++	if r.Method != http.MethodGet || r.URL.RawQuery != "" || r.URL.ForceQuery || r.URL.RawPath != "" {
++		http.Error(w, "expected GET", http.StatusBadRequest)
++		return
++	}
++	if r.Context().Err() != nil {
++		return
++	}
++	conn := h.b.MagicConn()
++	if conn == nil {
++		http.Error(w, "core unavailable", http.StatusServiceUnavailable)
++		return
++	}
++	source, cursor, dropped, events := conn.ObserverChoices()
++	rows := conn.SnapshotObserverPeerTraffic()
++	result, ok := projectObserverFull(h.b.Status(), rows, events)
++	if !ok {
++		http.Error(w, "snapshot unavailable", http.StatusServiceUnavailable)
++		return
++	}
++	result.Source, result.Cursor, result.Dropped = source, cursor, dropped
++	if r.Context().Err() != nil {
++		return
++	}
++	w.Header().Set("Content-Type", "application/json")
++	if err := json.NewEncoder(w).Encode(result); err != nil {
++		return
++	}
++}
+diff --git a/ipn/localapi/observer_full_test.go b/ipn/localapi/observer_full_test.go
+new file mode 100644
+index 0000000..599c3a9
+--- /dev/null
++++ b/ipn/localapi/observer_full_test.go
+@@ -0,0 +1,49 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++//go:build observer_full
++
++package localapi
++
++import (
++	"bytes"
++	"encoding/json"
++	"net/http"
++	"net/http/httptest"
++	"testing"
++	"time"
++
++	"tailscale.com/ipn/ipnstate"
++	"tailscale.com/types/key"
++	"tailscale.com/wgengine/magicsock"
++)
++
++func TestObserverFullProjection(t *testing.T) {
++	k, other := key.NewNode().Public(), key.NewNode().Public()
++	st := &ipnstate.Status{BackendState: "Running", Self: &ipnstate.PeerStatus{ID: "device"},
++		Peer: map[key.NodePublic]*ipnstate.PeerStatus{k: {ID: "visible", DNSName: "private.example.test."}, other: {ID: "excluded", Expired: true}}}
++	rows := []magicsock.ObserverPeerTraffic{{NodeKey: k, Generation: 9, Selected: magicsock.ObserverPathDirectIPv4,
++		TxBytesDirectIPv4: 11, RxBytesDERP: 22, TxBytesPeerRelayIPv4: 1, TxBytesPeerRelayIPv6: 2}, {NodeKey: other, Generation: 4}}
++	changes := []magicsock.ObserverChoice{{NodeKey: k, Generation: 8, Current: magicsock.ObserverPathDERP}, {NodeKey: k, Generation: 9, At: time.Now(), Current: magicsock.ObserverPathDirectIPv4}}
++	out, ok := projectObserverFull(st, rows, changes)
++	p := out.Peers["visible"]
++	if !ok || len(out.Events) != 1 || len(out.Peers) != 1 || p.Selected != "direct_ipv4" || p.Paths["peer_relay"].TxBytes != 3 ||
++		p.Paths["direct_ipv4"].TxBytes != 11 || p.Paths["derp"].RxBytes != 22 {
++		t.Fatal("core projection mismatch")
++	}
++	b, err := json.Marshal(out)
++	if err != nil || bytes.Contains(b, []byte("private.example")) || bytes.Contains(b, []byte("excluded")) || bytes.Contains(b, []byte("nodekey:")) {
++		t.Fatal("unexpected field")
++	}
++	h := new(Handler)
++	rec := httptest.NewRecorder()
++	h.serveObserverFull(rec, httptest.NewRequest(http.MethodGet, "/localapi/v0/observer/full", nil))
++	if rec.Code != http.StatusForbidden {
++		t.Fatal("read granted")
++	}
++	h.PermitRead = true
++	rec = httptest.NewRecorder()
++	h.serveObserverFull(rec, httptest.NewRequest(http.MethodPost, "/localapi/v0/observer/full", nil))
++	if rec.Code != http.StatusBadRequest {
++		t.Fatal("write granted")
++	}
++}
+diff --git a/wgengine/magicsock/endpoint.go b/wgengine/magicsock/endpoint.go
+index 70db5e9..32564ba 100644
+--- a/wgengine/magicsock/endpoint.go
++++ b/wgengine/magicsock/endpoint.go
+@@ -1202,6 +1202,7 @@ func (de *endpoint) send(flow int, buffs [][]byte, offset int, forceMirror bool)
+ 			txBytes += len(buff)
+ 			if ok {
+ 				de.recordTxDERP(derpAddr.Port(), uint64(len(buff)))
++				de.observerDERPSent()
+ 			} else {
+ 				allOk = false
+ 			}
+diff --git a/wgengine/magicsock/magicsock.go b/wgengine/magicsock/magicsock.go
+index 55e5df3..c5da712 100644
+--- a/wgengine/magicsock/magicsock.go
++++ b/wgengine/magicsock/magicsock.go
+@@ -281,6 +281,7 @@ type Conn struct {
+ 
+ 	// observerSub holds the optional non-blocking path-change subscriber.
+ 	observerSub atomic.Pointer[ObserverPathSubscription]
++	observerLog atomic.Pointer[observerJournal]
+ 
+ 	// ============================================================
+ 	// mu guards all following fields; see userspaceEngine lock
+diff --git a/wgengine/magicsock/observer.go b/wgengine/magicsock/observer.go
+index 7e937a4..8ad40ef 100644
+--- a/wgengine/magicsock/observer.go
++++ b/wgengine/magicsock/observer.go
+@@ -45,6 +45,9 @@ func (k ObserverPathKind) String() string {
+ 
+ // observerCounters holds lock-free, zero-allocation per-peer path counters embedded directly in endpoint.
+ type observerCounters struct {
++	observerGeneration  atomic.Uint64
++	observerSelected    atomic.Uint32
++	observerChosen      atomic.Bool
+ 	txPacketsDirectIPv4 atomic.Uint64
+ 	txBytesDirectIPv4   atomic.Uint64
+ 	rxPacketsDirectIPv4 atomic.Uint64
+@@ -258,6 +261,10 @@ func classifyObserverEpAddr(ea epAddr, derpFallback netip.AddrPort) (ObserverPat
+ }
+ 
+ func (de *endpoint) observerEmitPathChangeLocked(prev, next epAddr) {
++	// The G01 compatibility event below classifies an empty best address
++	// using the configured DERP. Full requires observed evidence instead.
++	choice, _, _ := classifyObserverEpAddr(next, netip.AddrPort{})
++	de.observerChoice(choice)
+ 	derpFallback := de.derpAddr
+ 	prevKind, prevAddr, prevVNI := classifyObserverEpAddr(prev, derpFallback)
+ 	nextKind, nextAddr, nextVNI := classifyObserverEpAddr(next, derpFallback)
+@@ -286,6 +293,8 @@ func (de *endpoint) observerEmitPathChangeLocked(prev, next epAddr) {
+ 
+ // ObserverPeerTraffic holds an atomic snapshot of a peer's per-path Tx/Rx counters.
+ type ObserverPeerTraffic struct {
++	Generation     uint64
++	Selected       ObserverPathKind
+ 	NodeID         tailcfg.NodeID
+ 	NodeKey        key.NodePublic
+ 	NodeAddr       netip.Addr
+@@ -327,6 +336,8 @@ func (c *Conn) SnapshotObserverPeerTraffic() []ObserverPeerTraffic {
+ 	out := make([]ObserverPeerTraffic, 0, len(c.peerMap.byNodeKey))
+ 	c.peerMap.forEachEndpoint(func(ep *endpoint) {
+ 		out = append(out, ObserverPeerTraffic{
++			Generation:             ep.observerEpoch(),
++			Selected:               ObserverPathKind(ep.observerSelected.Load()),
+ 			NodeID:                 ep.nodeID,
+ 			NodeKey:                ep.publicKey,
+ 			NodeAddr:               ep.nodeAddr,
+diff --git a/wgengine/magicsock/observer_journal.go b/wgengine/magicsock/observer_journal.go
+new file mode 100644
+index 0000000..14196d1
+--- /dev/null
++++ b/wgengine/magicsock/observer_journal.go
+@@ -0,0 +1,96 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++package magicsock
++
++import (
++	"crypto/rand"
++	"encoding/hex"
++	"sync"
++	"sync/atomic"
++	"time"
++
++	"tailscale.com/types/key"
++)
++
++var observerEpochs atomic.Uint64
++
++func (de *endpoint) observerEpoch() uint64 {
++	if id := de.observerGeneration.Load(); id != 0 {
++		return id
++	}
++	de.observerGeneration.CompareAndSwap(0, observerEpochs.Add(1))
++	return de.observerGeneration.Load()
++}
++
++// ObserverChoice is for local stable-ID lookup only. Do not serialize NodeKey.
++type ObserverChoice struct {
++	Initial              bool
++	NodeKey              key.NodePublic `json:"-"`
++	Generation, Sequence uint64
++	Previous, Current    ObserverPathKind
++	At                   time.Time
++}
++
++type observerJournal struct {
++	mu      sync.Mutex
++	source  string
++	next    uint64
++	dropped atomic.Uint64
++	ring    [100]ObserverChoice
++}
++
++func (de *endpoint) observerDERPSent() {
++	// A supplemental DERP packet never supersedes an existing direct selection.
++	if de.observerSelected.Load() == 0 && de.observerSelected.CompareAndSwap(0, uint32(ObserverPathDERP)) {
++		de.logObserverChoice(ObserverPathUnknown, ObserverPathDERP)
++	}
++}
++
++func (de *endpoint) observerChoice(kind ObserverPathKind) {
++	old := ObserverPathKind(de.observerSelected.Swap(uint32(kind)))
++	if old != kind {
++		de.logObserverChoice(old, kind)
++	}
++}
++
++// No callback, disk access or waiting on readers on the endpoint path.
++func (de *endpoint) logObserverChoice(old, next ObserverPathKind) {
++	// A later loss of selection must not turn renegotiation into a first
++	// choice. Keep the bit even before the first journal subscriber.
++	first := next != ObserverPathUnknown && !de.observerChosen.Swap(true) && old == ObserverPathUnknown
++	if de.c == nil {
++		return
++	}
++	j := de.c.observerLog.Load()
++	if j == nil {
++		return
++	}
++	if !j.mu.TryLock() {
++		j.dropped.Add(1)
++		return
++	}
++	j.ring[j.next%uint64(len(j.ring))] = ObserverChoice{Initial: first, NodeKey: de.publicKey, Generation: de.observerEpoch(), Sequence: j.next + 1, Previous: old, Current: next, At: time.Now()}
++	j.next++
++	j.mu.Unlock()
++}
++
++// ObserverChoices starts on the first local read. Reading is non-destructive.
++// A caller can detect an overwritten page and contention drops independently.
++func (c *Conn) ObserverChoices() (source string, cursor, dropped uint64, events []ObserverChoice) {
++	j := c.observerLog.Load()
++	if j == nil {
++		var id [16]byte
++		rand.Read(id[:])
++		c.observerLog.CompareAndSwap(nil, &observerJournal{source: "mc-" + hex.EncodeToString(id[:])})
++		j = c.observerLog.Load()
++	}
++	events = make([]ObserverChoice, 0, len(j.ring))
++	j.mu.Lock()
++	cursor = j.next
++	size := uint64(len(j.ring))
++	for i := cursor - min(cursor, size); i < cursor; i++ {
++		events = append(events, j.ring[i%size])
++	}
++	j.mu.Unlock()
++	return j.source, cursor, j.dropped.Load(), events
++}
+diff --git a/wgengine/magicsock/observer_journal_test.go b/wgengine/magicsock/observer_journal_test.go
+new file mode 100644
+index 0000000..b24f6f3
+--- /dev/null
++++ b/wgengine/magicsock/observer_journal_test.go
+@@ -0,0 +1,91 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++package magicsock
++
++import (
++	"net/netip"
++	"sync"
++	"testing"
++
++	"tailscale.com/tailcfg"
++)
++
++func TestObserverJournalTracksOnlyObservedSelections(t *testing.T) {
++	c, _, _, _ := newObserverTestConn(t)
++	peer := addObserverTestPeer(c, 901, "100.64.0.8")
++	source, cursor, dropped, events := c.ObserverChoices()
++	if source == "" || cursor != 0 || dropped != 0 || len(events) != 0 {
++		t.Fatal("bad baseline")
++	}
++	peer.mu.Lock()
++	peer.derpAddr = netip.AddrPortFrom(tailcfg.DerpMagicIPAddr, 42)
++	peer.setBestAddrLocked(addrQuality{epAddr: epAddr{ap: netip.MustParseAddrPort("192.0.2.3:42")}})
++	peer.clearBestAddrLocked()
++	peer.mu.Unlock()
++	peer.observerDERPSent()
++	peer.observerDERPSent()
++	s2, seq, lost, changes := c.ObserverChoices()
++	if s2 != source || seq != 3 || lost != 0 || len(changes) != 3 ||
++		!changes[0].Initial || changes[2].Initial || changes[0].Previous != ObserverPathUnknown || changes[0].Current != ObserverPathDirectIPv4 ||
++		changes[1].Current != ObserverPathUnknown || changes[2].Current != ObserverPathDERP {
++		t.Fatal("unobserved selection or missing switch")
++	}
++	rows := c.SnapshotObserverPeerTraffic()
++	if len(rows) != 1 || rows[0].Generation == 0 || rows[0].Generation != changes[0].Generation ||
++		rows[0].Selected != ObserverPathDERP {
++		t.Fatal("snapshot and journal differ")
++	}
++	if _, _, _, other := c.ObserverChoices(); len(other) != 3 {
++		t.Fatal("read drained the journal")
++	}
++	j := c.observerLog.Load()
++	j.mu.Lock()
++	peer.observerChoice(ObserverPathDirectIPv6)
++	j.mu.Unlock()
++	if j.dropped.Load() != 1 {
++		t.Fatal("contention not counted")
++	}
++	for i := range 130 {
++		peer.observerChoice(ObserverPathKind(1 + i%2))
++	}
++	_, last, _, tail := c.ObserverChoices()
++	if len(tail) != 100 || tail[0].Sequence != last-99 || tail[99].Sequence != last {
++		t.Fatal("ring lost ordering")
++	}
++}
++
++func TestObserverJournalConcurrentReaders(t *testing.T) {
++	c, _, _, _ := newObserverTestConn(t)
++	peer := addObserverTestPeer(c, 902, "100.64.0.9")
++	var wg sync.WaitGroup
++	for range 4 {
++		wg.Go(func() {
++			for range 200 {
++				c.ObserverChoices()
++				c.SnapshotObserverPeerTraffic()
++			}
++		})
++		wg.Go(func() {
++			for i := range 1000 {
++				peer.observerChoice(ObserverPathKind(1 + i%2))
++			}
++		})
++	}
++	wg.Wait()
++	_, _, _, events := c.ObserverChoices()
++	for i, e := range events {
++		if i > 0 && events[i-1].Sequence >= e.Sequence {
++			t.Fatal("malformed journal")
++		}
++	}
++}
++
++func BenchmarkObserverJournalChoice(b *testing.B) {
++	c := new(Conn)
++	peer := &endpoint{c: c}
++	c.ObserverChoices()
++	b.ReportAllocs()
++	for i := 0; b.Loop(); i++ {
++		peer.observerChoice(ObserverPathKind(1 + i%2))
++	}
++}

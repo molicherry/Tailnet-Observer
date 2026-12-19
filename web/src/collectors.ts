@@ -5,7 +5,8 @@ const dns = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,
 
 // Only produce a command for canonical private endpoints. User-controlled
 // labels and telemetry never enter either shell's argument list.
-export function joinCommand(target: JoinTarget | undefined, windows: boolean) {
+export function joinCommand(target: JoinTarget | undefined, windows: boolean, full = false) {
+  if (windows && full) return ''
   if (!target || !stableID.test(target.server_node_id) || !stableID.test(target.tailnet_id)) return ''
   const ip = target.server_ip
   const ipv4 = /^100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}$/.test(ip)
@@ -22,9 +23,11 @@ export function joinCommand(target: JoinTarget | undefined, windows: boolean) {
       https = ' --https ' + hostname
     }
   } catch { return '' }
-  const bin = windows ? '.\\observer-lite.exe' : './observer-server'
-  const dir = windows ? '"$env:LOCALAPPDATA\\TailnetObserver-Collector"' : '"$HOME/.tailnet-observer-collector"'
-  const join = `${bin} lite-join ${dir} ${ip} ${target.server_node_id} ${target.tailnet_id}${https}`
-  const start = `${bin} lite-run ${dir}`
+  const bin = windows ? '.\\observer-lite.exe' : full ? './observer-agent-full' : './observer-server'
+  const dir = windows ? '"$env:LOCALAPPDATA\\TailnetObserver-Collector"' :
+    full ? '"$HOME/.tailnet-observer-full"' : '"$HOME/.tailnet-observer-collector"'
+  const mode = full ? 'full' : 'lite'
+  const join = `${bin} ${mode}-join ${dir} ${ip} ${target.server_node_id} ${target.tailnet_id}${https}`
+  const start = `${bin} ${mode}-run ${dir}`
   return windows ? `${join}; if ($LASTEXITCODE -eq 0) { ${start} }` : `${join} && ${start}`
 }

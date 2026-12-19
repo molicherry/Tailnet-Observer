@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/molicherry/Tailnet-Observer/internal/full"
 	"github.com/molicherry/Tailnet-Observer/internal/ingest"
 	"github.com/molicherry/Tailnet-Observer/internal/server"
 	"github.com/molicherry/Tailnet-Observer/internal/storage"
@@ -115,24 +116,27 @@ func TestBrowser(t *testing.T) {
 	defer poll.Stop()
 	approved := false
 	reported := false
+	fullRequested, fullReported := false, false
+	fullDigest := sha256.Sum256([]byte(rand.Text()))
+	fullID, fullNS := ingest.WriterIdentity(ns, "node-02", fullDigest, true)
 	for {
 		select {
 		case err := <-done:
-			if err != nil || !approved || !reported {
+			if err != nil || !approved || !reported || !fullReported {
 				t.Fatalf("browser check incomplete: %v", err)
 			}
 			if err := access.Check(ctx, extra, second.InstanceID, second.LocalNodeID, digest); !errors.Is(err, storage.ErrCollectorDenied) {
 				t.Fatal("browser did not revoke collector")
 			}
 			grants, err := access.List(ctx, time.Now(), true)
-			if err != nil || len(grants) != 2 {
+			if err != nil || len(grants) != 3 {
 				t.Fatal("incomplete browser decision audit")
 			}
 			states := map[string]string{}
 			for _, grant := range grants {
 				states[grant.AgentID] = grant.State
 			}
-			if states[rejected] != "denied" || states[extra] != "revoked" {
+			if states[rejected] != "denied" || states[extra] != "revoked" || states[fullID] != "revoked" {
 				t.Fatal("browser decision applied to wrong request")
 			}
 			if _, err := access.Request(ctx, ns, "outside-view", otherDigest, time.Now()); !errors.Is(err, storage.ErrCollectorDenied) {
@@ -140,6 +144,24 @@ func TestBrowser(t *testing.T) {
 			}
 			return
 		case <-poll.C:
+			if reported && !fullRequested {
+				if _, err := os.Stat(fingerprint + ".full"); err == nil {
+					if state, err := access.RequestWriter(ctx, ns, second.LocalNodeID, fullDigest, time.Now(), true); err != nil || state != "pending" {
+						t.Fatal("missing synthetic Full request", err)
+					}
+					fullRequested = true
+				} else if !errors.Is(err, os.ErrNotExist) {
+					t.Fatal(err)
+				}
+			}
+			if fullRequested && !fullReported {
+				if err := access.Check(ctx, fullID, fullNS.InstanceID, fullNS.LocalNodeID, fullDigest); err == nil {
+					seedFull(t, db, fullID, fullNS, ns.LocalNodeID)
+					fullReported = true
+				} else if !errors.Is(err, storage.ErrCollectorDenied) {
+					t.Fatal(err)
+				}
+			}
 			if approved && !reported {
 				if err := access.Check(ctx, extra, second.InstanceID, second.LocalNodeID, digest); err == nil {
 					seedReverse(t, db, extra, second, ns.LocalNodeID)
@@ -167,6 +189,8 @@ func TestBrowser(t *testing.T) {
 	}
 }
 
+const browserCore = "mc-12341234123412341234123412341234"
+
 func seedReverse(t *testing.T, db *storage.Store, id string, ns protocol.NamespaceBinding, peer string) {
 	t.Helper()
 	binding := protocol.TailnetBinding{NodeID: ns.LocalNodeID, TailnetID: ns.TailnetID, ControlURL: "https://controlplane.tailscale.com", TailnetIPv4: "100.64.0.3"}
@@ -177,7 +201,7 @@ func seedReverse(t *testing.T, db *storage.Store, id string, ns protocol.Namespa
 	at := time.Now().UTC().Add(-time.Second)
 	b := &protocol.TelemetryBatch{SchemaVersion: 1, BatchID: "second-frame", BootID: "boot", SentAt: at, TargetNamespaceKey: ns.Key(),
 		IdempotencyKey: protocol.IdempotencyKey{AgentID: id, InstanceID: ns.InstanceID, SessionID: "test", Sequence: 1},
-		Node: protocol.NodeSnapshot{Binding: binding, Hostname: "design-mac", OS: "macOS", AgentMode: protocol.AgentModeLite, Presence: protocol.NodePresence{MachineName: "design-mac", Online: new(true)},
+		Node: protocol.NodeSnapshot{Binding: binding, Hostname: "design-mac", OS: "linux", CoreRef: browserCore, AgentMode: protocol.AgentModeLite, Presence: protocol.NodePresence{MachineName: "design-mac", Online: new(true)},
 			Lifecycle: protocol.LifecycleRunning, Reporting: protocol.ReportingUnknown, Capabilities: caps, ProbeMode: protocol.ProbeModePassive,
 			Peers: []protocol.PeerLinkSample{{PeerNodeID: peer, Presence: protocol.NodePresence{MachineName: "studio-windows", Online: new(true)},
 				Activity: protocol.ActivityActive, PathType: protocol.PathTypePeerRelay, Source: protocol.SourceObserved, Observed: true, Confidence: protocol.ConfidenceMedium, LastSeenAt: at}},
@@ -188,6 +212,46 @@ func seedReverse(t *testing.T, db *storage.Store, id string, ns protocol.Namespa
 	}
 	if _, err := db.Ingest(t.Context(), b); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func seedFull(t *testing.T, db *storage.Store, id string, ns protocol.NamespaceBinding, peer string) {
+	t.Helper()
+	binding := protocol.TailnetBinding{NodeID: ns.LocalNodeID, TailnetID: ns.TailnetID, ControlURL: "https://controlplane.tailscale.com", TailnetIPv4: "100.64.0.3"}
+	if err := db.Register(t.Context(), id, ns.InstanceID, binding); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now().UTC().Add(-61 * time.Second)
+	var cursor full.Cursor
+	for i := range 3 {
+		at := start.Add(time.Duration(i) * 30 * time.Second)
+		bid := fmt.Sprintf("full-frame-%d", i)
+		b := &protocol.TelemetryBatch{SchemaVersion: 1, BatchID: bid, BootID: "boot", SentAt: at, TargetNamespaceKey: ns.Key(),
+			IdempotencyKey: protocol.IdempotencyKey{AgentID: id, InstanceID: ns.InstanceID, SessionID: "session", Sequence: uint64(1 + i)},
+			Node: protocol.NodeSnapshot{Binding: binding, Hostname: "design-mac", OS: "linux", AgentMode: protocol.AgentModeLite, Presence: protocol.NodePresence{MachineName: "design-mac", Online: new(true)},
+				Lifecycle: protocol.LifecycleRunning, Reporting: protocol.ReportingUnknown, ProbeMode: protocol.ProbeModePassive,
+				Peers: []protocol.PeerLinkSample{{PeerNodeID: peer, Presence: protocol.NodePresence{MachineName: "studio-windows", Online: new(true)}, Activity: protocol.ActivityActive}},
+				LatestDiagnostic: &protocol.DiagnosticSnapshot{NodeID: binding.NodeID, BootID: "boot", SnapshotID: bid, CapturedAt: at, TransportMode: ns.Channel, MonotonicOffsetNS: int64(i+1) * int64(30*time.Second),
+					OfflineCacheStatus: protocol.OfflineCacheEmpty, Lifecycle: protocol.LifecycleRunning, Reporting: protocol.ReportingUnknown}}}
+		counts := map[protocol.PathType]protocol.PathCounters{
+			protocol.PathTypeDirectIPv4: {TxBytes: uint64(i) * 512, TxPackets: uint64(i) * 4},
+			protocol.PathTypeDirectIPv6: {}, protocol.PathTypePeerRelay: {},
+			protocol.PathTypeDERP: {RxBytes: uint64(i) * 65536, RxPackets: uint64(i) * 64},
+		}
+		f := full.Frame{Revision: ingest.FullRevision, Self: binding.NodeID, Source: browserCore}
+		path := protocol.PathTypeDirectIPv4
+		if i > 0 {
+			path = protocol.PathTypeDERP
+			f.Cursor = 1
+			f.Events = []full.Change{{Peer: peer, Sequence: 1, At: start.Add(25 * time.Second), AgeNS: int64(at.Sub(start.Add(25 * time.Second))), Previous: protocol.PathTypeDirectIPv4, Current: protocol.PathTypeDERP}}
+		}
+		f.Peers = map[string]protocol.CorePeer{peer: {Selected: path, Generation: 1, Paths: counts}}
+		if err := cursor.Attach(b, f); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Ingest(t.Context(), b); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 

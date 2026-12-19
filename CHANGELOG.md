@@ -10,6 +10,8 @@ Format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+
+- Added a [Linux amd64 Full development kit](docs/PHASE3A-FULL.md) with a pinned core patch, systemd and isolated Compose examples, a read-only local check and a separate private writer. The private Web and CLI show per-path traffic and transitions. Full and Lite need independent grants. Back up the service before migrating monitoring data to v4 and collector grants to v2. System VPN operation and migration still need field verification.
 - Added independent [Tunnel listeners](docs/TUNNEL.md) for the read-only dashboard and authenticated fallback batches. Both default to off. Registered Lite clients can opt in after a private ACK. Three consecutive verified connection failures trigger HTTPS fallback. See the [isolation checks](test/phase2/TUNNEL-2026-12-14.md) and [private runtime upgrade](test/phase2/PRIVATE-UPGRADE-2026-12-14.md).
 - Added [passive diagnostics](docs/adr/0017-lite-diagnostics.md), credential-free private transport checks and a local CLI. The [v3 monitoring database](docs/adr/0018-history-rollups.md) supports weekly and custom ranges, tiered retention and late-sample repair. Back up the entire service state before upgrading. [Scheme C field checks](docs/adr/0019-transient-field-identity.md) can use a dedicated transient Linux identity.
 - The [private kit](docs/SYSTEMD.md) now preserves the Linux binary's execute bit when built on Windows. Its offline check verifies Unix file permissions and content hashes.

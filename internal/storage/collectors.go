@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	_ "embed"
 	"errors"
 	"fmt"
 	"time"
@@ -48,6 +49,9 @@ CREATE UNIQUE INDEX active_node ON grants(node) WHERE state='active';
 CREATE UNIQUE INDEX pending_node ON grants(node) WHERE state='pending';
 PRAGMA user_version = 1;`
 
+//go:embed collectors_v2.sql
+var collectorsV2 string
+
 // CollectorGrant deliberately has no credential, digest or IP address.
 type CollectorGrant struct {
 	AgentID     string     `json:"agent_id"`
@@ -61,12 +65,69 @@ type CollectorGrant struct {
 }
 
 func OpenCollectorAccess(ctx context.Context, path, scope string) (*CollectorAccess, error) {
+	return openCollectorAccess(ctx, path, scope, true)
+}
+
+// OpenExistingCollectorAccess is for the local administration CLI. Opening
+// a roster for inspection must not migrate an older running service's grants.
+func OpenExistingCollectorAccess(ctx context.Context, path, scope string) (*CollectorAccess, error) {
+	return openCollectorAccess(ctx, path, scope, false)
+}
+
+func openCollectorAccess(ctx context.Context, path, scope string, migrate bool) (*CollectorAccess, error) {
 	if scope == "" {
 		return nil, ErrInvalid
 	}
-	db, err := openSQLite(ctx, path)
+	var db *sql.DB
+	var err error
+	if migrate {
+		db, err = openSQLite(ctx, path)
+	} else {
+		db, err = openExistingSQLite(ctx, path)
+	}
 	if err != nil {
 		return nil, err
+	}
+	// Back up existing grants before migrating. Never use the main monitoring
+	// database or another target's grants as a source for this operation.
+	var prior int
+	if err := db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&prior); err != nil {
+		return nil, errors.Join(err, db.Close())
+	}
+	if !migrate && prior != 2 {
+		return nil, errors.Join(errors.New("start the current Server to initialize or upgrade the collector store first"), db.Close())
+	}
+	if prior == 1 {
+		verify := func(conn *sql.DB) error {
+			var app int
+			if err := conn.QueryRowContext(ctx, "PRAGMA application_id").Scan(&app); err != nil {
+				return err
+			}
+			if app != 0x544F4341 {
+				return ErrInvalid
+			}
+			var actual string
+			if err := conn.QueryRowContext(ctx, "SELECT scope FROM target WHERE id=1").Scan(&actual); err != nil {
+				return err
+			}
+			if actual != scope {
+				return ErrConflict
+			}
+			var malformed bool
+			if err := conn.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM grants WHERE substr(agent,1,3)<>'lc-' OR substr(instance,1,3)<>'li-')").Scan(&malformed); err != nil {
+				return err
+			}
+			if malformed {
+				return ErrInvalid
+			}
+			return nil
+		}
+		if err := verify(db); err != nil {
+			return nil, errors.Join(err, db.Close())
+		}
+		if err := backupSQLite(ctx, db, path, 1, 0x544F4341, verify); err != nil {
+			return nil, errors.Join(err, db.Close())
+		}
 	}
 	err = transact(ctx, db, func(tx *sql.Tx) error {
 		var version, app int
@@ -76,7 +137,7 @@ func OpenCollectorAccess(ctx context.Context, path, scope string) (*CollectorAcc
 		if err := tx.QueryRowContext(ctx, "PRAGMA application_id").Scan(&app); err != nil {
 			return err
 		}
-		if version == 0 && app == 0 {
+		if migrate && version == 0 && app == 0 {
 			var n int
 			if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_schema").Scan(&n); err != nil {
 				return err
@@ -84,13 +145,16 @@ func OpenCollectorAccess(ctx context.Context, path, scope string) (*CollectorAcc
 			if n != 0 {
 				return ErrInvalid
 			}
-			if _, err := tx.ExecContext(ctx, collectorSchema); err != nil {
+			if _, err := tx.ExecContext(ctx, collectorSchema+collectorsV2); err != nil {
 				return err
 			}
 			_, err := tx.ExecContext(ctx, "INSERT INTO target(id,scope) VALUES(1,?)", scope)
 			return err
 		}
-		if app != 0x544F4341 || version != 1 {
+		if version > 2 {
+			return fmt.Errorf("collector schema %d is newer than version 2. Upgrade or restore a compatible backup", version)
+		}
+		if app != 0x544F4341 || (version != 2 && (version != 1 || prior != 1)) {
 			return ErrInvalid
 		}
 		var actual string
@@ -100,9 +164,15 @@ func OpenCollectorAccess(ctx context.Context, path, scope string) (*CollectorAcc
 		if actual != scope {
 			return ErrConflict
 		}
+		if version == 1 {
+			if _, err := tx.ExecContext(ctx, collectorsV2); err != nil {
+				return fmt.Errorf("migrate collector grants: %w", err)
+			}
+		}
 		var indexes int
-		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM pragma_index_list('grants')
-			WHERE name IN ('active_node','pending_node') AND "unique"=1 AND partial=1`).Scan(&indexes); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM pragma_index_list('grants') AS idx
+			WHERE name IN ('active_node','pending_node') AND "unique"=1 AND partial=1
+			AND (SELECT count(*) FROM pragma_index_info(idx.name))=2`).Scan(&indexes); err != nil {
 			return err
 		}
 		if indexes != 2 {
@@ -127,11 +197,15 @@ func (s *CollectorAccess) BoundTo(scope string) bool {
 // Request is idempotent for the same verified node and credential. A retry
 // cannot extend its lifetime or reopen a rejected, expired or revoked request.
 func (s *CollectorAccess) Request(ctx context.Context, target protocol.NamespaceBinding, node string, digest [32]byte, now time.Time) (string, error) {
-	if !ingest.ValidID(node) || node == target.LocalNodeID || node == target.ServerNodeID || ingest.Target(target) == nil ||
+	return s.RequestWriter(ctx, target, node, digest, now, false)
+}
+
+func (s *CollectorAccess) RequestWriter(ctx context.Context, target protocol.NamespaceBinding, node string, digest [32]byte, now time.Time, full bool) (string, error) {
+	if !ingest.ValidID(node) || (!full && node == target.LocalNodeID) || node == target.ServerNodeID || ingest.Target(target) == nil ||
 		digest == [32]byte{} || digest == sha256.Sum256(nil) || now.IsZero() {
 		return "", ErrInvalid
 	}
-	agent, ns := ingest.CollectorIdentity(target, node, digest)
+	agent, ns := ingest.WriterIdentity(target, node, digest, full)
 	var state string
 	err := transact(ctx, s.db, func(tx *sql.Tx) error {
 		var prevNode, prevAgent string
@@ -151,7 +225,7 @@ func (s *CollectorAccess) Request(ctx context.Context, target protocol.Namespace
 		}
 		var count int
 		var exists bool
-		if err := tx.QueryRowContext(ctx, "SELECT count(*),count(*) FILTER (WHERE node=?)>0 FROM grants WHERE state='pending'", node).Scan(&count, &exists); err != nil {
+		if err := tx.QueryRowContext(ctx, "SELECT count(*),count(*) FILTER (WHERE node=? AND substr(agent,1,3)=?)>0 FROM grants WHERE state='pending'", node, agent[:3]).Scan(&count, &exists); err != nil {
 			return err
 		}
 		if exists {
@@ -184,8 +258,8 @@ func (s *CollectorAccess) Decide(ctx context.Context, agent, decision string, no
 		case "approve":
 			var count int
 			var duplicate bool
-			if err := tx.QueryRowContext(ctx, `SELECT count(*),count(*) FILTER (WHERE node=(SELECT node FROM grants WHERE agent=?))>0
-				FROM grants WHERE state='active'`, agent).Scan(&count, &duplicate); err != nil {
+			if err := tx.QueryRowContext(ctx, `SELECT count(*),count(*) FILTER (WHERE node=(SELECT node FROM grants WHERE agent=?) AND substr(agent,1,3)=?)>0
+				FROM grants WHERE state='active'`, agent, agent[:3]).Scan(&count, &duplicate); err != nil {
 				return err
 			}
 			if duplicate {

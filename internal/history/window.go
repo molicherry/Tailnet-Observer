@@ -45,6 +45,10 @@ type Sample struct {
 	At, Received, Observed time.Time
 	Session, Boot          string
 	Sequence, OffsetNS     int64
+	EventCount             int64
+	CoreSource             string
+	EventGap               bool
+	Counters               *CounterFrame
 	Kind                   Kind
 	GapBefore, Omitted     bool
 }
@@ -66,18 +70,19 @@ type Change struct {
 }
 
 type Report struct {
-	Aggregated  bool        `json:"aggregated,omitempty"`
-	Start       time.Time   `json:"start"`
-	End         time.Time   `json:"end"`
-	Samples     int         `json:"samples"`
-	ClockLead   int         `json:"clock_lead"`
-	Excluded    int         `json:"excluded"`
-	Limited     bool        `json:"limited"`
-	Totals      Durations   `json:"totals_ms"`
-	Hours       []Durations `json:"hours_ms"`
-	Minutes     []Durations `json:"minutes_ms"`
-	ChangeCount int         `json:"change_count"`
-	Changes     []Change    `json:"changes"`
+	Aggregated  bool           `json:"aggregated,omitempty"`
+	Start       time.Time      `json:"start"`
+	End         time.Time      `json:"end"`
+	Samples     int            `json:"samples"`
+	ClockLead   int            `json:"clock_lead"`
+	Excluded    int            `json:"excluded"`
+	Limited     bool           `json:"limited"`
+	Totals      Durations      `json:"totals_ms"`
+	Hours       []Durations    `json:"hours_ms"`
+	Minutes     []Durations    `json:"minutes_ms"`
+	ChangeCount int            `json:"change_count"`
+	Changes     []Change       `json:"changes"`
+	Traffic     *TrafficReport `json:"traffic,omitempty"`
 }
 
 // Buckets are half-open, fixed-length periods anchored to the same server
@@ -123,7 +128,11 @@ func (s Sample) evidence(at time.Time) Kind {
 // Reject a wall-clock step instead of treating it as elapsed observation.
 // The one-second tolerance accommodates clock slewing and timestamp precision.
 func continuous(a, b Sample) (time.Duration, bool) {
-	if !a.usable() || !b.usable() || b.GapBefore || a.Session != b.Session || a.Boot != b.Boot || b.Sequence-1 != a.Sequence {
+	if !a.usable() || !b.usable() || b.GapBefore || a.Session != b.Session || a.Boot != b.Boot || b.Sequence-max(1, b.EventCount) != a.Sequence {
+		return 0, false
+	}
+	if a.CoreSource != b.CoreSource || (b.CoreSource != "" && (a.Counters == nil || b.Counters == nil ||
+		a.Counters.Generation == 0 || a.Counters.Generation != b.Counters.Generation)) {
 		return 0, false
 	}
 	wall := b.At.Sub(a.At)
@@ -201,6 +210,15 @@ func BuildWindow(ctx context.Context, samples []Sample, start, end time.Time, li
 		from := max(a.At.UnixMilli(), to-elapsed.Round(time.Millisecond).Milliseconds())
 		before, after := a.evidence(p.At), p.evidence(p.At)
 		kind := interval(before, after)
+		if p.EventGap || p.Counters != nil && p.Counters.Changes > 0 {
+			// A round trip through another selection can occur entirely
+			// between two equal polling endpoints.
+			kind = Unknown
+			if before.active() && after.active() {
+				kind = ActiveUnknown
+			}
+			departed = nil
+		}
 		to = min(to, end.UnixMilli())
 		place(result.Hours, time.Hour, end.UnixMilli(), from, to, kind)
 		place(result.Minutes, time.Minute, end.UnixMilli(), from, to, kind)

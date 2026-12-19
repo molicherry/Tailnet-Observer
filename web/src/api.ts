@@ -21,7 +21,7 @@ type Route = 'session' | 'login' | 'setup' | 'logout' | ViewRoute | `collectors/
 
 export function sourceRoute(agent: string, path: ViewRoute): Route {
   if (!agent) return path
-  if (!/^lc-[0-9a-f]{32}$/.test(agent)) throw new ApiError(404)
+  if (!/^[lf]c-[0-9a-f]{32}$/.test(agent)) throw new ApiError(404)
   return `collectors/${agent}/${path}`
 }
 

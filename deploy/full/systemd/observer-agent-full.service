@@ -1,0 +1,39 @@
+[Unit]
+Description=Tailnet Observer private Linux Full collector
+After=network-online.target observer-tailscaled.service
+ConditionPathExists=/var/lib/observer-agent-full/collector.profile
+StartLimitIntervalSec=900
+StartLimitBurst=6
+
+[Service]
+Type=exec
+User=observer-full
+Group=observer-full
+WorkingDirectory=/var/lib/observer-agent-full
+UMask=0077
+ExecStart=/opt/observer-full/bin/observer-agent-full full-run /var/lib/observer-agent-full
+Restart=on-failure
+RestartSec=60s
+TimeoutStopSec=45s
+LimitCORE=0
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/observer-agent-full
+ProtectHome=yes
+ProtectControlGroups=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectKernelLogs=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

@@ -17,6 +17,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/molicherry/Tailnet-Observer/internal/full"
+	"github.com/molicherry/Tailnet-Observer/internal/ingest"
 	"github.com/molicherry/Tailnet-Observer/internal/lite"
 	"github.com/molicherry/Tailnet-Observer/internal/server"
 	"github.com/molicherry/Tailnet-Observer/internal/storage"
@@ -306,6 +308,71 @@ func TestCollectorJoinAndPinnedReadback(t *testing.T) {
 	if err := selectedHistory(ctx, base, reader, sel, "sender"); err != nil {
 		t.Fatal(err)
 	}
+	t.Run("independent Linux Full enrollment and readback", func(t *testing.T) {
+		target, err := parseJoin([]string{"100.64.0.1", ns.ServerNodeID, ns.TailnetID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		target.full = true
+		fc, err := newWriter(target, liveNode{id: "second", tailnet: ns.TailnetID, ip: c.LocalIP})
+		if err != nil || !validWriter(fc) || !ingest.FullCollector(fc.AgentID) {
+			t.Fatal("Full writer", err)
+		}
+		fullPolicy := withProof(base, fc)
+		before := auth.Load()
+		lies.Store(true)
+		if _, err := requestCollector(ctx, fullPolicy, fc); err == nil || auth.Load() != before {
+			t.Fatal("Full proof bypassed")
+		}
+		lies.Store(false)
+		if state, err := requestCollector(ctx, fullPolicy, fc); err != nil || state != "pending" || auth.Load() != before+1 {
+			t.Fatalf("Full enrollment %q: %v", state, err)
+		}
+		if err := cfg.Collectors.Decide(ctx, fc.AgentID, "approve", time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		if err := awaitWriter(ctx, fullPolicy, fc, false); err != nil {
+			t.Fatal(err)
+		}
+		b := batch
+		b.Node.Peers = append([]protocol.PeerLinkSample(nil), batch.Node.Peers...)
+		diag := *batch.Node.LatestDiagnostic
+		b.Node.LatestDiagnostic = &diag
+		b.TargetNamespaceKey = fc.Namespace.Key()
+		b.IdempotencyKey.AgentID, b.IdempotencyKey.InstanceID = fc.AgentID, fc.Namespace.InstanceID
+		paths := map[protocol.PathType]protocol.PathCounters{}
+		for _, k := range protocol.CorePaths() {
+			paths[k] = protocol.PathCounters{}
+		}
+		f := full.Frame{Revision: ingest.FullRevision, Self: "second", Source: "mc-" + strings.Repeat("d", 32),
+			Peers: map[string]protocol.CorePeer{"sender": {Generation: 1, Selected: protocol.PathTypeDERP, Paths: paths}}}
+		var cursor full.Cursor
+		if err := cursor.Attach(&b, f); err != nil {
+			t.Fatal(err)
+		}
+		tok := protocol.NewSecretString(fc.Token)
+		defer tok.Clear()
+		if _, err := lite.Report(ctx, fullPolicy, tok, b); err != nil {
+			t.Fatal(err)
+		}
+		chosen, err := readerSource(ctx, base, reader, fc.AgentID)
+		if err != nil || !chosen.full || chosen.ns != fc.Namespace {
+			t.Fatal("unbound Full perspective", err)
+		}
+		var details strings.Builder
+		if err := selectedLinks(ctx, base, reader, chosen, true, &details); err != nil || !strings.Contains(details.String(), "derp") {
+			t.Fatal("missing exclusive DERP link", err)
+		}
+		if err := selectedHistory(ctx, base, reader, chosen, "sender"); err != nil {
+			t.Fatal(err)
+		}
+		if err := cfg.Collectors.Decide(ctx, fc.AgentID, "revoke", time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := readerSource(ctx, base, reader, fc.AgentID); !errors.Is(err, errRoster) {
+			t.Fatal("revoked Full still readable")
+		}
+	})
 	before := auth.Load()
 	lies.Store(true)
 	if _, err := lite.Report(ctx, policy, token, batch); err == nil || auth.Load() != before {

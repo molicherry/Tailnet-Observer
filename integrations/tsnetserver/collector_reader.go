@@ -31,8 +31,11 @@ func validRoster(r server.CollectorRoster, c liteCredential) bool {
 	}
 	nodes, agents := map[string]bool{}, map[string]bool{}
 	for i, s := range r.Sources {
+		mode := ingest.WriterMode(s.AgentID)
+		identity := string(mode) + "/" + s.NodeID
 		if !ingest.ValidID(s.AgentID) || !ingest.ValidID(s.InstanceID) || !ingest.ValidID(s.NodeID) ||
-			s.NodeID == c.Namespace.ServerNodeID || nodes[s.NodeID] || agents[s.AgentID] || s.Primary != (i == 0) ||
+			s.NodeID == c.Namespace.ServerNodeID || nodes[identity] || agents[s.AgentID] || s.Primary != (i == 0) ||
+			(s.Mode != "" && s.Mode != mode) || (ingest.FullCollector(s.AgentID) && (s.Mode != protocol.AgentModeFull || s.Primary)) ||
 			(s.MachineName != "" && !protocol.ValidMachineName(s.MachineName)) ||
 			(s.SampledAt == nil) != (s.FreshUntil == nil) || (!s.Registered && (s.SampledAt != nil || s.ReportingUntil != nil || s.MachineName != "")) {
 			return false
@@ -44,7 +47,7 @@ func validRoster(r server.CollectorRoster, c liteCredential) bool {
 		} else if !ingest.ValidCollectorID(s.AgentID) {
 			return false
 		}
-		nodes[s.NodeID], agents[s.AgentID] = true, true
+		nodes[identity], agents[s.AgentID] = true, true
 	}
 	return true
 }
@@ -74,6 +77,8 @@ func showCollectors(ctx context.Context, policy sdk.DialPolicyConfig, c liteCred
 			label := "additional"
 			if s.Primary {
 				label = "primary"
+			} else if s.Mode == protocol.AgentModeFull {
+				label = "full"
 			}
 			fmt.Fprintf(&details, "%s  %s  %s  %s  %s\n", label, s.AgentID, s.NodeID, s.MachineName, state)
 		}
@@ -89,6 +94,7 @@ func showCollectors(ctx context.Context, policy sdk.DialPolicyConfig, c liteCred
 type readSelection struct {
 	ns     protocol.NamespaceBinding
 	prefix string
+	full   bool
 }
 
 func primarySelection(c liteCredential) readSelection {
@@ -113,7 +119,7 @@ func readerSource(ctx context.Context, policy sdk.DialPolicyConfig, c liteCreden
 		if s.AgentID == id {
 			ns := c.Namespace
 			ns.LocalNodeID, ns.InstanceID = s.NodeID, s.InstanceID
-			return readSelection{ns: ns, prefix: "api/v1/collectors/" + id + "/"}, nil
+			return readSelection{ns: ns, prefix: "api/v1/collectors/" + id + "/", full: ingest.FullCollector(s.AgentID)}, nil
 		}
 	}
 	return readSelection{}, errRoster

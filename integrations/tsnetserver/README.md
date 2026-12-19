@@ -6,6 +6,12 @@
 [私网监控面板](../../docs/PRIVATE-RUNTIME.md#私网监控面板)，遵循 [ADR-0012](../../docs/adr/0012-private-dashboard.md)。
 使用 Go 1.27.4 和官方 Tailscale v1.106.4，需在本目录单独构建。
 
+Linux 的 [Full 开发包](../../docs/PHASE3A-FULL.md) 另带固定补丁的系统核心。使用专用非 root 身份
+执行 `full-inspect NODE_ID TAILNET_ID`、`full-join ABSOLUTE_DIR SERVER_IP SERVER_NODE_ID TAILNET_ID [--https DOMAIN]`、
+`full-check ABSOLUTE_DIR` 与 `full-run ABSOLUTE_DIR`。新增 Linux Lite 可用 `lite-run ABSOLUTE_DIR --match-core`
+显式核对同核观测。以上模式仅支持私网。原读取端可用 `lite-collectors` 查找已批准的 `fc-` 来源，
+用 `lite-links` 和 `lite-history` 的 `--source` 读取。启动新核心前先核对[预检与回退步骤](../../deploy/full/README.md)。
+
 按 [T53/T76 的独立授权说明](../../docs/TUNNEL.md)，Linux `observer_web` 构建可选
 `origin-web-init ABSOLUTE_DIR HOST USERNAME` 和 `serve ABSOLUTE_DIR --origins`。
 Windows/Linux Lite 可单独选择 `lite-run ABSOLUTE_DIR --public-fallback HOST`。
@@ -42,7 +48,7 @@ Linux 服务账号可运行 `collector-target`、`collector-list` 和 `collector
 可追加 `--week` 或 `--range FROM TO`，起止时间用 RFC3339 整点，`--source AGENT_ID` 放在最后。
 `doctor ABSOLUTE_DIR` 校验实际通路，方案 C 可显式加 `--browser-dns`。`lite-diagnostics ABSOLUTE_DIR`
 汇总当前诊断，详见[运行手册](../../docs/PRIVATE-RUNTIME.md#基础诊断和自检)。
-旧版常驻采集器可以继续上报。首次打开已有监控库将备份并升级至版本 3，回退需要
+旧版常驻采集器可以继续上报。新版 Server 首次启动时将旧监控库备份至原版本并升级至 v4，采集授权库独立备份并升级至 v2。回退需要
 [一致状态备份](../../docs/SYSTEMD.md#更新停止和恢复)。
 
 按 [ADR-0011](../../docs/adr/0011-attended-service-pairing.md)，首次安装方案 A 时也可运行

@@ -22,8 +22,9 @@ import (
 const writerFile = "collector.profile"
 
 type joinTarget struct {
-	ns protocol.NamespaceBinding
-	ip netip.Addr
+	ns   protocol.NamespaceBinding
+	ip   netip.Addr
+	full bool
 }
 
 // All arguments are public routing parameters. No identity, bearer, reader
@@ -57,7 +58,7 @@ func (target joinTarget) writer(node liveNode, token string) (liteCredential, er
 	if node.tailnet != target.ns.TailnetID {
 		return liteCredential{}, errIdentity
 	}
-	agent, ns := ingest.CollectorIdentity(target.ns, node.id, sha256.Sum256([]byte(token)))
+	agent, ns := ingest.WriterIdentity(target.ns, node.id, sha256.Sum256([]byte(token)), target.full)
 	c := liteCredential{AgentID: agent, Namespace: ns, Role: "writer", LocalIP: node.ip, ServerIP: target.ip, Token: token}
 	if !c.valid("writer") {
 		return liteCredential{}, errProfile
@@ -99,7 +100,7 @@ func saveWriter(ctx context.Context, root string, c liteCredential) error {
 }
 
 func validWriter(c liteCredential) bool {
-	agent, ns := ingest.CollectorIdentity(c.Namespace, c.Namespace.LocalNodeID, sha256.Sum256([]byte(c.Token)))
+	agent, ns := ingest.WriterIdentity(c.Namespace, c.Namespace.LocalNodeID, sha256.Sum256([]byte(c.Token)), ingest.FullCollector(c.AgentID))
 	return c.valid("writer") && agent == c.AgentID && ns == c.Namespace
 }
 

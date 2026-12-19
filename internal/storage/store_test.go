@@ -388,15 +388,17 @@ func TestConcurrentRetry(t *testing.T) {
 
 func TestRefuseUnknownDatabase(t *testing.T) {
 	for name, sqlText := range map[string]string{
-		"newer":           "PRAGMA application_id=0x544F5356; PRAGMA user_version=4",
-		"missing rollups": serverV1 + serverV2 + "PRAGMA user_version=3",
-		"foreign v2":      "PRAGMA user_version=2",
-		"invalid v2":      "PRAGMA application_id=0x544F5356; PRAGMA user_version=2",
-		"missing history": serverV1 + "PRAGMA user_version=2",
-		"missing trigger": serverV1 + serverV2 + "DROP TRIGGER release_link_states",
-		"invalid v1":      "PRAGMA application_id=0x544F5356; PRAGMA user_version=1",
-		"manager":         "PRAGMA application_id=123; PRAGMA user_version=1",
-		"unversioned":     "CREATE TABLE unrelated (value TEXT)",
+		"newer":                 "PRAGMA application_id=0x544F5356; PRAGMA user_version=5",
+		"missing counters":      serverV1 + serverV2 + serverV3 + "PRAGMA user_version=4",
+		"missing event release": serverV1 + serverV2 + serverV3 + serverV4 + "DROP TRIGGER release_full_events",
+		"missing rollups":       serverV1 + serverV2 + "PRAGMA user_version=3",
+		"foreign v2":            "PRAGMA user_version=2",
+		"invalid v2":            "PRAGMA application_id=0x544F5356; PRAGMA user_version=2",
+		"missing history":       serverV1 + "PRAGMA user_version=2",
+		"missing trigger":       serverV1 + serverV2 + "DROP TRIGGER release_link_states",
+		"invalid v1":            "PRAGMA application_id=0x544F5356; PRAGMA user_version=1",
+		"manager":               "PRAGMA application_id=123; PRAGMA user_version=1",
+		"unversioned":           "CREATE TABLE unrelated (value TEXT)",
 	} {
 		t.Run(name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "other.db")

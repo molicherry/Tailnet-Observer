@@ -2,3 +2,7 @@
 *.go text eol=lf
 go.mod text eol=lf
 go.sum text eol=lf
+# Unified diffs have a single space before context lines, including blank
+# lines and gofmt tabs. The Full builder checks whitespace on applied code.
+upstream/tailscale/*.patch text eol=lf whitespace=-space-before-tab,-blank-at-eol
+deploy/full/** text eol=lf

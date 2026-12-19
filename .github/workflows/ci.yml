@@ -68,6 +68,32 @@ jobs:
           go vet -mod=readonly -tags=ts_omit_logtail,observer_web ./...
           go test -race -mod=readonly -tags=ts_omit_logtail,observer_web ./...
 
+  linux-full:
+    name: Linux Full patch replay and package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: integrations/tsnetserver/go.mod
+          cache-dependency-path: integrations/tsnetserver/go.sum
+      - name: Check both upstream patches and build the development kit
+        run: go run -mod=readonly ./scripts/build-linux-full -race
+      - name: Verify package layout and deployment examples without starting a VPN
+        run: |
+          go test -mod=readonly -count=1 -tags=integration ./scripts/build-linux-full
+          unzip -q build/observer-full-linux-amd64.zip -d build/full-check
+          cd build/full-check
+          sha256sum -c SHA256SUMS
+          test -x bin/tailscaled && test -x bin/tailscale && test -x bin/observer-agent-full
+          sh -n preflight.sh
+          sh -n check-full.sh
+          docker compose --profile monitor config --quiet
+          ./bin/tailscale version
+          ./bin/tailscaled --version
+
   docs-check:
     name: Docs & PRD Integrity
     runs-on: ubuntu-latest

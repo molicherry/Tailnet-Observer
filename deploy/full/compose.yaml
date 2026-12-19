@@ -1,0 +1,41 @@
+# Run in a dedicated Compose project. No host networking or published ports.
+services:
+  core:
+    platform: linux/amd64
+    build:
+      context: .
+      target: core
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    cap_drop: [ALL]
+    cap_add: [NET_ADMIN, NET_RAW]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - vpn-state:/var/lib/observer-tailscaled
+      - local-api:/run/tailscale
+    stop_grace_period: 45s
+    restart: unless-stopped
+
+  collector:
+    platform: linux/amd64
+    build:
+      context: .
+      target: collector
+    profiles: [monitor]
+    network_mode: service:core
+    depends_on:
+      - core
+    user: "10001:10001"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    volumes:
+      - local-api:/run/tailscale:ro
+      - writer-state:/var/lib/observer-writer
+    stop_grace_period: 45s
+    restart: unless-stopped
+
+volumes:
+  vpn-state: {}
+  local-api: {}
+  writer-state: {}

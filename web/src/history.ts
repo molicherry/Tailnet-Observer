@@ -1,4 +1,4 @@
-import type { Link } from './model'
+import type { Link, PathKind } from './model'
 
 export const series = [
   { key: 'direct_ipv4', label: '直连 IPv4', color: '#159668' },
@@ -21,7 +21,59 @@ export interface Change {
   at: string
   return_after_ms: number | null
 }
+type Transport = Exclude<PathKind, 'unknown'>
+const transports: Transport[] = ['direct_ipv4', 'direct_ipv6', 'peer_relay', 'derp']
+export const changes = {
+  'path.selected': '首次选定',
+  'path.changed': '选路变化',
+  'path.degraded': '转为中继',
+  'path.recovered': '恢复直连',
+} as const
+
+export interface Traffic {
+  paths: { path: Transport; tx_bytes: string; rx_bytes: string; tx_packets: string; rx_packets: string }[]
+  intervals: number
+  covered_ms: number
+  breaks: number
+  resets: number
+  events: { at: string; previous: PathKind; current: PathKind; event: keyof typeof changes }[]
+  events_limited: boolean
+  event_gaps: number
+}
+
+function validCount(value: string) {
+  return typeof value === 'string' && /^(0|[1-9][0-9]{0,19})$/.test(value) && BigInt(value) <= 18446744073709551615n
+}
+export function countText(value: string) {
+  return validCount(value) ? BigInt(value).toLocaleString('zh-CN') : '—'
+}
+
+function validTraffic(t: Traffic, start: number, end: number, limit: number) {
+  if (!t || ![t.intervals, t.event_gaps, t.breaks, t.resets].every(n => Number.isSafeInteger(n) && n >= 0 && n <= limit) ||
+    t.resets > t.breaks || t.intervals + t.breaks > limit || typeof t.events_limited !== 'boolean' ||
+    !Number.isSafeInteger(t.covered_ms) || t.covered_ms < 0 || t.covered_ms > end - start || (!t.intervals && t.covered_ms) ||
+    !Array.isArray(t.paths) || t.paths.length !== (t.intervals ? transports.length : 0) ||
+    !Array.isArray(t.events) || t.events.length > 100) return false
+  if (!t.paths.every((p, i) => p && p.path === transports[i] &&
+    [p.tx_bytes, p.rx_bytes, p.tx_packets, p.rx_packets].every(validCount))) return false
+  const path = (p: PathKind) => p === 'unknown' || transports.includes(p)
+  const direct = (p: PathKind) => p === 'direct_ipv4' || p === 'direct_ipv6'
+  const relay = (p: PathKind) => p === 'peer_relay' || p === 'derp'
+  let last = start
+  return t.events.every(e => {
+    if (!e || !path(e.previous) || !path(e.current) || e.previous === e.current || typeof e.at !== 'string') return false
+    const at = Date.parse(e.at)
+    if (!Number.isFinite(at) || at < last || at > end) return false
+    last = at
+    if (e.event === 'path.selected') return e.previous === 'unknown'
+    if (direct(e.previous) && relay(e.current)) return e.event === 'path.degraded'
+    if (relay(e.previous) && direct(e.current)) return e.event === 'path.recovered'
+    return e.event === 'path.changed'
+  })
+}
+
 export interface HistoryReport {
+  traffic?: Traffic
   aggregated?: boolean
   finding?: import('./model').Finding
   source: string
@@ -66,7 +118,7 @@ function share(n: number, d: number) {
   return +(100 * n / d).toFixed(1) + '%'
 }
 
-export function metrics(t: Durations, width = day) {
+export function metrics(t: Durations, width = day, core = false) {
   const direct = (t.direct_ipv4 ?? 0) + (t.direct_ipv6 ?? 0)
   const known = direct + (t.peer_relay ?? 0) + (t.derp ?? 0) + (t.mixed ?? 0)
   const active = known + (t.active_unknown ?? 0)
@@ -77,7 +129,7 @@ export function metrics(t: Durations, width = day) {
     knownShare: share(known, active),
     directShare: share(direct, known),
     // The current Lite collector cannot confirm an exclusive DERP path.
-    derpShare: t.derp ? share(t.derp, known) : '—',
+    derpShare: core || t.derp ? share(t.derp ?? 0, known) : '—',
   }
 }
 
@@ -97,6 +149,9 @@ export function validReport(r: HistoryReport, source: string, link: Link, width 
   const hours = width / hour
   if (!Number.isInteger(hours) || hours < 1 || hours > 365 * 24 || !r) return false
   const max = r.aggregated ? 512 * hours : hours > 24 ? 24576 : 4096
+  if (link.core && !r.aggregated) {
+    if (!r.traffic || !validTraffic(r.traffic, Date.parse(r.start), Date.parse(r.end), max)) return false
+  } else if (r.traffic !== undefined) return false
   if (r.aggregated && start === undefined || start !== undefined && Date.parse(r.start) !== start) return false
   if (!r || r.source !== source || r.target !== link.target || r.observer_server !== link.observer_server ||
       Date.parse(r.end) - Date.parse(r.start) !== width || !validBucket(r.totals_ms, width) ||

@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { ArrowLeft, ArrowRight, ChevronRight, CircleHelp, Laptop, Monitor, Network, Radio, Server } from '@lucide/vue'
-import { activities, caches, nodeUrl, sourceState, timeText, type Source, type View } from './model'
+import { activities, caches, modeName, nodeUrl, sourceState, timeText, type Source, type View } from './model'
+import PathComparison from './PathComparison.vue'
 import PathBadge from './PathBadge.vue'
 import NodeStatus from './NodeStatus.vue'
 import LinkHistory from './LinkHistory.vue'
@@ -17,7 +18,7 @@ const report = computed(() => ({ healthy: '近期有上报', unavailable: '采�
   <template v-if="node && c">
     <section class="panel identity">
       <span class="icon-tile large"><Laptop v-if="!link"/><Server v-else-if="link.observer_server"/><Monitor v-else/></span>
-      <div><h2>{{ node.name }}</h2><p>{{ link ? link.observer_server ? '监控对端 · 已绑定的 Observer Server' : node.source ? 'Observer Lite · ' + sourceState(node.source, view.now) : '可见对端 · 仅有单侧观测' : '已接入 · Observer Lite · 被动采集' }}</p></div>
+      <div><h2>{{ node.name }}</h2><p>{{ link ? link.observer_server ? '监控对端 · 已绑定的 Observer Server' : node.source ? 'Observer ' + modeName(node.source) + ' · ' + sourceState(node.source, view.now) : '可见对端 · 仅有单侧观测' : '已接入 · Observer ' + view.mode + ' · 被动采集' }}</p></div>
       <NodeStatus :node="node"/>
       <span :class="['badge', view.fresh ? 'green' : 'gray']"><Radio/>快照{{ view.freshness }}</span>
     </section>
@@ -38,18 +39,18 @@ const report = computed(() => ({ healthy: '近期有上报', unavailable: '采�
       <section class="panel">
         <div class="panel-head"><h2>{{ link ? '观测证据' : '采集与上报' }}</h2><Radio/></div>
         <dl class="properties">
-          <div><dt>来源</dt><dd><a class="text-link" v-if="link" :href="nodeUrl(c.node_id)">{{ view.collectorName }} <ChevronRight/></a><span v-else>本机 Lite 轮询</span></dd></div>
+          <div><dt>来源</dt><dd><a class="text-link" v-if="link" :href="nodeUrl(c.node_id)">{{ view.collectorName }} · {{ view.mode }} <ChevronRight/></a><span v-else>本机 {{ view.mode }} 轮询</span></dd></div>
           <div><dt>采样时间</dt><dd>{{ timeText(c.sampled_at, true) }}</dd></div>
           <div><dt>入库时间</dt><dd>{{ c.received_at ? timeText(c.received_at, true) : '未收到' }}</dd></div>
           <template v-if="link">
             <div><dt>路径来源</dt><dd>{{ link.source === 'observed' ? '单侧实测 · 选定路径' : '未知' }}</dd></div>
-            <div><dt>路径置信度</dt><dd>{{ link.confidence === 'medium' ? '中' : '未知' }}</dd></div>
+            <div><dt>路径置信度</dt><dd>{{ link.confidence === 'high' ? '高' : link.confidence === 'medium' ? '中' : '未知' }}</dd></div>
             <div><dt>路径观测时间</dt><dd>{{ timeText(link.observed_at, true) }}</dd></div>
           </template>
           <template v-else>
             <div><dt>采集器上报</dt><dd>{{ report }}</dd></div>
             <div><dt>采样时缓存</dt><dd>{{ caches[c.cache] }}</dd></div>
-            <div><dt>采集能力</dt><dd>{{ c.can_read_path ? '读取选定路径' : '未上报' }}</dd></div>
+            <div><dt>采集能力</dt><dd>{{ c.can_read_path ? view.mode === 'Full' ? '选定路径、切换事件、分路径流量' : '读取选定路径' : '未上报' }}</dd></div>
           </template>
         </dl>
       </section>
@@ -66,6 +67,8 @@ const report = computed(() => ({ healthy: '近期有上报', unavailable: '采�
           </template>
           <template v-else><span class="subtle">未知</span><span class="subtle">未观测</span></template></div>
       </div>
+      <PathComparison v-if="link.selection" :selection="link.selection" :from="view.collectorName" :to="node.name"/>
+      <PathComparison v-if="link.reverse?.selection" :selection="link.reverse.selection" :from="node.name" :to="view.collectorName"/>
       <div class="reverse-note" v-if="node.source && link.reverse">
         <span>反向采样 {{ timeText(node.source.sampled_at, true) }} · {{ node.sourceFresh ? '路径观测 ' + timeText(link.reverse.observed_at) : '快照已过期' }}</span>
         <button class="text-link" @click="emit('reverse', node.source, c.node_id)">查看反向历史<ArrowRight/></button>
