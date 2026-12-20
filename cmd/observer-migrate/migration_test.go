@@ -266,6 +266,61 @@ func TestWatchRecoveryAndClockBoundaries(t *testing.T) {
 	}
 }
 
+// The timer reports a failed trial even after restoring the original client.
+// Only the next invocation's durable record may be used to decide whether to
+// retry. In particular the last save can fail after the service has restarted.
+func TestUnconfirmedWatchOutcome(t *testing.T) {
+	for _, tc := range []struct {
+		name, fail, durable string
+		reboot              bool
+	}{
+		{"deadline", "", restored, false},
+		{"reboot", "", restored, true},
+		{"service failure", "restore", recovering, false},
+		{"journal failure", "save restored", recovering, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			l := newLab()
+			l.must(t, "begin", "verify")
+			if tc.reboot {
+				l.at.Boot = hash([]byte("later boot"))
+			} else {
+				l.at.Uptime += window
+				l.at.UTC += int64(window / time.Second)
+			}
+			l.fail = tc.fail
+			before := l.disk
+			current := before
+			watch := command{action: "watch"}
+			cause := execute(t.Context(), l, &current, watch)
+			var buf bytes.Buffer
+			err := report(&buf, watch, current, cause)
+			if buf.Len() != 0 || !errors.Is(err, errExpired) ||
+				errors.Is(err, errInjected) != (tc.fail != "") ||
+				errors.Is(err, errRestore) != (tc.fail == "restore") {
+				t.Fatalf("unexpected timer result: %v", err)
+			}
+			if l.disk.Phase != tc.durable || l.disk.ID != before.ID || l.disk.Start != before.Start ||
+				l.disk.Before != before.Before || l.disk.Stopped != before.Stopped || l.disk.Original != before.Original {
+				t.Fatal("lost the durable outcome or recovery baseline")
+			}
+			if err := report(&buf, command{action: "status"}, l.disk, nil); err != nil ||
+				strings.Contains(buf.String(), "Original service, startup policy and stable identity verified") != (tc.durable == restored) {
+				t.Fatal("status does not match the durable recovery state")
+			}
+			l.fail = ""
+			if tc.durable == recovering {
+				l.must(t, "watch")
+			}
+			saved, calls := l.disk, len(l.actions)
+			l.must(t, "watch")
+			if saved.Phase != restored || l.disk != saved || len(l.actions) != calls {
+				t.Fatal("completed recovery repeated work on the next tick")
+			}
+		})
+	}
+}
+
 func TestInterruptedSwitchResumesOnlyRecovery(t *testing.T) {
 	for _, phase := range []string{switching, committing, recovering} {
 		l := newLab()

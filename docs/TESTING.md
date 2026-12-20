@@ -66,6 +66,10 @@ go test -race -count=3 -mod=readonly '-tags=e2e,ts_omit_logtail,migrationpeer' -
 按 T22、T30、T40、T42 和 AT12，先做[断网试用到期检查](../test/phase3a/DEADLINE-2026-12-16.md)，
 再按[实网步骤](../test/phase3a/LIVE-2026-12-16.md)另备可恢复主机和测试对端。前者覆盖到期后
 自动恢复，后者覆盖原版登录、Full 重新登录、确认重启及主动撤回，两项结果分别核算。
+[已登录且未确认的用例](../test/phase3a/UNCONFIRMED-2026-12-20.md)另行区分重启和自然到期。
+单测自然到期时要有四轮双向收发。分别在原版迁移前、候选等待确认时、恢复原版后、
+下一次定时检查成功后验证。最后一轮还需再次核对原版实例、身份和事务没有重置。
+即使每轮都成功，少于四轮时对端仍会判失败。
 
 Windows 对端使用 Go 1.27.4。进入 `integrations/tsnetserver`，先运行不登录的协议、取消和本机管道测试。
 取消时要同时检查监听、仅收发了一个字节的连接和未发完的控制命令能否及时结束。
@@ -210,7 +214,26 @@ Web 目录执行 `npm test`、`npm run build`、`npm run test:browser`。
 同一身份完成 5 次请求，旧包装器被关闭后无提前注销，退出时仅注销一次。
 再检查一次性交付、合并后的独立凭据和
 模拟控制下拒绝上报。须用端口变更证明更新已生效。见[订阅复核及实网限制](../test/phase3b/ANDROID-SUBSCRIPTION-2026-12-17.md)。
-另用 `-Delivery -DirectToken -Race` 通过测试适配器复核独立令牌、积压隔离与撤销后停止重试。
+另用 `-Delivery -DirectToken -Race` 通过测试适配器验证[双目标积压与独立撤销](../test/phase3b/ROTATION-2026-12-20.md)。
+A、B 使用两个节点、两个数据库和独立授权。先制造两组未提交批次，再按 A、B 顺序各自恢复。
+核对旧目标没有收到任何请求，两种交叉凭据均在拨号前被拒绝。A 确认 6 批，B 确认 2 批，
+分别收到 401 后须跨过 34 秒静默期。只有一份完整且顺序正确的轮换回执可以通过检查。
+常规 APK 另用 [TestSubscriptionAndroidRestart](../test/phase3b/testdata/subscription_windows_test.go)
+核对进程退出和重新启动。此项需要外部手机测试程序以专用标准输入提供随机订阅路径及
+`stopped`、`restarted` 回执。先核对测试包摘要、UID、无现有 VPN 与 USB 转发，
+仅将四个端口映射到本机测试进程的回环监听。四次订阅读取后，强停须核实进程消失，
+重开须核实同一安装、同一 UID 和新进程。仅在两次重新回显成功、已移除端口仍不可达、
+测试端正常退出且清理回执齐全时才记录通过。默认 `-Subscription` 不操作手机。
+
+[真机实网断网与换目标](../test/phase3b/ROTATION-2026-12-20.md#常规包实网断网恢复和目标轮换)
+另用现场测试程序、独立接收端与原订阅界面。先核对测试设备和范围，保证无其他 VPN、
+移动数据关闭、屏幕唤醒，设备和控制端分别准备异常恢复 Wi-Fi 的路径。
+断网计时须同时确认 Wi-Fi 关闭和无默认网络，恢复时须核对 Wi-Fi 重获默认网络。
+分别验证断网窗口采样和恢复后新样本，强停或切换前先在存储前拒绝一批，
+恢复时先逐字段核对旧批次，再接收新会话。不得根据接收端暂时无请求推断手机断网。
+用两个独立端口区分同节点目标，不能据此声称跨服务节点通过。
+完成后撤销各自的授权，确认不再上报，移除测试出站、接收端、映射和本次安装。
+
 基础的 `-Delivery -Race` 仍验证一次性引导和凭据引用恢复。
 另可按 [Android ARM64 核心重载](PHASE3B-EMBEDDED.md#android-arm64-核心重载)执行同一组首拨断言。
 `-AndroidArm64` 仅构建和检查模拟输入。增加 `-RunOnDevice` 才会访问 USB 设备。
@@ -453,6 +476,58 @@ foreach ($arch in @('x64','arm64')) {
 CI 对 Linux 开发包的四个程序、三个 Mihomo 程序及 Windows 两种架构各五个程序分别生成并回读。
 Windows 还分别核对两份桌面联合清单。带原版驱动的安装器清单单独在 Windows 离线构建时生成。
 独立的官方 JSON Schema 校验、输入摘要和拒绝测试见[本机记录](../test/phase3/GO-INVENTORY-2026-12-15.md)。
+
+### Android 整包清单
+
+按 [ADR-0045](adr/0045-android-package-inventory.md) 和 T40、T55、T56、AT28，
+先用 [Android 验包步骤](PHASE3B-EMBEDDED.md#独立复核-flclash-android-核心)
+单独核对签名、包名、架构与原生库。令 `$apk` 指向已验证的开发包，
+`$apkSha256` 为独立保存的预期摘要。输出使用新路径。
+
+```powershell
+$file = (Resolve-Path -LiteralPath $apk).ProviderPath
+if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ine $apkSha256) { throw 'APK digest mismatch' }
+go run -mod=readonly ./scripts/phase3-bom -apk $file -out build/android-package.cdx.json
+if ($LASTEXITCODE) { throw 'APK inventory' }
+go run -mod=readonly ./scripts/phase3-bom -apk $file -check build/android-package.cdx.json
+if ($LASTEXITCODE) { throw 'APK readback' }
+go test -mod=readonly '-tags=integration,androidapk' -run '^TestAPKReadback$' -count=1 -timeout=5m ./scripts/phase3-bom -args -android-apk $file -apk-sha256 "$($apkSha256.ToLowerInvariant())"
+if ($LASTEXITCODE) { throw 'APK controls' }
+```
+
+`-apk` 和 `-in` 二选一。整包模式要求当前受测的十个 ARM64 原生库、DEX、应用清单、
+资源表、六份声明和[版本文件](../scripts/phase3-bom/apk-versions.txt)。
+首次升级或改变分包布局时先复核新增、移除和变更的内容。
+集成测试从原件重建临时副本，每次核对未变动条目，检查 18 种变更。
+无须 USB、联网、安装或登录。详细计数和范围见[整包复核记录](../test/phase3/APK-2026-12-20.md)。
+
+### 内嵌看板及 npm 依赖
+
+按 [ADR-0044](adr/0044-dashboard-inventory.md) 核对 Linux 私网服务端。
+在干净检出目录使用 Node.js 24、集成模块指定的 Go 版本以及同一次生产构建的
+`web/dist` 与 `web/package-lock.json`。以下示例在 Linux 上运行，输出目录应为空。
+
+```bash
+set -eu
+(cd web && npm ci --ignore-scripts && npm run build)
+mkdir -p build/dashboard
+go build -mod=readonly -o build/dashboard/phase3-bom ./scripts/phase3-bom
+for arch in amd64 arm64; do
+    dir="build/dashboard/$arch"
+    mkdir -p "$dir"
+    (cd integrations/tsnetserver && CGO_ENABLED=0 GOOS=linux GOARCH="$arch" \
+        go build -trimpath -buildvcs=false -mod=readonly -tags=ts_omit_logtail,observer_web \
+        -ldflags='-s -w' -o "../../$dir/observer-server" .)
+    build/dashboard/phase3-bom -in "$dir/observer-server" -web-root web -out "$dir/server.cdx.json"
+    build/dashboard/phase3-bom -in "$dir/observer-server" -web-root web -check "$dir/server.cdx.json"
+done
+```
+
+`-web-root` 只接受上述 `observer-server`，与 `-desktop-lock`、`-member` 互斥。
+所有参数均只指定一次且值非空。对照七个文件的完整内容和路径、八个随包前端依赖的版本、
+声明及锁记录。npm 的完整性字段来自锁文件，不用作生成后 JS 的摘要。
+CI 在看板任务中核对 Linux 构建。[双架构实测](../test/phase3/DASHBOARD-2026-12-20.md)
+另含格式、错误输入和独立摘要检查。清单仍标为不完整，不替代签名、来源及许可复核。
 
 ## Phase 3 本机回环对照
 

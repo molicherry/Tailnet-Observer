@@ -54,3 +54,5 @@
 - [0041-embedded-android-app-directory.md](0041-embedded-android-app-directory.md) — Android 主用户的应用私有目录与系统别名
 - [0042-android-device-eligibility.md](0042-android-device-eligibility.md) — Android 真机验收与应用权限
 - [0043-ephemeral-outbound-reload.md](0043-ephemeral-outbound-reload.md) — 临时出站在订阅重载时的归属与退出注销
+- [0044-dashboard-inventory.md](0044-dashboard-inventory.md) — 内嵌看板的依赖与构建文件核对
+- [0045-android-package-inventory.md](0045-android-package-inventory.md) — Android 开发包的组件与文件核对
