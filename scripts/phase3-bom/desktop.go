@@ -29,7 +29,7 @@ const (
 
 var (
 	errDesktop  = errors.New("desktop binary, bundled notices and lock file do not match")
-	noticeEntry = regexp.MustCompile("^(@[a-z0-9-]+/[a-z0-9-]+) - ([0-9]+[.][0-9]+[.][0-9]+) [(](ISC|MIT)[)]$")
+	noticeEntry = regexp.MustCompile("^((?:@[a-z0-9-]+/)?[a-z0-9-]+) - ([0-9]+[.][0-9]+[.][0-9]+) [(]([A-Za-z0-9.-]+)[)]$")
 	// Review the set again if the fixed desktop build starts shipping new code.
 	noticeLicenses = map[string]string{
 		"@lucide/vue": "ISC", "@vue/reactivity": "MIT", "@vue/runtime-core": "MIT",
@@ -154,6 +154,12 @@ func noticeText(name, body string) bool {
 }
 
 func desktopComponents(ctx context.Context, notice, locked []byte) ([]bom.Component, error) {
+	return viteComponents(ctx, notice, locked, "observer-desktop", noticeLicenses, noticeText)
+}
+
+// Both frontends ship Vite notices. Only the reviewed set for the selected
+// application may appear, even when the input lock also contains other packages.
+func viteComponents(ctx context.Context, notice, locked []byte, app string, expected map[string]string, checkText func(string, string) bool) ([]bom.Component, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -161,11 +167,11 @@ func desktopComponents(ctx context.Context, notice, locked []byte) ([]bom.Compon
 		return nil, errDesktop
 	}
 	sections := strings.Split(strings.ReplaceAll(string(notice), "\r\n", "\n"), "\n## ")
-	if len(sections) != 1+len(noticeLicenses) || sections[0] != noticeHeader {
+	if len(sections) != 1+len(expected) || sections[0] != noticeHeader {
 		return nil, errDesktop
 	}
 	root, err := lockObject(locked)
-	if err != nil || string(root["lockfileVersion"]) != "3" || lockString(root["name"]) != "observer-desktop" {
+	if err != nil || string(root["lockfileVersion"]) != "3" || lockString(root["name"]) != app {
 		return nil, errDesktop
 	}
 	pkgs, err := lockObject(root["packages"])
@@ -180,7 +186,7 @@ func desktopComponents(ctx context.Context, notice, locked []byte) ([]bom.Compon
 		}
 		header, body, ok := strings.Cut(sec, "\n")
 		m := noticeEntry.FindStringSubmatch(header)
-		if !ok || len(m) != 4 || seen[m[1]] || noticeLicenses[m[1]] != m[3] || !noticeText(m[1], body) {
+		if !ok || len(m) != 4 || seen[m[1]] || expected[m[1]] != m[3] || !checkText(m[1], body) {
 			return nil, errDesktop
 		}
 		name := m[1]

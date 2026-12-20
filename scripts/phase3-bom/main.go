@@ -1,6 +1,6 @@
-// Command phase3-bom inventories one development binary without executing
-// it. The optional Windows desktop check also binds Vite notices to npm
-// lock entries. These development inventories are deliberately incomplete.
+// Command phase3-bom inventories one development artifact without executing
+// it. The optional frontend checks bind Vite notices to npm lock entries.
+// These development inventories are deliberately incomplete.
 package main
 
 import (
@@ -33,27 +33,75 @@ var (
 )
 
 func main() {
-	source := flag.String("in", "", "Go binary, Full Linux ZIP or Android development AAR/APK")
-	member := flag.String("member", "", "one supported Linux program or Android ARM64 core entry")
-	lock := flag.String("desktop-lock", "", "cross-check bundled desktop notices against this package-lock.json")
-	dest := flag.String("out", "", "new CycloneDX JSON file")
-	check := flag.String("check", "", "verify an existing inventory against this program")
-	flag.Parse()
-	if *source == "" || (*lock != "" && *member != "") || (*dest == "") == (*check == "") || flag.NArg() != 0 {
-		flag.Usage()
-		os.Exit(2)
-	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-	err := run(ctx, *source, *member, *dest, *check, *lock)
+	code := command(ctx, os.Args[1:], os.Stderr)
 	stop()
+	os.Exit(code)
+}
+
+func command(ctx context.Context, args []string, diag io.Writer) int {
+	// The default flag diagnostics echo arguments and the executable path.
+	fs := flag.NewFlagSet("phase3-bom", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	var source, apk, member, dest, check string
+	var evidence frontendEvidence
+	setOnce := func(dst *string) func(string) error {
+		return func(value string) error {
+			if value == "" || *dst != "" {
+				return errInput
+			}
+			*dst = value
+			return nil
+		}
+	}
+	fs.Func("in", "Go binary, Full Linux ZIP or Android development AAR/APK", setOnce(&source))
+	fs.Func("apk", "Android ARM64 package including its Go core (instead of -in)", setOnce(&apk))
+	fs.Func("member", "one supported Linux program or Android ARM64 core entry", setOnce(&member))
+	fs.Func("desktop-lock", "match desktop notices to package-lock.json", setOnce(&evidence.desktopLock))
+	fs.Func("web-root", "match the Linux server to the dashboard's dist and package-lock.json", setOnce(&evidence.webRoot))
+	fs.Func("out", "new CycloneDX JSON file", setOnce(&dest))
+	fs.Func("check", "verify an existing inventory against this program", setOnce(&check))
+	err := fs.Parse(args)
+	single := source != "" && apk == "" && evidence.supports(source, member)
+	wholeAPK := apk != "" && source == "" && member == "" && evidence == (frontendEvidence{})
+	if err != nil || !(single || wholeAPK) || (dest == "") == (check == "") || fs.NArg() != 0 {
+		fmt.Fprintln(diag, "Usage of phase3-bom")
+		fs.SetOutput(diag)
+		fs.PrintDefaults()
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
+	}
+	if apk != "" {
+		err = runAPK(ctx, apk, dest, check)
+	} else {
+		err = run(ctx, source, member, dest, check, evidence)
+	}
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "Go inventory:", err)
-		os.Exit(1)
+		fmt.Fprintln(diag, "Inventory:", err)
+		return 1
+	}
+	return 0
+}
+
+type frontendEvidence struct {
+	desktopLock, webRoot string
+}
+
+func (e frontendEvidence) supports(source, member string) bool {
+	switch {
+	case e.desktopLock != "":
+		return e.webRoot == "" && member == "" && filepath.Base(source) == desktopName
+	case e.webRoot != "":
+		return member == "" && filepath.Base(source) == serverName
+	default:
+		return true
 	}
 }
 
-func run(ctx context.Context, source, member, dest, check, lock string) error {
-	if lock != "" && (member != "" || filepath.Base(source) != desktopName) {
+func run(ctx context.Context, source, member, dest, check string, evidence frontendEvidence) error {
+	if !evidence.supports(source, member) {
 		return errInput
 	}
 	data, err := program(ctx, source, member)
@@ -72,8 +120,13 @@ func run(ctx context.Context, source, member, dest, check, lock string) error {
 	if err != nil {
 		return err
 	}
-	if lock != "" {
-		if err := addDesktop(ctx, source, lock, data, info, doc); err != nil {
+	if evidence.desktopLock != "" {
+		if err := addDesktop(ctx, source, evidence.desktopLock, data, info, doc); err != nil {
+			return err
+		}
+	}
+	if evidence.webRoot != "" {
+		if err := addDashboard(ctx, evidence.webRoot, data, info, doc); err != nil {
 			return err
 		}
 	}
@@ -130,20 +183,27 @@ func program(ctx context.Context, source, member string) ([]byte, error) {
 	var entry *zip.File
 	for _, f := range z.File {
 		if f.Name == member {
-			if entry != nil || !f.Mode().IsRegular() || f.UncompressedSize64 == 0 || f.UncompressedSize64 > maxBinary {
+			if entry != nil {
 				return nil, errInput
 			}
 			entry = f
 		}
 	}
-	if entry == nil {
+	return archiveMember(ctx, entry, maxBinary)
+}
+
+func archiveMember(ctx context.Context, entry *zip.File, limit int64) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if entry == nil || limit <= 0 || !entry.Mode().IsRegular() || entry.UncompressedSize64 == 0 || entry.UncompressedSize64 > uint64(limit) {
 		return nil, errInput
 	}
 	f, err := entry.Open()
 	if err != nil {
 		return nil, errInput
 	}
-	b, err := bounded(ctx, f, maxBinary)
+	b, err := bounded(ctx, f, int64(entry.UncompressedSize64))
 	closeErr := f.Close()
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
@@ -155,14 +215,22 @@ func program(ctx context.Context, source, member string) ([]byte, error) {
 }
 
 func regular(ctx context.Context, path string, limit int64) ([]byte, error) {
+	return rootedFile(ctx, nil, path, limit)
+}
+
+func rootedFile(ctx context.Context, root *os.Root, path string, limit int64) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	st, err := os.Lstat(path)
+	lstat, open := os.Lstat, os.Open
+	if root != nil {
+		lstat, open = root.Lstat, root.Open
+	}
+	st, err := lstat(path)
 	if err != nil || !st.Mode().IsRegular() || st.Size() <= 0 || st.Size() > limit {
 		return nil, errInput
 	}
-	f, err := os.Open(path)
+	f, err := open(path)
 	if err != nil {
 		return nil, errInput
 	}

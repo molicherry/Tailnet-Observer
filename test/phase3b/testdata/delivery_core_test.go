@@ -217,14 +217,20 @@ func (a *deliveryAdapter) checkPendingBinding(t *testing.T, ctx context.Context,
 	} {
 		cfg := base
 		change(&cfg)
-		guard := &noContact{deliveryAdapter: a}
-		check, stop := context.WithTimeout(ctx, 5*time.Second)
-		err := embedded.Run(check, cfg, guard)
-		expired := check.Err()
-		stop()
-		if err == nil || expired != nil || guard.calls.Load() != 0 {
-			t.Fatal("pending writer followed a changed binding")
-		}
+		a.rejectMisdirected(t, ctx, cfg)
+	}
+}
+
+func (a *deliveryAdapter) rejectMisdirected(t *testing.T, ctx context.Context, cfg embedded.Config) {
+	t.Helper()
+	defer cfg.Token.Clear()
+	guard := &noContact{deliveryAdapter: a}
+	check, stop := context.WithTimeout(ctx, 5*time.Second)
+	err := embedded.Run(check, cfg, guard)
+	expired := check.Err()
+	stop()
+	if err == nil || expired != nil || guard.calls.Load() != 0 {
+		t.Fatal("pending writer followed a changed binding")
 	}
 }
 
@@ -418,6 +424,39 @@ func TestObserverLabDelivery(t *testing.T) {
 	run(pending, 0, 1)
 	a.checkPendingBinding(t, ctx, state, resume())
 	receipt("isolated")
+	// On direct delivery both destinations are real, independently granted
+	// peers of this outbound. Build B's config through the same decoder and
+	// run both writers in the very same private directory.
+	var secondary func() embedded.Config
+	if direct {
+		var command, token string
+		if n, err := fmt.Sscanln(line(), &command, &token); n != 2 || err != nil || command != "alternate" || token == proof {
+			t.Fatal("expected distinct secondary grant")
+		}
+		other := &deliveryAdapter{
+			observerBoundCore: a.observerBoundCore, controller: a.controller,
+			receiver: a.focus, address: a.probe, focus: a.receiver, probe: a.address,
+		}
+		secondary = func() embedded.Config {
+			cfg := other.profile(t, "token", token)
+			cfg.FocusPeers = nil
+			cfg.Mode = protocol.ProbeModePassive
+			return cfg
+		}
+		// Neither valid grant can be transplanted to the other destination.
+		mismatch := secondary()
+		mismatch.Token.Clear()
+		mismatch.Token = protocol.NewSecretString(proof)
+		mismatch.Self, mismatch.StateDir = a.node, state
+		a.rejectMisdirected(t, ctx, mismatch)
+		mismatch = resume()
+		mismatch.Token.Clear()
+		mismatch.Token = protocol.NewSecretString(token)
+		mismatch.Self, mismatch.StateDir = a.node, state
+		a.rejectMisdirected(t, ctx, mismatch)
+		run(secondary(), 0, 1)
+		receipt("alternate-queued")
+	}
 	if line() != "drain" {
 		t.Fatal("pending recovery order")
 	}
@@ -426,6 +465,23 @@ func TestObserverLabDelivery(t *testing.T) {
 		t.Fatal("focus repeated on pending recovery")
 	}
 	receipt("drained")
+	if direct {
+		if line() != "drain-alternate" {
+			t.Fatal("secondary drain order")
+		}
+		// The original pending sample must arrive first. Lose the ACK for
+		// the new session's next sample, then require an identical replay.
+		run(secondary(), 2, 1)
+		receipt("alternate-drained")
+		if line() != "revoke-alternate" {
+			t.Fatal("secondary revocation order")
+		}
+		cfg := secondary()
+		cfg.Self, cfg.StateDir = a.node, state
+		a.checkDirectRevocation(t, ctx, cfg)
+		secondary = nil
+		receipt("alternate-revoked")
+	}
 	if line() != "revoked" {
 		t.Fatal("revocation order")
 	}

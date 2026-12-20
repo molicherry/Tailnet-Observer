@@ -145,7 +145,7 @@ func TestDesktopInventory(t *testing.T) {
 		t.Fatal("failed test changed document")
 	}
 	for _, in := range []struct{ file, member string }{{"other.exe", ""}, {src, "bin/tailscale"}} {
-		if err := run(t.Context(), in.file, in.member, "new", "", lockPath); !errors.Is(err, errInput) {
+		if err := run(t.Context(), in.file, in.member, "new", "", frontendEvidence{desktopLock: lockPath}); !errors.Is(err, errInput) {
 			t.Fatal("wrong inputs reached file lookup")
 		}
 	}

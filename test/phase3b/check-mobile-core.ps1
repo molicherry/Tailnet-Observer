@@ -198,8 +198,19 @@ try {
                 throw 'Delivery USB identity or cleanup check failed'
             }
             $stages = @($result -cmatch '^DELIVERY stage=')
+            $ordered = @('joined','verified','replayed','resumed','isolated')
+            $rotation = @($result -cmatch '^DELIVERY rotation=')
+            if ($DirectToken) {
+                $ordered += 'alternate-queued','drained','alternate-drained','alternate-revoked','revoked'
+                if ($rotation.Count -ne 1 -or $rotation[0] -cne 'DELIVERY rotation=A-B-A-B isolated_queues=2 cross_tokens_blocked=2 inactive_requests=0 secondary_attempts=4 secondary_stored=2 secondary_401=1 quiet_s=34') {
+                    throw 'Missing independent delivery and revocation receipts for the second target'
+                }
+            } else {
+                $ordered += 'drained','revoked'
+                if ($rotation.Count) { throw 'Unexpected target rotation in the invitation control' }
+            }
             if ($code -ne 0 -or @($result -cmatch "^--- PASS: $case ").Count -ne 1 -or
-                ($stages -join ',') -cne 'DELIVERY stage=joined,DELIVERY stage=verified,DELIVERY stage=replayed,DELIVERY stage=resumed,DELIVERY stage=isolated,DELIVERY stage=drained,DELIVERY stage=revoked' -or
+                ($stages -join ',') -cne (($ordered | ForEach-Object { "DELIVERY stage=$_" }) -join ',') -or
                 @($result -cmatch '^DELIVERY samples=4 intervals=2 breaks=1 probes=1 tx=[1-9][0-9]* rx=[1-9][0-9]*$').Count -ne 1 -or
                 @($result -cmatch '^DELIVERY samples=6 intervals=2 breaks=3 probes=1 tx=[1-9][0-9]* rx=[1-9][0-9]*$').Count -ne 1 -or
                 $result -cnotcontains $expectedDelivery) {

@@ -61,12 +61,24 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: integrations/tsnetserver/go.mod
-          cache-dependency-path: integrations/tsnetserver/go.sum
+          # The browser tests already populated the read-only module cache.
+          cache: false
       - name: Linux private service and local approval
         working-directory: integrations/tsnetserver
         run: |
           go vet -mod=readonly -tags=ts_omit_logtail,observer_web ./...
           go test -race -mod=readonly -tags=ts_omit_logtail,observer_web ./...
+      - name: Reconcile embedded dashboard assets and bundled licenses
+        working-directory: .
+        run: |
+          mkdir -p build/dashboard
+          go build -mod=readonly -o build/dashboard/phase3-bom ./scripts/phase3-bom
+          (
+            cd integrations/tsnetserver
+            CGO_ENABLED=0 go build -trimpath -buildvcs=false -mod=readonly -tags=ts_omit_logtail,observer_web -ldflags='-s -w' -o ../../build/dashboard/observer-server .
+          )
+          build/dashboard/phase3-bom -in build/dashboard/observer-server -web-root web -out build/dashboard/server.cdx.json
+          build/dashboard/phase3-bom -in build/dashboard/observer-server -web-root web -check build/dashboard/server.cdx.json
 
   linux-full:
     name: Linux Full patch replay and package
@@ -134,12 +146,8 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: integrations/tsnetserver/go.mod
-          cache-dependency-path: |
-            go.sum
-            upstream/mihomo/0003-embedded-private-writer.patch
-            upstream/mihomo/0004-inbound-lifecycle.patch
-            upstream/mihomo/0005-inbound-profile-handoff.patch
-            upstream/flclash/0001-embedded-core-dependencies.patch
+          # Archiving all cross-builds can fill the runner disk. Keep Go's in-job cache.
+          cache: false
       - run: go run -mod=readonly ./scripts/build-embedded -out embedded-ci
       - name: Reconcile Mihomo Go inventories
         run: |

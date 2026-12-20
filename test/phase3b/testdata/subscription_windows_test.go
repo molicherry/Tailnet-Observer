@@ -231,10 +231,14 @@ func runSubscriptionCore(t *testing.T, ctx context.Context, port, control, echo 
 }
 
 // This negative control never substitutes for delivery on an official Tailnet.
-func TestSubscriptionDesktop(t *testing.T) { runSubscription(t, false) }
-func TestSubscriptionAndroid(t *testing.T) { runSubscription(t, true) }
+func TestSubscriptionDesktop(t *testing.T) { runSubscription(t, false, false) }
+func TestSubscriptionAndroid(t *testing.T) { runSubscription(t, true, false) }
 
-func runSubscription(t *testing.T, android bool) {
+// The opt-in phone launcher checks the package digest, UID, process exit
+// and new foreground PID. It sends only fixed receipts via the private pipe.
+func TestSubscriptionAndroidRestart(t *testing.T) { runSubscription(t, true, true) }
+
+func runSubscription(t *testing.T, android, restart bool) {
 	for _, name := range []string{"TS_AUTHKEY", "TS_AUTH_KEY", "TS_CONTROL_URL", "TS_CLIENT_ID", "TS_CLIENT_SECRET", "TS_ID_TOKEN", "TS_AUDIENCE"} {
 		t.Setenv(name, "")
 	}
@@ -250,19 +254,25 @@ func runSubscription(t *testing.T, android bool) {
 	rand.Read(seed[:])
 	capability := hex.EncodeToString(seed[:])
 	clear(seed[:])
+	var handset *bufio.Reader
 	if android {
 		// The USB launcher supplies a temporary random subpath via a private
 		// stdin pipe. It must be passed to the app without using the clipboard.
-		line, err := bufio.NewReader(io.LimitReader(os.Stdin, 67)).ReadString('\n')
-		capability = strings.TrimSpace(line)
+		input := bufio.NewReaderSize(os.Stdin, 67)
+		line, err := input.ReadSlice('\n')
+		capability = strings.TrimSpace(string(line))
+		clear(line)
 		buf, decodeErr := hex.DecodeString(capability)
 		if err != nil || decodeErr != nil || len(buf) != 32 || strings.ToLower(capability) != capability || bytes.Equal(buf, make([]byte, 32)) {
 			t.Fatal("private launch channel required")
 		}
 		clear(buf)
+		if restart {
+			handset = input
+		}
 	}
 	controller, receiver, controlPort, relayPort := startSubscriptionLab(t, ctx)
-	runSubscriptionSteps(t, ctx, android, stageTime, capability, controller, receiver, controlPort, relayPort)
+	runSubscriptionSteps(t, ctx, android, stageTime, capability, controller, receiver, controlPort, relayPort, handset)
 }
 
 func startSubscriptionLab(t *testing.T, ctx context.Context) (*testcontrol.Server, labPeer, int, int) {
@@ -374,7 +384,7 @@ func TestSubscriptionEphemeral(t *testing.T) {
 	}
 }
 
-func runSubscriptionSteps(t *testing.T, ctx context.Context, android bool, stageTime time.Duration, capability string, controller *testcontrol.Server, receiver labPeer, controlPort, relayPort int) {
+func runSubscriptionSteps(t *testing.T, ctx context.Context, android bool, stageTime time.Duration, capability string, controller *testcontrol.Server, receiver labPeer, controlPort, relayPort int, handset *bufio.Reader) {
 	t.Helper()
 	data := make([]byte, 4096)
 	rand.Read(data)
@@ -650,4 +660,63 @@ func runSubscriptionSteps(t *testing.T, ctx context.Context, android bool, stage
 		t.Fatal("unexpected activity after refresh")
 	}
 	fmt.Println("REMOVED unreachable=26482 retained=26481 same_identity=true grant=revoked")
+	if handset != nil {
+		checkAndroidRestart(t, ctx, handset, receiver, addr, identity, echoes.Load, exchangeOn)
+		if requests.Load() != 0 || echoes.Load() != 10 || src.count() != 4 {
+			t.Fatal("unexpected delivery, echo or fetch during phone restart")
+		}
+		checkGrant("revoked")
+		fmt.Println("RESTART verified=true retained=26481 removed=26482 identity_unchanged=true fetches=4")
+	}
+}
+
+// Only the new test application's verified UID may be stopped. The USB
+// launcher owns that action. Require both its receipt and the independent
+// TCP result before asking for a cold start.
+func checkAndroidRestart(t *testing.T, ctx context.Context, handset *bufio.Reader, receiver labPeer, addr netip.Addr, identity func() bool, echoes func() int32, exchangeOn func(int, int)) {
+	t.Helper()
+	signal := func(command, want string) {
+		t.Helper()
+		fmt.Println("LIFECYCLE", command)
+		done := make(chan bool, 1)
+		go func() {
+			b, err := handset.ReadSlice('\n')
+			ok := err == nil && strings.TrimSpace(string(b)) == want
+			clear(b)
+			done <- ok
+		}()
+		select {
+		case ok := <-done:
+			if !ok {
+				t.Fatal("missing phone transition receipt")
+			}
+		case <-time.After(50 * time.Second):
+			t.Fatal("phone transition deadline")
+		case <-ctx.Done():
+			t.Fatal("phone restart canceled")
+		}
+	}
+	noEcho := func(port int) {
+		t.Helper()
+		before := echoes()
+		limited, stop := context.WithTimeout(ctx, 6*time.Second)
+		c, err := receiver.server.Dial(limited, "tcp", net.JoinHostPort(addr.String(), fmt.Sprint(port)))
+		stop()
+		if c != nil {
+			if c.Close() != nil {
+				t.Error("close unexpected inbound connection")
+			}
+			t.Fatal("unexpected inbound connection")
+		}
+		if err == nil || ctx.Err() != nil || echoes() != before {
+			t.Fatal("inconclusive stopped inbound")
+		}
+	}
+	signal("STOP", "stopped")
+	noEcho(26481)
+	signal("REOPEN", "restarted")
+	subWait(t, ctx, 20*time.Second, "same phone identity after restart", identity)
+	exchangeOn(4, 26481)
+	noEcho(26482)
+	exchangeOn(4, 26481)
 }
