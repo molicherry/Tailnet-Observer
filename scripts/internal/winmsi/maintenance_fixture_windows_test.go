@@ -98,7 +98,7 @@ func maintenanceValues(ctx context.Context, db, session handle) (string, error) 
 }
 
 // Exercise the package's conditions under native Windows Installer semantics.
-// Installed and REMOVE here are test inputs. Only a disposable 10/11 host
+// Installed and REMOVE here are test inputs. Only a disposable supported host
 // can establish the actual state and sequencing of a real installation.
 func TestMSINativeMaintenance(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)

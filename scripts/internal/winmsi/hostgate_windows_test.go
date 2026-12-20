@@ -16,7 +16,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// Only for two known negative installation cases with a running stock client.
+// Both supported host families must still reject an existing stock client.
 // Kept out of the database reader, the package builder and normal CI.
 var hostCase = flag.String("host-case", "", "stock-workstation or stock-server")
 
@@ -28,6 +28,11 @@ func checkStockSession(ctx context.Context, path string, workstation bool) error
 		}
 		if err := evalHostCondition(ctx, session, "VersionNT64 AND NOT Installed AND "+productType, true, "fresh product and OS type"); err != nil {
 			return err
+		}
+		if !workstation {
+			if err := evalHostCondition(ctx, session, `WININSTALL = "Server" AND (WINBUILD = "20348" OR WINBUILD = "26100")`, true, "Server Desktop Experience"); err != nil {
+				return err
+			}
 		}
 		for _, fact := range []struct{ name, expr string }{
 			{"architecture", `NATIVEARCH = "AMD64"`},
@@ -47,7 +52,7 @@ func checkStockSession(ctx context.Context, path string, workstation bool) error
 			label string
 			want  bool
 		}{
-			"Installed OR (" + platform + ")":         {"workstation", workstation},
+			"Installed OR (" + platform + ")":         {"supported Windows x64", true},
 			"Installed OR (" + cleanHost + ")":        {"clean host", false},
 			"NOT Installed OR (" + ownedService + ")": {"maintenance guard on fresh install", true},
 		}
@@ -106,8 +111,14 @@ func TestWindowsHostGate(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
 	before, err := windowsfull.InspectOriginal(ctx)
-	if err != nil || before.Workstation != workstation || before.Service != "running" || before.Layout != "standard" || before.Destination != "missing" {
+	if err != nil || before.Workstation != workstation || before.ServerX64 == workstation || before.Service != "running" || before.Layout != "standard" || before.Destination != "missing" {
 		t.Fatal("expected a running standard original client and no Full directory on the specified platform")
+	}
+	// Resolve known folders only. Do not open the original state, create a
+	// directory, or enter the service handoff path.
+	locations, err := windowsfull.LocalTrialPaths()
+	if err != nil || locations.Core(false) == locations.Core(true) || locations.OriginalState == locations.Profile {
+		t.Fatal("supported platform did not resolve separate trial paths")
 	}
 	dist, scratch := t.TempDir(), t.TempDir()
 	if err := readTransfer(ctx, *readbackZIP, dist); err != nil {
@@ -121,5 +132,5 @@ func TestWindowsHostGate(t *testing.T) {
 	if gateErr != nil {
 		t.Fatal("verify stock host", gateErr)
 	}
-	t.Logf("OS accepted=%t, clean host=false, fresh maintenance guard=true, installation eligible=false", workstation)
+	t.Logf("OS accepted=true, server=%t, clean host=false, fresh maintenance guard=true, installation eligible=false", before.ServerX64)
 }

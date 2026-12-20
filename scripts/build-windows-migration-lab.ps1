@@ -52,7 +52,16 @@ try {
     }
     $tests = & $exe '-test.list=^TestWin'
     if ($LASTEXITCODE -ne 0) { throw 'Could not list isolated tests.' }
-    foreach ($required in 'TestWindowsMigrationInterrupt','TestWindowsMigrationFailureBoundaries','TestWinHandoffInterruptedProcess','TestWinHandoffLifecycle','TestWinHandoffRescue','TestWinHandoffRechecksStateAfterStop','TestWinRecoveryVault','TestWinObservation') {
+    $requiredTests = @(
+        'TestWindowsMigrationInterrupt','TestWindowsMigrationFailureBoundaries','TestWinHandoffInterruptedProcess',
+        'TestWinHandoffLifecycle','TestWinHandoffRescue','TestWinHandoffRechecksStateAfterStop',
+        'TestWinRecoveryVault','TestWinGuardContention','TestWinObservation','TestWinSharedStateAccess',
+        'TestWinPreserveLifecycle','TestWinPreserveInvalidWrites','TestWinPreserveIdentityDrift',
+        'TestWinPreserveRefusesBeforeStop','TestWinPreserveClosedBeforeSwitch','TestWinPreserveAutoStartDuringRestore',
+        'TestWinStockDirectoryACL','TestWinStockDirectoryOnDisk','TestWinRecoveryProgress',
+        'TestWinRecoveryFollow','TestWinOriginalReadiness'
+    )
+    foreach ($required in $requiredTests) {
         if ($required -notin $tests) { throw "Missing required test $required" }
     }
     & $exe '-test.run=^TestWin' '-test.count=1' '-test.timeout=180s'
@@ -87,7 +96,9 @@ try {
         '.\observer-migration-lab.exe -test.run=^TestWin -test.count=1 -test.timeout=180s -test.v'
         'Expect PASS and exit 0. Only lab child processes are interrupted.'
         'The lab uses temporary encrypted fixtures and simulated services. No real installation or VPN changes.'
-        'This does not qualify Windows Server for the Windows 10/11 acceptance matrix.'
+        'Covers separate sign-in and same-device handoff, including recovery across simulated boot changes.'
+        'Check Windows 10/11 and Windows Server 2022/2025 x64 Desktop Experience separately.'
+        'An isolated test does not establish driver, VPN or RDP readiness on any OS.'
     )
     if ($IncludeInventory) {
         $readme += @(

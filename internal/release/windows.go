@@ -21,13 +21,15 @@ import (
 // The application version, bundled upstream baseline and MSI product
 // version are separate. This directory has no approved upgrade channel.
 const (
-	WindowsDevelopment = "v0.0.0-dev"
-	WindowsMigration   = "v0.0.0-dev.migration"
-	WindowsRecovery    = "v0.0.0-dev.recovery"
-	WindowsTrialTags   = "ts_omit_logtail,observer_full,observer_migration"
-	WindowsCoreBase    = "1.106.4"
-	WindowsCoreShort   = WindowsCoreBase + "-dev"
-	WindowsCoreLong    = WindowsCoreShort + "-observer-full"
+	WindowsDevelopment  = "v0.0.0-dev"
+	WindowsMigration    = "v0.0.0-dev.migration"
+	WindowsPreserve     = "v0.0.0-dev.preserve"
+	WindowsRecovery     = "v0.0.0-dev.recovery"
+	WindowsTrialTags    = "ts_omit_logtail,observer_full,observer_migration"
+	WindowsPreserveTags = "ts_omit_logtail,observer_full,observer_preserve"
+	WindowsCoreBase     = "1.106.4"
+	WindowsCoreShort    = WindowsCoreBase + "-dev"
+	WindowsCoreLong     = WindowsCoreShort + "-observer-full"
 )
 
 const (

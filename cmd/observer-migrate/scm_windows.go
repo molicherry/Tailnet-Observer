@@ -14,6 +14,7 @@ import (
 
 	"github.com/molicherry/Tailnet-Observer/internal/windowsfull"
 	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
 	"golang.org/x/sys/windows/svc"
 	"golang.org/x/sys/windows/svc/mgr"
 )
@@ -41,8 +42,60 @@ func (h nativeWindows) clock() (stamp, error) {
 	return s, nil
 }
 
-func (h nativeWindows) kit(ctx context.Context) (string, error) {
-	return h.pins.VerifyTrial(ctx, h.paths, h.key)
+func (h nativeWindows) kit(ctx context.Context, preserve bool) (string, string, error) {
+	if preserve {
+		return h.pins.VerifyPreservedTrial(ctx, h.paths, h.key)
+	}
+	kit, err := h.pins.VerifyTrial(ctx, h.paths, h.key)
+	return kit, "", err
+}
+
+func (h nativeWindows) sharedStore(ctx context.Context) ([]byte, error) {
+	if h.vault.access.checkDirectory(ctx, filepath.Dir(h.paths.OriginalState), true) != nil {
+		return nil, errStore
+	}
+	f, err := h.paths.SharedStateFile(ctx)
+	if err != nil {
+		return nil, errStore
+	}
+	valid := h.vault.access.stateFile(windows.Handle(f.Fd()))
+	data, err := readWinBounded(f, maxWinState)
+	sealed, e := encryptedStatePolicy(ctx)
+	if err != nil || e != nil || !valid || !matchesPolicy(windowsEnvelope(data, true), sealed) {
+		clear(data)
+		return nil, errStore
+	}
+	return data, ctx.Err()
+}
+
+func matchesPolicy(kind string, sealed bool) bool {
+	return kind == "file" && !sealed || kind == "tpm" && sealed
+}
+
+// Mirror the fixed upstream machine policy lookup order. Reject an
+// unreadable policy rather than letting a provider migration decide.
+func encryptedStatePolicy(ctx context.Context) (bool, error) {
+	for _, path := range []string{`SOFTWARE\Policies\Tailscale`, `SOFTWARE\Tailscale IPN`} {
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
+		k, err := registry.OpenKey(registry.LOCAL_MACHINE, path, registry.QUERY_VALUE|registry.WOW64_64KEY)
+		if errors.Is(err, registry.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return false, errStore
+		}
+		value, _, err := k.GetIntegerValue("EncryptState")
+		if k.Close() != nil {
+			return false, errStore
+		}
+		if errors.Is(err, registry.ErrNotExist) {
+			continue
+		}
+		return value != 0, err
+	}
+	return false, ctx.Err()
 }
 
 func (h nativeWindows) original(ctx context.Context) (string, string, error) {

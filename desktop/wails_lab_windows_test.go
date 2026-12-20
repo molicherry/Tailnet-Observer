@@ -127,7 +127,7 @@ func TestWailsLocalBinding(t *testing.T) {
          const report = await api.Inspect();
          step = 'shape';
          if (!exact(report, 'at,network,platform,service,versions') ||
-             !exact(report.platform, 'binary_arch,native_arch,ready,vpn_backend,windows_10_11_x64_target,windows_build,wintun_0_14_1_sha256,wintun_signature') ||
+             !exact(report.platform, 'binary_arch,native_arch,ready,vpn_backend,windows_10_11_x64_target,windows_build,windows_server_x64_target,wintun_0_14_1_sha256,wintun_signature') ||
              !exact(report.service, 'location,startup,state') ||
              !exact(report.versions, 'base,core,desktop,kind') ||
              !exact(report.network, report.network?.peers === null ?
@@ -140,6 +140,9 @@ func TestWailsLocalBinding(t *testing.T) {
              !['amd64','arm64','unknown'].includes(p.native_arch) ||
              !['amd64','arm64'].includes(p.binary_arch) ||
              typeof p.windows_10_11_x64_target !== 'boolean' ||
+             typeof p.windows_server_x64_target !== 'boolean' ||
+             (p.windows_server_x64_target && (p.windows_10_11_x64_target || ![20348,26100].includes(p.windows_build) ||
+               p.native_arch !== 'amd64' || p.binary_arch !== 'amd64')) ||
              p.ready !== false || p.vpn_backend !== 'not_linked' ||
              !['match','mismatch','missing','unreadable','unsupported_arch'].includes(p.wintun_0_14_1_sha256) ||
              !['verified_cached','revocation_unknown','untrusted','verification_error','not_checked'].includes(p.wintun_signature)) return;

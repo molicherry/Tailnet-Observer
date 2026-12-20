@@ -20,10 +20,11 @@ import (
 type winPulse struct {
 	Instance, Nonce string
 	Time            stamp
+	MaxSchema       int `json:",omitempty"`
 }
 
 func (p winPulse) fresh(instance, last string, now stamp) bool {
-	return runID.MatchString(p.Instance) && p.Instance == instance && runID.MatchString(p.Nonce) && p.Nonce != last &&
+	return p.MaxSchema == preserveSchema && runID.MatchString(p.Instance) && p.Instance == instance && runID.MatchString(p.Nonce) && p.Nonce != last &&
 		p.Time.live(now) && now.UTC-p.Time.UTC <= 10 && now.Uptime-p.Time.Uptime <= 10*time.Second
 }
 
@@ -40,7 +41,7 @@ func (h nativeWindows) pulse(ctx context.Context) error {
 	if err != nil {
 		return errWinGuard
 	}
-	b, err := json.Marshal(winPulse{instance, hex.EncodeToString(nonce[:]), now})
+	b, err := json.Marshal(winPulse{Instance: instance, Nonce: hex.EncodeToString(nonce[:]), Time: now, MaxSchema: preserveSchema})
 	if err != nil || ctx.Err() != nil || h.vault.sealed(winHeartbeat, b, true) != nil {
 		return errWinGuard
 	}
@@ -106,7 +107,7 @@ func (h nativeWindows) guard(ctx context.Context) error {
 }
 
 func winAction(ctx context.Context, host winHost, v winVault, cmd command) (result transaction, err error) {
-	lock, err := v.lock(ctx)
+	lock, err := v.commandLock(ctx, cmd.action)
 	if err != nil {
 		return transaction{}, err
 	}
@@ -115,12 +116,15 @@ func winAction(ctx context.Context, host winHost, v winVault, cmd command) (resu
 			err = errors.Join(err, errPrivate)
 		}
 	}()
+	if err := ctx.Err(); err != nil {
+		return transaction{}, err
+	}
 	r, err := v.load()
 	if err != nil {
 		return transaction{}, err
 	}
 	t := r.Trial
-	m := &winMachine{host: host, vault: v, kit: r.Kit}
+	m := &winMachine{host: host, vault: v, kit: r.Kit, preserve: t.preserves(), daemon: t.Original.Daemon}
 	if cmd.action == "guard-stop" {
 		switch t.Phase {
 		case "", committed, restored, rescue:
@@ -131,8 +135,8 @@ func winAction(ctx context.Context, host winHost, v winVault, cmd command) (resu
 			return t, err
 		}
 	}
-	if (cmd.action == "begin" || cmd.action == "plan") && t.Phase == restored {
-		m.kit = ""
+	if (cmd.action == "begin" || cmd.action == "plan") && (t.Phase == restored || t.ID == "") {
+		m.kit, m.daemon, m.preserve = "", "", cmd.preserve
 	}
 	err = execute(ctx, m, &t, cmd)
 	return t, err

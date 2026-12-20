@@ -95,15 +95,17 @@ type fixtureAPI func(*http.Request) (*http.Response, error)
 func (f fixtureAPI) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func TestWinObservation(t *testing.T) {
-	for _, test := range []string{"original", "candidate", "pending", "wrong build", "wrong frame", "stale", "user changed", "tunnel gone", "missing prefs", "redirect", "custom"} {
+	for _, test := range []string{"original", "candidate", "pending", "starting", "wrong build", "wrong frame", "stale", "name changed", "owner changed", "tag changed", "address changed", "user changed", "tunnel gone", "missing prefs", "redirect", "custom"} {
 		t.Run(test, func(t *testing.T) {
 			trial := test != "original"
-			status := testStatus
+			status := strings.Replace(testStatus, `"ID":"client-a"`, `"ID":"client-a","HostName":"synthetic","UserID":4,"Tags":["tag:lab"]`, 1)
 			if trial && test != "wrong build" {
 				status = strings.Replace(status, "1.106.4", kitrelease.WindowsCoreLong, 1)
 			}
 			if test == "pending" {
 				status = strings.Replace(status, "Running", "NeedsLogin", 1)
+			} else if test == "starting" {
+				status = strings.Replace(status, "Running", "Starting", 1)
 			}
 			prefs := `{"WantRunning":true,"ForceDaemon":true,"NetfilterMode":2}`
 			count := map[string]int{}
@@ -123,6 +125,18 @@ func TestWinObservation(t *testing.T) {
 					}
 					if count[path] > 1 && test == "stale" {
 						b = strings.Replace(b, "client-a", "client-b", 1)
+					}
+					if count[path] > 1 {
+						switch test {
+						case "name changed":
+							b = strings.Replace(b, "synthetic", "another", 1)
+						case "owner changed":
+							b = strings.Replace(b, `"UserID":4`, `"UserID":8`, 1)
+						case "tag changed":
+							b = strings.Replace(b, "tag:lab", "tag:other", 1)
+						case "address changed":
+							b = strings.Replace(b, "100.64.0.10", "100.64.0.11", 1)
+						}
 					}
 				case "/localapi/v0/prefs":
 					b = prefs
@@ -152,15 +166,18 @@ func TestWinObservation(t *testing.T) {
 				if test == "tunnel gone" {
 					return nil, errIdentity
 				}
+				if test == "address changed" && count["/localapi/v0/status?peers=false"] > 1 {
+					return []netip.Addr{netip.MustParseAddr("100.64.0.11")}, nil
+				}
 				return []netip.Addr{netip.MustParseAddr("100.64.0.10")}, nil
 			})
 			switch test {
 			case "candidate", "original":
-				if err != nil || id.Node != hash([]byte("client-a")) || !id.Policy.Unattended || v == "" {
+				if err != nil || id.Node != hash([]byte("client-a")) || !id.Policy.Unattended || v == "" || !digest.MatchString(id.Addresses) || !digest.MatchString(id.Device) {
 					t.Fatal("identity not verified", err)
 				}
-			case "pending":
-				if !errors.Is(err, errPending) || len(count) != 1 {
+			case "pending", "starting":
+				if !errors.Is(err, errPending) || errors.Is(err, errStarting) != (test == "starting") || len(count) != 1 {
 					t.Fatal("unexpected pending behavior", err)
 				}
 			default:

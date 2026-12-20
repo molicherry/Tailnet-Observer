@@ -265,6 +265,22 @@ func TestControlAvailability(t *testing.T) {
 	if !eligible(p, service) {
 		t.Fatal("valid target")
 	}
+	server := p
+	server.X64Baseline, server.ServerX64 = false, true
+	if !eligible(server, service) || eligible(server, windowsfull.ServiceSnapshot{State: "running", Location: "separate"}) {
+		t.Fatal("Server target must still own the service")
+	}
+	for _, edit := range []func(*windowsfull.Report){
+		func(r *windowsfull.Report) { r.X64Baseline = true },
+		func(r *windowsfull.Report) { r.WintunDigest = "mismatch" },
+		func(r *windowsfull.Report) { r.Signature = "untrusted" },
+	} {
+		q := server
+		edit(&q)
+		if eligible(q, service) {
+			t.Fatal("ambiguous platform or untrusted Server driver")
+		}
+	}
 	for _, other := range []windowsfull.ServiceSnapshot{{State: "running", Location: "separate"}, {State: "stopped", Location: "adjacent"}, {State: "running", Location: "unknown"}} {
 		if eligible(p, other) {
 			t.Fatal("unmanaged service")

@@ -20,6 +20,7 @@ type mockWindows struct {
 	raw                     []byte
 	missing, dirty, offline bool
 	untrustedParent         bool
+	preserve                bool
 	transitions             []winChange
 	trap                    func(winChange) error
 	restored                int
@@ -47,7 +48,19 @@ func (h *mockWindows) guard(ctx context.Context) error {
 	}
 	return ctx.Err()
 }
-func (h *mockWindows) kit(ctx context.Context) (string, error) { return h.kitSum, ctx.Err() }
+func (h *mockWindows) kit(ctx context.Context, preserve bool) (string, string, error) {
+	if preserve {
+		return h.kitSum, hash([]byte("signed same-device daemon")), ctx.Err()
+	}
+	return h.kitSum, "", ctx.Err()
+}
+
+func (h *mockWindows) sharedStore(ctx context.Context) ([]byte, error) {
+	if h.untrustedParent {
+		return nil, errStore
+	}
+	return h.store(ctx)
+}
 func (h *mockWindows) original(ctx context.Context) (string, string, error) {
 	return h.base.Version, h.originalSum, ctx.Err()
 }
@@ -80,7 +93,7 @@ func (h *mockWindows) replaceMissing(ctx context.Context, b []byte) error {
 	return ctx.Err()
 }
 func (h *mockWindows) unit(ctx context.Context) (winUnit, error) { return h.u, ctx.Err() }
-func (h *mockWindows) observe(ctx context.Context, u winUnit) (identity, string, error) {
+func (h *mockWindows) observe(ctx context.Context, u winUnit, _ bool) (identity, string, error) {
 	if !u.running || u != h.u {
 		return identity{}, "", errNative
 	}
@@ -105,6 +118,9 @@ func (h *mockWindows) change(ctx context.Context, from winUnit, op winChange, au
 		target.instance = ""
 		if !from.full {
 			h.raw = []byte(`{"_machinekey":"synthetic-final"}`)
+			if h.preserve {
+				h.raw = []byte(syntheticStopped)
+			}
 		}
 	}
 	if op == startCore {
@@ -126,7 +142,12 @@ func (h *mockWindows) do(t *testing.T, action string) (transaction, error) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return winAction(t.Context(), h, h.vault, command{action: action, id: r.Trial.ID, expected: demoNode})
+	c := command{action: action, id: r.Trial.ID, expected: demoNode}
+	if h.preserve {
+		c.preserve = action == "plan" || action == "begin"
+		c.expected = "original-client"
+	}
+	return winAction(t.Context(), h, h.vault, c)
 }
 
 func (h *mockWindows) must(t *testing.T, action, phase string) transaction {

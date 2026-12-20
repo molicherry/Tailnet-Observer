@@ -25,7 +25,7 @@ func stockUnit(data []byte) bool {
 
 func decodeJournal(raw []byte) (transaction, error) {
 	var t transaction
-	if len(raw) > 8192 || json.Unmarshal(raw, &t) != nil || !t.valid() {
+	if len(raw) > 8192 || json.Unmarshal(raw, &t) != nil || t.Schema != schema || !t.valid() {
 		return transaction{}, errInvalid
 	}
 	// Require the exact canonical encoding. Unknown, duplicate, missing
@@ -44,8 +44,8 @@ var (
 	errCustom  = errors.New("custom daemon settings, network roles or a nonstandard client require a separate migration plan")
 )
 
-// Original state stays with its original binary. Even for a fresh login do
-// not silently offer an older client, an unstable track or a vendor build.
+// The same-device Windows trial narrows this range further. Never silently
+// offer a downgrade, an unstable track or a vendor build.
 func nativeVersion(v string) bool {
 	m := release.FindStringSubmatch(v)
 	if m == nil {
@@ -86,6 +86,9 @@ type localStatus struct {
 	TailscaleIPs          []netip.Addr
 	Self                  *struct {
 		ID                    string
+		HostName, DNSName     string
+		UserID                uint64
+		Tags                  []string
 		InNetworkMap, Expired bool
 		KeyExpiry             *time.Time
 	}

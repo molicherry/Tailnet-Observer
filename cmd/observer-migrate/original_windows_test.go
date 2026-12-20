@@ -27,7 +27,8 @@ func TestWindowsOriginalCannotAuthorizeMigration(t *testing.T) {
 		condition string
 		edit      func(*windowsfull.OriginalEvidence)
 	}{
-		{"workstation_required", func(e *windowsfull.OriginalEvidence) { e.Workstation = false }},
+		{"supported_windows_x64_required", func(e *windowsfull.OriginalEvidence) { e.Workstation = false }},
+		{"supported_windows_x64_required", func(e *windowsfull.OriginalEvidence) { e.ServerX64 = true }},
 		{"running_service_unverified", func(e *windowsfull.OriginalEvidence) { e.Service = "stopped" }},
 		{"service_layout_unverified", func(e *windowsfull.OriginalEvidence) { e.Layout = "other" }},
 		{"startup_policy_unverified", func(e *windowsfull.OriginalEvidence) { e.Startup = "delayed" }},
@@ -48,6 +49,21 @@ func TestWindowsOriginalCannotAuthorizeMigration(t *testing.T) {
 		if !redactedEvidence(e) || r.Ready || len(r.Blockers) != 4 || r.Blockers[0] != tc.condition {
 			t.Fatalf("ambiguous %s", tc.condition)
 		}
+	}
+}
+
+func TestWindowsServerInventoryDoesNotAuthorizeTrial(t *testing.T) {
+	var out bytes.Buffer
+	err := inventory(t.Context(), command{action: "check-original"}, &out, func(context.Context) (windowsfull.OriginalEvidence, error) {
+		e := fixtureOriginal()
+		e.Workstation, e.ServerX64 = false, true
+		return e, nil
+	})
+	var r windowsInventory
+	if err != errReadOnly || json.Unmarshal(out.Bytes(), &r) != nil || !r.ServerX64 || r.Workstation ||
+		r.Ready || r.StateFormat != "not_read" || r.VersionCheck != "within_pinned_range" ||
+		!slices.Equal(r.Blockers, []string{"state_format_unverified", "release_and_recovery_unverified", "windows_switch_unavailable"}) {
+		t.Fatal("expected a supported Server and an independent, blocked migration")
 	}
 }
 

@@ -34,7 +34,7 @@ type TrialPaths struct {
 }
 
 func LocalTrialPaths() (TrialPaths, error) {
-	if !inspectPlatform().X64Baseline {
+	if !inspectPlatform().SupportsFull() {
 		return TrialPaths{}, errTrial
 	}
 	programs, e1 := windows.KnownFolderPath(windows.FOLDERID_ProgramFilesX64, 0)
@@ -153,41 +153,57 @@ func (l *TrialLock) PinOriginal(ctx context.Context, p TrialPaths) error {
 // Require the dedicated tag in addition to signed bytes. A signed clean
 // installer is never eligible to open the original identity store.
 func (l *TrialLock) VerifyTrial(ctx context.Context, p TrialPaths, key ed25519.PublicKey) (string, error) {
+	measurement, _, err := l.verify(ctx, p, key, release.WindowsMigration, release.WindowsTrialTags)
+	return measurement, err
+}
+
+// VerifyPreservedTrial also pins the daemon digest for the local handoff.
+// Neither a fresh-identity build nor a signed installer can open that store.
+func (l *TrialLock) VerifyPreservedTrial(ctx context.Context, p TrialPaths, key ed25519.PublicKey) (measurement, daemon string, err error) {
+	return l.verify(ctx, p, key, release.WindowsPreserve, release.WindowsPreserveTags)
+}
+
+func (l *TrialLock) verify(ctx context.Context, p TrialPaths, key ed25519.PublicKey, target, tags string) (string, string, error) {
 	if l == nil || len(key) != ed25519.PublicKeySize || originalLocation(ctx, p.FullDir, true) != "present" {
-		return "", errTrial
+		return "", "", errTrial
 	}
 	if l.full == "" {
 		names := append(append([]string{}, trialPayload...), release.Manifest, release.Signature, release.Sums)
 		if err := l.pin(ctx, p.FullDir, names); err != nil {
-			return "", errTrial
+			return "", "", errTrial
 		}
 		l.full = p.FullDir
 	}
 	if l.full != p.FullDir {
-		return "", errTrial
+		return "", "", errTrial
 	}
-	files, err := release.VerifiedFiles(ctx, p.FullDir, release.Target{Version: release.WindowsMigration, Arch: "amd64"}, key)
+	files, err := release.VerifiedFiles(ctx, p.FullDir, release.Target{Version: target, Arch: "amd64"}, key)
 	if err != nil {
-		return "", errTrial
+		return "", "", errTrial
 	}
 	measurement, err := trialInventory(files)
 	if err != nil {
-		return "", errTrial
+		return "", "", errTrial
 	}
 	info, err := buildinfo.ReadFile(p.Core(true))
-	if err != nil || !kitBuild(info, "tailscale.com/cmd/tailscaled", release.WindowsTrialTags) || info.GoVersion != "go1.27.4" || CheckPackageDriver(ctx, p.FullDir) != nil || ctx.Err() != nil {
-		return "", errTrial
+	if err != nil || !kitBuild(info, "tailscale.com/cmd/tailscaled", tags) || info.GoVersion != "go1.27.4" || CheckPackageDriver(ctx, p.FullDir) != nil || ctx.Err() != nil {
+		return "", "", errTrial
 	}
-	return measurement, nil
+	daemon := files["tailscaled.exe"]
+	return measurement, hex.EncodeToString(daemon[:]), nil
 }
 
 // Deny delete/write sharing while verifying a fixed image or a store.
 func openTrialFile(path string) (*os.File, error) {
+	return openStateHandle(path, windows.FILE_SHARE_READ)
+}
+
+func openStateHandle(path string, share uint32) (*os.File, error) {
 	name, err := windows.UTF16PtrFromString(path)
 	if err != nil {
 		return nil, errTrial
 	}
-	h, err := windows.CreateFile(name, windows.GENERIC_READ, windows.FILE_SHARE_READ, nil, windows.OPEN_EXISTING, windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+	h, err := windows.CreateFile(name, windows.GENERIC_READ, share, nil, windows.OPEN_EXISTING, windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
 	if err != nil {
 		return nil, errTrial
 	}
@@ -203,6 +219,15 @@ func (p TrialPaths) OriginalFile(ctx context.Context) (*os.File, error) {
 		return nil, errTrial
 	}
 	return openTrialFile(p.OriginalState)
+}
+
+// SharedStateFile observes one immutable snapshot. Allow a concurrent
+// atomic replacement, but never in-place writes to the opened handle.
+func (p TrialPaths) SharedStateFile(ctx context.Context) (*os.File, error) {
+	if originalLocation(ctx, p.OriginalState, false) != "present" {
+		return nil, errTrial
+	}
+	return openStateHandle(p.OriginalState, windows.FILE_SHARE_READ|windows.FILE_SHARE_DELETE)
 }
 
 // Keep one handle across version, cached trust and content measurements.

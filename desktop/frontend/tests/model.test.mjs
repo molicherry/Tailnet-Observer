@@ -52,6 +52,29 @@ test('the action list only accepts the installed core and consistent settings', 
   for (const result of ['wrong', 'toString', '__proto__', null, { raw: 'private' }]) assert.match(responseText(result), /^未能确认/)
 })
 
+test('Server Desktop Experience shares controls only with a verified adjacent core', () => {
+  const platform = { ...sample.platform, windows_10_11_x64_target: false, windows_server_x64_target: true, windows_build: 26100 }
+  const report = { ...sample, platform, service: { state: 'running', location: 'adjacent' },
+    versions: { desktop: 'v0.0.0-dev', base: '1.106.4', core: '1.106.4', kind: 'observer-dev' },
+    controls: { revision: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', actions: ['disconnect'],
+      dns: false, routes: true, unattended: false, usingExit: false, advertising: false } }
+  for (const [build, release] of [[20348, '2022'], [26100, '2025']]) {
+    const host = { ...report, platform: { ...platform, windows_build: build } }
+    assert.equal(summarize(host).system, 'Windows Server ' + release + ' · ' + build)
+    assert.equal(summarize(host).upgrade, '开发版不支持升级')
+    assert.equal(controlView(host).primary.action, 'disconnect')
+  }
+  const stock = { ...report, service: sample.service }
+  assert.equal(summarize(stock).upgrade, '需单独迁移')
+  assert.equal(controlView(stock), undefined)
+  for (const patch of [{ windows_10_11_x64_target: true }, { windows_build: 17763 },
+    { native_arch: 'arm64' }, { binary_arch: 'arm64' }, { windows_server_x64_target: false },
+    { windows_server_x64_target: 'true' }, { wintun_signature: 'not_checked' }]) {
+    assert.equal(controlView({ ...report, platform: { ...platform, ...patch } }), undefined)
+  }
+  assert.equal(summarize({ ...sample, platform: { ...sample.platform, windows_10_11_x64_target: true, windows_build: 26100 } }).system, 'Windows · 26100')
+})
+
 test('path counts must describe exactly the active set of the current network', () => {
   const paths = { direct4: 1, direct6: 0, peerRelay: 0, unknown: 1 }
   const withPaths = (values, patch = {}) => ({ ...sample, network: { ...sample.network, paths: values, ...patch } })

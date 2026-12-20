@@ -27,7 +27,12 @@
 [0002](../upstream/tailscale/0002-linux-full-localapi.patch)，再应用
 [0003](../upstream/tailscale/0003-windows-isolated-migration.patch)。0001 计数 MagicSock 收发，
 0002 增加按实例隔离的选路日志，只有 `observer_full` 构建才注册本机只读投影。
-0003 的独立状态路径仅由 Windows 迁移候选启用，普通安装与 Linux 保持原行为。
+0003 的独立状态路径仅由 Windows 重登候选启用，普通安装与 Linux 保持原行为。
+按 [ADR-0048](adr/0048-windows-preserve-identity.md)，仅显式构建同机候选时追加
+[0004](../upstream/tailscale/0004-windows-preserve-identity.patch) 和 `observer_preserve` 标签。
+它核对原服务与工作进程、受限文件、交接记录和原启动配置。只调用匹配的已有存储提供程序，
+不导入旧用户配置、不转换 TPM 格式，不在失败后创建空状态。文件更新只替换仍存在的目标。
+1.104.7 仅作为[独立读写对照](TESTING.md#同机保留身份的隔离验证)，候选构建始终使用固定的 1.106.4。
 不向 MetaCubeX、Mihomo 或 FlClash 补丁链传播。更新上游时须同步核对真实 revision、模块摘要、
 构建版本、协议允许列表及测试。重放和退回步骤见 [Phase 3A](PHASE3A-FULL.md)。
 开发包附上游许可、专利声明、Go 许可和组件清单，正式发行前须另行完成第三方分发审核。

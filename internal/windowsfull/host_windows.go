@@ -10,11 +10,11 @@ import (
 	"time"
 
 	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
 	"golang.org/x/sys/windows/svc"
 )
 
-// Inspect performs local checks only. The Windows x64 release target requires
-// a native workstation, not a process running under ARM64 emulation.
+// Inspect performs local checks only. Both x64 targets require native AMD64.
 func Inspect(ctx context.Context) (Report, error) {
 	if err := ctx.Err(); err != nil {
 		return Report{}, err
@@ -43,10 +43,27 @@ func inspectPlatform() Report {
 			r.NativeArch = "arm64"
 		}
 	}
-	const workstation = 1 // VER_NT_WORKSTATION
-	r.X64Baseline = version.MajorVersion == 10 && version.ProductType == workstation &&
-		r.NativeArch == "amd64" && r.BinaryArch == "amd64"
+	var installation, build string
+	if version.ProductType == 3 {
+		installation, build = serverEdition()
+	}
+	r.classifyOS(version.MajorVersion, version.ProductType, installation, build)
 	return r
+}
+
+// Use the same 64-bit values as MSI AppSearch. Unavailable, expandable or
+// conflicting evidence must never turn a Server Core host into a GUI target.
+func serverEdition() (string, string) {
+	k, err := registry.OpenKey(registry.LOCAL_MACHINE, `SOFTWARE\Microsoft\Windows NT\CurrentVersion`, registry.QUERY_VALUE|registry.WOW64_64KEY)
+	if err != nil {
+		return "", ""
+	}
+	installation, t1, e1 := k.GetStringValue("InstallationType")
+	build, t2, e2 := k.GetStringValue("CurrentBuildNumber")
+	if k.Close() != nil || e1 != nil || e2 != nil || t1 != registry.SZ || t2 != registry.SZ {
+		return "", ""
+	}
+	return installation, build
 }
 
 // RunService handles an SCM launch only. The production backend is deliberately

@@ -137,7 +137,7 @@ func TestOriginalFixedVersion(t *testing.T) {
 }
 
 func TestOriginalReadOnlyRevalidation(t *testing.T) {
-	for _, mode := range []string{"known", "unsupported", "missing", "different", "denied", "pid", "startup", "description", "cancel", "cancel-before", "error-first", "error-second"} {
+	for _, mode := range []string{"known", "server", "ambiguous", "unsupported", "missing", "different", "denied", "pid", "startup", "description", "cancel", "cancel-before", "error-first", "error-second"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
@@ -197,7 +197,8 @@ func TestOriginalReadOnlyRevalidation(t *testing.T) {
 			if mode == "cancel-before" {
 				cancel()
 			}
-			e, err := p.check(ctx, mode != "unsupported")
+			host := Report{X64Baseline: mode != "unsupported" && mode != "server", ServerX64: mode == "server" || mode == "ambiguous"}
+			e, err := p.check(ctx, host)
 			switch mode {
 			case "error-first", "error-second", "cancel", "cancel-before":
 				if err == nil || e != (OriginalEvidence{}) || mode == "cancel-before" && calls != 0 {
@@ -209,8 +210,8 @@ func TestOriginalReadOnlyRevalidation(t *testing.T) {
 				t.Fatal("read-only inventory")
 			}
 			switch mode {
-			case "known":
-				if !e.Workstation || e.RunningImage != "path_matched" || e.FileVersion != "1.106.4" || images != 1 {
+			case "known", "server":
+				if e.Workstation != (mode == "known") || e.ServerX64 != (mode == "server") || e.RunningImage != "path_matched" || e.FileVersion != "1.106.4" || images != 1 {
 					t.Fatal("valid evidence lost")
 				}
 			case "pid", "startup", "description":

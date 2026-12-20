@@ -49,7 +49,8 @@ func configuredImage(cfg mgr.Config, root, exe string) string {
 // It does not replace verification of a signed release manifest.
 func isFullBuild(info *debug.BuildInfo) bool {
 	return kitBuild(info, "tailscale.com/cmd/tailscaled", "ts_omit_logtail,observer_full") ||
-		kitBuild(info, "tailscale.com/cmd/tailscaled", release.WindowsTrialTags)
+		kitBuild(info, "tailscale.com/cmd/tailscaled", release.WindowsTrialTags) ||
+		kitBuild(info, "tailscale.com/cmd/tailscaled", release.WindowsPreserveTags)
 }
 
 func kitBuild(info *debug.BuildInfo, path, tags string) bool {

@@ -69,6 +69,134 @@ func TestWinRecoveryAccess(t *testing.T) {
 	}
 }
 
+func TestWinSharedStateAccess(t *testing.T) {
+	a, err := adminAccess()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for acl, want := range map[string]bool{
+		"O:BAD:(A;ID;FA;;;SY)(A;ID;FA;;;BA)":  true,
+		"O:BAD:P(A;ID;FA;;;SY)(A;ID;FA;;;BA)": false,
+		"O:BAD:(A;ID;FA;;;SY)(A;;FA;;;BA)":    false,
+	} {
+		sd, err := windows.SecurityDescriptorFromString(acl)
+		if err != nil || a.checkAccess(sd, false, true) != want || a.allows(sd, false) {
+			t.Error("unexpected shared file ACL decision", acl, err)
+		}
+	}
+}
+
+// Windows splits each inheritable GENERIC_ALL entry from the stock
+// client into an effective file access mask and a generic inherit-only ACE.
+func TestWinStockDirectoryACL(t *testing.T) {
+	a, err := adminAccess()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const system = "(A;;FA;;;SY)(A;OICIIO;GA;;;SY)"
+	const admins = "(A;;FA;;;BA)(A;OICIIO;GA;;;BA)"
+	for _, tc := range []struct {
+		name, descriptor string
+		want             bool
+	}{
+		{"stock", "O:SYD:P" + system + admins, true},
+		{"reordered", "O:BAD:P" + admins + system, true},
+		{"not protected", "O:SYD:" + system + admins, false},
+		{"wrong owner", "O:BUD:P" + system + admins, false},
+		{"third trustee", "O:SYD:P" + system + admins + "(A;;FR;;;BU)", false},
+		{"missing inheritance", "O:SYD:P" + system + "(A;;FA;;;BA)(A;;FA;;;BA)", false},
+		{"wrong child", "O:SYD:P" + system + "(A;;FA;;;BA)(A;OICIIO;GA;;;BU)", false},
+		{"not inherit-only", "O:SYD:P" + system + "(A;;FA;;;BA)(A;OICI;GA;;;BA)", false},
+		{"parent inherited", "O:SYD:P" + system + "(A;ID;FA;;;BA)(A;OICIIO;GA;;;BA)", false},
+		{"wrong mask", "O:SYD:P" + system + "(A;;FR;;;BA)(A;OICIIO;GA;;;BA)", false},
+		{"deny", "O:SYD:P" + system + "(D;;FA;;;BA)(A;OICIIO;GA;;;BA)", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sd, err := windows.SecurityDescriptorFromString(tc.descriptor)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if a.checkAccess(sd, true, true) != tc.want {
+				t.Fatal("unexpected stock directory decision")
+			}
+			if a.allows(sd, true) {
+				t.Fatal("stock permission layout accepted on recovery storage")
+			}
+			if a.allows(sd, false) || a.checkAccess(sd, false, true) {
+				t.Fatal("directory grant accepted on a file")
+			}
+		})
+	}
+}
+
+// Mirror paths.ensureStateDirPermsWindows with the test SID instead of
+// Administrators. Refuse to change any directory not created by this test.
+func createStockTestDir(t *testing.T, path string, a winAccess) {
+	t.Helper()
+	ptr, err := windows.UTF16PtrFromString(path)
+	sa, e := a.attributes(true)
+	if err != nil || e != nil || windows.CreateDirectory(ptr, sa) != nil {
+		t.Fatal("new stock directory required")
+	}
+	system, err := windows.CreateWellKnownSid(windows.WinLocalSystemSid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var access []windows.EXPLICIT_ACCESS
+	for _, who := range []*windows.SID{system, a.principal} {
+		access = append(access, windows.EXPLICIT_ACCESS{
+			AccessPermissions: windows.GENERIC_ALL,
+			AccessMode:        windows.SET_ACCESS,
+			Inheritance:       windows.SUB_CONTAINERS_AND_OBJECTS_INHERIT,
+			Trustee: windows.TRUSTEE{
+				TrusteeForm:  windows.TRUSTEE_IS_SID,
+				TrusteeType:  windows.TRUSTEE_IS_USER,
+				TrusteeValue: windows.TrusteeValueFromSID(who),
+			},
+		})
+	}
+	acl, err := windows.ACLFromEntries(access, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, acl, nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestWinStockDirectoryOnDisk(t *testing.T) {
+	d := newWinVault(t)
+	path := filepath.Join(t.TempDir(), "stock")
+	createStockTestDir(t, path, d.access)
+	stock, recovery := d.access.checkDirectory(t.Context(), path, true), d.access.directory(t.Context(), path, false)
+	if stock != nil || recovery == nil {
+		sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
+		if err != nil {
+			t.Fatal(err)
+		}
+		acl, _, err := sd.DACL()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := uint32(0); i < uint32(acl.AceCount); i++ {
+			var ace *windows.ACCESS_ALLOWED_ACE
+			if err := windows.GetAce(acl, i, &ace); err != nil {
+				t.Fatal(err)
+			}
+			t.Logf("ACE flags %x mask %x", ace.Header.AceFlags, ace.Mask)
+		}
+		t.Fatal("stock and recovery ACLs confused", stock, recovery)
+	}
+	f, err := os.CreateTemp(path, "synthetic-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	allowed := d.access.stateFile(windows.Handle(f.Fd()))
+	if err := f.Close(); err != nil || !allowed {
+		t.Fatal("state file did not inherit private grants", err)
+	}
+}
+
 func TestWinRecoveryVault(t *testing.T) {
 	d := newWinVault(t)
 	ctx := t.Context()
@@ -145,6 +273,10 @@ func TestWinBootAndRecoveryPulse(t *testing.T) {
 		t.Fatal("unable to identify same boot", err, e)
 	}
 	first := winPulse{Instance: demoRun, Nonce: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", Time: now}
+	if first.fresh(demoRun, "", next) {
+		t.Fatal("legacy service cannot recover new journals")
+	}
+	first.MaxSchema = preserveSchema
 	if !first.fresh(demoRun, "", next) || first.fresh(demoRun, first.Nonce, next) || first.fresh(first.Nonce, "", next) {
 		t.Fatal("replay accepted")
 	}

@@ -25,7 +25,7 @@ import (
 var errControl = errors.New("verified local control unavailable")
 
 func eligible(p windowsfull.Report, s windowsfull.ServiceSnapshot) bool {
-	return p.X64Baseline && p.WintunDigest == "match" && p.Signature == "verified_cached" && s.State == "running" && s.Location == "adjacent"
+	return p.SupportsFull() && p.WintunDigest == "match" && p.Signature == "verified_cached" && s.State == "running" && s.Location == "adjacent"
 }
 
 // Never fall back to the per-user developer pipe. Use the upstream
@@ -112,7 +112,7 @@ func official(value string) bool { return value == "" || ipn.IsLoginServerSynony
 func readManaged(ctx context.Context) (controlState, controlAPI, error) {
 	var empty controlState
 	p, err := windowsfull.Inspect(ctx)
-	if err != nil || !p.X64Baseline || p.WintunDigest != "match" || p.Signature != "verified_cached" {
+	if err != nil || !p.SupportsFull() || p.WintunDigest != "match" || p.Signature != "verified_cached" {
 		return empty, nil, errControl
 	}
 	instance, ok := windowsfull.LocalInstallation(ctx)

@@ -12,6 +12,11 @@ import (
 )
 
 func TestMigrationKitBoundaries(t *testing.T) {
+	for _, args := range [][3]string{{"amd64", "", ""}, {"amd64", "msi", ""}, {"amd64", "msi", "trial"}, {"arm64", "", "trial"}} {
+		if err := buildWindowsMode(t.Context(), "invalid", args[0], true, args[1], args[2], "", true); err == nil {
+			t.Fatal("preserve mode outside of the dedicated x64 migration target")
+		}
+	}
 	for _, args := range [][4]string{
 		{"arm64", "", "driver", ""}, {"amd64", "msi", "driver", ""}, {"amd64", "", "", "public"},
 	} {
