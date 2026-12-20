@@ -9,6 +9,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
@@ -76,6 +77,7 @@ func TestWinSharedStateAccess(t *testing.T) {
 	}
 	for acl, want := range map[string]bool{
 		"O:BAD:(A;ID;FA;;;SY)(A;ID;FA;;;BA)":  true,
+		"O:BUD:(A;ID;FA;;;SY)(A;ID;FA;;;BA)":  false,
 		"O:BAD:P(A;ID;FA;;;SY)(A;ID;FA;;;BA)": false,
 		"O:BAD:(A;ID;FA;;;SY)(A;;FA;;;BA)":    false,
 	} {
@@ -187,13 +189,32 @@ func TestWinStockDirectoryOnDisk(t *testing.T) {
 		}
 		t.Fatal("stock and recovery ACLs confused", stock, recovery)
 	}
-	f, err := os.CreateTemp(path, "synthetic-")
+	// An elevated token can default to Administrators as the file owner.
+	// Pin only the test owner. Windows must still inherit the entire DACL.
+	owner, err := windows.SecurityDescriptorFromString("O:" + d.access.principal.String())
 	if err != nil {
 		t.Fatal(err)
 	}
-	allowed := d.access.stateFile(windows.Handle(f.Fd()))
-	if err := f.Close(); err != nil || !allowed {
-		t.Fatal("state file did not inherit private grants", err)
+	sa := windows.SecurityAttributes{SecurityDescriptor: owner}
+	sa.Length = uint32(unsafe.Sizeof(sa))
+	name, err := windows.UTF16PtrFromString(filepath.Join(path, "synthetic-state"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := windows.CreateFile(name, windows.GENERIC_READ|windows.GENERIC_WRITE, 0, &sa, windows.CREATE_NEW, windows.FILE_ATTRIBUTE_NORMAL, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := windows.CloseHandle(h); err != nil {
+			t.Error(err)
+		}
+	}()
+	if !d.access.stateFile(h) || !d.access.valid(h, false, true) {
+		t.Fatal("state file did not inherit private grants")
+	}
+	if d.access.valid(h, false, false) {
+		t.Fatal("inherited state file accepted as protected recovery storage")
 	}
 }
 
