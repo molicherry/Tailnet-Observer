@@ -341,6 +341,27 @@ func (s *Store) ProjectionNodes(ctx context.Context, tailnetID string, agents []
 }
 
 func (s *Store) nodes(ctx context.Context, tailnetID string, agents []string, selected, node string) ([]Node, error) {
+	nodes := make([]Node, 0)
+	err := s.visitNodes(ctx, tailnetID, agents, selected, node, func(n Node) error {
+		nodes = append(nodes, n)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return nodes, nil
+}
+
+// VisitAuthorizedNodes uses a single read view and releases each decoded
+// snapshot in turn. The visitor must only project in memory, without I/O.
+func (s *Store) VisitAuthorizedNodes(ctx context.Context, tailnetID string, agents []string, visit func(Node) error) error {
+	if len(agents) == 0 || len(agents) > MaxAdditionalCollectors+1 || visit == nil {
+		return ErrInvalid
+	}
+	return s.visitNodes(ctx, tailnetID, agents, "", "", visit)
+}
+
+func (s *Store) visitNodes(ctx context.Context, tailnetID string, agents []string, selected, node string, visit func(Node) error) error {
 	query := `SELECT agent_id, instance_id, node_id, snapshot, received_ns,coalesce(session_id,'')
 		FROM agents CROSS JOIN server_tailnet WHERE tailnet_id=?`
 	args := []any{tailnetID}
@@ -352,22 +373,21 @@ func (s *Store) nodes(ctx context.Context, tailnetID string, agents []string, se
 	}
 	rows, err := s.db.QueryContext(ctx, query+" ORDER BY node_id,agent_id", args...)
 	if err != nil {
-		return nil, fmt.Errorf("query nodes: %w", err)
+		return fmt.Errorf("query nodes: %w", err)
 	}
 	defer rows.Close()
-	nodes := make([]Node, 0)
 	for rows.Next() {
 		var n Node
 		var data []byte
 		var ns sql.NullInt64
 		if err := rows.Scan(&n.AgentID, &n.InstanceID, &n.NodeID, &data, &ns, &n.SessionID); err != nil {
-			return nil, fmt.Errorf("read node: %w", err)
+			return fmt.Errorf("read node: %w", err)
 		}
 		if ns.Valid {
 			received := time.Unix(0, ns.Int64).UTC()
 			n.ReceivedAt = &received
 			if err := json.Unmarshal(data, &n.Snapshot); err != nil {
-				return nil, fmt.Errorf("decode stored snapshot: %w", err)
+				return fmt.Errorf("decode stored snapshot: %w", err)
 			}
 			if selected != "" && n.Snapshot != nil && n.Snapshot.Core != nil {
 				// Projections only need the incarnation for source comparison.
@@ -385,10 +405,12 @@ func (s *Store) nodes(ctx context.Context, tailnetID string, agents []string, se
 				}
 			}
 		}
-		nodes = append(nodes, n)
+		if err := visit(n); err != nil {
+			return err
+		}
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate nodes: %w", err)
+		return fmt.Errorf("iterate nodes: %w", err)
 	}
-	return nodes, nil
+	return nil
 }

@@ -171,11 +171,7 @@ func report(i inspection, err error) Report {
 	return r
 }
 
-func (r Report) Message() string {
-	v := r.Original
-	if v == "" {
-		v = "未核实"
-	}
+func (r Report) explanation() string {
 	msg := reasons["inspection"]
 	switch r.Action {
 	case blocked:
@@ -200,7 +196,15 @@ func (r Report) Message() string {
 	case resume:
 		msg = "检测到恢复目录，请使用与已安装版本相符的签名安装程序检查事务。"
 	}
-	return fmt.Sprintf("只读预检 · Windows Full %s\n原版版本　%s\n\n%s\n\n此次预检不会安装程序、切换服务或读取节点密钥。", r.Version, v, msg)
+	return msg
+}
+
+func (r Report) Message() string {
+	v := r.Original
+	if v == "" {
+		v = "未核实"
+	}
+	return fmt.Sprintf("只读预检 · Windows Full %s\n原版版本　%s\n\n%s\n\n此次预检不会安装程序、切换服务或读取节点密钥。", r.Version, v, r.explanation())
 }
 
 func Dialog(message string, flags uint32) (int32, error) {

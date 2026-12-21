@@ -90,6 +90,22 @@ func resolveSource(ctx context.Context, cfg PrivateConfig, agent string, now tim
 	return PrivateConfig{}, storage.ErrLinkUnavailable
 }
 
+func summarizeCollector(c PrivateConfig, primary string, source *dashboardCollector) CollectorSummary {
+	s := CollectorSummary{AgentID: c.AgentID, InstanceID: c.Namespace.InstanceID, NodeID: c.Namespace.LocalNodeID, Primary: c.AgentID == primary}
+	if ingest.CoreCollector(s.AgentID) {
+		s.Mode = ingest.WriterMode(s.AgentID)
+	}
+	if source != nil {
+		s.Registered = true
+		s.MachineName = source.MachineName
+		if s.MachineName == "" {
+			s.MachineName = source.Hostname
+		}
+		s.SampledAt, s.FreshUntil, s.ReportingUntil = source.SampledAt, source.FreshUntil, source.ReportingUntil
+	}
+	return s
+}
+
 func sourceSnapshot(ctx context.Context, db *storage.Store, cfg PrivateConfig, agent string, clock func() time.Time, admin bool) (dashboardView, error) {
 	if cfg.Collectors == nil {
 		if agent != "" {
@@ -133,19 +149,7 @@ func sourceSnapshot(ctx context.Context, db *storage.Store, cfg PrivateConfig, a
 		if err != nil {
 			return dashboardView{}, err
 		}
-		s := CollectorSummary{AgentID: c.AgentID, InstanceID: c.Namespace.InstanceID, NodeID: c.Namespace.LocalNodeID, Primary: c.AgentID == cfg.AgentID}
-		if ingest.CoreCollector(s.AgentID) {
-			s.Mode = ingest.WriterMode(s.AgentID)
-		}
-		if source := v.Collector; source != nil {
-			s.Registered = true
-			s.MachineName = source.MachineName
-			if s.MachineName == "" {
-				s.MachineName = source.Hostname
-			}
-			s.SampledAt, s.FreshUntil, s.ReportingUntil = source.SampledAt, source.FreshUntil, source.ReportingUntil
-		}
-		roster.Sources = append(roster.Sources, s)
+		roster.Sources = append(roster.Sources, summarizeCollector(c, cfg.AgentID, v.Collector))
 		recordEvidence(evidence, nodes, v, c)
 		if c.AgentID == agent {
 			view = v

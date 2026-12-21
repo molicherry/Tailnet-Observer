@@ -182,6 +182,7 @@ func TestPublicDashboardAccountSessionAndReadOnly(t *testing.T) {
 		originCall(t, h, e, p, []byte("{}"), 404, useSession)
 	}
 	result := originCall(t, h, e, webPrefix+"snapshot", nil, 200, useSession)
+	originCall(t, h, e, webPrefix+"topology", nil, 404, useSession)
 	for _, s := range []string{"server_url", "server_ip", "pending", "tailnet_id", pwd} {
 		if strings.Contains(result.Body.String(), s) {
 			t.Fatal("private field")

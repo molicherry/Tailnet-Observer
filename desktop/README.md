@@ -77,7 +77,8 @@ go run -mod=readonly ./scripts/build-windows-full -desktop -arch arm64 -out win-
 `BUILD.txt`、上游许可和第三方声明、`SHA256SUMS` 和未签名的 `RELEASE_MANIFEST.txt`。
 同包 CLI 和核心的短版本为 `1.106.6-dev`，长版本为 `1.106.6-dev-observer-full`。
 [本次构建复核](../test/phase3c/SETUP-2026-12-21.md)单列 x64 执行与 ARM64 静态核验。
-已有原版时先更新 Observer Server，再使用[只读预检和图形迁移](../deploy/full/WINDOWS-MIGRATION.md#图形安装与恢复)。
+首次安装可直接在验签后的 x64 向导中选择「全新安装」，完成后打开桌面客户端登录。无需先安装原版。
+已有原版时先更新 Observer Server，再使用[分步安装和恢复向导](../deploy/full/WINDOWS-MIGRATION.md#图形安装与恢复)核对是否适合迁移。
 保留原版安装目录与恢复材料，不可手工覆盖 `tailscale.exe` 或 `tailscaled.exe`。
 不传 `-desktop` 可只构建四个命令行程序。普通开发目录不包含驱动。
 打包只使用 Windows 系统工具，从原始 [Wintun 压缩包](https://www.wintun.net/) 中核对

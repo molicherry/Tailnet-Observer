@@ -105,6 +105,34 @@ func TestFullLiteRosterAndRotation(t *testing.T) {
 	if t.Failed() {
 		return
 	}
+	dashboard := &dashboardAPI{db: f.db, cfg: f.cfg, now: clock}
+	graph, err := dashboard.topology(ctx)
+	if err != nil || len(graph.Sources) != total {
+		t.Fatalf("all-source topology: %v", err)
+	}
+	byNode := make(map[string]int, total)
+	for i, w := range writers {
+		byNode[w.ns.LocalNodeID] = i
+	}
+	directions := make(map[edge]bool)
+	for _, source := range graph.Sources {
+		i, found := byNode[source.NodeID]
+		if !found || source.AgentID != writers[i].agent || source.MachineName != "duplicate-name" {
+			t.Fatal("source identity collapsed")
+		}
+		for _, link := range source.Links {
+			j, known := byNode[link.Target]
+			key := edge{source.NodeID, link.Target}
+			if !known || directions[key] || !visible(i, j) || link.Path != path(i, j) ||
+				(link.Activity == protocol.ActivityUnknown) != (i == stale) {
+				t.Fatalf("wrong network evidence for %v", key)
+			}
+			directions[key] = true
+		}
+	}
+	if len(directions) != total*(total-1)-1 {
+		t.Fatalf("got %d actual directions", len(directions))
+	}
 	load := func(w syntheticWriter) dashboardView {
 		t.Helper()
 		v, err := sourceSnapshot(ctx, f.db, f.cfg, w.agent, clock, true)
@@ -156,6 +184,15 @@ func TestFullLiteRosterAndRotation(t *testing.T) {
 	}
 	if _, err := resolveSource(ctx, f.cfg, old.agent, now); !errors.Is(err, storage.ErrLinkUnavailable) {
 		t.Fatalf("old selector still active: %v", err)
+	}
+	graph, err = dashboard.topology(ctx)
+	if err != nil || len(graph.Sources) != total {
+		t.Fatal("missing topology after credential rotation", err)
+	}
+	for _, source := range graph.Sources {
+		if source.NodeID == next.ns.LocalNodeID && (source.AgentID != next.agent || source.Registered || len(source.Links) != 0) {
+			t.Fatal("old topology leaked to new writer")
+		}
 	}
 	if v := load(next); v.Collector != nil || len(v.Links) != 0 {
 		t.Fatal("new approval inherited the previous instance")

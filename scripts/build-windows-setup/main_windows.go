@@ -26,6 +26,7 @@ import (
 	"github.com/molicherry/Tailnet-Observer/internal/windowsfull"
 	"github.com/molicherry/Tailnet-Observer/internal/winsetup"
 	"github.com/molicherry/Tailnet-Observer/scripts/internal/pinned"
+	"golang.org/x/sys/windows"
 )
 
 var (
@@ -33,6 +34,8 @@ var (
 	launcher string
 	//go:embed testdata/preview.go
 	preview string
+	//go:embed testdata/setup.rc
+	dialogResource []byte
 )
 
 type options struct {
@@ -118,6 +121,12 @@ func (o options) materialize(ctx context.Context, work string) (string, error) {
 const manifest = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
  <assemblyIdentity type="win32" name="TailnetObserver.Setup" version="1.0.0.0" processorArchitecture="amd64"/>
+ <dependency><dependentAssembly>
+  <assemblyIdentity type="win32" name="Microsoft.Windows.Common-Controls" version="6.0.0.0" processorArchitecture="amd64" publicKeyToken="6595b64144ccf1df" language="*"/>
+ </dependentAssembly></dependency>
+ <application xmlns="urn:schemas-microsoft-com:asm.v3"><windowsSettings>
+  <dpiAwareness xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">PerMonitorV2</dpiAwareness>
+ </windowsSettings></application>
  <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3"><security><requestedPrivileges>
   <requestedExecutionLevel level="%s" uiAccess="false"/>
  </requestedPrivileges></security></trustInfo>
@@ -143,7 +152,7 @@ func createMain(ctx context.Context, work, code, level string) error {
 	mod = append(mod, []byte("\nrequire "+module+" v0.0.0\nreplace "+module+" => ../..\n")...)
 	for name, data := range map[string][]byte{
 		"go.mod": mod, "go.sum": sum, "main.go": []byte(code),
-		"setup.manifest": []byte(fmt.Sprintf(manifest, level)), "setup.rc": []byte("1 24 \"setup.manifest\"\n"),
+		"setup.manifest": []byte(fmt.Sprintf(manifest, level)), "setup.rc": dialogResource,
 	} {
 		if err := os.WriteFile(filepath.Join(work, name), data, 0600); err != nil {
 			return err
@@ -165,6 +174,15 @@ func checkLauncher(path, level string) (err error) {
 	}
 	raw, err := r.Data()
 	if err != nil || !bytes.Contains(raw, []byte(fmt.Sprintf(manifest, level))) || bytes.Count(raw, []byte("requestedExecutionLevel")) != 1 {
+		return release.ErrInvalid
+	}
+	// Open only the resources. The elevated entry point must never run here.
+	module, err := windows.LoadLibraryEx(path, 0, windows.LOAD_LIBRARY_AS_DATAFILE_EXCLUSIVE|windows.LOAD_LIBRARY_AS_IMAGE_RESOURCE)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, windows.FreeLibrary(module)) }()
+	if _, err := windows.FindResource(module, windows.ResourceID(101), windows.RT_DIALOG); err != nil {
 		return release.ErrInvalid
 	}
 	return nil

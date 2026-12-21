@@ -25,6 +25,9 @@ Format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- The [private network map](docs/adr/0050-private-network-topology.md) shows the directions reported by all authorized collectors together. Each observation retains its own freshness, path and history. Unobserved reverse directions remain unknown.
+- The [Windows Full x64 setup wizard](docs/adr/0051-windows-setup-steps.md) lets first-time users install directly. Eligible existing clients can choose a same-device migration or reopen a recovery record. The read-only preview cannot start installation.
+
 - The [Windows same-device trial](docs/adr/0048-windows-preserve-identity.md) adds `--preserve-identity` for eligible unattended clients on 1.104.7 and 1.106.4. A [signed Server 2025 trial](test/phase3c/PRESERVE-SERVER-2026-12-20.md) kept the original node, addresses, names, account, tags and settings without another sign-in. The recovery service finished rollback after the first attempt returned `recovering`. Both RDP port probes timed out initially and passed in the next five rounds.
 - The Windows migration tool recognizes the original client's equivalent four-entry directory permissions. A subsequent CLI change reports failed recovery attempts and can check the same run for up to 30 seconds after an original-client readiness timeout. This follow-up was tested locally and is absent from the field build.
 

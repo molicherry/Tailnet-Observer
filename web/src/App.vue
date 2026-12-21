@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, shallowRef } from 'vue'
-import { AlertTriangle, ArrowLeft, ChevronRight, CircleHelp, LayoutDashboard, LogOut, Monitor, Network, Radio, RefreshCw, Server, ShieldCheck, WifiOff, X } from '@lucide/vue'
+import { AlertTriangle, ArrowLeft, ChevronRight, CircleHelp, LayoutDashboard, LogOut, Monitor, Network, Radio, RefreshCw, Server, ShieldCheck, Waypoints, WifiOff, X } from '@lucide/vue'
 import { ApiError, request, sourceRoute, type Decision, type Session } from './api'
 import { modeName, project, sourceState, timeText, type Snapshot, type Source } from './model'
 import SignIn from './SignIn.vue'
 import Overview from './Overview.vue'
 import Nodes from './Nodes.vue'
 import Links from './Links.vue'
+import NetworkView from './Network.vue'
+import { networkURL, type NetworkSnapshot } from './network'
 import NodeDetail from './NodeDetail.vue'
 import Collectors from './Collectors.vue'
 import Diagnostics from './Diagnostics.vue'
@@ -15,6 +17,7 @@ import { Stethoscope } from '@lucide/vue'
 const secure = location.protocol === 'https:'
 const session = shallowRef<Session | null>(null)
 const snapshot = shallowRef<Snapshot | null>(null)
+const graph = shallowRef<NetworkSnapshot | null>(null)
 const selected = ref('')
 const deciding = ref(false)
 const decisionMessage = ref('')
@@ -31,12 +34,15 @@ const help = ref<HTMLDialogElement>()
 const hash = ref(window.location.hash)
 const route = computed(() => /^#(nodes|links|matrix|collectors|diagnostics)(?:\/(.*))?$/.exec(hash.value))
 const readOnly = computed(() => session.value?.read_only === true)
-const section = computed(() => readOnly.value && route.value?.[1] === 'collectors' ? 'overview' : route.value?.[1] || 'overview')
-const page = computed(() => route.value?.[2] !== undefined ? 'detail' : section.value)
-const current = computed(() => route.value?.[2] || '')
-const linkView = computed(() => section.value === 'links' || section.value === 'matrix')
+const networkRoute = computed(() => readOnly.value ? null : /^#topology(?:\/(primary|[lfe]c-[a-f0-9]{32})\/([A-Za-z0-9][A-Za-z0-9._-]{0,127}))?$/.exec(hash.value))
+const section = computed(() => networkRoute.value ? 'topology' : readOnly.value && route.value?.[1] === 'collectors' ? 'overview' : route.value?.[1] || 'overview')
+const page = computed(() => route.value?.[2] !== undefined || networkRoute.value?.[2] ? 'detail' : section.value)
+const current = computed(() => networkRoute.value?.[2] || route.value?.[2] || '')
+const linkView = computed(() => ['links', 'matrix', 'topology'].includes(section.value))
+const networkPage = computed(() => page.value === 'topology')
+const updated = computed(() => networkPage.value ? graph.value?.server_time : snapshot.value?.server_time)
 const title = computed(() => page.value === 'detail' ? (linkView.value ? '链路详情' : '节点详情')
-  : linkView.value ? '链路视图' : page.value === 'nodes' ? '节点列表' : page.value === 'collectors' ? '采集器'
+  : networkPage.value ? '全网拓扑' : linkView.value ? '链路视图' : page.value === 'nodes' ? '节点列表' : page.value === 'collectors' ? '采集器'
     : page.value === 'diagnostics' ? '基础诊断' : '网络概览')
 const signedIn = computed(() => session.value?.state === 'authenticated')
 const now = ref(Date.now())
@@ -51,7 +57,11 @@ let epoch = 0
 let timer: number
 
 function routeChanged() {
+  const previous = networkPage.value
   hash.value = window.location.hash
+  const selector = networkRoute.value?.[1]
+  const next = selector === 'primary' ? '' : selector || selected.value
+  if (signedIn.value && (previous !== networkPage.value || next !== selected.value)) changeSource(next)
   window.scrollTo(0, 0)
   document.title = title.value + ' · Tailnet Observer'
   document.getElementById('page-title')?.focus({ preventScroll: true })
@@ -66,6 +76,7 @@ function clearSession() {
   deciding.value = false
   session.value = null
   snapshot.value = null
+  graph.value = null
   fetchError.value = ''
   loading.value = false
   help.value?.close()
@@ -153,15 +164,19 @@ async function signOut(): Promise<void> {
 }
 
 function updateTime() {
-  if (snapshot.value) {
+  if (updated.value) {
     const elapsed = Math.max(0, Date.now() - localAt, performance.now() - monotonicAt)
-    now.value = Date.parse(snapshot.value.server_time) + elapsed
+    now.value = Date.parse(updated.value) + elapsed
   }
 }
 
 function switchSource(source: Source, peer?: string) {
   if (deciding.value || !signedIn.value) return
   sourceNotice.value = ''
+  if (networkRoute.value && peer) {
+    location.hash = networkURL(source, peer)
+    return
+  }
   if (peer) location.hash = '#' + section.value + '/' + encodeURIComponent(peer)
   else if (page.value === 'detail') location.hash = '#' + section.value
   else if (page.value === 'collectors') location.hash = '#overview'
@@ -171,10 +186,13 @@ function switchSource(source: Source, peer?: string) {
 }
 
 function changeSource(id: string) {
-  epoch++
+  // A decision already invalidated all reads. Let it finish and refresh
+  // the new page even if the user navigates while the write is in flight.
+  if (!deciding.value) epoch++
   pendingRead?.abort()
   loading.value = false
   snapshot.value = null
+  graph.value = null
   selected.value = id
   fetchError.value = ''
   void refresh()
@@ -226,12 +244,18 @@ async function refresh() {
   const start = performance.now()
   const wallStart = Date.now()
   try {
-    const data = await request<Snapshot>(sourceRoute(selected.value, 'snapshot'), undefined, undefined, read.signal)
-    if (epoch !== active) return
-    if (selected.value && !data.roster?.sources.some(s => !s.primary && s.agent_id === selected.value)) throw new ApiError(404)
-    if (data.collector && data.roster && !data.roster.sources.some(s => (selected.value ? s.agent_id === selected.value : s.primary)
-      && s.node_id === data.collector?.node_id && s.agent_id === data.collector.agent_id && s.instance_id === data.collector.instance_id)) throw new ApiError(502)
-    snapshot.value = data
+    if (networkPage.value) {
+      const data = await request<NetworkSnapshot>('topology', undefined, undefined, read.signal)
+      if (epoch !== active) return
+      graph.value = data
+    } else {
+      const data = await request<Snapshot>(sourceRoute(selected.value, 'snapshot'), undefined, undefined, read.signal)
+      if (epoch !== active) return
+      if (selected.value && !data.roster?.sources.some(s => !s.primary && s.agent_id === selected.value)) throw new ApiError(404)
+      if (data.collector && data.roster && !data.roster.sources.some(s => (selected.value ? s.agent_id === selected.value : s.primary)
+        && s.node_id === data.collector?.node_id && s.agent_id === data.collector.agent_id && s.instance_id === data.collector.instance_id)) throw new ApiError(502)
+      snapshot.value = data
+    }
     monotonicAt = start
     localAt = wallStart
     updateTime()
@@ -243,6 +267,11 @@ async function refresh() {
       sessionRejected()
       return
     }
+    if (networkPage.value && (code === 404 || code === 409)) {
+      graph.value = null
+      fetchError.value = code === 409 ? '采集器授权有变化，请重新读取拓扑。' : '此服务器不支持全网拓扑。'
+      return
+    }
     if (code === 404 && selected.value) {
       sourceNotice.value = '所选采集器已不可用，已切回主采集器。'
       if (page.value === 'detail') location.hash = '#' + section.value
@@ -250,7 +279,7 @@ async function refresh() {
       return
     }
     fetchError.value = code === 429 ? '请求频繁，请稍后重试。' : '无法刷新，请检查网络连接。'
-    if (snapshot.value) fetchError.value += ' 当前显示上次取得的快照。'
+    if (updated.value) fetchError.value += ' 当前显示上次取得的快照。'
   } finally {
     if (epoch === active) {
       loading.value = false
@@ -304,13 +333,14 @@ onUnmounted(() => {
         <span class="rail-heading">监控</span>
         <a href="#overview" :aria-current="page === 'overview' ? 'page' : undefined"><LayoutDashboard/>网络概览</a>
         <a href="#nodes" :aria-current="section === 'nodes' ? 'page' : undefined"><Monitor/>节点列表<span v-if="view" class="rail-count">{{ view.nodes.length }}</span></a>
-        <a href="#links" :aria-current="linkView ? 'page' : undefined"><Network/>链路视图</a>
+        <a v-if="!readOnly" href="#topology" :aria-current="networkRoute ? 'page' : undefined"><Waypoints/>全网拓扑</a>
+        <a href="#links" :aria-current="linkView && !networkRoute ? 'page' : undefined"><Network/>链路视图</a>
         <a href="#diagnostics" :aria-current="section === 'diagnostics' ? 'page' : undefined"><Stethoscope/>基础诊断</a>
-        <a v-if="!readOnly && (view?.roster || selected || page === 'collectors')" href="#collectors" :aria-current="section === 'collectors' ? 'page' : undefined"><Radio/>采集器<span v-if="view?.pending.length" class="rail-count waiting">{{ view.pending.length }}</span></a>
+        <a v-if="!readOnly && (view?.roster || graph?.managed || selected || page === 'collectors')" href="#collectors" :aria-current="section === 'collectors' ? 'page' : undefined"><Radio/>采集器<span v-if="view?.pending.length" class="rail-count waiting">{{ view.pending.length }}</span></a>
       </nav>
       <div class="rail-bottom">
         <div class="rail-info">
-          <div><Server/>Observer Server<span :class="['dot', { muted: !!fetchError || !view }]" :title="fetchError || (view ? '上次请求成功' : '等待响应')"></span></div>
+          <div><Server/>Observer Server<span :class="['dot', { muted: !!fetchError || !updated }]" :title="fetchError || (updated ? '上次请求成功' : '等待响应')"></span></div>
           <button @click="help?.showModal()"><ShieldCheck/>{{ readOnly ? '只读' : '私网' }} · {{ secure ? 'HTTPS' : 'HTTP' }}<CircleHelp/></button>
         </div>
         <div class="account">
@@ -323,10 +353,10 @@ onUnmounted(() => {
     <main class="workspace">
       <header class="topbar">
         <div>
-          <a v-if="page === 'detail'" class="back" :href="'#' + section"><ArrowLeft/>{{ linkView ? (section === 'matrix' ? '方向矩阵' : '链路拓扑') : '节点列表' }}</a>
+          <a v-if="page === 'detail'" class="back" :href="'#' + section"><ArrowLeft/>{{ networkRoute ? '返回全网拓扑' : linkView ? (section === 'matrix' ? '方向矩阵' : '链路拓扑') : '节点列表' }}</a>
           <h1 id="page-title" tabindex="-1">{{ title }}</h1>
           <div class="subtitle">
-            <span v-if="snapshot">更新于 {{ timeText(snapshot.server_time) }}</span><span v-else>正在读取快照</span>
+            <span v-if="updated">更新于 {{ timeText(updated) }}</span><span v-else>正在读取快照</span>
             <span class="divider"></span>
             <button @click="help?.showModal()"><ShieldCheck/>{{ secure ? 'HTTPS' : 'HTTP' }} {{ readOnly ? '公网只读' : '私网' }}</button>
           </div>
@@ -340,8 +370,9 @@ onUnmounted(() => {
       </header>
       <div v-if="fetchError" class="notice" role="alert"><WifiOff/>{{ fetchError }}<button class="text-link" @click="refresh">重试</button></div>
       <div v-if="sourceNotice" class="notice" role="status">{{ sourceNotice }}<button class="icon-button" aria-label="关闭提示" @click="sourceNotice = ''"><X/></button></div>
-      <template v-if="view">
-        <div v-if="page !== 'collectors' && sources.length > 1 && activeSource" class="source-bar">
+      <NetworkView v-if="networkPage && graph" :data="graph" :now="now"/>
+      <template v-else-if="view">
+        <div v-if="!networkRoute && page !== 'collectors' && sources.length > 1 && activeSource" class="source-bar">
           <label><Radio/>采集视角
             <select aria-label="采集视角" :value="activeSource.agent_id" :disabled="deciding" @change="chooseSource">
               <option v-for="s in sources" :key="s.agent_id" :value="s.agent_id">{{ modeName(s) }} · {{ s.machine_name ? s.machine_name + ' · ' : '' }}{{ s.node_id }}{{ s.primary ? '（主）' : '' }}</option>
@@ -360,11 +391,11 @@ onUnmounted(() => {
         <NodeDetail v-if="page === 'detail'" :view="view" :id="current" :agent="selected" :refreshed="snapshot!.server_time" @unauthorized="sessionRejected" @reverse="switchSource"/>
       </template>
       <div v-else class="empty panel" role="status">
-        <RefreshCw v-if="loading" class="spin"/><WifiOff v-else/>
-        {{ loading ? '正在读取节点和链路…' : '暂时无法读取快照' }}
-        <button class="text-link" v-if="!loading && selected" @click="changeSource('')">返回主采集器</button>
+        <RefreshCw v-if="loading || deciding" class="spin"/><WifiOff v-else/>
+        {{ deciding ? '正在更新采集器授权…' : loading ? '正在读取节点和链路…' : '暂时无法读取快照' }}
+        <button class="text-link" v-if="!loading && selected && !networkRoute" @click="changeSource('')">返回主采集器</button>
       </div>
-      <footer>Observer {{ modeName(activeSource) }} <ChevronRight/> 被动采集 <span class="divider"></span> 时间按浏览器本地时区显示</footer>
+      <footer>Observer {{ networkPage ? '全部采集器' : modeName(activeSource) }} <ChevronRight/> 被动采集 <span class="divider"></span> 时间按浏览器本地时区显示</footer>
     </main>
     <dialog ref="help" aria-labelledby="private-title">
       <div class="panel-head"><h2 id="private-title">{{ readOnly ? '公网只读访问说明' : '私网访问说明' }}</h2><button class="icon-button" aria-label="关闭" @click="help?.close()"><X/></button></div>

@@ -26,7 +26,7 @@ func main() {
 	if len(os.Args) != 1 {
 		os.Exit(2)
 	}
-	if _, err := winsetup.Dialog(winsetup.Preview(context.Background()).Message(), windows.MB_ICONINFORMATION); err != nil {
+	if err := winsetup.ShowPreview(context.Background()); err != nil {
 		os.Exit(1)
 	}
 }

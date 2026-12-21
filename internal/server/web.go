@@ -35,6 +35,7 @@ type dashboardAPI struct {
 	sessions                webSessions
 	apiLimit, passwordLimit webBudget
 	historyLimit            webBudget
+	topologyRead            sync.Mutex
 	passwordBusy            chan struct{}
 }
 

@@ -114,7 +114,8 @@ func (a *dashboardAPI) read(w http.ResponseWriter, r *http.Request, now time.Tim
 		path, agent = webPrefix+route, id
 	}
 	peer, window, historyRequest := historyPath(path, now)
-	if r.Method != http.MethodGet || (!historyRequest && path != webPrefix+"snapshot") {
+	topology := !a.public && r.URL.Path == webPrefix+"topology"
+	if r.Method != http.MethodGet || (!historyRequest && !topology && path != webPrefix+"snapshot") {
 		http.NotFound(w, r)
 		return
 	}
@@ -135,6 +136,13 @@ func (a *dashboardAPI) read(w http.ResponseWriter, r *http.Request, now time.Tim
 		if err == nil {
 			data, err = rangedHistory(r.Context(), a.db, cfg, peer, now, window)
 		}
+	} else if topology {
+		if !a.topologyRead.TryLock() {
+			http.Error(w, "topology busy", http.StatusServiceUnavailable)
+			return
+		}
+		defer a.topologyRead.Unlock()
+		data, err = a.topology(r.Context())
 	} else if agent != "" {
 		data, err = sourceSnapshot(r.Context(), a.db, a.cfg, agent, a.now, !a.public)
 	} else {

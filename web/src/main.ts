@@ -5,6 +5,7 @@ import './layout.css'
 import './dashboard.css'
 import './history.css'
 import './links.css'
+import './network.css'
 import './access.css'
 import './collectors.css'
 

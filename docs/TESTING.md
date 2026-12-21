@@ -368,6 +368,17 @@ if ($LASTEXITCODE) { throw 'Offline x64 assembly failed.' }
 `TestWindowsUpgradePrivateHistory` 在两种私网配置下分别提交两份旧版和两份新版样本，再重发旧版最后一批。
 核对最新快照、逐批回执、去重和流量区间。即使新计数值大于旧值，也不得跨不同来源和会话相减。
 
+按 [ADR-0051](adr/0051-windows-setup-steps.md)，检查分步向导时，将 `$resourceExe` 设为本轮本机构建的
+`Observer-Preview-x64.exe` 或 `Observer-Setup-x64.exe` 的绝对路径。分别运行以下测试。它只加载对话框资源，
+用合成检查结果在隐藏窗口核对全新安装、迁移、恢复及阻断状态，包括两种模式的选项、返回、取消和确认。
+在真实模态窗口初始化时另外检查双击、关闭和超时。只有正式模式下的明确执行能返回全新安装选择。
+不要把未核实的外部程序传给测试。它不会运行入口、驱动或服务，不能替代实机安装验收。
+
+```powershell
+go test -race -count=1 -mod=readonly '-tags=integration,observer_setup_ui' -run '^TestSetupDialogResource$' ./internal/winsetup -args "-setup-resource=$resourceExe"
+if ($LASTEXITCODE) { throw 'Windows setup dialog check failed.' }
+```
+
 对包含两种安装方式的私有交付包，再用独立来源的公钥和已签名组件复核。`$delivery` 是完整解压目录，
 `$clean` 是已签名的 MSI 目录，`$pair` 是含签名 Full、Recovery 的目录。三个 `*Pub` 为各自的公钥
 PEM 文件。六个路径均为绝对路径。保持原输入只读，使用同一版源码、Go 1.27.4 和资源编译器。
@@ -1000,6 +1011,9 @@ T17、T40、T53、T76、AT13、AT23 的本机回归执行
 私网面板测试见 [Web 指南](../web/README.md)。默认 Go 测试覆盖鉴权、原子建号、请求限额、
 时效与数据隔离。另行构建前端并使用 `integration,observer_web` 标签，在独立的非安全上下文
 测试完整浏览器流程。仅在测试进程中模拟 WhoIs。真实 tsnet 和方案 C 公共 CA 验收另行记录。
+按 [ADR-0050](adr/0050-private-network-topology.md)，全网拓扑另核对 50 个采集器的非对称可见性、
+重名节点、授权轮换、并发读取和公网拒绝。浏览器核对图中总数独立于清单分页，验证同向多来源的
+不同路径、原来源的历史目标、失效、窄屏操作和撤销时切换页面。
 
 节点名称和状态按 [ADR-0014](adr/0014-lite-node-presence.md) 验证。复测时同时核对
 本机和对端，按稳定 ID 对照 `tailscale status` 的机器名及 JSON 中的在线和密钥字段。

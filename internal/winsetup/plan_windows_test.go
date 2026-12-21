@@ -111,7 +111,10 @@ func TestSetupDecisionAndRepeat(t *testing.T) {
 	}{
 		{"clean", clean, "read ask read clean ", false},
 		{"preserve", preserve, "read ask read preserve wizard ", false},
-		{"reopen", resume, "read wizard ", false},
+		{"reopen", resume, "read ask read wizard ", false},
+		{"reject recovery", resume, "read ask ", false},
+		{"swapped recovery", resume, "read ask read ", true},
+		{"wrong choice", preserve, "read ask ", true},
 		{"not supported", blocked, "read ", true},
 		{"missing installer", clean, "read ", true},
 		{"missing migration", preserve, "read ", true},
@@ -142,24 +145,26 @@ func TestSetupDecisionAndRepeat(t *testing.T) {
 			p := windowsfull.TrialPaths{FullDir: "initial"}
 			f := flow{
 				inspect: func(context.Context) (windowsfull.TrialPaths, inspection, error) { trace += "read "; return p, i, nil },
-				ask: func(m string) (bool, error) {
+				choose: func(_ context.Context, r Report) (route, error) {
 					trace += "ask "
-					if (m == installPrompt) != (tc.first == clean) {
+					if r.Action != tc.first {
 						t.Fatal("wrong warning")
 					}
 					switch tc.name {
-					case "decline":
-						return false, nil
+					case "decline", "reject recovery":
+						return "", nil
+					case "wrong choice":
+						return clean, nil
 					case "prompt error":
-						return true, errPackage
-					case "replaced":
+						return r.Action, errPackage
+					case "replaced", "swapped recovery":
 						i = observed(clean)
 					case "changed version":
 						i.stock.FileVersion = "1.106.4"
 					case "relocated":
 						p.FullDir = "changed"
 					}
-					return true, nil
+					return r.Action, nil
 				},
 				install: func(_ context.Context, _ windowsfull.TrialPaths, r route) error {
 					trace += string(r) + " "

@@ -51,7 +51,10 @@ function minutes(iso: string) {
           <li>将 observer 配置放入对应的 Tailscale 出站，核对本页的完整申请 ID 和节点 ID 后批准。重新加载配置并使用该出站后查看上报状态。</li>
         </ol>
         <ol v-else>
-          <li v-if="platform === 'windows-full'">仅用于已安装配套核心并登录同一 Tailnet 的 Windows Full 测试设备。用当前用户在套件目录打开 PowerShell。下方命令只申请私网上报权限，不会安装或迁移 VPN。</li>
+          <template v-if="platform === 'windows-full'">
+            <li>已安装 Windows Full 可跳过这一步。新电脑核验完整安装包后，打开 Observer-Setup-x64.exe，选择“全新安装”，无需预装 Tailscale。已有原版时，按向导检查能否保留节点迁移。切换前请准备备份和独立控制台。</li>
+            <li>确认这台设备已登录同一 Tailnet，用当前用户在 Windows Full 安装目录打开 PowerShell。下方命令只申请私网上报权限，不会安装或迁移 VPN。</li>
+          </template>
           <li v-else-if="full">确认 Linux Full 套件的系统服务已登录同一 Tailnet。使用独立的非 root 账号，在套件的 bin 目录打开终端。下方命令只申请私网上报权限，不能替换或迁移原客户端。</li>
           <li v-else>在新设备上确认已登录同一 Tailnet，并解压可信的运行包。
             {{ windows ? '在程序目录打开 PowerShell。' : '用独立的非 root 账号，在程序目录打开终端。需有可写的私有主目录和 tailscale0 接口。' }}</li>
