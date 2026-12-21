@@ -2,7 +2,9 @@
 
 # Tailnet Observer（简体中文简介）
 
-> **Phase 3 开发版。** [Embedded](../PHASE3B-EMBEDDED.md) 支持私网申请、限额探测和独立的探测历史。[Windows x64 迁移](../../deploy/full/WINDOWS-MIGRATION.md)提供离线验证包及单独构建的限时试用工具。离线验证使用模拟服务。
+> **Phase 3 开发版。** [Embedded](../PHASE3B-EMBEDDED.md) 支持私网申请、限额探测和独立的探测历史。
+>
+> Windows Full 开发版已升级到 Tailscale 1.106.6。先用[只读预检](../../deploy/full/WINDOWS-MIGRATION.md#图形安装与恢复)核对设备，升级采集器前先更新接收端。x64 安装入口会识别已有客户端，保留原版程序，支持限时试用和恢复。实际安装前须独立验签。一台 [Server 2025 实机](../../test/phase3c/SETUP-2026-12-21.md#server-2025-正式确认)从原版 1.104.7 迁移后保留了原节点和地址。请使用 21b 修复版恢复工具，首批 1.106.6 曾误拒自身快照并回退。
 >
 > [Windows Full](../../desktop/README.md) 可识别 Windows 10/11 和 Windows Server 2022/2025 x64 桌面体验版。排除 Server Core 和域控制器。已有 Tailscale 安装时会阻止全新安装。一台 Server 2025 独立服务器已分别完成[重新登录](../../test/phase3c/SERVER-2026-12-20.md#真实切换与显式回退)和[同机保留身份](../../test/phase3c/PRESERVE-SERVER-2026-12-20.md)试用，均已恢复原版。后一次试用保留了节点 ID 与双栈地址，回退后首次 RDP 端口检查双栈超时，后续五轮均成功。各平台仍待完整验收。
 >

@@ -22,6 +22,7 @@ import (
 const windowsUsage = "observer-migrate.exe check-original (Windows read-only inventory, exit 3 means migration is blocked)"
 
 var errReadOnly = errors.New("migration blocked, read-only inventory only")
+var errWizardExplained = errors.New("migration outcome displayed by the local operator")
 
 var windowsTrialEntry func([]string, io.Writer) error
 
@@ -40,6 +41,9 @@ Never pass login URLs, keys or tokens. See MIGRATION.md before beginning.`
 type command struct {
 	action, id, expected string
 	preserve             bool
+	// Only the interactive operator binds a choice to its displayed record.
+	// The independent service may have already changed it during a prompt.
+	prior *transaction
 }
 
 var runID = regexp.MustCompile(`^[0-9a-f]{32}$`)
@@ -82,6 +86,9 @@ func platformCommand(goos string, args []string) (command, bool) {
 func main() {
 	if windowsTrialEntry != nil && len(os.Args) > 1 && os.Args[1] == "windows" {
 		if err := windowsTrialEntry(os.Args[2:], os.Stdout); err != nil {
+			if errors.Is(err, errWizardExplained) {
+				os.Exit(4)
+			}
 			fmt.Fprintln(os.Stderr, "observer-migrate:", err)
 			os.Exit(1)
 		}

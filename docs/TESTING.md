@@ -312,17 +312,23 @@ if ($LASTEXITCODE) { throw 'Windows same-device clock verification failed.' }
 
 ### 同机保留身份的隔离验证
 
-对应 T22、T28、T40、T42、G04、AT11、AT12。按 [ADR-0048](adr/0048-windows-preserve-identity.md)
-和[本轮记录](../test/phase3c/IDENTITY-2026-12-20.md)，在 Windows x64 上使用 Go 1.27.4 和可运行
-竞态检查的本机编译器。两份模块归档来自固定版本的 `go mod download -json` 返回值 `Zip`。
-在单独的临时模块缓存下载参考版，禁止把参考版加入产品依赖。设置 `$stockZip`、`$fullZip` 为两份归档绝对路径。
+对应 T22、T28、T40、T42、G04、AT11、AT12。按 [ADR-0048](adr/0048-windows-preserve-identity.md)、
+[ADR-0049](adr/0049-windows-full-1066-setup.md)和[本轮记录](../test/phase3c/SETUP-2026-12-21.md)，
+在 Windows x64 上使用 Go 1.27.4 和可运行竞态检查的本机编译器。归档来自固定版本的
+`go mod download -json` 返回值 `Zip`。使用临时模块缓存取得参考版，不将参考版新增到产品依赖。
+将 `$stockZip`、`$previousZip`、`$fullZip` 分别设为 1.104.7、1.106.4 和 1.106.6 的归档绝对路径。
+
+先运行 `go test -count=1 -run '^TestWinObservation$' ./cmd/observer-migrate`。
+候选的版本字符串和 `observer/full` 快照必须同时对应本次 Windows 构建。正例需在读取快照前后
+各核对一次身份和首选项。仅替换为上个版本的提交、未知提交或其他节点的快照时都必须拒绝。
+接收端兼容旧批次的测试不能替代这个检查。参见[实测记录](../test/phase3c/SETUP-2026-12-21.md#同机试用的快照版本检查)。
 
 ```powershell
-go test -mod=readonly -count=1 -timeout=8m '-tags=integration,observer_state_roundtrip' -run '^TestWindowsStateRoundTrip$' -v ./scripts/build-windows-full -args "-stock-zip=$stockZip" "-full-zip=$fullZip" -provider-race
+go test -mod=readonly -count=1 -timeout=23m '-tags=integration,observer_state_roundtrip' -run '^TestWindowsStateRoundTrip$' -v ./scripts/build-windows-full -args "-stock-zip=$stockZip" "-previous-zip=$previousZip" "-full-zip=$fullZip" -provider-race
 if ($LASTEXITCODE) { throw 'Cross-version state checks failed.' }
 ```
 
-该用例校验两份归档的实际内容，分别以 1.104.7、1.106.4 为原版，先对照上游存储，再用独立进程执行
+该用例校验三份归档的实际内容，分别以 1.104.7、1.106.4、1.106.6 为原版，先对照上游存储，再用独立进程执行
 原版写入、恢复程序建立交接记录、补丁版存储更新、恢复程序核对并退回原版、原版读写和新版复读。
 运行时不需要实际 VPN 或登录凭据。`-provider-race` 另测原子替换、并发写入、写入者互斥及中断。
 不得把真实状态放入测试目录。`observer_state_bridge` 只用于该命令临时编译的测试进程。
@@ -336,6 +342,45 @@ if ($LASTEXITCODE) { throw 'Cross-version state checks failed.' }
 前述 `TestTrialKit` 在 `-args` 后追加 `-preserve-identity`，对独立签名后的 `TestWindowsMigrationRelease`
 则追加 `-preserve-release`。两种包应分别拒绝另一种目标，旧版恢复服务不得批准新工具切换。
 隔离测试不涵盖真实 TPM、SCM 交接、权限继承效果、控制平面或 RDP。不能据此批准现场切换。
+
+### 图形安装与升级隔离验证
+
+按[安装与恢复说明](../deploy/full/WINDOWS-MIGRATION.md#图形安装与恢复)准备 Go 1.27.4、原生 x64 Windows、
+`windres.exe` 和仓库要求的前端构建。`$msiRoot` 为刚构建的无签名测试 MSI 目录绝对路径，
+`$trialRoot` 为无签名同机候选根目录绝对路径，候选不能使用重新登录模式。所有输入均保持不变。
+
+```powershell
+go test -race -count=1 -mod=readonly ./internal/winsetup ./internal/windowsfull ./internal/release ./scripts/build-windows-setup
+if ($LASTEXITCODE) { throw 'Launcher checks failed.' }
+go test -race -count=1 -timeout=4m -mod=readonly '-tags=observer_migration,integration,migrationlab' ./cmd/observer-migrate
+if ($LASTEXITCODE) { throw 'Migration and recovery failed.' }
+go test -race -count=3 -mod=readonly -run '^TestWindowsUpgrade' ./internal/lite ./internal/full ./internal/server
+if ($LASTEXITCODE) { throw 'Upgrade and queue compatibility failed.' }
+go test -mod=readonly -count=1 -timeout=12m -v '-tags=integration,observer_setup_lab' -run '^TestSetupOffline$' ./scripts/build-windows-full -args "-msi-root=$msiRoot" "-preserve-root=$trialRoot"
+if ($LASTEXITCODE) { throw 'Offline x64 assembly failed.' }
+```
+
+单元测试用合成状态、替身文件和临时目录核对权限不足、目标冲突、移交中断、旧弹窗、恢复中再次打开及拒绝确认。
+`TestSetupOffline` 只在临时副本签署内层，创建外层公钥后立即清除对应私钥。核对三种内层的验签、
+图形入口的管理员权限声明、外层缺签以及逐个改动文件均被拒绝。用例不会启动安装程序或更改系统服务。
+只读预检用 `asInvoker`，执行 `--check` 时只输出版本和判定信息。禁止将隔离验签结果作为真实部署凭证。
+数据兼容性测试核对新旧批次逐条出队、跨版本采样缺口以及 Linux 对 Windows 新提交的拒绝。
+`TestWindowsUpgradePrivateHistory` 在两种私网配置下分别提交两份旧版和两份新版样本，再重发旧版最后一批。
+核对最新快照、逐批回执、去重和流量区间。即使新计数值大于旧值，也不得跨不同来源和会话相减。
+
+对包含两种安装方式的私有交付包，再用独立来源的公钥和已签名组件复核。`$delivery` 是完整解压目录，
+`$clean` 是已签名的 MSI 目录，`$pair` 是含签名 Full、Recovery 的目录。三个 `*Pub` 为各自的公钥
+PEM 文件。六个路径均为绝对路径。保持原输入只读，使用同一版源码、Go 1.27.4 和资源编译器。
+
+```powershell
+go test -race -v -mod=readonly -count=1 -timeout=10m '-tags=integration,observer_setup_release' -run '^TestSetupRelease$' ./scripts/build-windows-setup -args "-delivery=$delivery" "-delivery-pub=$setupPub" "-signed-msi=$clean" "-signed-msi-pub=$cleanPub" "-signed-pair=$pair" "-signed-pair-pub=$pairPub"
+if ($LASTEXITCODE) { throw 'Signed installation package did not match its inputs.' }
+```
+
+[交付复核](../scripts/build-windows-setup/release_windows_test.go)用运行时检查锁定并验证实际入口，
+核对 x64 图形子系统及管理员权限声明。再从内层重新构建无外层签名的副本，比对完整文件摘要清单与发布清单，
+完成后移除本次重建结果。另在临时副本逐一改动七个文件，使用包外 `observer-verify` 检查每次均被拒绝。
+使用错误架构、错误目标、其他角色的公钥、额外文件或缺少签名时也必须失败。不得执行安装程序。
 
 ### Windows 回退结果的复核
 
@@ -388,9 +433,9 @@ go test -race -count=1 -timeout=3m -mod=readonly '-tags=observer_migration,integ
 以使用已安装的 Chrome。然后从根目录运行下面的命令。独立模块使用 Go 1.27.4。
 
 ```powershell
-go test -race -mod=readonly ./internal/full ./internal/lite ./internal/windowsfull ./internal/release ./cmd/observer-verify ./cmd/observer-agent-full ./scripts/...
+go test -race -mod=readonly ./internal/full ./internal/lite ./internal/winsetup ./internal/windowsfull ./internal/release ./cmd/observer-verify ./cmd/observer-agent-full ./scripts/...
 Set-Location integrations/tsnetserver
-go test -race -count=1 -mod=readonly '-tags=ts_omit_logtail,observer_windows_full' -run '^Test(WindowsFullCLI|DesktopFull|DesktopMonitor|CollectorJoinAndPinnedReadback)' .
+go test -race -count=1 -mod=readonly '-tags=ts_omit_logtail,observer_windows_full' -run '^Test(ReadFullCore|FullHistoryFilter|WindowsFullCLI|DesktopFull|DesktopMonitor|CollectorJoinAndPinnedReadback)' .
 Set-Location ../../desktop
 go vet -mod=readonly '-tags=desktop,production,ts_omit_logtail' ./...
 go test -race -count=1 -mod=readonly '-tags=desktop,production,ts_omit_logtail' ./...
@@ -406,7 +451,7 @@ Windows 采集器测试使用独立的管道、受限目录与合成配置，核
 
 按 [ADR-0033](adr/0033-windows-build-status.md) 在构建后复查本机版本。使用自己刚刚从固定源码
 构建并核对过摘要的 x64 目录，执行 `tailscale.exe version --json` 和 `tailscaled.exe --version`。
-两者应报告 `1.106.4-dev`、`1.106.4-dev-observer-full` 和固定上游提交。CLI 必须标识为开发版。
+两者应报告 `1.106.6-dev`、`1.106.6-dev-observer-full` 和[当前 Windows 固定上游提交](adr/0049-windows-full-1066-setup.md)。CLI 必须标识为开发版。
 核对启动类型、服务报告版本、桌面版本、升级条件、错误与刷新后的导出。
 另核对 ARM64 的构建信息，不能以 x64 运行结果代替 ARM64 实机。
 [版本复核记录](../test/phase3c/LOCAL-2026-12-15.md#版本和启动状态复核)区分当前开发包与旧版本。

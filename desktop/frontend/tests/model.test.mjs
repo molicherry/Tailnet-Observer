@@ -55,7 +55,7 @@ test('the action list only accepts the installed core and consistent settings', 
 test('Server Desktop Experience shares controls only with a verified adjacent core', () => {
   const platform = { ...sample.platform, windows_10_11_x64_target: false, windows_server_x64_target: true, windows_build: 26100 }
   const report = { ...sample, platform, service: { state: 'running', location: 'adjacent' },
-    versions: { desktop: 'v0.0.0-dev', base: '1.106.4', core: '1.106.4', kind: 'observer-dev' },
+    versions: { desktop: 'v0.0.0-dev', base: '1.106.6', core: '1.106.6', kind: 'observer-dev' },
     controls: { revision: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', actions: ['disconnect'],
       dns: false, routes: true, unattended: false, usingExit: false, advertising: false } }
   for (const [build, release] of [[20348, '2022'], [26100, '2025']]) {
@@ -122,14 +122,14 @@ test('monitor starts only on managed service, stops independently, and stays hon
 })
 
 test('local version and service startup do not authorize upgrades or assume unattended access', () => {
-  const versions = { desktop: 'v0.0.0-dev', base: '1.106.4', core: '1.106.4', kind: 'observer-dev' }
+  const versions = { desktop: 'v0.0.0-dev', base: '1.106.6', core: '1.106.6', kind: 'observer-dev' }
   const platform = { ...sample.platform, windows_10_11_x64_target: true }
   const service = { state: 'running', location: 'adjacent', startup: 'automatic' }
   const report = { ...sample, versions, platform, service }
   const check = (v, s, p = {}) => summarize({
     ...report, versions: { ...versions, ...v }, service: { ...service, ...s }, platform: { ...platform, ...p },
   })
-  assert.equal(check().core, '1.106.4 · Full 开发版')
+  assert.equal(check().core, '1.106.6 · Full 开发版')
   assert.equal(check().desktop, 'v0.0.0-dev')
   assert.equal(check().startup, '自动')
   assert.equal(check().upgrade, '开发版不支持升级')
@@ -144,13 +144,13 @@ test('local version and service startup do not authorize upgrades or assume unat
   assert.equal(check({}, { location: 'separate' }).upgrade, '需单独迁移')
   assert.equal(check({}, { location: 'unknown' }).upgrade, '未核验')
   assert.equal(check({}, {}, { windows_10_11_x64_target: false }).upgrade, '不在支持范围')
-  assert.equal(check({ kind: 'unstamped' }).core, '1.106.4 · 标识不完整')
+  assert.equal(check({ kind: 'unstamped' }).core, '1.106.6 · 标识不完整')
   assert.equal(check({ kind: 'unstamped' }).upgrade, '需核对构建来源')
   assert.equal(check({ kind: 'reported' }).upgrade, '需核对构建来源')
   assert.equal(check({ kind: 'reported', core: '1.108.0' }).upgrade, '核心版本不一致')
   for (const bad of [{ kind: 'private' }, { base: 'private' }, { desktop: 'private' }, { core: '1.106.04' },
-    { core: '1.106.4-private' }, { core: '1.104.4' }, { core: '1.104.4', kind: 'unstamped' },
-    { kind: 'reported', core: '1.106.4\nprivate' }, { core: ['1.106.4'] }]) {
+    { core: '1.106.6-private' }, { core: '1.104.4' }, { core: '1.104.4', kind: 'unstamped' },
+    { kind: 'reported', core: '1.106.6\nprivate' }, { core: ['1.106.6'] }]) {
     const view = check(bad)
     assert.equal(view.core, '未知')
     assert.equal(view.upgrade, '未核验')

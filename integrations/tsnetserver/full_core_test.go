@@ -48,6 +48,11 @@ func TestReadFullCore(t *testing.T) {
 	if f, err := readFullCore(t.Context(), lc, "host"); err != nil || f.Source != frame.Source || len(f.Peers) != 1 {
 		t.Fatal("expected local projection", err)
 	}
+	payload = strings.Replace(good, ingest.FullRevision, ingest.WindowsFullRevision, 1)
+	if f, err := readFullCore(t.Context(), lc, "host"); (err == nil) != windowsFullBuild || (err == nil && f.Revision != ingest.WindowsFullRevision) {
+		t.Fatal("platform-specific local projection", err)
+	}
+	payload = good
 	if _, err := readFullCore(t.Context(), lc, "another"); !errors.Is(err, full.ErrCore) {
 		t.Fatal("wrong identity")
 	}

@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strings"
 	"time"
 
 	"github.com/molicherry/Tailnet-Observer/internal/release"
@@ -66,7 +67,7 @@ func linkerFlags(c component) string {
 	case "tailscale.com/cmd/tailscaled", "tailscale.com/cmd/tailscale":
 		flags += " -X tailscale.com/version.shortStamp=" + release.WindowsCoreShort +
 			" -X tailscale.com/version.longStamp=" + release.WindowsCoreLong +
-			" -X tailscale.com/version.gitCommitStamp=" + pinned.OfficialRevision
+			" -X tailscale.com/version.gitCommitStamp=" + pinned.WindowsRevision
 	case "github.com/molicherry/Tailnet-Observer/desktop":
 		flags += " -H=windowsgui"
 	}
@@ -106,7 +107,46 @@ func checkImage(path, arch string, cmp component) (err error) {
 			return fmt.Errorf("unexpected build setting %s", key)
 		}
 	}
+	if cmp.dir == pinned.Integration || cmp.dir == "desktop" {
+		for _, dep := range meta.Deps {
+			if dep.Path == "tailscale.com" && dep.Replace == nil && dep.Path+"@"+dep.Version == pinned.WindowsModule && dep.Sum == pinned.WindowsSum {
+				return nil
+			}
+		}
+		return errors.New("unexpected Windows LocalAPI client version")
+	}
 	return nil
+}
+
+// The shared integration still builds Linux, Lite and Server with their own
+// pinned module. Derive an isolated, read-only build list for the Windows agent.
+func agentModule(work string) (string, error) {
+	mod, err := os.ReadFile(filepath.Join(pinned.Integration, "go.mod"))
+	if err != nil {
+		return "", err
+	}
+	sum, err := os.ReadFile(filepath.Join(pinned.Integration, "go.sum"))
+	if err != nil {
+		return "", err
+	}
+	src := strings.ReplaceAll(string(mod), "\r\n", "\n")
+	old := strings.Replace(pinned.OfficialModule, "@", " ", 1)
+	next := strings.Replace(pinned.WindowsModule, "@", " ", 1)
+	if strings.Count(src, "\t"+old+"\n") != 1 {
+		return "", errors.New("unexpected shared LocalAPI dependency")
+	}
+	path, err := filepath.Abs(filepath.Join(work, "windows-agent"))
+	if err != nil {
+		return "", err
+	}
+	if err := os.WriteFile(path+".mod", []byte(strings.Replace(src, "\t"+old+"\n", "\t"+next+"\n", 1)), 0600); err != nil {
+		return "", err
+	}
+	sums := fmt.Appendf(sum, "\n%s %s\n%s/go.mod %s\n", next, pinned.WindowsSum, next, pinned.WindowsModSum)
+	if err := os.WriteFile(path+".sum", sums, 0600); err != nil {
+		return "", err
+	}
+	return path + ".mod", nil
 }
 
 func target(name, arch string) (string, error) {
@@ -132,14 +172,14 @@ func buildWindowsMode(parent context.Context, name, arch string, desktop bool, d
 	if (public != "" || preserve) && trial == "" || trial != "" && (driver != "" || arch != "amd64" || !desktop || runtime.GOOS != "windows" || runtime.GOARCH != "amd64") {
 		return errors.New("migration requires a separate Windows x64 desktop build, without MSI")
 	}
-	key, err := readReleasePublicKey(public)
+	key, err := pinned.ReadReleasePublicKey(public)
 	if err != nil {
 		return err
 	}
 	if driver != "" && (arch != "amd64" || !desktop || runtime.GOOS != "windows" || runtime.GOARCH != "amd64") {
 		return errors.New("MSI requires -desktop, an x64 target and a native Windows x64 build host")
 	}
-	if pinned.OfficialModule != "tailscale.com@v"+release.WindowsCoreBase {
+	if pinned.WindowsModule != "tailscale.com@v"+release.WindowsCoreBase || pinned.WindowsRevision != release.WindowsRevision || pinned.WindowsSum != release.WindowsModuleSum {
 		return errors.New("unexpected upstream version for the Windows kit")
 	}
 	if runtime.Version() != pinned.OfficialGo {
@@ -163,10 +203,10 @@ func buildWindowsMode(parent context.Context, name, arch string, desktop bool, d
 	}
 	defer func() { err = errors.Join(err, os.RemoveAll(work)) }()
 	src := filepath.Join(work, "core")
-	if err := pinned.StageOfficial(ctx, src); err != nil {
+	if err := pinned.StageWindows(ctx, src); err != nil {
 		return err
 	}
-	patch := pinned.PatchOfficial
+	patch := pinned.PatchWindows
 	if preserve {
 		patch = pinned.PatchWindowsPreserve
 	}
@@ -183,6 +223,10 @@ func buildWindowsMode(parent context.Context, name, arch string, desktop bool, d
 	env := []string{"GOOS=windows", "GOARCH=" + arch, "GOAMD64=v1", "GOARM64=v8.0", "CGO_ENABLED=0"}
 	root := out
 	programs := components(src, desktop)
+	agentMod, err := agentModule(work)
+	if err != nil {
+		return err
+	}
 	if trial != "" {
 		out = filepath.Join(root, "Full")
 		if err := os.Mkdir(out, 0755); err != nil {
@@ -203,7 +247,11 @@ func buildWindowsMode(parent context.Context, name, arch string, desktop bool, d
 		fmt.Println("Building Windows", arch, c.file)
 		file := filepath.Join(out, c.file)
 		ld := linkerFlags(c)
-		if err := pinned.Run(ctx, c.dir, env, nil, os.Stdout, "go", "build", "-p=6", "-mod=readonly", "-buildvcs=false", "-trimpath", "-tags="+c.tags, "-ldflags="+ld, "-o", file, c.pkg); err != nil {
+		args := []string{"build", "-p=6", "-mod=readonly", "-buildvcs=false", "-trimpath", "-tags=" + c.tags, "-ldflags=" + ld, "-o", file}
+		if c.dir == pinned.Integration {
+			args = append(args, "-modfile="+agentMod)
+		}
+		if err := pinned.Run(ctx, c.dir, env, nil, os.Stdout, "go", append(args, c.pkg)...); err != nil {
 			return err
 		}
 		if err := checkImage(file, arch, c); err != nil {

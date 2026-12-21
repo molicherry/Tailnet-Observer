@@ -52,7 +52,11 @@ func readFullCore(ctx context.Context, lc *local.Client, node string) (full.Fram
 	var f full.Frame
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
-	if dec.Decode(&f) != nil || dec.Decode(new(json.RawMessage)) != io.EOF || !f.Valid(node) {
+	platform := "linux"
+	if windowsFullBuild {
+		platform = "windows"
+	}
+	if dec.Decode(&f) != nil || dec.Decode(new(json.RawMessage)) != io.EOF || !f.ValidOn(node, platform) {
 		return full.Frame{}, full.ErrCore
 	}
 	return f, nil

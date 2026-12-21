@@ -25,12 +25,80 @@ const (
 	WindowsMigration    = "v0.0.0-dev.migration"
 	WindowsPreserve     = "v0.0.0-dev.preserve"
 	WindowsRecovery     = "v0.0.0-dev.recovery"
+	WindowsSetup        = "v0.0.0-dev.setup"
+	WindowsPreview      = "v0.0.0-dev.preview"
 	WindowsTrialTags    = "ts_omit_logtail,observer_full,observer_migration"
 	WindowsPreserveTags = "ts_omit_logtail,observer_full,observer_preserve"
-	WindowsCoreBase     = "1.106.4"
+	WindowsCoreBase     = "1.106.6"
+	WindowsRevision     = "bd219a1824803eebe7d61aa7454d94c684f2d22d"
+	WindowsModuleSum    = "h1:B74p2QKw74hoeP8ZMTW33+xxdfD81ZA6IQrC5pWStM4="
 	WindowsCoreShort    = WindowsCoreBase + "-dev"
 	WindowsCoreLong     = WindowsCoreShort + "-observer-full"
+	WindowsWizard       = "Windows setup wizard v1 for " + WindowsCoreBase + "."
 )
+
+// CanPreserveWindows is deliberately narrower than the relogin version
+// check. Each entry requires a stock -> Full -> stock -> Full store test.
+func CanPreserveWindows(version string) bool {
+	switch version {
+	case "1.104.7", "1.106.4", "1.106.6":
+		return true
+	}
+	return false
+}
+
+// Read only the build record bound to the already verified release.
+func BuildRecord(ctx context.Context, dir string, want [sha256.Size]byte) (data []byte, err error) {
+	root, err := openRoot(ctx, dir)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { err = errors.Join(err, root.Close()) }()
+	var b bytes.Buffer
+	if err := read(ctx, root, "BUILD.txt", 4<<20, &b); err != nil || sha256.Sum256(b.Bytes()) != want {
+		return nil, ErrInvalid
+	}
+	return b.Bytes(), nil
+}
+
+// Signed development targets from previous baselines share a version label.
+func CurrentWindowsBuild(record []byte, version string) bool {
+	if version != WindowsPreserve && version != WindowsMigration && version != WindowsDevelopment || len(record) > 4<<20 {
+		return false
+	}
+	// Don't match isolated strings elsewhere in the Go build information.
+	header, _, ok := bytes.Cut(record, []byte("\n\n"))
+	if !ok || len(header) > 4096 {
+		return false
+	}
+	lines := strings.Split(string(header), "\n")
+	patches := []string{"0001-magicsock-observer-hooks.patch", "0002-linux-full-localapi.patch", "0003-windows-isolated-migration.patch"}
+	if version == WindowsPreserve {
+		patches = append(patches, "0004-windows-preserve-identity.patch")
+	}
+	patches = append(patches, "0005-windows-full-revision.patch")
+	if len(lines) != 7+len(patches) || lines[0] != "Tailnet Observer Windows Full amd64 "+version ||
+		!strings.HasPrefix(lines[1], "Private development build. Unsigned. ") ||
+		lines[2] != "Toolchain go1.27.4" || lines[3] != "Upstream tailscale.com@v"+WindowsCoreBase ||
+		lines[4] != "Revision "+WindowsRevision || lines[5] != "Module "+WindowsModuleSum ||
+		lines[6] != "Core and CLI "+WindowsCoreLong+" ("+WindowsCoreShort+")" {
+		return false
+	}
+	for index, name := range patches {
+		digest, tail, ok := strings.Cut(strings.TrimPrefix(lines[index+7], "Patch "), "  ")
+		if !ok || !strings.HasPrefix(lines[index+7], "Patch ") || tail != name || !patchDigest.MatchString(digest) {
+			return false
+		}
+	}
+	for _, prefix := range []string{"Toolchain ", "Upstream ", "Revision ", "Module ", "Core and CLI "} {
+		if bytes.Count(record, []byte("\n"+prefix)) != 1 {
+			return false
+		}
+	}
+	return bytes.Count(record, []byte("\nPatch ")) == len(patches)
+}
+
+var patchDigest = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 const (
 	Sums      = "SHA256SUMS"

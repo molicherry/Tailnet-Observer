@@ -20,5 +20,6 @@ upstream/flclash/0001-*.patch text eol=lf whitespace=-space-before-tab,-blank-at
 upstream/flclash/0002-*.patch text eol=lf whitespace=-space-before-tab,-blank-at-eol
 deploy/full/** text eol=lf
 scripts/sign-windows-migration.sh text eol=lf
+scripts/sign-windows-setup.sh text eol=lf
 test/phase3a/*.sh text eol=lf
 test/phase3b/*.sh text eol=lf

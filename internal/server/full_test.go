@@ -271,6 +271,79 @@ func TestWindowsFullPrivateLifecycle(t *testing.T) {
 	}
 }
 
+// T22/T28: pending uploads can outlive the Windows daemon. An old retry
+// must not replace the new snapshot or bridge two independent counters.
+func TestWindowsUpgradePrivateHistory(t *testing.T) {
+	for _, secure := range []bool{false, true} {
+		t.Run(map[bool]string{false: "A", true: "C"}[secure], func(t *testing.T) {
+			f, b := collectorFixture(t, secure)
+			const address = "100.64.0.5"
+			const newSource = "mc-abcdef0123456789abcdef0123456789"
+			token := collectorToken()
+			agent, ns := ingest.WriterIdentity(f.cfg.Namespace, "second", sha256.Sum256([]byte(token)), true)
+			from := machinePeer(address, token)
+			f.request(t, b, rosterPath+"/full/request", mustJSON(t, map[string]string{"value": ns.Key()}), 200, from)
+			f.request(t, b, approvePath, mustJSON(t, map[string]string{"agent_id": agent}), 204)
+			start := time.Now().UTC().Add(-92 * time.Second)
+			reg, _ := collectorSample(ns, agent, address, "peer", protocol.PathTypeDirectIPv4, start)
+			f.request(t, b, registerPath, mustJSON(t, reg), 204, from)
+			push := func(sample protocol.TelemetryBatch) {
+				t.Helper()
+				w := f.request(t, b, ingestPath, mustJSON(t, sample), 200, from)
+				var ack protocol.BatchAck
+				if json.Unmarshal(w.Body.Bytes(), &ack) != nil || ack.BatchID != sample.BatchID ||
+					ack.IdempotencyKey != sample.IdempotencyKey || ack.AckedThroughSeq != sample.IdempotencyKey.Sequence {
+					t.Fatal("upgrade ACK no longer identifies the original batch")
+				}
+			}
+			var replay protocol.TelemetryBatch
+			for generation, revision := range []string{ingest.FullRevision, ingest.WindowsFullRevision} {
+				var cursor full.Cursor
+				for i := range 2 {
+					index := 2*generation + i
+					at := start.Add(time.Duration(index) * 30 * time.Second)
+					_, sample := collectorSample(ns, agent, address, "peer", protocol.PathTypeDirectIPv4, at)
+					sample.BatchID = "win-upgrade-" + strconv.Itoa(index)
+					sample.Node.OS = "windows"
+					sample.Node.LatestDiagnostic.SnapshotID = sample.BatchID
+					sample.Node.LatestDiagnostic.MonotonicOffsetNS = int64(i+1) * int64(30*time.Second)
+					sample.IdempotencyKey.SessionID = "win-session-" + strconv.Itoa(generation)
+					sample.IdempotencyKey.Sequence = uint64(i + 1)
+					// Keep the counters increasing across the change so a
+					// missing boundary cannot be hidden by reset detection.
+					frame := testCoreFrame(protocol.PathTypeDirectIPv4, uint64(100*generation+i+1))
+					if generation == 1 {
+						frame.Source = newSource
+					}
+					frame.Revision = revision
+					if err := cursor.Attach(&sample, frame); err != nil || sample.Node.UpstreamCommit != revision {
+						t.Fatal("missing Windows revision", err)
+					}
+					push(sample)
+					if generation == 0 {
+						replay = sample
+					}
+				}
+			}
+			push(replay)
+			nodes, err := f.db.AuthorizedNodes(t.Context(), ns.TailnetID, []string{agent})
+			if err != nil || len(nodes) != 1 || nodes[0].Snapshot == nil || nodes[0].SessionID != "win-session-1" ||
+				nodes[0].Snapshot.UpstreamCommit != ingest.WindowsFullRevision || nodes[0].Snapshot.LatestDiagnostic == nil ||
+				nodes[0].Snapshot.LatestDiagnostic.SnapshotID != "win-upgrade-3" {
+				t.Fatal("old retry displaced the current Windows snapshot", err)
+			}
+			w := f.request(t, b, webPrefix+"collectors/"+agent+"/links/peer/history", nil, 200)
+			var h LinkHistory
+			if json.Unmarshal(w.Body.Bytes(), &h) != nil || h.Traffic == nil || h.Samples != 4 ||
+				h.Traffic.Intervals != 2 || h.Traffic.Breaks != 1 || h.Traffic.CoveredMS != 60000 ||
+				len(h.Traffic.Paths) != 4 || h.Traffic.Paths[0].TxBytes != 600 || h.Traffic.Paths[3].RxBytes != 400 ||
+				strings.Contains(w.Body.String(), newSource) || strings.Contains(w.Body.String(), testCoreID) {
+				t.Fatal("Windows upgrade crossed a counter boundary, duplicated history or exposed a core identifier")
+			}
+		})
+	}
+}
+
 func TestFullPathArbitration(t *testing.T) {
 	f, b := collectorFixture(t, false)
 	const address = "100.64.0.5"

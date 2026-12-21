@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/netip"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -47,13 +48,20 @@ var (
 // The same-device Windows trial narrows this range further. Never silently
 // offer a downgrade, an unstable track or a vendor build.
 func nativeVersion(v string) bool {
+	return nativeVersionFor(runtime.GOOS, v)
+}
+
+func nativeVersionFor(platform, v string) bool {
 	m := release.FindStringSubmatch(v)
 	if m == nil {
 		return false
 	}
 	minor, e1 := strconv.Atoi(m[1])
 	patch, e2 := strconv.Atoi(m[2])
-	return e1 == nil && e2 == nil && minor%2 == 0 && (minor < 106 || minor == 106 && patch <= 4)
+	// The Linux pin is unchanged. Admit the separately tested Windows
+	// release without also accepting intermediate, unreviewed versions.
+	return e1 == nil && e2 == nil && minor%2 == 0 &&
+		(minor < 106 || minor == 106 && (patch <= 4 || platform == "windows" && patch == 6))
 }
 
 // The pinned upstream file store uses an outer map of opaque JSON strings.

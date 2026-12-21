@@ -17,6 +17,7 @@
 
 ### 变更（Changed）
 
+- [Windows Full](../adr/0049-windows-full-1066-setup.md) 升级至 Tailscale 1.106.6。接收端兼容新旧两个 Windows 版本，Linux 与 Embedded 仍使用各自固定版本。部署时先更新接收端。[x64 安装流程](../../deploy/full/WINDOWS-MIGRATION.md#图形安装与恢复)提供只读预检和须独立验签的安装入口，支持干净安装、同机试用和恢复。[隔离验证](../../test/phase3c/SETUP-2026-12-21.md)覆盖三个原版。修复 Windows 快照版本校验后，一台 [Server 2025 实机](../../test/phase3c/SETUP-2026-12-21.md#server-2025-正式确认)保留原身份，通过远程登录和业务核对后正式确认。各平台完整验收仍待完成。
 - [Windows Full](../adr/0046-windows-server-full.md) 的安装器、迁移检查和桌面控制可识别 Windows Server 2022/2025 x64 桌面体验版。域控制器和 Server Core 仍在范围外。已有客户端仍会阻止全新安装。
 
 - [Android 真机验收](../adr/0042-android-device-eligibility.md)可使用已 root 或未 root 的设备。原版和增强版均须在同一台设备上以普通应用权限运行，报告分别记录安装方式和运行权限。

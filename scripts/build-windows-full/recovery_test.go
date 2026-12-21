@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/molicherry/Tailnet-Observer/scripts/internal/pinned"
 )
 
 func TestMigrationKitBoundaries(t *testing.T) {
@@ -24,7 +26,7 @@ func TestMigrationKitBoundaries(t *testing.T) {
 			t.Fatal("mixed trial and standard kit")
 		}
 	}
-	if key, err := readReleasePublicKey(""); key != "" || err != nil {
+	if key, err := pinned.ReadReleasePublicKey(""); key != "" || err != nil {
 		t.Fatal("offline-only mode")
 	}
 	public, private, err := ed25519.GenerateKey(rand.Reader)
@@ -44,7 +46,7 @@ func TestMigrationKitBoundaries(t *testing.T) {
 		if err := os.WriteFile(path, input, 0600); err != nil {
 			t.Fatal(err)
 		}
-		key, err := readReleasePublicKey(path)
+		key, err := pinned.ReadReleasePublicKey(path)
 		if i == 0 && (err != nil || key != hex.EncodeToString(public)) || i != 0 && (err == nil || key != "") {
 			t.Fatal("key format", i)
 		}

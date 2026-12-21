@@ -95,7 +95,7 @@ type fixtureAPI func(*http.Request) (*http.Response, error)
 func (f fixtureAPI) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func TestWinObservation(t *testing.T) {
-	for _, test := range []string{"original", "candidate", "pending", "starting", "wrong build", "wrong frame", "stale", "name changed", "owner changed", "tag changed", "address changed", "user changed", "tunnel gone", "missing prefs", "redirect", "custom"} {
+	for _, test := range []string{"original", "candidate", "pending", "starting", "wrong build", "wrong frame", "previous frame revision", "unknown frame revision", "stale", "name changed", "owner changed", "tag changed", "address changed", "user changed", "tunnel gone", "missing prefs", "redirect", "custom"} {
 		t.Run(test, func(t *testing.T) {
 			trial := test != "original"
 			status := strings.Replace(testStatus, `"ID":"client-a"`, `"ID":"client-a","HostName":"synthetic","UserID":4,"Tags":["tag:lab"]`, 1)
@@ -153,7 +153,14 @@ func TestWinObservation(t *testing.T) {
 					if !trial {
 						t.Fatal("queried original for Full data")
 					}
-					b = fmt.Sprintf(`{"Revision":"%s","Self":"client-a","Source":"mc-%s","Peers":{}}`, ingest.FullRevision, demoRun)
+					revision := ingest.WindowsFullRevision
+					switch test {
+					case "previous frame revision":
+						revision = ingest.FullRevision
+					case "unknown frame revision":
+						revision = strings.Repeat("0", 40)
+					}
+					b = fmt.Sprintf(`{"Revision":"%s","Self":"client-a","Source":"mc-%s","Peers":{}}`, revision, demoRun)
 					if test == "wrong frame" {
 						b = strings.Replace(b, "client-a", "another", 1)
 					}
@@ -175,6 +182,14 @@ func TestWinObservation(t *testing.T) {
 			case "candidate", "original":
 				if err != nil || id.Node != hash([]byte("client-a")) || !id.Policy.Unattended || v == "" || !digest.MatchString(id.Addresses) || !digest.MatchString(id.Device) {
 					t.Fatal("identity not verified", err)
+				}
+				if trial && (v != kitrelease.WindowsCoreLong || count["/localapi/v0/observer/full"] != 1 ||
+					count["/localapi/v0/status?peers=false"] != 2 || count["/localapi/v0/prefs"] != 2) {
+					t.Fatal("candidate verification did not bracket the Windows frame")
+				}
+			case "previous frame revision", "unknown frame revision", "wrong frame":
+				if !errors.Is(err, errIdentity) || id != (identity{}) || v != "" || count["/localapi/v0/observer/full"] != 1 {
+					t.Fatal("failed to reject mismatched candidate evidence", err)
 				}
 			case "pending", "starting":
 				if !errors.Is(err, errPending) || errors.Is(err, errStarting) != (test == "starting") || len(count) != 1 {

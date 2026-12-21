@@ -4,10 +4,11 @@
 参见 [ADR-0030](../../docs/adr/0030-windows-migration-preflight.md)、
 [ADR-0039](../../docs/adr/0039-windows-migration-trial.md)、
 [ADR-0047](../../docs/adr/0047-windows-migration-signing.md)、
-[ADR-0048](../../docs/adr/0048-windows-preserve-identity.md)与[中断测试](../../test/phase3c/MIGRATION-2026-12-16.md)。
+[ADR-0048](../../docs/adr/0048-windows-preserve-identity.md)、
+[ADR-0049](../../docs/adr/0049-windows-full-1066-setup.md)与[中断测试](../../test/phase3c/MIGRATION-2026-12-16.md)。
 
 现有原版无需卸载。只考察兼容性时使用只读预检。检验回退代码时使用离线验证包。
-普通安装器仅用于干净安装。真实试用需要独立签名、预先部署的恢复服务、可恢复快照、
+普通 MSI 仅用于干净安装。真实试用需要独立签名、切换前已核验的恢复服务、可恢复快照、
 维护窗口和独立于 VPN、远程桌面的控制台。缺少任一项时不要切换。
 
 ### 连接和身份
@@ -21,6 +22,87 @@
 | [保留身份](#同机保留原节点身份) `--preserve-identity` | 两个服务程序先后使用同一台机器的原状态。要求稳定节点 ID、地址、名称、账号、标签与策略均一致，不发起新登录 | [Server 2025 实测](../../test/phase3c/PRESERVE-SERVER-2026-12-20.md)保持原节点和双栈地址，显式回退后首次 RDP 端口探测曾超时 |
 
 两种候选独立构建和验签。不要复制原版状态或用地址代替身份核验。以下构建、签发和实机命令以重新登录为例。
+
+## 图形安装与恢复
+
+本节适用于 [Windows Full 1.106.6 开发版](../../test/phase3c/SETUP-2026-12-21.md)。
+上述 Server 2025 现场记录的候选版本为 1.106.4。禁止手工覆盖原版 EXE，也不要用新版接管旧试用记录。
+在已经使用 Observer 的环境，先更新接收端并验证旧上报，再切换客户端。同一个 Windows Full 采集器
+升级后可向原目标按序补发旧队列。保留 Tailscale 节点身份不等于完成 Observer 注册。首次切换至 Full
+须独立注册采集器，不要移用 Lite、其他目标或设备的凭据和队列。接收端若不认识新的上游提交，会拒收
+新数据。不要改写版本或删除队列。
+
+### 先做只读检查
+
+可直接双击 `Observer-Preview-x64.exe`。它没有安装载荷，使用当前权限，仅核对平台、服务布局、
+运行程序、版本、缓存签名和文件属性。命令行使用 `.\Observer-Preview-x64.exe --check` 得到 JSON。
+返回码 0 表示已输出报告，是否满足初步条件看 `action`。`process_access`、`state_access` 分别表示
+缺少核对进程或状态文件属性的权限。可用管理员权限重跑同一检查，禁止为此修改原版访问权限。
+
+| 结果 | 对应操作 |
+|---|---|
+| `clean` | 未发现原版服务、程序或状态。只有包含已签名 MSI 的安装入口能继续，Windows Installer 还会自行检查条件 |
+| `preserve` | 原版的基本条件符合。安装入口只准备同机保留身份试用，尚未验证实际状态格式、无人值守等条件 |
+| `resume` | 发现已有恢复目录。须核对原配套签名和事务，不能据此推断 Full 正在运行 |
+| `blocked` | 暂停并根据 `reasons` 处理。不得自动重登、降级、卸载或覆盖已有文件 |
+
+### 使用私有安装包
+
+1. 将完整交付目录解压到本机固定磁盘的新目录。先用独立渠道取得的校验器和公开指纹核对安装入口。
+   执行 `observer-verify.exe -public-key SETUP_PUBLIC_HEX -version v0.0.0-dev.setup -arch amd64 ABSOLUTE_SETUP_DIR`。
+   核对退出码为 0。公开指纹为公钥 DER 的 SHA-256，校验器入参是公钥原始 32 字节的十六进制，两者不能互换。
+   目录内保留全部七个文件。不要仅复制 EXE、使用包内提供的未知校验器或关闭 Windows 安全防护。
+2. 在独立控制台双击 `Observer-Setup-x64.exe`，核实来源并按系统提示使用管理员权限。该入口不接受自动批准参数。
+   干净主机只调用已验签的 MSI，禁用自动重启。若 Windows Installer 报告需要重启，请在维护窗口处理。
+   干净安装后的登录、连接和卸载沿用[桌面说明](../../desktop/README.md)。
+3. 已有原版时，先确认可以部署配套程序。安装入口只创建新的固定目录。再次确认恢复条件后，向导会
+   核对或首次建立 `TailnetObserverRecovery`，检查自动启动、失败恢复配置和实时心跳，随后做迁移预检。
+   检查失败或拒绝切换均保留原服务。已准备的文件和恢复服务可能保留，再次打开可继续检查。
+4. 仅在满足[真实试用前置条件](#真实试用前置条件)后确认切换。原版会暂停，已建立的远程桌面连接可能断开。
+   两次备份、原状态交接、原节点和策略核对均通过后，从另一台设备独立比对节点及地址，验证双向可达。
+   接着实际检查远程登录、应用、DNS、路由和无人值守。两次确认都通过才能保留新版。
+   选择“否”请求立即回退。未在原有 15 分钟窗口内确认、意外重启或检查失败时由恢复流程处理。
+   关闭窗口不会替代确认，不会重置时限。显示恢复结果后仍须独立复测业务。
+5. 再次打开同一套程序可继续待确认的事务，或对已保留的 Full 申请恢复原版。若配套 Recovery 仍可信而
+   Full 丢失或不匹配，只能走 `windows wizard --restore-only`，仍要人工确认并通过回退检查。
+   恢复服务、受保护的备份和记录继续保留。向导打不开时，在独立控制台用原配套
+   `observer-migrate.exe windows status` 核对。若显示 `console-required`，按下文处理，不要删除锁或手动改状态。
+
+### 构建和核对安装入口
+
+使用 Go 1.27.4、原生 Windows x64 与 `windres.exe`。从仓库根目录执行，输出位于 `build` 下的新目录。
+
+```powershell
+go run -mod=readonly ./scripts/build-windows-setup -preview -out preview01
+if ($LASTEXITCODE) { throw 'Preview build failed.' }
+```
+
+在完成[同机候选](#同机保留原节点身份)和[干净安装 MSI](../../desktop/README.md)的独立签名及内容核验后，
+使用各自信任的 Ed25519 公钥 PEM。以下参数均为公开材料。可以成对省略 `-msi` 与 `-msi-pub`，
+或成对省略 `-migration` 与 `-migration-pub`，至少包含一种安装方式。入口、同机迁移和 MSI 使用不同发布身份。
+
+```powershell
+go run -mod=readonly ./scripts/build-windows-setup -out setup01 -setup-pub SETUP_PUBLIC_PEM -migration SIGNED_PAIR -migration-pub PRESERVE_PUBLIC_PEM -msi SIGNED_MSI_DIR -msi-pub MSI_PUBLIC_PEM
+if ($LASTEXITCODE) { throw 'Installer assembly failed.' }
+```
+
+`SIGNED_PAIR` 含签名后的 `Full`、`Recovery` 目录。`SIGNED_MSI_DIR` 是含 MSI、组件清单、构建记录和签名元数据的目录。
+构建器复核各自签名、来源和文件，嵌入所选包，核对图形子系统和管理员权限声明。
+构建结果还缺外层独立签名，禁止直接运行。私有清单签名与应用的 Authenticode 签名须分别记录。
+
+MSI 和入口的专用签名目录分别为 `windows-msi`、`windows-setup`，两者按下方[发布方](#发布方)
+约束另行批准和保管。独立核对实际内容、`BUILD.txt`、内层 SHA-256、所有清单和许可证。
+在构建机执行 `bash scripts/sign-windows-setup.sh check ROLE SHA256SUMS_PATH MANIFEST_SHA256`。
+其中 `ROLE` 只能是 `msi`（`v0.0.0-dev`）或 `setup`（`v0.0.0-dev.setup`）。先签 MSI，最后签入口。
+发布机仅接收对应的清单，每项放在专用目录下新建的 `ROLE-清单摘要前16位/ROLE.manifest`。
+在独立断网进程执行下列已核对的[签名工具](../../scripts/sign-windows-setup.sh)，拒绝重用输出目录。
+
+```sh
+unshare --net -- env -i PATH=/usr/bin:/bin LC_ALL=C /bin/bash /opt/publisher/sign-windows-setup.sh sign ROLE PUBLIC_DER_SHA256 MANIFEST_SHA256
+```
+
+将 `signed/ROLE.sig` 作为同目录清单的 `RELEASE_MANIFEST.txt.sig`，保留 64 字节原始签名。
+通过外部校验器分别验证目录，核对建包记录和目标，再交付。没有对应的独立发布身份时只做只读预检与隔离测试。
 
 ## Windows Server 可执行的检查
 
@@ -158,17 +240,18 @@ unshare --net -- env -i PATH=/usr/bin:/bin LC_ALL=C /bin/bash /opt/publisher/sig
 ## 真实试用前置条件
 
 以下步骤在 [Server 2025 独立服务器](../../test/phase3c/SERVER-2026-12-20.md#真实切换与显式回退)
-验证了重新登录、端口连通和显式回退。各平台仍需独立验收。本包不自动注册恢复服务。
+使用 1.106.4 验证了重新登录、端口连通和显式回退。各平台和新版本仍需独立验收。
+手工试用须预置独立恢复服务。1.106.6 的图形向导可在管理员明确确认后首次建立该服务。
 没有经独立验证的对应签名时仅做隔离验证。
 
 | 对象 | 要求 |
 |---|---|
 | 主机 | Windows 10/11 或上述受支持的 Windows Server 2022/2025 桌面体验版，均要求原生 x64、本机管理员权限、独立控制台和已验证的快照还原方式。先实测原有 RDP、应用、DNS、路由及无人值守，保存非敏感基线 |
-| 原版 | 标准 `Tailscale` 服务，独立 LocalSystem 进程，手动或普通自动启动，已登录稳定 1.x 客户端且不高于 1.106.4。需要可核验的缓存签名、版本、标准文件位置、运行实例与内核地址 |
+| 原版 | 标准 `Tailscale` 服务，独立 LocalSystem 进程，手动或普通自动启动。重登模式核对稳定版本原有范围及新增的 1.106.6，同机保留身份限下列三个版本。需要可核验的缓存签名、版本、标准文件位置、运行实例与内核地址 |
 | 业务限制 | 普通节点，不带附加路由发布、退出节点、代理角色等定制。依赖固定 IP、原节点 ID 或原身份授权的设备不得直接沿用重登方案 |
 | 候选目录 | 系统 Program Files 下的 `Tailnet Observer Full` 仅包含对应签名候选。重登时系统 ProgramData 下的 `Tailnet Observer Full\VPN` 须为空或尚不存在。保留身份时不接触该目录。两者均禁止重解析或手动指定路径 |
 | 恢复目录 | 系统 Program Files 下的 `Tailnet Observer Recovery` 仅包含签名恢复目录。ProgramData 下同名私有目录限 SYSTEM 与本机管理员，工具检查所有者和受保护的权限。保留加密备份，禁止上传或导出 |
-| 独立恢复服务 | 运维先单独核验程序和权限，再预置 `TailnetObserverRecovery`，独立 LocalSystem 进程、自动启动、无延迟和依赖。绝对路径加双引号，参数为 `windows guard`。失败动作须为 30 秒内重启，包含非崩溃失败。先验证开机启动和恢复能力 |
+| 独立恢复服务 | 切换前核对 `TailnetObserverRecovery` 的程序、权限和实时心跳。要求独立 LocalSystem 进程、自动启动、无延迟和依赖。绝对路径加双引号，参数为 `windows guard`。失败动作须为 30 秒内重启，包含非崩溃失败。先验证开机启动和恢复能力 |
 
 原版及候选的核心和工作进程须可唯一识别。维护期间冻结软件更新、其余采集器及手工服务变更。
 不能仅依赖活动的 SSH、VPN 或 RDP 会话。不能复制原版状态到候选、改为宽松权限或导入旧上报队列。
@@ -212,7 +295,11 @@ unshare --net -- env -i PATH=/usr/bin:/bin LC_ALL=C /bin/bash /opt/publisher/sig
 ## 同机保留原节点身份
 
 此模式对应 T22、T40、T42 和 AT12。只用于受支持的 Windows x64 同机交接。
-原版必须是已登录的标准 1.104.7 或 1.106.4，已启用无人值守。Full 固定为 1.106.4。
+原版必须是已登录的标准 1.104.7、1.106.4 或 1.106.6，已启用无人值守。Full 固定为 1.106.6。
+试用时，恢复程序同时核对 Windows 核心版本和本机快照的固定提交。接收端对旧上报的兼容
+不适用于同机试用。首批 1.106.6 恢复程序会误拒新版快照。请核对
+[受影响的清单](../../test/phase3c/SETUP-2026-12-21.md#同机试用的快照版本检查)，
+若命中则暂停迁移，保留原版和恢复资料，使用重新签发并经独立校验的修复包。
 必须先满足[真实试用前置条件](#真实试用前置条件)。已有重登包、已签文件和旧服务心跳均不能代替本模式的核验。
 
 ### 构建与核验
@@ -253,6 +340,21 @@ go run -mod=readonly ./scripts/build-windows-full -out same01 -desktop -migratio
 5. 恢复会保留已核对的最新正常写入。原文件缺失、摘要无法对应、存储策略不符或记录损坏时，
    不得用备份强行覆盖或创建新状态。恢复尝试耗尽后转入 `console-required`，从独立控制台处置。
    若不支持本模式，先恢复原版并复核业务，再为单独的重登候选重新评估授权和影响。
+
+### 切换后如何识别正在运行的核心
+
+同机切换沿用 `Tailscale` 服务名，原版托盘 `tailscale-ipn.exe` 可能仍随用户登录启动。
+服务进程和子进程都叫 `tailscaled.exe`。在本机 PowerShell 用下面两条只读命令核对服务路径和后台版本。
+
+```powershell
+Get-CimInstance -ClassName Win32_Service -Filter "Name='Tailscale'" | Select-Object State, StartMode, PathName
+(& 'C:\Program Files\Tailnet Observer Full\tailscale.exe' status --json --peers=false | ConvertFrom-Json).Version
+```
+
+本版确认保留后，服务路径应指向 `C:\Program Files\Tailnet Observer Full\tailscaled.exe`，
+后台版本应为 `1.106.6-dev-observer-full`。默认命令行可能仍解析到原版，请保留原目录。
+启动方式取决于原服务设置。[Server 2025 实测记录](../../test/phase3c/SETUP-2026-12-21.md#server-2025-正式确认)
+记录了自动启动主机的结果。采集器注册单独核对。
 
 ### 回退时如何确认结果
 

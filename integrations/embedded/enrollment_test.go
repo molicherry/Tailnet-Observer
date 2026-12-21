@@ -130,6 +130,13 @@ func newInvitation(t *testing.T) *invitationFixture {
 
 func TestInvitationLostReceiptRestartAndRevocation(t *testing.T) {
 	f := newInvitation(t)
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Logf("receipt test dials=%d connected=%d timeouts=%d deadlines=%d errno=%d checks=%d claims=%d uploads=%d",
+				f.host.dials.Load(), f.host.connected.Load(), f.host.timeouts.Load(), f.host.deadlines.Load(), f.host.lastErrno.Load(),
+				f.checks.Load(), f.claims.Load(), f.uploads.Load())
+		}
+	})
 	ctx, stop := context.WithTimeout(t.Context(), 20*time.Second)
 	defer stop()
 	f.lost.Store(true)

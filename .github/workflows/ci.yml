@@ -189,7 +189,9 @@ jobs:
           cache: npm
           cache-dependency-path: desktop/frontend/package-lock.json
       - name: Check service evidence, MSI plan and release verification
-        run: go test -race -mod=readonly ./internal/windowsfull ./cmd/observer-agent-full ./cmd/observer-migrate ./internal/release ./cmd/observer-verify ./scripts/...
+        run: go test -race -mod=readonly ./internal/windowsfull ./internal/winsetup ./cmd/observer-agent-full ./cmd/observer-migrate ./internal/release ./cmd/observer-verify ./scripts/...
+      - name: Build the read-only Windows compatibility viewer and check its PE manifest
+        run: go run -mod=readonly ./scripts/build-windows-setup -preview -out win-preview-x64
       - name: Check the MSI readback envelope with synthetic files
         run: go test -race -count=1 -mod=readonly '-tags=integration,msireadback,msiprepare' -run '^TestReadbackEnvelope$' ./scripts/internal/winmsi
       - name: Check MSI search and maintenance conditions in a restricted session
@@ -202,7 +204,7 @@ jobs:
         run: go test -race -count=1 -mod=readonly '-tags=integration,resourcelab,soaklab' -run '^Test(PassiveSmoke|RecoveryPipeline)$' ./test/phase3
       - name: Check Windows Full entry points
         working-directory: integrations/tsnetserver
-        run: go test -race -mod=readonly '-tags=ts_omit_logtail,observer_windows_full' -run '^Test(WindowsFullCLI|DesktopFull|DesktopMonitor|CollectorJoinAndPinnedReadback|CollectorProfileIsolation|AttendedPage|LiteAutoProtectsExistingProfile|LiteDPAPIAndWriterLock)' .
+        run: go test -race -mod=readonly '-tags=ts_omit_logtail,observer_windows_full' -run '^Test(ReadFullCore|FullHistoryFilter|WindowsFullCLI|DesktopFull|DesktopMonitor|CollectorJoinAndPinnedReadback|CollectorProfileIsolation|AttendedPage|LiteAutoProtectsExistingProfile|LiteDPAPIAndWriterLock)' .
       - name: Build and test desktop assets
         working-directory: desktop/frontend
         run: |
@@ -228,9 +230,9 @@ jobs:
         run: |
           $core = './build/win-full-x64/tailscaled.exe'
           $cli = './build/win-full-x64/tailscale.exe'
-          $short = '1.106.4-dev'
-          $long = '1.106.4-dev-observer-full'
-          $commit = '495fc46e0376ace00c2c941cafd9d43a7be01e73'
+          $short = '1.106.6-dev'
+          $long = '1.106.6-dev-observer-full'
+          $commit = 'bd219a1824803eebe7d61aa7454d94c684f2d22d'
           $info = & $cli version --json | ConvertFrom-Json
           if ($LASTEXITCODE -or $info.short -cne $short -or $info.long -cne $long -or
               $info.isDev -ne $true -or $info.gitCommit -cne $commit) { throw 'Unexpected Windows CLI version' }

@@ -28,6 +28,8 @@ func TestWinTrialCLI(t *testing.T) {
 	}
 	for _, args := range [][]string{
 		nil, {"watch"}, {"check-original"}, {"guard-stop"}, {"plan", "--path"}, {"begin"}, {"guard", "--command"}, {"verify", demoRun, "https://example.invalid"},
+		{"wizard", "--confirm"}, {"wizard", "--relogin"}, {"wizard", "path"},
+		{"wizard", "--restore-only", "--confirm"}, {"wizard-restore"},
 		{"rollback", demoRun}, {"confirm", demoRun}, {"begin", "--relogin", "--baseline-verified", "--recovery-console"},
 		{"begin", "--preserve-identity"}, {"plan", "--preserve-identity", "path"}, {"begin", "--recovery-console", "--baseline-verified", "--preserve-identity", "--relogin"},
 		{"begin", "--recovery-console", "--baseline-verified", "--relogin", "--preserve-identity"}, {"guard", "--preserve-identity"},
@@ -45,5 +47,11 @@ func TestWinTrialCLI(t *testing.T) {
 	}
 	if err := runWindowsTrial([]string{"plan"}, &out); !errors.Is(err, errTrialDenied) {
 		t.Fatal("missing trust anchor did not block live operation")
+	}
+	if cmd, ok := trialCommand([]string{"wizard"}); !ok || cmd.action != "wizard" {
+		t.Fatal("missing interactive setup")
+	}
+	if cmd, ok := trialCommand([]string{"wizard", "--restore-only"}); !ok || cmd.action != "wizard-restore" {
+		t.Fatal("missing restore-only setup")
 	}
 }

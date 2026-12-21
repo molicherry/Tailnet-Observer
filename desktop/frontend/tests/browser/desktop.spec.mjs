@@ -26,7 +26,7 @@ test('Server 2025 displays the target but never offers control of an existing st
   const host = { ...sample,
     platform: { ...sample.platform, windows_10_11_x64_target: false, windows_server_x64_target: true,
       wintun_0_14_1_sha256: 'match', wintun_signature: 'verified_cached' },
-    versions: { desktop: 'v0.0.0-dev', base: '1.106.4', core: '1.104.7', kind: 'reported' },
+    versions: { desktop: 'v0.0.0-dev', base: '1.106.6', core: '1.104.7', kind: 'reported' },
     controls: { revision: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', actions: ['disconnect'],
       dns: false, routes: false, unattended: false, usingExit: false, advertising: false } }
   await page.addInitScript(value => {
@@ -444,7 +444,7 @@ test('versions, startup and upgrade status stay local, current and sanitized', a
   const report = {
     ...sample,
     service: { state: 'running', location: 'separate', startup: 'delayed', path: 'must-never-appear' },
-    versions: { desktop: 'v0.0.0-dev', base: '1.106.4', core: '1.106.4', kind: 'reported', revision: 'must-never-appear' },
+    versions: { desktop: 'v0.0.0-dev', base: '1.106.6', core: '1.106.6', kind: 'reported', revision: 'must-never-appear' },
   }
   await page.addInitScript(value => {
     window.current = value
@@ -458,21 +458,21 @@ test('versions, startup and upgrade status stay local, current and sanitized', a
   await expect(row('桌面版本')).toHaveText('v0.0.0-dev')
   await expect(row('本机升级状态')).toHaveText('需单独迁移')
   await expect(row('服务启动方式')).toHaveText('自动（延迟启动）')
-  await expect(row('核心报告版本')).toHaveText('1.106.4')
+  await expect(row('核心报告版本')).toHaveText('1.106.6')
   await expect(page.getByRole('switch', { name: '无人值守' })).toHaveCount(0)
   await page.evaluate(() => {
     window.current.service.location = 'adjacent'
     window.current.versions.kind = 'unstamped'
   })
   await refresh()
-  await expect(row('核心报告版本')).toHaveText('1.106.4 · 标识不完整')
+  await expect(row('核心报告版本')).toHaveText('1.106.6 · 标识不完整')
   await expect(row('本机升级状态')).toHaveText('需核对构建来源')
   await page.evaluate(() => {
     window.current.versions.kind = 'observer-dev'
     window.current.service.startup = 'automatic'
   })
   await refresh()
-  await expect(row('核心报告版本')).toHaveText('1.106.4 · Full 开发版')
+  await expect(row('核心报告版本')).toHaveText('1.106.6 · Full 开发版')
   await expect(row('本机升级状态')).toHaveText('开发版不支持升级')
   await expect(page.getByRole('button', { name: /升级|接管|迁移/ })).toHaveCount(0)
   for (const [width, height] of [[1080, 770], [730, 600], [580, 720]]) {
@@ -490,12 +490,12 @@ test('versions, startup and upgrade status stay local, current and sanitized', a
   await page.getByRole('button', { name: '导出脱敏摘要' }).click()
   const text = await readFile(await (await download).path(), 'utf8')
   expect(text).toContain('服务启动方式　自动')
-  expect(text).toContain('核心报告版本　1.106.4 · Full 开发版')
+  expect(text).toContain('核心报告版本　1.106.6 · Full 开发版')
   expect(text).toContain('桌面版本　v0.0.0-dev')
   expect(text).toContain('本机升级状态　开发版不支持升级')
   expect(text).not.toContain('must-never-appear')
   await page.evaluate(() => {
-    window.current.versions.core = '1.106.4-must-never-appear'
+    window.current.versions.core = '1.106.6-must-never-appear'
     window.current.versions.kind = 'reported'
     window.current.service.startup = 'must-never-appear'
   })

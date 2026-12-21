@@ -70,7 +70,7 @@ function versionSummary(data?: Report) {
   const unknown = { startup, desktop: '未知', core: '未知', upgrade: '未核验' }
   // This UI is bundled with one development kit. Do not accept a service
   // response as a claim that a release is signed, installed or up to date.
-  if (!s || v?.desktop !== 'v0.0.0-dev' || v.base !== '1.106.4') return unknown
+  if (!s || v?.desktop !== 'v0.0.0-dev' || v.base !== '1.106.6') return unknown
   const result = { ...unknown, desktop: v.desktop }
   const number = typeof v.core === 'string' && /^1\.(?:0|[1-9][0-9]{0,2})\.(?:0|[1-9][0-9]{0,2})$/.test(v.core)
   const same = number && v.core === v.base

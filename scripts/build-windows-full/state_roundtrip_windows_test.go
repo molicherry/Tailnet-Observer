@@ -18,7 +18,8 @@ import (
 
 var (
 	stockZip     = flag.String("stock-zip", "", "absolute path to the cached tailscale.com v1.104.7 module archive")
-	fullZip      = flag.String("full-zip", "", "absolute path to the cached tailscale.com v1.106.4 module archive")
+	previousZip  = flag.String("previous-zip", "", "absolute path to the cached tailscale.com v1.106.4 module archive")
+	fullZip      = flag.String("full-zip", "", "absolute path to the cached tailscale.com v1.106.6 module archive")
 	providerRace = flag.Bool("provider-race", false, "also run patched state and atomic write tests with the native Windows race detector")
 	//go:embed testdata/roundtrip_test.go
 	roundTripFixture []byte
@@ -34,11 +35,11 @@ func runFixture(t *testing.T, work string, env []string, exe, name string) {
 	t.Log("verified", name)
 }
 
-// Compile the same synthetic file-store exercise against two independent,
+// Compile the same synthetic file-store exercise against three independent,
 // hash-verified upstream trees. Nothing runs against the installed client.
 func TestWindowsStateRoundTrip(t *testing.T) {
-	if runtime.Version() != pinned.OfficialGo || !filepath.IsAbs(*stockZip) || !filepath.IsAbs(*fullZip) {
-		t.Fatal("use the pinned compiler and both absolute archive paths")
+	if runtime.Version() != pinned.OfficialGo || !filepath.IsAbs(*stockZip) || !filepath.IsAbs(*previousZip) || !filepath.IsAbs(*fullZip) {
+		t.Fatal("use the pinned compiler and all three absolute archive paths")
 	}
 	ctx, dir := t.Context(), t.TempDir()
 	src, err := format.Source(roundTripFixture)
@@ -48,7 +49,8 @@ func TestWindowsStateRoundTrip(t *testing.T) {
 	env := []string{"CGO_ENABLED=0", "GOAMD64=v1"}
 	for _, version := range []struct{ name, module, sum, zip string }{
 		{"stock", "tailscale.com@v1.104.7", "h1:YqImcXyNIe25x7Qwei8PgbtkjFd3pKed9cFY0Flkitc=", *stockZip},
-		{"full", pinned.OfficialModule, pinned.OfficialSum, *fullZip},
+		{"previous", pinned.OfficialModule, pinned.OfficialSum, *previousZip},
+		{"full", pinned.WindowsModule, pinned.WindowsSum, *fullZip},
 	} {
 		tree := filepath.Join(dir, version.name)
 		if err := pinned.Extract(ctx, version.zip, tree, version.module, version.sum); err != nil {
@@ -65,7 +67,7 @@ func TestWindowsStateRoundTrip(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, baseline := range []string{"stock", "full"} {
+	for _, baseline := range []string{"stock", "previous", "full"} {
 		t.Run(baseline, func(t *testing.T) {
 			shared := t.TempDir()
 			for _, step := range []struct{ binary, test string }{
@@ -93,7 +95,7 @@ func TestWindowsStateRoundTrip(t *testing.T) {
 				t.Error(err)
 			}
 		}()
-		if err := pinned.Extract(ctx, *fullZip, tree, pinned.OfficialModule, pinned.OfficialSum); err != nil {
+		if err := pinned.Extract(ctx, *fullZip, tree, pinned.WindowsModule, pinned.WindowsSum); err != nil {
 			t.Fatal(err)
 		}
 		if err := pinned.PatchWindowsPreserve(ctx, tree); err != nil {
@@ -112,7 +114,7 @@ func TestWindowsStateRoundTrip(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		for _, baseline := range []struct{ binary, version string }{{"stock", "1.104.7"}, {"full", "1.106.4"}} {
+		for _, baseline := range []struct{ binary, version string }{{"stock", "1.104.7"}, {"previous", "1.106.4"}, {"full", "1.106.6"}} {
 			t.Run(baseline.version, func(t *testing.T) {
 				stage := filepath.Join(t.TempDir(), "observer-synthetic")
 				if err := os.Mkdir(stage, 0700); err != nil {

@@ -116,7 +116,8 @@ func (s *sampler) sample(ctx context.Context, q *outbox, cfg *ContinuousConfig) 
 	if valid && cfg.ReadCore != nil {
 		frame, err = cfg.ReadCore(attempt)
 		valid = err == nil && attempt.Err() == nil && (node.OS == "linux" || node.OS == "windows" && ingest.FullCollector(q.agent) || ingest.EmbeddedCollector(q.agent)) &&
-			frame.ValidFor(q.ns.LocalNodeID, q.agent) && frame.Source == before.Source && frame.Cursor >= before.Cursor && frame.Dropped >= before.Dropped
+			frame.ValidFor(q.ns.LocalNodeID, q.agent) && frame.Source == before.Source && frame.Revision == before.Revision &&
+			frame.Cursor >= before.Cursor && frame.Dropped >= before.Dropped
 	}
 	stop()
 	if ctx.Err() != nil {

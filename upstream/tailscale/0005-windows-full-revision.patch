@@ -1,0 +1,12 @@
+diff --git a/ipn/localapi/observer_full.go b/ipn/localapi/observer_full.go
+--- a/ipn/localapi/observer_full.go
++++ b/ipn/localapi/observer_full.go
+@@ -56,7 +56,7 @@
+ // Stable IDs come from the same backend as the counters. Neither keys nor
+ // endpoint addresses are included in this local projection.
+ func projectObserverFull(st *ipnstate.Status, rows []magicsock.ObserverPeerTraffic, changes []magicsock.ObserverChoice) (observerFullSnapshot, bool) {
+-	out := observerFullSnapshot{Revision: "495fc46e0376ace00c2c941cafd9d43a7be01e73", Peers: make(map[string]observerFullPeer)}
++	out := observerFullSnapshot{Revision: "bd219a1824803eebe7d61aa7454d94c684f2d22d", Peers: make(map[string]observerFullPeer)}
+ 	if st == nil || st.Self == nil || st.Self.ID == "" || st.Self.Expired || st.BackendState != "Running" {
+ 		return out, false
+ 	}

@@ -46,7 +46,7 @@ func (h *mockWindows) writeSlot(t *testing.T, tx transaction, slot int, data str
 }
 
 func TestWinPreserveLifecycle(t *testing.T) {
-	for _, version := range []string{"1.104.7", "1.106.4"} {
+	for _, version := range []string{"1.104.7", "1.106.4", "1.106.6"} {
 		t.Run(version, func(t *testing.T) {
 			h := syntheticWindows(t, true)
 			h.sameDevice()

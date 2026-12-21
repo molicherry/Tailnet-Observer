@@ -176,3 +176,76 @@ func TestSameCoreLiteAndDaemonRestart(t *testing.T) {
 		}
 	}
 }
+
+func windowsFixture(t *testing.T) (ContinuousConfig, *full.Frame) {
+	t.Helper()
+	cfg, frame := coreFixture(t, true)
+	collect := cfg.Collect
+	cfg.Collect = func(ctx context.Context) (protocol.NodeSnapshot, error) {
+		n, err := collect(ctx)
+		n.OS = "windows"
+		return n, err
+	}
+	return cfg, frame
+}
+
+func TestWindowsUpgradeKeepsExistingQueue(t *testing.T) {
+	cfg, frame := windowsFixture(t)
+	defer cfg.Token.Clear()
+	ctx := t.Context()
+	// Close the database between the old and new sampler processes.
+	t.Run("previous", func(t *testing.T) {
+		if err := newSampler().sample(ctx, testOutbox(t, cfg), &cfg); err != nil {
+			t.Fatal(err)
+		}
+	})
+	q := testOutbox(t, cfg)
+	frame.Revision = ingest.WindowsFullRevision
+	frame.Source = "mc-" + strings.Repeat("b", 32)
+	if err := newSampler().sample(ctx, q, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	var prior int64
+	for _, revision := range []string{ingest.FullRevision, ingest.WindowsFullRevision} {
+		id, b, err := q.first(ctx, time.Now())
+		if err != nil || id <= prior || b == nil || b.Node.UpstreamCommit != revision || !ingest.ValidBatch(b) || b.IdempotencyKey.AgentID != cfg.AgentID {
+			t.Fatal("dropped, reordered or relabelled a queued batch", err)
+		}
+		if err := q.acknowledge(ctx, id); err != nil {
+			t.Fatal(err)
+		}
+		prior = id
+	}
+	if _, b, err := q.first(ctx, time.Now()); err != nil || b != nil {
+		t.Fatal("duplicate after upgrade", err)
+	}
+}
+
+func TestWindowsUpgradeDuringSample(t *testing.T) {
+	cfg, frame := windowsFixture(t)
+	defer cfg.Token.Clear()
+	var reads int
+	cfg.ReadCore = func(context.Context) (full.Frame, error) {
+		reads++
+		copy := *frame
+		if reads > 1 {
+			copy.Revision = ingest.WindowsFullRevision
+		}
+		return copy, nil
+	}
+	ctx := t.Context()
+	q, s := testOutbox(t, cfg), newSampler()
+	if err := s.sample(ctx, q, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if _, b, err := q.first(ctx, time.Now()); err != nil || b != nil || reads != 2 {
+		t.Fatal("sample mixed two revisions", err)
+	}
+	if err := s.sample(ctx, q, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	_, b, err := q.first(ctx, time.Now())
+	if err != nil || b == nil || !ingest.ValidBatch(b) || b.Node.UpstreamCommit != ingest.WindowsFullRevision || b.Node.LatestDiagnostic.OfflineCacheStatus != protocol.OfflineCacheDegradedDropped {
+		t.Fatal("failed to report a clean Windows baseline and sampling gap", err)
+	}
+}

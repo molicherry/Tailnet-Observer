@@ -19,11 +19,12 @@ import (
 )
 
 const (
-	winJournal   = "trial.record"
-	winHeartbeat = "recovery.pulse"
-	winLock      = "writer.lock"
-	maxWinState  = 8 << 20
-	maxProtected = maxWinState + 16384
+	winJournal    = "trial.record"
+	winHeartbeat  = "recovery.pulse"
+	winLock       = "writer.lock"
+	winWizardLock = "wizard.lock"
+	maxWinState   = 8 << 20
+	maxProtected  = maxWinState + 16384
 )
 
 var (
@@ -219,7 +220,7 @@ func (d winVault) open(name string, access, share, disposition uint32) (*os.File
 		if errors.Is(err, windows.ERROR_FILE_NOT_FOUND) {
 			return nil, os.ErrNotExist
 		}
-		if name == winLock && errors.Is(err, windows.ERROR_SHARING_VIOLATION) {
+		if (name == winLock || name == winWizardLock) && errors.Is(err, windows.ERROR_SHARING_VIOLATION) {
 			return nil, errExclusive
 		}
 		return nil, errPrivate

@@ -38,7 +38,11 @@ type Change struct {
 }
 
 func (f Frame) Valid(self string) bool {
-	return f.valid(self, false)
+	return f.ValidOn(self, "linux")
+}
+
+func (f Frame) ValidOn(self, platform string) bool {
+	return ingest.FullRevisionFor(platform, f.Revision) && f.valid(self, false)
 }
 
 func (f Frame) ValidFor(self, agent string) bool {
@@ -50,7 +54,7 @@ func (f Frame) valid(self string, embedded bool) bool {
 		if f.Revision != ingest.EmbeddedRevision || f.Dials == nil || f.Dials.Failed > f.Dials.Total {
 			return false
 		}
-	} else if f.Revision != ingest.FullRevision || f.Dials != nil || !f.AgeMeasuredAt.IsZero() {
+	} else if (f.Revision != ingest.FullRevision && f.Revision != ingest.WindowsFullRevision) || f.Dials != nil || !f.AgeMeasuredAt.IsZero() {
 		return false
 	}
 	if f.Self != self || !ingest.ValidID(self) || !ingest.ValidCoreID(f.Source) ||
@@ -97,6 +101,9 @@ func (c *Cursor) AttachAt(b *protocol.TelemetryBatch, f Frame, captured time.Tim
 		return ErrCore
 	}
 	n, d, k := &b.Node, b.Node.LatestDiagnostic, &b.IdempotencyKey
+	if ingest.FullCollector(k.AgentID) && !ingest.FullRevisionFor(n.OS, f.Revision) {
+		return ErrCore
+	}
 	var lag time.Duration
 	if !f.AgeMeasuredAt.IsZero() {
 		lag = captured.Sub(f.AgeMeasuredAt)

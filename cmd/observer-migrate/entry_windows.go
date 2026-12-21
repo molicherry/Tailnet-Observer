@@ -25,6 +25,7 @@ var trialPublicKey string
 func init() { windowsTrialEntry = runWindowsTrial }
 
 const trialHelp = `observer-migrate.exe windows (separate local migration build, x64)
+  wizard [--restore-only]  (local interactive preserve-identity installation or rollback)
   plan [--preserve-identity]
   begin --recovery-console --baseline-verified (--relogin | --preserve-identity)
   status
@@ -37,12 +38,15 @@ No paths, login URLs, passwords or tokens. Use a separate recovery console.`
 var errTrialDenied = errors.New("the dedicated trusted Windows kit, local administrator and supported Windows x64 host are required")
 
 func trialCommand(args []string) (command, bool) {
+	if len(args) == 2 && args[0] == "wizard" && args[1] == "--restore-only" {
+		return command{action: "wizard-restore"}, true
+	}
 	if len(args) == 2 && args[0] == "plan" && args[1] == "--preserve-identity" ||
 		len(args) == 4 && args[0] == "begin" && args[1] == "--recovery-console" && args[2] == "--baseline-verified" && args[3] == "--preserve-identity" {
 		return command{action: args[0], preserve: true}, true
 	}
-	if len(args) == 1 && args[0] == "guard" {
-		return command{action: "guard"}, true
+	if len(args) == 1 && (args[0] == "guard" || args[0] == "wizard") {
+		return command{action: args[0]}, true
 	}
 	c, ok := parse(args)
 	if !ok || c.action == "watch" || c.action == "check-original" {
@@ -107,9 +111,17 @@ func runWindowsTrial(args []string, w io.Writer) error {
 	defer stop()
 	ctx, cancel := context.WithTimeout(parent, 3*time.Minute)
 	defer cancel()
+	wizard := cmd.action == "wizard" || cmd.action == "wizard-restore"
 	host, err := localTrial(ctx, cmd.action == "guard")
 	if err != nil {
+		if wizard {
+			return showWizardResult(transaction{}, errTrialDenied)
+		}
 		return errTrialDenied
+	}
+	if wizard {
+		// No operation lock or command timeout spans a human decision.
+		return host.wizard(parent, cmd.action == "wizard-restore")
 	}
 	if cmd.action == "guard" {
 		if svc.Run(windowsfull.RecoveryService, winGuard{host}) != nil {

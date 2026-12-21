@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/molicherry/Tailnet-Observer/internal/ingest"
 	"github.com/molicherry/Tailnet-Observer/internal/release"
 	"github.com/molicherry/Tailnet-Observer/scripts/internal/pinned"
 )
@@ -59,21 +60,47 @@ func TestKitComponents(t *testing.T) {
 }
 
 func TestDevelopmentVersionStamps(t *testing.T) {
-	if pinned.OfficialModule != "tailscale.com@v"+release.WindowsCoreBase || devVersion != "v0.0.0-dev" {
+	if pinned.WindowsRevision != release.WindowsRevision || pinned.OfficialRevision != ingest.FullRevision || pinned.WindowsRevision == pinned.OfficialRevision {
+		t.Fatal("release pins differ")
+	}
+	if pinned.WindowsRevision != ingest.WindowsFullRevision {
+		t.Fatal("telemetry and build pins differ")
+	}
+	if pinned.WindowsModule != "tailscale.com@v"+release.WindowsCoreBase || devVersion != "v0.0.0-dev" {
 		t.Fatal("unreviewed Windows release baseline")
 	}
 	for _, c := range components("fixture", true) {
 		want := "-s -w"
 		switch c.file {
 		case "tailscale.exe", "tailscaled.exe":
-			want += " -X tailscale.com/version.shortStamp=1.106.4-dev" +
-				" -X tailscale.com/version.longStamp=1.106.4-dev-observer-full" +
-				" -X tailscale.com/version.gitCommitStamp=" + pinned.OfficialRevision
+			want += " -X tailscale.com/version.shortStamp=1.106.6-dev" +
+				" -X tailscale.com/version.longStamp=1.106.6-dev-observer-full" +
+				" -X tailscale.com/version.gitCommitStamp=" + pinned.WindowsRevision
 		case "Observer-Desktop.exe":
 			want += " -H=windowsgui"
 		}
 		if linkerFlags(c) != want {
 			t.Errorf("wrong version metadata for %s", c.file)
+		}
+	}
+}
+
+func TestWindowsAgentModuleIsSeparate(t *testing.T) {
+	t.Chdir(filepath.Join("..", ".."))
+	path, err := agentModule(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]string{
+		path: "tailscale.com v1.106.6\n",
+		strings.TrimSuffix(path, ".mod") + ".sum":   "tailscale.com v1.106.6 " + pinned.WindowsSum,
+		filepath.Join(pinned.Integration, "go.mod"): "tailscale.com v1.106.4",
+		"desktop/go.mod": "tailscale.com v1.106.6",
+		"upstream/tailscale/" + pinned.WindowsRevisionPatch: "+\tout := observerFullSnapshot{Revision: \"" + pinned.WindowsRevision + "\"",
+	} {
+		data, err := os.ReadFile(name)
+		if err != nil || !strings.Contains(string(data), want) {
+			t.Fatal("unexpected dependency or frame pin", name, err)
 		}
 	}
 }

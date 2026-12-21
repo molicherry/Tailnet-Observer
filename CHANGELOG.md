@@ -17,6 +17,7 @@ Format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
+- [Windows Full](docs/adr/0049-windows-full-1066-setup.md) now builds against Tailscale 1.106.6. The receiver accepts both Windows revisions while retaining the Linux and Embedded pins. Deploy the receiver first. The [x64 setup](deploy/full/WINDOWS-MIGRATION.md#图形安装与恢复) provides a read-only preview and an independently verified installer for clean hosts, same-device trials and recovery. [Isolated tests](test/phase3c/SETUP-2026-12-21.md) cover three source versions. The corrected recovery tool verified the Windows snapshot revision and [kept the original identity on Server 2025](test/phase3c/SETUP-2026-12-21.md#server-2025-正式确认) after a remote desktop login and application checks. Broader platform acceptance remains open.
 - [Windows Full](docs/adr/0046-windows-server-full.md) recognizes Windows Server 2022 and 2025 x64 with Desktop Experience in the installer, migration checks and desktop controls. Domain controllers and Server Core remain outside the compatibility scope. Existing client installations still block a clean install.
 
 - [Android field validation](docs/adr/0042-android-device-eligibility.md) accepts rooted and unrooted devices. Both the original and enhanced apps must run with ordinary app privileges on the same device. Test reports record how each build was installed and which privileges it used.

@@ -10,14 +10,15 @@ import (
 // These identify the fixed build and the bounded writer profiles. No
 // endpoint addresses or VPN controls can be included.
 const (
-	FullRevision       = "495fc46e0376ace00c2c941cafd9d43a7be01e73"
-	FullVersion        = "full-1"
-	WindowsFullVersion = "full-windows-1"
-	EmbeddedRevision   = "ff0ecd81818198276db45f60d6912b4ef518fac4"
-	EmbeddedVersion    = "embedded-1"
-	MaxCorePeers       = 512
-	MaxCoreChanges     = protocol.MaxAgentEventsPerSec
-	MaxCoreEventAge    = time.Minute
+	FullRevision        = "495fc46e0376ace00c2c941cafd9d43a7be01e73"
+	WindowsFullRevision = "bd219a1824803eebe7d61aa7454d94c684f2d22d"
+	FullVersion         = "full-1"
+	WindowsFullVersion  = "full-windows-1"
+	EmbeddedRevision    = "ff0ecd81818198276db45f60d6912b4ef518fac4"
+	EmbeddedVersion     = "embedded-1"
+	MaxCorePeers        = 512
+	MaxCoreChanges      = protocol.MaxAgentEventsPerSec
+	MaxCoreEventAge     = time.Minute
 )
 
 var coreSource = regexp.MustCompile("^mc-[0-9a-f]{32}$")
@@ -52,13 +53,25 @@ func ValidFullSnapshot(n protocol.NodeSnapshot) bool {
 	return n.AgentMode == protocol.AgentModeFull && validCoreSnapshot(n)
 }
 
+// Support the previous Windows core while its queued batches drain. Never
+// attribute the Windows-only upgrade to a Linux or Embedded collector.
+func FullRevisionFor(platform, revision string) bool {
+	switch platform {
+	case "windows":
+		return revision == WindowsFullRevision || revision == FullRevision
+	case "linux":
+		return revision == FullRevision
+	}
+	return false
+}
+
 func validCoreSnapshot(n protocol.NodeSnapshot) bool {
 	c := n.Core
 	switch n.AgentMode {
 	case protocol.AgentModeFull:
 		linux := n.OS == "linux" && n.AgentVersion == FullVersion
 		windows := n.OS == "windows" && n.AgentVersion == WindowsFullVersion
-		if (!linux && !windows) || n.UpstreamCommit != FullRevision || n.Capabilities != FullCapabilities() {
+		if (!linux && !windows) || !FullRevisionFor(n.OS, n.UpstreamCommit) || n.Capabilities != FullCapabilities() {
 			return false
 		}
 	case protocol.AgentModeEmbedded:

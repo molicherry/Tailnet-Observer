@@ -75,8 +75,10 @@ go run -mod=readonly ./scripts/build-windows-full -desktop -arch arm64 -out win-
 
 构建器为每个 PE 核对架构、子系统、Go 版本、主包、编译标签和构建设置。开发目录保留
 `BUILD.txt`、上游许可和第三方声明、`SHA256SUMS` 和未签名的 `RELEASE_MANIFEST.txt`。
-同包 CLI 和核心的短版本为 `1.106.4-dev`，长版本为 `1.106.4-dev-observer-full`。
-[本次构建复核](../test/phase3c/LOCAL-2026-12-15.md#版本和启动状态复核)单列 x64 执行与 ARM64 静态核验。
+同包 CLI 和核心的短版本为 `1.106.6-dev`，长版本为 `1.106.6-dev-observer-full`。
+[本次构建复核](../test/phase3c/SETUP-2026-12-21.md)单列 x64 执行与 ARM64 静态核验。
+已有原版时先更新 Observer Server，再使用[只读预检和图形迁移](../deploy/full/WINDOWS-MIGRATION.md#图形安装与恢复)。
+保留原版安装目录与恢复材料，不可手工覆盖 `tailscale.exe` 或 `tailscaled.exe`。
 不传 `-desktop` 可只构建四个命令行程序。普通开发目录不包含驱动。
 打包只使用 Windows 系统工具，从原始 [Wintun 压缩包](https://www.wintun.net/) 中核对
 固定的 amd64 DLL 和许可。将原包放在下面指定的位置，无需从已安装客户端提取 DLL。

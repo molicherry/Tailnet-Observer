@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -178,8 +179,11 @@ func testRestartAfterLostACK(t *testing.T, cfg ContinuousConfig, withPresence bo
 	if err != nil {
 		t.Fatal(err)
 	}
-	var uploads atomic.Int32
+	var uploads, registrations atomic.Int32
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/agents/register" {
+			registrations.Add(1)
+		}
 		if r.URL.Path == "/api/v1/telemetry/batch" && uploads.Add(1) == 1 {
 			// Simulate a network failure after the SQLite commit.
 			rec := httptest.NewRecorder()
@@ -193,7 +197,8 @@ func testRestartAfterLostACK(t *testing.T, cfg ContinuousConfig, withPresence bo
 		h.ServeHTTP(w, r)
 	}))
 	defer ts.Close()
-	cfg.Policy.TailnetDialer = loopDial(ts.Listener.Addr().String())
+	dials := &testDialStats{dialer: loopDial(ts.Listener.Addr().String())}
+	cfg.Policy.TailnetDialer = dials
 	var receipt time.Time
 	var diagnostic protocol.DiagnosticSnapshot
 	for round := 0; round < 2; round++ {
@@ -234,7 +239,7 @@ func testRestartAfterLostACK(t *testing.T, cfg ContinuousConfig, withPresence bo
 		}
 		nodes, err := db.Nodes(t.Context(), "tn")
 		if err != nil || len(nodes) != 1 || nodes[0].ReceivedAt == nil || nodes[0].Snapshot == nil || nodes[0].Snapshot.LatestDiagnostic == nil {
-			t.Fatalf("missing server receipt after round %d (uploads %d, nodes %d, read error %v)", round, uploads.Load(), len(nodes), err)
+			t.Fatalf("missing server receipt after round %d (dials=%d failed=%d timeouts=%d errno=%d registrations=%d uploads=%d nodes=%d read_failed=%t)", round, dials.attempts.Load(), dials.failed.Load(), dials.timeout.Load(), dials.lastErrno.Load(), registrations.Load(), uploads.Load(), len(nodes), err != nil)
 		}
 		if withPresence {
 			snapshot := nodes[0].Snapshot
@@ -302,6 +307,7 @@ func TestContinuousStillSamplesWhileBlocked(t *testing.T) {
 type testDialStats struct {
 	dialer                    sdk.Dialer
 	attempts, failed, timeout atomic.Int32
+	lastErrno                 atomic.Uint32
 }
 
 func (d *testDialStats) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
@@ -312,6 +318,10 @@ func (d *testDialStats) DialContext(ctx context.Context, network, addr string) (
 		var netErr net.Error
 		if errors.As(err, &netErr) && netErr.Timeout() {
 			d.timeout.Add(1)
+		}
+		var errno syscall.Errno
+		if errors.As(err, &errno) {
+			d.lastErrno.Store(uint32(errno))
 		}
 	}
 	return conn, err

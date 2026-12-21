@@ -59,3 +59,4 @@
 - [0046-windows-server-full.md](0046-windows-server-full.md) — Windows Full 的 Server 2022/2025 桌面体验版兼容与独立验收
 - [0047-windows-migration-signing.md](0047-windows-migration-signing.md) — Windows 私有迁移包的独立签名与恢复
 - [0048-windows-preserve-identity.md](0048-windows-preserve-identity.md) — Windows Full 在同机保留原节点身份
+- [0049-windows-full-1066-setup.md](0049-windows-full-1066-setup.md) — Windows Full 独立升级 1.106.6，统一安装与恢复入口

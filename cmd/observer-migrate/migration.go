@@ -9,6 +9,8 @@ import (
 	"regexp"
 	"runtime"
 	"time"
+
+	kitrelease "github.com/molicherry/Tailnet-Observer/internal/release"
 )
 
 const (
@@ -102,7 +104,7 @@ func (b baseline) validMode(preserve bool) bool {
 		return b.Identity.Addresses == "" && b.Identity.Device == "" && b.Daemon == ""
 	}
 	return runtime.GOOS == "windows" && runtime.GOARCH == "amd64" &&
-		(b.Version == "1.104.7" || b.Version == "1.106.4") && b.Identity.Policy.Unattended &&
+		kitrelease.CanPreserveWindows(b.Version) && b.Identity.Policy.Unattended &&
 		!b.Identity.Policy.SSH && digest.MatchString(b.Identity.Addresses) && digest.MatchString(b.Identity.Device) && digest.MatchString(b.Daemon)
 }
 

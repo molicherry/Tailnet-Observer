@@ -10,6 +10,21 @@ import (
 	"time"
 )
 
+func TestOriginalVersionByPlatform(t *testing.T) {
+	for _, version := range []string{"1.106.6", "1.106.6-tbd219a182-g123456789"} {
+		if nativeVersionFor("linux", version) || !nativeVersionFor("windows", version) {
+			t.Errorf("wrong platform for %s", version)
+		}
+	}
+	for _, platform := range []string{"linux", "windows"} {
+		for _, version := range []string{"1.106.5", "1.106.06", "1.106.6-dev", "1.106.6-unknown", "1.106.7", "1.107.0"} {
+			if nativeVersionFor(platform, version) {
+				t.Errorf("unreviewed original %s on %s", version, platform)
+			}
+		}
+	}
+}
+
 func TestStorageAndVersionCompatibility(t *testing.T) {
 	for _, v := range []string{"1.106.4", "1.104.1-tabcdef001", "1.100.0-tabcdef01-gfdf121231"} {
 		if !nativeVersion(v) {

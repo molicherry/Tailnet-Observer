@@ -124,6 +124,9 @@ func winAction(ctx context.Context, host winHost, v winVault, cmd command) (resu
 		return transaction{}, err
 	}
 	t := r.Trial
+	if cmd.prior != nil && t != *cmd.prior {
+		return t, errState
+	}
 	m := &winMachine{host: host, vault: v, kit: r.Kit, preserve: t.preserves(), daemon: t.Original.Daemon}
 	if cmd.action == "guard-stop" {
 		switch t.Phase {

@@ -83,11 +83,14 @@ $result = foreach ($name in $expected.Keys) {
     if ($name -ceq 'Recovery') {
         if (!$build.Contains('Requires independent release verification and explicit local approval.') -or
             !$build.Contains('-tags=ts_omit_logtail,observer_migration') -or
+            !$build.Contains('Windows setup wizard v1 for 1.106.6.') -or
             ($PreserveIdentity -and !$build.Contains('Windows migration journal versions 1,2.'))) { throw 'Missing recovery trust anchor, schema support or build tags.' }
     } else {
         $tags = if ($PreserveIdentity) { 'observer_preserve' } else { 'observer_migration' }
         if (!$build.Contains('Toolchain go1.27.4') -or
-            !$build.Contains('Revision 495fc46e0376ace00c2c941cafd9d43a7be01e73') -or
+            !$build.Contains('Upstream tailscale.com@v1.106.6') -or
+            !$build.Contains('Revision bd219a1824803eebe7d61aa7454d94c684f2d22d') -or
+            !$build.Contains('0005-windows-full-revision.patch') -or
             !$build.Contains("Tailnet Observer Windows Full amd64 $version`n") -or
             !$build.Contains("-tags=ts_omit_logtail,observer_full,$tags`n") -or
             ($build.Contains('0004-windows-preserve-identity.patch') -ne [bool]$PreserveIdentity)) {

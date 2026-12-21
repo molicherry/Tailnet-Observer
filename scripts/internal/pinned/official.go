@@ -1,4 +1,5 @@
-// The Windows and Linux Full builders share exactly one upstream baseline.
+// Full builds use explicit platform pins. Keep the Linux and lab baseline
+// independent of a Windows-only upgrade.
 package pinned
 
 import (
@@ -19,7 +20,12 @@ const (
 	OfficialRevision     = "495fc46e0376ace00c2c941cafd9d43a7be01e73"
 	OfficialSum          = "h1:ovVFRX+0ftg1mEtfiA6ZO+M3U5UGbQmZE7M9mgA4L7M="
 	OfficialGo           = "go1.27.4"
+	WindowsModule        = "tailscale.com@v1.106.6"
+	WindowsRevision      = "bd219a1824803eebe7d61aa7454d94c684f2d22d"
+	WindowsSum           = "h1:B74p2QKw74hoeP8ZMTW33+xxdfD81ZA6IQrC5pWStM4="
+	WindowsModSum        = "h1:08g+sbSF/Fp0Ax7W+vbaiuGBdoy9U8V+9v3ipvgUodU="
 	WindowsPreservePatch = "0004-windows-preserve-identity.patch"
+	WindowsRevisionPatch = "0005-windows-full-revision.patch"
 )
 
 func OfficialPatches() []string {
@@ -39,28 +45,48 @@ func Run(ctx context.Context, dir string, env []string, stdin io.Reader, output 
 }
 
 func StageOfficial(ctx context.Context, dest string) error {
+	return stageCore(ctx, dest, Integration, OfficialModule, OfficialSum)
+}
+
+func StageWindows(ctx context.Context, dest string) error {
+	return stageCore(ctx, dest, "desktop", WindowsModule, WindowsSum)
+}
+
+func stageCore(ctx context.Context, dest, moduleDir, module, sum string) error {
 	var meta struct{ Path, Version, Sum, Zip string }
 	var output bytes.Buffer
-	if err := Run(ctx, Integration, nil, nil, &output, "go", "mod", "download", "-json", OfficialModule); err != nil {
+	if err := Run(ctx, moduleDir, nil, nil, &output, "go", "mod", "download", "-json", module); err != nil {
 		return err
 	}
 	if err := json.Unmarshal(output.Bytes(), &meta); err != nil {
 		return err
 	}
-	if meta.Path+"@"+meta.Version != OfficialModule || meta.Sum != OfficialSum || !filepath.IsAbs(meta.Zip) {
+	if meta.Path+"@"+meta.Version != module || meta.Sum != sum || !filepath.IsAbs(meta.Zip) {
 		return errors.New("unexpected module identity")
 	}
-	return Extract(ctx, meta.Zip, dest, OfficialModule, OfficialSum)
+	return Extract(ctx, meta.Zip, dest, module, sum)
 }
 
 func PatchOfficial(ctx context.Context, src string) error {
 	return patchOfficial(ctx, src, OfficialPatches(), nil)
 }
 
+func WindowsPatches(preserve bool) []string {
+	patches := OfficialPatches()
+	if preserve {
+		patches = append(patches, WindowsPreservePatch)
+	}
+	return append(patches, WindowsRevisionPatch)
+}
+
+func PatchWindows(ctx context.Context, src string) error {
+	return patchOfficial(ctx, src, WindowsPatches(false), nil)
+}
+
 // PatchWindowsPreserve is intentionally outside the normal patch list.
 // No same-device provider hooks go into a Linux, fresh-login or MSI build.
 func PatchWindowsPreserve(ctx context.Context, src string) error {
-	return patchOfficial(ctx, src, append(OfficialPatches(), WindowsPreservePatch), []string{
+	return patchOfficial(ctx, src, WindowsPatches(true), []string{
 		"atomicfile/atomicfile.go", "atomicfile/observer_preserve_windows.go", "atomicfile/observer_preserve_windows_test.go",
 		"cmd/tailscaled/observer_preserve_windows.go", "cmd/tailscaled/observer_preserve_windows_test.go",
 		"feature/tpm/tpm.go", "ipn/ipnlocal/profiles_windows.go", "ipn/store/stores.go",

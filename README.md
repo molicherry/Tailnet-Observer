@@ -2,7 +2,9 @@
 
 # Tailnet Observer
 
-> **Phase 3 development builds.** [Embedded](docs/PHASE3B-EMBEDDED.md) can enroll over the private network and run diagnostics within a fixed budget. The dashboard separates probe results from selected paths. [Windows x64 migration](deploy/full/WINDOWS-MIGRATION.md) has an offline lab and a separate guarded trial build. The lab uses simulated services.
+> **Phase 3 development builds.** [Embedded](docs/PHASE3B-EMBEDDED.md) can enroll over the private network and run diagnostics within a fixed budget. The dashboard separates probe results from selected paths.
+>
+> Windows Full development now targets Tailscale 1.106.6. Start with the [read-only compatibility viewer](deploy/full/WINDOWS-MIGRATION.md#图形安装与恢复). Update the receiver before switching collectors. The x64 setup detects existing clients, preserves the original files and offers a timed trial with rollback. Each installable package requires independent verification. A [Server 2025 migration](test/phase3c/SETUP-2026-12-21.md#server-2025-正式确认) from 1.104.7 kept the same node and addresses. Use the corrected 21b recovery tool. The first 1.106.6 build rejected its own snapshot and rolled back.
 >
 > [Windows Full](desktop/README.md) recognizes Windows 10/11 and Windows Server 2022/2025 x64 with Desktop Experience. Server Core and domain controllers are excluded. An existing Tailscale installation blocks a fresh install. On a standalone Server 2025 host, both [fresh sign-in](test/phase3c/SERVER-2026-12-20.md#真实切换与显式回退) and [same-device migration](test/phase3c/PRESERVE-SERVER-2026-12-20.md) returned to the original client. The second trial kept the node ID and both IP addresses. The first RDP port check after rollback timed out on both addresses. Five subsequent checks succeeded. Full acceptance is pending for each platform.
 >

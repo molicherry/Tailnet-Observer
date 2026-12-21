@@ -136,7 +136,10 @@ func observeWindows(ctx context.Context, rt http.RoundTripper, trial bool, addre
 	}
 	if trial {
 		var f full.Frame
-		if readLocal(ctx, rt, "observer/full", &f) != nil || !f.Valid(st.Self.ID) {
+		// Ingestion accepts older Windows collectors. A live handoff must
+		// match the exact Windows revision paired with this recovery kit.
+		if readLocal(ctx, rt, "observer/full", &f) != nil || f.Revision != kitrelease.WindowsRevision ||
+			!f.ValidOn(st.Self.ID, "windows") {
 			return identity{}, "", errIdentity
 		}
 	}

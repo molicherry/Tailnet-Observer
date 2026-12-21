@@ -7,7 +7,7 @@ require (
 	github.com/wailsapp/go-webview2 v1.0.19
 	github.com/wailsapp/wails/v2 v2.10.2
 	golang.org/x/sys v0.50.0
-	tailscale.com v1.106.4
+	tailscale.com v1.106.6
 )
 
 require (

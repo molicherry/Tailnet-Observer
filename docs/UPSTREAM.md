@@ -12,7 +12,8 @@
 
 | 补丁轨 | 上游仓库 | 用途 | 固定 Commit（Phase 0 冻结） |
 |---|---|---|---|
-| `upstream/tailscale` | `github.com/tailscale/tailscale` | `Agent Full` 系统核心与 `derper`/同 revision 验证 `tailscaled` | `v1.106.4` (`495fc46e0376ace00c2c941cafd9d43a7be01e73`) |
+| `upstream/tailscale` | `github.com/tailscale/tailscale` | Linux Full 系统核心与 `derper`/同 revision 验证 `tailscaled` | `v1.106.4` (`495fc46e0376ace00c2c941cafd9d43a7be01e73`) |
+| `upstream/tailscale` | [官方 v1.106.6](https://github.com/tailscale/tailscale/releases/tag/v1.106.6) | Windows Full 核心、CLI、桌面及采集器 | `v1.106.6` (`bd219a1824803eebe7d61aa7454d94c684f2d22d`) |
 | `upstream/metacubex-tailscale` | `github.com/metacubex/tailscale` | Mihomo 内置 `tsnet` 的最小路径与流量计数钩子 | `v0.0.0-20260821153257-ff0ecd818181` (`ff0ecd81818198276db45f60d6912b4ef518fac4`) |
 | `upstream/mihomo` | `github.com/MetaCubeX/mihomo` | `Agent Embedded` 订阅配置、生命周期、受限 Tailscale TCP 回环入站、引导、上报、探测及临时出站重载（`0001` 至 `0009`，见 [ADR-0002](adr/0002-tailscale-inbound-forwarding.md)、[ADR-0023](adr/0023-embedded-private-writer.md) 和 [ADR-0043](adr/0043-ephemeral-outbound-reload.md)） | `v1.19.34` (`0455d0d28c4526937380505153e65a843d8612e8`) |
 | `upstream/flclash` | `github.com/chen08209/FlClash` | 仅必要非 UI 构建与内核配置传递集成（**严禁改动 Flutter UI**） | `v0.9.5` (`deba70d80d2af509171f9c6465de9d14719f0399`; `core/Clash.Meta` @ `fea29264f541cba170bb8b7dda84697aa1dbcc3b`) |
@@ -32,7 +33,7 @@
 [0004](../upstream/tailscale/0004-windows-preserve-identity.patch) 和 `observer_preserve` 标签。
 它核对原服务与工作进程、受限文件、交接记录和原启动配置。只调用匹配的已有存储提供程序，
 不导入旧用户配置、不转换 TPM 格式，不在失败后创建空状态。文件更新只替换仍存在的目标。
-1.104.7 仅作为[独立读写对照](TESTING.md#同机保留身份的隔离验证)，候选构建始终使用固定的 1.106.4。
+1.104.7 和 1.106.4 作为 Windows [独立读写对照](TESTING.md#同机保留身份的隔离验证)。
 不向 MetaCubeX、Mihomo 或 FlClash 补丁链传播。更新上游时须同步核对真实 revision、模块摘要、
 构建版本、协议允许列表及测试。重放和退回步骤见 [Phase 3A](PHASE3A-FULL.md)。
 开发包附上游许可、专利声明、Go 许可和组件清单，正式发行前须另行完成第三方分发审核。
@@ -77,7 +78,12 @@
 
 ### 1.3 Windows Full（G04、T18、T28、T55、T56）
 
-[开发构建](../desktop/README.md)沿用 1.1 的固定版本和顺序。补丁 0002 名称保留历史上的 Linux 标识，
+[开发构建](../desktop/README.md)按 [ADR-0049](adr/0049-windows-full-1066-setup.md) 固定
+`tailscale.com@v1.106.6`，模块摘要为 `h1:B74p2QKw74hoeP8ZMTW33+xxdfD81ZA6IQrC5pWStM4=`。
+Windows 应用 0001 至 0003，同机候选再应用 0004。所有 Windows Full 构建最后应用
+[0005](../upstream/tailscale/0005-windows-full-revision.patch)，将本机快照标记为该版本的真实提交。
+Windows 采集器使用独立的临时模块清单，原共享模块仍为 1.106.4。优先升级接收端以兼容旧队列。
+补丁 0002 名称保留历史上的 Linux 标识，
 同一个 `observer_full` 只读接口用于两个系统。桌面单独维护 Go 及 npm 锁文件，不修改上游 GUI。
 [本机路径统计](adr/0028-desktop-observed-paths.md)和[独立监控开关](adr/0029-windows-desktop-monitor.md)
 沿用现有状态接口和私网采集程序，没有增加核心补丁或控制平面权限。
