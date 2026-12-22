@@ -1,0 +1,53 @@
+diff --git a/wgengine/netstack/netstack.go b/wgengine/netstack/netstack.go
+--- a/wgengine/netstack/netstack.go
++++ b/wgengine/netstack/netstack.go
+@@ -2340,6 +2340,8 @@ func (ns *Impl) ExpVar() expvar.Var {
+ 		{"forward_max_in_flight_drop", tcpStats.ForwardMaxInFlightDrop},
+ 	}
+ 	for _, metric := range tcpMetrics {
++		// This module uses Go 1.20 loop semantics. Bind each lab getter independently.
++		metric := metric
+ 		m.Set("counter_tcp_"+metric.name, expvar.Func(func() any {
+ 			return readStatCounter(metric.field)
+ 		}))
+diff --git a/wgengine/netstack/observer_lab_test.go b/wgengine/netstack/observer_lab_test.go
+new file mode 100644
+--- /dev/null
++++ b/wgengine/netstack/observer_lab_test.go
+@@ -0,0 +1,36 @@
++//go:build integration && with_gvisor && ts_omit_logtail
++
++package netstack
++
++import (
++	"expvar"
++	"testing"
++
++	"github.com/metacubex/gvisor/pkg/tcpip/stack"
++)
++
++// No operating system sockets, control plane or packet contents.
++func TestObserverLabTCPCounterBindings(t *testing.T) {
++	ns := &Impl{ipstack: stack.New(stack.Options{})}
++	t.Cleanup(ns.ipstack.Destroy)
++	stats := ns.ipstack.Stats().TCP
++	m := ns.ExpVar().(interface{ Get(string) expvar.Var })
++	sent := m.Get("counter_tcp_segments_sent").(expvar.Func)
++	received := m.Get("counter_tcp_valid_segments_received").(expvar.Func)
++	retries := m.Get("counter_tcp_retransmits").(expvar.Func)
++	check := func(tx, rx, retrans int64) {
++		t.Helper()
++		if sent() != tx || received() != rx || retries() != retrans {
++			t.Fatalf("unexpected TCP fields tx=%d rx=%d retrans=%d", sent(), received(), retries())
++		}
++	}
++	check(0, 0, 0)
++	stats.SegmentsSent.IncrementBy(11)
++	check(11, 0, 0)
++	stats.ValidSegmentsReceived.IncrementBy(7)
++	check(11, 7, 0)
++	stats.Retransmits.IncrementBy(3)
++	check(11, 7, 3)
++	stats.ForwardMaxInFlightDrop.IncrementBy(17)
++	check(11, 7, 3)
++}

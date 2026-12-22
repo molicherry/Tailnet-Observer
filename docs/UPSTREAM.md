@@ -1,0 +1,122 @@
+# UPSTREAM.md — 上游补丁链、固定版本与合规矩阵
+
+> Phase 3A 和 3C 共用官方核心的两条补丁。Phase 3B 使用独立的 MetaCubeX、Mihomo 补丁链。
+>
+> 权威依据：[PRD.md](../PRD.md)（`T27`、`T41`、`T55`、`T56`；第 7.5、11.4 节）
+
+---
+
+## 1. 四条独立上游补丁链
+
+严禁长期混合修改上游源码；所有针对上游的最小观测钩子与集成补丁均按对应仓库独立维护在 `upstream/` 下：
+
+| 补丁轨 | 上游仓库 | 用途 | 固定 Commit（Phase 0 冻结） |
+|---|---|---|---|
+| `upstream/tailscale` | `github.com/tailscale/tailscale` | Linux Full 系统核心与 `derper`/同 revision 验证 `tailscaled` | `v1.106.4` (`495fc46e0376ace00c2c941cafd9d43a7be01e73`) |
+| `upstream/tailscale` | [官方 v1.106.6](https://github.com/tailscale/tailscale/releases/tag/v1.106.6) | Windows Full 核心、CLI、桌面及采集器 | `v1.106.6` (`bd219a1824803eebe7d61aa7454d94c684f2d22d`) |
+| `upstream/metacubex-tailscale` | `github.com/metacubex/tailscale` | Mihomo 内置 `tsnet` 的最小路径与流量计数钩子 | `v0.0.0-20260821153257-ff0ecd818181` (`ff0ecd81818198276db45f60d6912b4ef518fac4`) |
+| `upstream/mihomo` | `github.com/MetaCubeX/mihomo` | `Agent Embedded` 订阅配置、生命周期、受限 Tailscale TCP 回环入站、引导、上报、探测及临时出站重载（`0001` 至 `0009`，见 [ADR-0002](adr/0002-tailscale-inbound-forwarding.md)、[ADR-0023](adr/0023-embedded-private-writer.md) 和 [ADR-0043](adr/0043-ephemeral-outbound-reload.md)） | `v1.19.34` (`0455d0d28c4526937380505153e65a843d8612e8`) |
+| `upstream/flclash` | `github.com/chen08209/FlClash` | 仅必要非 UI 构建与内核配置传递集成（**严禁改动 Flutter UI**） | `v0.9.5` (`deba70d80d2af509171f9c6465de9d14719f0399`; `core/Clash.Meta` @ `fea29264f541cba170bb8b7dda84697aa1dbcc3b`) |
+| 驱动预编译二进制 | [Wintun](https://www.wintun.net/) | Windows Full 只接受固定架构、大小与摘要的上游原版，另核验系统信任 | `0.14.1`，发行前另核对驱动合规、吊销与实机加载 |
+
+---
+
+### 1.1 Linux Full 补丁顺序（G01、T18、T23、T24、T26、T27）
+
+[构建器](../scripts/build-linux-full/main.go) 核对 `tailscale.com@v1.106.4` 的 Go 模块内容摘要，
+在一次性目录依次检查并应用 [0001](../upstream/tailscale/0001-magicsock-observer-hooks.patch) 和
+[0002](../upstream/tailscale/0002-linux-full-localapi.patch)，再应用
+[0003](../upstream/tailscale/0003-windows-isolated-migration.patch)。0001 计数 MagicSock 收发，
+0002 增加按实例隔离的选路日志，只有 `observer_full` 构建才注册本机只读投影。
+0003 的独立状态路径仅由 Windows 重登候选启用，普通安装与 Linux 保持原行为。
+按 [ADR-0048](adr/0048-windows-preserve-identity.md)，仅显式构建同机候选时追加
+[0004](../upstream/tailscale/0004-windows-preserve-identity.patch) 和 `observer_preserve` 标签。
+它核对原服务与工作进程、受限文件、交接记录和原启动配置。只调用匹配的已有存储提供程序，
+不导入旧用户配置、不转换 TPM 格式，不在失败后创建空状态。文件更新只替换仍存在的目标。
+1.104.7 和 1.106.4 作为 Windows [独立读写对照](TESTING.md#同机保留身份的隔离验证)。
+不向 MetaCubeX、Mihomo 或 FlClash 补丁链传播。更新上游时须同步核对真实 revision、模块摘要、
+构建版本、协议允许列表及测试。重放和退回步骤见 [Phase 3A](PHASE3A-FULL.md)。
+开发包附上游许可、专利声明、Go 许可和组件清单，正式发行前须另行完成第三方分发审核。
+
+[原版迁移工具](adr/0022-linux-full-migration.md)在 T22、T30、T42 的兼容性检查中使用同一上游的
+`cmd/tailscaled/tailscaled.service` 文件摘要和默认参数。构建时从已校验的源码生成摘要并写入 `BUILD.txt`。
+更新版本时须一起复查服务模板、稳定版本范围、状态封装、启动参数、LocalAPI 字段和回退用例。
+不要只更新版本号或放宽不兼容检查。
+
+### 1.2 Embedded 补丁顺序（G02、G03、T31–T45、T73、T81）
+
+在两个固定模块的独立临时副本上，从根目录执行 `go run -mod=readonly ./scripts/build-embedded`。
+[构建器](../scripts/build-embedded/main.go)核对模块名、版本和内容摘要，并逐个预检后应用。
+
+1. MetaCubeX Tailscale 先应用原 0001，再应用 [0002](../upstream/metacubex-tailscale/0002-embedded-journal.patch)，追加有界选路记录、对端世代和可读计数。
+   [T81 隔离实验](PHASE3B-EMBEDDED.md#隔离环境复核入站和重载)的 `inbound.test` 另用
+   [仅测试的 0003](../upstream/metacubex-tailscale/lab/0003-tcp-counter-bindings.patch)
+   校正 TCP 统计读取并运行独立性自检。常规补丁链、参考程序、移动端与交付物均不使用此补丁。
+2. Mihomo 先应用 0001 生命周期和 0002 入站，再应用 [0003](../upstream/mihomo/0003-embedded-private-writer.patch)，接入被动私网写入端和 [Observer 适配包](../integrations/embedded/writer.go)。
+   [0004](../upstream/mihomo/0004-inbound-lifecycle.patch) 在全部规则监听成功后才转发，按双向活动判断空闲。启动失败或取消会收回监听。
+   [0005](../upstream/mihomo/0005-inbound-profile-handoff.patch) 在完整配置应用时交接符合
+   [ADR-0035](adr/0035-inbound-profile-handoff.md) 条件的显式入站。只在适配器、配置解析及执行器中管理所有权。
+   两个固定核心重放同一补丁，单独构造、动态提供者和冷启动的验证范围另列。
+   [0006](../upstream/mihomo/0006-synchronize-log-level.patch) 按 D04、T40、T45、T81 修复配置重载
+   与后台日志读取之间的竞态。两条构建路径都检查日志级别和过滤行为。Sing 传入的完整消息
+   按文本输出，保留其中的百分号。现有订阅分发和配置字段保持不变。
+   [0007](../upstream/mihomo/0007-embedded-enrollment-and-probes.patch) 接入独立凭据、当前出站的
+   Disco Ping 及宿主保护接口。见 [Embedded 说明](PHASE3B-EMBEDDED.md)。
+   [0008](../upstream/mihomo/0008-embedded-sample-clock.patch) 为同进程选路记录保留计算年龄时的
+   时钟读数，供合并主动探测使用。该值不进入上报协议，见 [ADR-0040](adr/0040-embedded-sample-clock.md)。
+   [0009](../upstream/mihomo/0009-ephemeral-profile-handoff.patch) 将同一临时出站的归属交给新配置。
+   即使没有入站，旧配置释放时也不能注销已交接的临时节点，见 [ADR-0043](adr/0043-ephemeral-outbound-reload.md)。
+   仅在临时模块增加两条本地替换。Go 模块和校验和增量随 0003 固定。禁止将官方核心混入该分支。
+3. FlClash 以 [0001](../upstream/flclash/0001-embedded-core-dependencies.patch) 单独维护外层核心的依赖锁。
+   [0002](../upstream/flclash/0002-protected-observer-network.patch) 从当前 Go 宿主取得底层 DNS 与
+   连接保护回执，供显式授权的 Embedded 备用投递使用。
+   `go run -mod=readonly ./scripts/build-embedded -flclash` 核验固定提交的
+   `github.com/chen08209/FlClash/core@v0.0.0-20261126075533-deba70d80d2a` 和
+   `github.com/chen08209/Clash.Meta@v1.11.9-0.20261121052809-fea29264f541`。
+   保留其原始子模块并重放步骤 2，依赖在临时主模块内绑定。未改 Flutter UI。
+   适配包交叉编译与真机、AAR、APK 证据分开，详见[验证说明](PHASE3B-EMBEDDED.md)。
+
+### 1.3 Windows Full（G04、T18、T28、T55、T56）
+
+[开发构建](../desktop/README.md)按 [ADR-0049](adr/0049-windows-full-1066-setup.md) 固定
+`tailscale.com@v1.106.6`，模块摘要为 `h1:B74p2QKw74hoeP8ZMTW33+xxdfD81ZA6IQrC5pWStM4=`。
+Windows 应用 0001 至 0003，同机候选再应用 0004。所有 Windows Full 构建最后应用
+[0005](../upstream/tailscale/0005-windows-full-revision.patch)，将本机快照标记为该版本的真实提交。
+Windows 采集器使用独立的临时模块清单，原共享模块仍为 1.106.4。优先升级接收端以兼容旧队列。
+补丁 0002 名称保留历史上的 Linux 标识，
+同一个 `observer_full` 只读接口用于两个系统。桌面单独维护 Go 及 npm 锁文件，不修改上游 GUI。
+[本机路径统计](adr/0028-desktop-observed-paths.md)和[独立监控开关](adr/0029-windows-desktop-monitor.md)
+沿用现有状态接口和私网采集程序，没有增加核心补丁或控制平面权限。
+[Wintun 原始压缩包](https://www.wintun.net/builds/wintun-0.14.1.zip)的 SHA-256 为
+`07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51`。
+Windows x64 离线测试安装器和[单独构建的迁移候选](../deploy/full/WINDOWS-MIGRATION.md)使用其中的 amd64 DLL 与许可。开发目录、交叉编译和
+CI 不从本机已安装的 VPN 提取驱动。更新时须同步审查[驱动检查](../internal/windowsfull/trust_windows.go)、
+[打包规则](../scripts/internal/winmsi/package_windows.go)和 [G04 证据](../test/phase0/g04-windows-full/REPORT.md)。
+
+## 2. 开源许可证与分发义务核对（`T55`, `T56`）
+
+- **主项目与 SDK**：`pkg/sdk` 建议采用 MIT（与目标上游兼容），主仓库许可建议 MIT 或 Apache-2.0（最终由项目负责人确认后发布 `LICENSE`）。
+- **Tailscale 上游（BSD-3-Clause）**：保留原始版权、许可与 `NOTICE` 声明，不得暗示为 Tailscale 官方发行。
+- **Mihomo / FlClash（GPL-3.0）**：衍生二进制与 `FlClash-Observer-arm64.apk` 必须按对应 GPL 义务同步公开对应修改源码、补丁、构建脚本与许可证声明。
+- **Windows Wintun（`wintun.dll`）**：核对 Wintun 分发许可条款；Windows 应用层可执行文件允许未签名发布，但必须同步交付可独立验证的签名发布清单、可信公钥与 SHA-256 校验和。
+
+---
+
+## 3. 安全更新跟踪与补丁重放流程（`T27`, `T41`）
+
+1. **跟踪与评估**：定期比对上述 4 条上游安全公告（对应 `SECURITY.md` 的 24 小时评估 / 7 天修复目标）；
+2. **重放与回归**：在独立分支重放最小观测补丁，执行对应上游兼容矩阵测试（`G01–G03`、`AT01`、`AT08`、`AT09`、`AT28`）；
+3. **版本升级安全**：发布新版本必须保留可恢复的旧状态或明确的不兼容提示，禁止静默降级状态目录。
+
+---
+
+## 4. 仓库边界与分仓演进策略
+
+本项目采用**「1 个自研主仓库 + 按需拆分的第三方上游 Fork 仓库」**策略，避免把纯自研 Go 组件强行拆分导致跨仓协议协调成本失控，同时确保 GPL-3.0 上游合规与异构构建隔离：
+
+| 仓库归属 | 包含内容 | 分仓原则与阶段 |
+|---|---|---|
+| **主仓库（`Tailnet-Observer`）** | 全部 6 个自研 Go 组件（`server`、`agent-lite`、`agent-full`、`derp-manager`、`derp-runner`、`cli`）、`pkg/protocol`、`pkg/sdk`、`web/`（Vue 3）、`desktop/`（Windows Wails） | **始终保留在主仓库，不拆仓**（共享强协同协议与 [test/arch/boundary_test.go](../test/arch/boundary_test.go) 编译期边界守卫，运行期各自独立部署） |
+| **建议独立 Fork 仓库（2 个）** | 1. **`mihomo-observer`**（基于 `MetaCubeX/mihomo`，GPL-3.0）<br>2. **`FlClash-Observer`**（基于 `chen08209/FlClash`，GPL-3.0，Flutter/Android NDK/Gradle） | Phase 0–2 暂在 `upstream/` 维护原型补丁；**进入 Phase 3B 公开发布前拆为独立公开 Fork 仓库**（自然满足 GPL 源码公开义务与上游 rebase 节奏），主仓锁定其固定 commit 并在总 Release 汇总下载入口 |
+| **条件性 Fork（2 个）** | 3. **`tailscale`**（基于官方 `tailscale/tailscale`，BSD-3-Clause）<br>4. **`metacubex-tailscale`**（基于 MetaCubeX 分支，BSD-3-Clause） | **默认以轻量 `.patch` 补丁轨形式保留在主仓 `upstream/`**；仅当后续需要长期高频同步上游并携带大量补丁时，再拆出独立 Fork 仓库 |
+

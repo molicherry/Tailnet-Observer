@@ -1,0 +1,1702 @@
+diff --git a/adapter/outbound/tailscale.go b/adapter/outbound/tailscale.go
+index 2d487da..2b4ba9b 100644
+--- a/adapter/outbound/tailscale.go
++++ b/adapter/outbound/tailscale.go
+@@ -49,17 +49,19 @@ type Tailscale struct {
+ 	serverStarted bool
+ 
+ 	unregisterDNSResolver func()
++	observer              *tailscaleObserverRuntime
+ }
+ 
+ type TailscaleOption struct {
+ 	BasicOption
+-	Name       string `proxy:"name"`
+-	Hostname   string `proxy:"hostname,omitempty"`
+-	AuthKey    string `proxy:"auth-key,omitempty"`
+-	ControlURL string `proxy:"control-url,omitempty"`
+-	StateDir   string `proxy:"state-dir,omitempty"`
+-	Ephemeral  bool   `proxy:"ephemeral,omitempty"`
+-	UDP        bool   `proxy:"udp,omitempty"`
++	Name       string                   `proxy:"name"`
++	Hostname   string                   `proxy:"hostname,omitempty"`
++	AuthKey    string                   `proxy:"auth-key,omitempty"`
++	ControlURL string                   `proxy:"control-url,omitempty"`
++	StateDir   string                   `proxy:"state-dir,omitempty"`
++	Ephemeral  bool                     `proxy:"ephemeral,omitempty"`
++	UDP        bool                     `proxy:"udp,omitempty"`
++	Observer   *TailscaleObserverOption `proxy:"observer,omitempty"`
+ 
+ 	AcceptRoutes           *bool  `proxy:"accept-routes,omitempty"`
+ 	ExitNode               string `proxy:"exit-node,omitempty"`
+@@ -115,6 +117,9 @@ func NewTailscale(option TailscaleOption) (*Tailscale, error) {
+ 	if _, err := buildTailscaleMaskedPrefs(option); err != nil {
+ 		return nil, err
+ 	}
++	if err := option.Observer.Validate(); err != nil {
++		return nil, err
++	}
+ 	if option.StateDir == "" {
+ 		option.StateDir = "tailscale"
+ 	}
+@@ -143,33 +148,37 @@ func NewTailscale(option TailscaleOption) (*Tailscale, error) {
+ 		ctx:           ctx,
+ 		cancel:        cancel,
+ 		backendInitCh: make(chan struct{}),
++		observer:      newTailscaleObserverRuntime(option),
+ 	}
+ 	outbound.dialer = option.NewDialer(outbound.DialOptions())
++	systemDialer := func(ctx context.Context, network, address string) (net.Conn, error) {
++		log.Debugln("[Tailscale](%s) SystemDialer: start dial %s %s", option.Name, network, address)
++		conn, err := outbound.dialer.DialContext(ctx, network, address)
++		log.Debugln("[Tailscale](%s) SystemDialer: finish dial %s %s, err: %v", option.Name, network, address, err)
++		return conn, err
++	}
++	systemPacketListener := func(ctx context.Context, network, address string) (net.PacketConn, error) {
++		log.Debugln("[Tailscale](%s) SystemPacketListener: start listen %s %s", option.Name, network, address)
++		pc, err := outbound.dialer.ListenPacket(ctx, network, address, netip.AddrPort{})
++		log.Debugln("[Tailscale](%s) SystemPacketListener: finish listen %s %s, err: %v", option.Name, network, address, err)
++		return pc, err
++	}
++	lookupHook := func(ctx context.Context, host string) ([]netip.Addr, error) {
++		log.Debugln("[Tailscale](%s) LookupHook: start lookup %s", option.Name, host)
++		ips, err := resolver.LookupIPWithResolver(ctx, host, resolver.ProxyServerHostResolver)
++		log.Debugln("[Tailscale](%s) LookupHook: finish lookup %s, ips: %v, err: %v", option.Name, host, ips, err)
++		return ips, err
++	}
+ 	outbound.server = &tsnet.Server{
+-		Dir:        option.StateDir,
+-		Hostname:   option.Hostname,
+-		AuthKey:    option.AuthKey,
+-		ControlURL: option.ControlURL,
+-		Ephemeral:  option.Ephemeral,
+-		SystemDialer: func(ctx context.Context, network, address string) (net.Conn, error) {
+-			log.Debugln("[Tailscale](%s) SystemDialer: start dial %s %s", option.Name, network, address)
+-			conn, err := outbound.dialer.DialContext(ctx, network, address)
+-			log.Debugln("[Tailscale](%s) SystemDialer: finish dial %s %s, err: %v", option.Name, network, address, err)
+-			return conn, err
+-		},
+-		SystemPacketListener: func(ctx context.Context, network, address string) (net.PacketConn, error) {
+-			log.Debugln("[Tailscale](%s) SystemPacketListener: start listen %s %s", option.Name, network, address)
+-			pc, err := outbound.dialer.ListenPacket(ctx, network, address, netip.AddrPort{})
+-			log.Debugln("[Tailscale](%s) SystemPacketListener: finish listen %s %s, err: %v", option.Name, network, address, err)
+-			return pc, err
+-		},
+-		ExtraRootCAs: ca.GetCertPool(),
+-		LookupHook: func(ctx context.Context, host string) ([]netip.Addr, error) {
+-			log.Debugln("[Tailscale](%s) LookupHook: start lookup %s", option.Name, host)
+-			ips, err := resolver.LookupIPWithResolver(ctx, host, resolver.ProxyServerHostResolver)
+-			log.Debugln("[Tailscale](%s) LookupHook: finish lookup %s, ips: %v, err: %v", option.Name, host, ips, err)
+-			return ips, err
+-		},
++		Dir:                  option.StateDir,
++		Hostname:             option.Hostname,
++		AuthKey:              option.AuthKey,
++		ControlURL:           option.ControlURL,
++		Ephemeral:            option.Ephemeral,
++		SystemDialer:         outbound.observer.wrapSystemDialer(systemDialer),
++		SystemPacketListener: outbound.observer.wrapSystemPacketListener(systemPacketListener),
++		ExtraRootCAs:         ca.GetCertPool(),
++		LookupHook:           outbound.observer.wrapLookupHook(lookupHook),
+ 		UserLogf: func(format string, args ...any) {
+ 			log.Infoln("[Tailscale](%s) %s", option.Name, fmt.Sprintf(format, args...))
+ 		},
+@@ -191,6 +200,9 @@ func (t *Tailscale) start() error {
+ 			return
+ 		}
+ 		t.serverStarted = true
++		if t.observer != nil {
++			t.observer.startServer(t.ctx, t.server)
++		}
+ 		ctx, cancel := context.WithTimeout(t.ctx, 30*time.Second)
+ 		defer cancel()
+ 		if err := t.applyPrefs(ctx); err != nil {
+@@ -472,6 +484,9 @@ func (t *Tailscale) Close() error {
+ 	t.startOnce.Do(func() {
+ 		t.startErr = errors.New("tailscale outbound closed")
+ 	})
++	if t.observer != nil {
++		t.observer.stop()
++	}
+ 	if t.server != nil && t.serverStarted { // tsnet.Server.Close() must not be called before or concurrently with Start.
+ 		return t.server.Close()
+ 	}
+diff --git a/adapter/outbound/tailscale_observer.go b/adapter/outbound/tailscale_observer.go
+new file mode 100644
+index 0000000..8bed7d5
+--- /dev/null
++++ b/adapter/outbound/tailscale_observer.go
+@@ -0,0 +1,870 @@
++//go:build with_gvisor && !no_tailscale
++
++package outbound
++
++import (
++	"context"
++	"crypto/sha256"
++	"encoding/hex"
++	"errors"
++	"fmt"
++	"net"
++	"net/netip"
++	"net/url"
++	"path/filepath"
++	"regexp"
++	"strings"
++	"sync"
++	"time"
++
++	"github.com/metacubex/tailscale/tsnet"
++	"github.com/metacubex/tailscale/wgengine/magicsock"
++)
++
++// TailscaleObserverOption configures optional non-intrusive Tailnet-Observer
++// telemetry on a Mihomo tailscale outbound (`PRD 7.5`, G02).
++type TailscaleObserverOption struct {
++	Enabled               bool   `proxy:"enabled,omitempty"`
++	Server                string `proxy:"server,omitempty"`
++	ServerNodeID          string `proxy:"server-node-id,omitempty"`
++	ServerTailnetIP       string `proxy:"server-tailnet-ip,omitempty"`
++	Token                 string `proxy:"token,omitempty"`
++	BootstrapToken        string `proxy:"bootstrap-token,omitempty"`
++	TokenRef              string `proxy:"token-ref,omitempty"`
++	Mode                  string `proxy:"mode,omitempty"`
++	Transport             string `proxy:"transport,omitempty"`
++	PublicBackupURL       string `proxy:"public-backup-url,omitempty"`
++	PublicFallbackEnabled bool   `proxy:"public-fallback-enabled,omitempty"`
++	PublicFallbackURL     string `proxy:"public-fallback-url,omitempty"`
++	MobileBatteryAdaptive *bool  `proxy:"mobile-battery-adaptive,omitempty"`
++}
++
++func (o *TailscaleObserverOption) credentialKind() string {
++	if o == nil {
++		return "none"
++	}
++	if strings.TrimSpace(o.Token) != "" {
++		return "token"
++	}
++	if strings.TrimSpace(o.BootstrapToken) != "" {
++		return "bootstrap_token"
++	}
++	if strings.TrimSpace(o.TokenRef) != "" {
++		return "token_ref"
++	}
++	return "none"
++}
++
++func (o *TailscaleObserverOption) effectiveBackupURL() string {
++	if o == nil {
++		return ""
++	}
++	if s := strings.TrimSpace(o.PublicBackupURL); s != "" {
++		return s
++	}
++	return strings.TrimSpace(o.PublicFallbackURL)
++}
++
++func hasSensitiveURLQuery(u *url.URL) bool {
++	if u == nil {
++		return false
++	}
++	if u.RawQuery == "" {
++		return false
++	}
++	q := u.Query()
++	for k := range q {
++		lk := strings.ToLower(k)
++		switch lk {
++		case "token", "bootstrap_token", "bootstrap-token", "auth", "auth_key", "authkey", "key", "secret", "password", "passwd", "api_key", "apikey":
++			return true
++		}
++	}
++	return false
++}
++
++func redactObserverURL(raw string) string {
++	raw = strings.TrimSpace(raw)
++	if raw == "" {
++		return ""
++	}
++	u, err := url.Parse(raw)
++	if err != nil {
++		return "<invalid-url-redacted>"
++	}
++	u.User = nil
++	u.RawQuery = ""
++	u.ForceQuery = false
++	u.Fragment = ""
++	return u.String()
++}
++
++var (
++	tailnetCGNATPrefix = netip.MustParsePrefix("100.64.0.0/10")
++	tailnetULAPrefix   = netip.MustParsePrefix("fd7a:115c:a1e0::/48")
++	fakeIPPrefix       = netip.MustParsePrefix("198.18.0.0/15")
++)
++
++func isTailnetIP(addr netip.Addr) bool {
++	addr = addr.Unmap()
++	return tailnetCGNATPrefix.Contains(addr) || tailnetULAPrefix.Contains(addr)
++}
++
++// Validate verifies TailscaleObserverOption invariants without leaking credentials in errors.
++func (o *TailscaleObserverOption) Validate() error {
++	if o == nil {
++		return nil
++	}
++
++	credCount := 0
++	if strings.TrimSpace(o.Token) != "" {
++		credCount++
++	}
++	if strings.TrimSpace(o.BootstrapToken) != "" {
++		credCount++
++	}
++	if strings.TrimSpace(o.TokenRef) != "" {
++		credCount++
++	}
++	if credCount > 1 {
++		return errors.New("observer: token, bootstrap_token, and token_ref are mutually exclusive")
++	}
++
++	var parsedTailnetIP netip.Addr
++	if ipStr := strings.TrimSpace(o.ServerTailnetIP); ipStr != "" {
++		ip, err := netip.ParseAddr(ipStr)
++		if err != nil || !ip.IsValid() {
++			return errors.New("observer: invalid server_tailnet_ip")
++		}
++		ip = ip.Unmap()
++		if fakeIPPrefix.Contains(ip) {
++			return errors.New("observer: server_tailnet_ip must not be a FakeIP address")
++		}
++		if !isTailnetIP(ip) {
++			return errors.New("observer: server_tailnet_ip must be a Tailnet address")
++		}
++		parsedTailnetIP = ip
++	}
++
++	if o.PublicBackupURL != "" && o.PublicFallbackURL != "" &&
++		strings.TrimSpace(o.PublicBackupURL) != strings.TrimSpace(o.PublicFallbackURL) {
++		return errors.New("observer: public_backup_url conflicts with public_fallback_url")
++	}
++
++	if !o.Enabled {
++		return nil
++	}
++
++	serverRaw := strings.TrimSpace(o.Server)
++	if serverRaw == "" {
++		return errors.New("observer: server is required when enabled")
++	}
++	su, err := url.Parse(serverRaw)
++	if err != nil {
++		return errors.New("observer: invalid server URL")
++	}
++	if su.Scheme != "http" && su.Scheme != "https" {
++		return fmt.Errorf("observer: unsupported server scheme %q (must be http or https)", su.Scheme)
++	}
++	if su.Host == "" {
++		return errors.New("observer: server URL must include host")
++	}
++	if su.User != nil || hasSensitiveURLQuery(su) {
++		return errors.New("observer: server URL must not contain embedded credentials or query secrets")
++	}
++
++	if parsedTailnetIP.IsValid() && su.Scheme == "http" {
++		if hostIP, err := netip.ParseAddr(su.Hostname()); err == nil && hostIP.Unmap() != parsedTailnetIP.Unmap() {
++			return errors.New("observer: scheme A server IP conflicts with server_tailnet_ip")
++		}
++	}
++
++	switch strings.ToLower(strings.TrimSpace(o.Mode)) {
++	case "", "adaptive", "passive", "active":
++	default:
++		return fmt.Errorf("observer: unsupported mode %q", o.Mode)
++	}
++
++	switch strings.ToLower(strings.TrimSpace(o.Transport)) {
++	case "", "tailnet":
++	default:
++		return fmt.Errorf("observer: unsupported transport %q (must be tailnet)", o.Transport)
++	}
++
++	if backupRaw := o.effectiveBackupURL(); backupRaw != "" {
++		bu, err := url.Parse(backupRaw)
++		if err != nil || bu.Scheme != "https" || bu.Host == "" || bu.User != nil || hasSensitiveURLQuery(bu) {
++			return errors.New("observer: public backup URL must be an https URL without embedded credentials")
++		}
++	}
++
++	return nil
++}
++
++// RedactedSummary returns a credential-free diagnostic summary of o (`T40`).
++func (o *TailscaleObserverOption) RedactedSummary() string {
++	if o == nil {
++		return "enabled=false"
++	}
++	mode := strings.TrimSpace(o.Mode)
++	if mode == "" {
++		mode = "adaptive"
++	}
++	transport := strings.TrimSpace(o.Transport)
++	if transport == "" {
++		transport = "tailnet"
++	}
++	cred := o.credentialKind()
++	if cred != "none" {
++		cred += "(redacted)"
++	}
++	return fmt.Sprintf(
++		"enabled=%t mode=%s transport=%s server=%s server_node_id=%s server_tailnet_ip=%s credential=%s public_backup=%s",
++		o.Enabled,
++		mode,
++		transport,
++		redactObserverURL(o.Server),
++		strings.TrimSpace(o.ServerNodeID),
++		strings.TrimSpace(o.ServerTailnetIP),
++		cred,
++		redactObserverURL(o.effectiveBackupURL()),
++	)
++}
++
++// String implements fmt.Stringer with strict secret redaction (`T40`).
++func (o TailscaleObserverOption) String() string {
++	return o.RedactedSummary()
++}
++
++// RedactedTailscaleOptionSummary formats TailscaleOption without AuthKey or Observer secrets (`T40`).
++func RedactedTailscaleOptionSummary(opt TailscaleOption) string {
++	authPresent := strings.TrimSpace(opt.AuthKey) != ""
++	return fmt.Sprintf(
++		"name=%s hostname=%s state_dir=%s auth_key_set=%t observer={%s}",
++		opt.Name,
++		opt.Hostname,
++		canonicalObserverStateDir(opt.StateDir),
++		authPresent,
++		opt.Observer.RedactedSummary(),
++	)
++}
++
++func canonicalObserverStateDir(stateDir string) string {
++	clean := filepath.Clean(strings.TrimSpace(stateDir))
++	if clean == "" || clean == "." {
++		return ""
++	}
++	if abs, err := filepath.Abs(clean); err == nil {
++		clean = abs
++	}
++	if resolved, err := filepath.EvalSymlinks(clean); err == nil {
++		clean = resolved
++	}
++	return clean
++}
++
++// ObserverIdentityKey derives the canonical deduplication key shared by outbounds
++// bound to the same tsnet StateDir and Tailscale NodeKey (`T35`, `AT08`).
++func ObserverIdentityKey(canonicalStateDir, nodeKey string) string {
++	canon := canonicalObserverStateDir(canonicalStateDir)
++	nk := strings.TrimSpace(nodeKey)
++	sum := sha256.Sum256([]byte("tailnet-observer:identity:v1\x00" + canon + "\x00" + nk))
++	return hex.EncodeToString(sum[:16])
++}
++
++// UnderlayEvidenceKind identifies the underlay hook event recorded by tailscaleUnderlayEvidence.
++type UnderlayEvidenceKind string
++
++const (
++	UnderlayEvidenceDial         UnderlayEvidenceKind = "dial"
++	UnderlayEvidenceListenPacket UnderlayEvidenceKind = "listen_packet"
++	UnderlayEvidenceLookup       UnderlayEvidenceKind = "lookup"
++)
++
++// UnderlayEvidenceRecord captures a read-only, non-blocking underlay dial/packet/lookup observation (`T34`).
++type UnderlayEvidenceRecord struct {
++	Kind               UnderlayEvidenceKind
++	Network            string
++	Target             string
++	DialerProxy        string
++	ResultCount        int
++	Success            bool
++	ErrSummary         string
++	DurationNs         int64
++	ObservedAtUnixNano int64
++}
++
++const maxUnderlayEvidenceRecords = 64
++
++type tailscaleUnderlayEvidence struct {
++	dialerProxy string
++	mu          sync.Mutex
++	records     [maxUnderlayEvidenceRecords]UnderlayEvidenceRecord
++	next        int
++	count       int
++}
++
++func newTailscaleUnderlayEvidence(dialerProxy string) *tailscaleUnderlayEvidence {
++	return &tailscaleUnderlayEvidence{dialerProxy: dialerProxy}
++}
++
++func (e *tailscaleUnderlayEvidence) record(rec UnderlayEvidenceRecord) {
++	if e == nil {
++		return
++	}
++	e.mu.Lock()
++	e.records[e.next] = rec
++	e.next = (e.next + 1) % maxUnderlayEvidenceRecords
++	if e.count < maxUnderlayEvidenceRecords {
++		e.count++
++	}
++	e.mu.Unlock()
++}
++
++func (e *tailscaleUnderlayEvidence) Snapshot() []UnderlayEvidenceRecord {
++	if e == nil {
++		return nil
++	}
++	e.mu.Lock()
++	out := make([]UnderlayEvidenceRecord, 0, e.count)
++	start := 0
++	if e.count == maxUnderlayEvidenceRecords {
++		start = e.next
++	}
++	for i := 0; i < e.count; i++ {
++		idx := (start + i) % maxUnderlayEvidenceRecords
++		out = append(out, e.records[idx])
++	}
++	e.mu.Unlock()
++	return out
++}
++
++var (
++	reEvidencePEM          = regexp.MustCompile(`(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----`)
++	reEvidenceTSKey        = regexp.MustCompile(`tskey-[A-Za-z0-9_-]+`)
++	reEvidenceObsToken     = regexp.MustCompile(`\bobs_(?:tok|boot|agent|mgr)_[A-Za-z0-9._~+/=-]+`)
++	reEvidenceBearer       = regexp.MustCompile(`(?i)\bBearer\s+[A-Za-z0-9._~+/=-]+`)
++	reEvidenceURLUserinfo  = regexp.MustCompile(`(https?://)([^/\s:@]+):([^/\s@]+)@`)
++	reEvidenceURLQueryCred = regexp.MustCompile(`(?i)([?&](?:bootstrap_token|bootstrap-token|agent_token|access_token|auth_key|authkey|api_key|apikey|token|auth|secret|password|passwd|key)=)([^&#\s"']+)`)
++	reEvidenceKeyVal       = regexp.MustCompile(`(?i)\b(bootstrap_token|bootstrap-token|agent_token|access_token|auth_key|authkey|api_key|apikey|secret|password|passwd|token)(\s*[:=]\s*)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,"'}\];&#]+)`)
++)
++
++func sanitizeEvidenceError(err error) string {
++	if err == nil {
++		return ""
++	}
++	msg := err.Error()
++	msg = reEvidencePEM.ReplaceAllString(msg, "[REDACTED]")
++	msg = reEvidenceTSKey.ReplaceAllString(msg, "[REDACTED]")
++	msg = reEvidenceObsToken.ReplaceAllString(msg, "[REDACTED]")
++	msg = reEvidenceBearer.ReplaceAllString(msg, "Bearer [REDACTED]")
++	msg = reEvidenceURLUserinfo.ReplaceAllString(msg, "${1}[REDACTED]@")
++	msg = reEvidenceURLQueryCred.ReplaceAllString(msg, "${1}[REDACTED]")
++	msg = reEvidenceKeyVal.ReplaceAllString(msg, "${1}${2}[REDACTED]")
++	if len(msg) > 120 {
++		msg = msg[:120]
++	}
++	return msg
++}
++
++func (e *tailscaleUnderlayEvidence) wrapSystemDialer(fn func(context.Context, string, string) (net.Conn, error)) func(context.Context, string, string) (net.Conn, error) {
++	return func(ctx context.Context, network, address string) (net.Conn, error) {
++		start := time.Now()
++		conn, err := fn(ctx, network, address)
++		e.record(UnderlayEvidenceRecord{
++			Kind:               UnderlayEvidenceDial,
++			Network:            network,
++			Target:             address,
++			DialerProxy:        e.dialerProxy,
++			Success:            err == nil,
++			ErrSummary:         sanitizeEvidenceError(err),
++			DurationNs:         time.Since(start).Nanoseconds(),
++			ObservedAtUnixNano: start.UnixNano(),
++		})
++		return conn, err
++	}
++}
++
++func (e *tailscaleUnderlayEvidence) wrapSystemPacketListener(fn func(context.Context, string, string) (net.PacketConn, error)) func(context.Context, string, string) (net.PacketConn, error) {
++	return func(ctx context.Context, network, address string) (net.PacketConn, error) {
++		start := time.Now()
++		pc, err := fn(ctx, network, address)
++		e.record(UnderlayEvidenceRecord{
++			Kind:               UnderlayEvidenceListenPacket,
++			Network:            network,
++			Target:             address,
++			DialerProxy:        e.dialerProxy,
++			Success:            err == nil,
++			ErrSummary:         sanitizeEvidenceError(err),
++			DurationNs:         time.Since(start).Nanoseconds(),
++			ObservedAtUnixNano: start.UnixNano(),
++		})
++		return pc, err
++	}
++}
++
++func (e *tailscaleUnderlayEvidence) wrapLookupHook(fn func(context.Context, string) ([]netip.Addr, error)) func(context.Context, string) ([]netip.Addr, error) {
++	return func(ctx context.Context, host string) ([]netip.Addr, error) {
++		start := time.Now()
++		ips, err := fn(ctx, host)
++		e.record(UnderlayEvidenceRecord{
++			Kind:               UnderlayEvidenceLookup,
++			Target:             host,
++			DialerProxy:        e.dialerProxy,
++			ResultCount:        len(ips),
++			Success:            err == nil,
++			ErrSummary:         sanitizeEvidenceError(err),
++			DurationNs:         time.Since(start).Nanoseconds(),
++			ObservedAtUnixNano: start.UnixNano(),
++		})
++		return ips, err
++	}
++}
++
++type observerMagicSock interface {
++	SubscribeObserverPathEvents(bufSize int) (*magicsock.ObserverPathSubscription, error)
++	SnapshotObserverPeerTraffic() []magicsock.ObserverPeerTraffic
++}
++
++type observerServerBinding struct {
++	magicSock observerMagicSock
++	nodeKey   string
++}
++
++type observerIdentityEntry struct {
++	owner   *tailscaleObserverRuntime
++	waiters []*tailscaleObserverRuntime
++}
++
++type observerIdentityRegistry struct {
++	mu      sync.Mutex
++	entries map[string]*observerIdentityEntry
++}
++
++var globalObserverIdentities = &observerIdentityRegistry{
++	entries: make(map[string]*observerIdentityEntry),
++}
++
++func (reg *observerIdentityRegistry) acquire(key string, rt *tailscaleObserverRuntime) (isPrimary bool) {
++	reg.mu.Lock()
++	defer reg.mu.Unlock()
++	entry, ok := reg.entries[key]
++	if !ok {
++		entry = &observerIdentityEntry{owner: rt}
++		reg.entries[key] = entry
++		return true
++	}
++	if entry.owner == nil || entry.owner == rt {
++		entry.owner = rt
++		return true
++	}
++	for _, w := range entry.waiters {
++		if w == rt {
++			return false
++		}
++	}
++	entry.waiters = append(entry.waiters, rt)
++	return false
++}
++
++func (reg *observerIdentityRegistry) release(key string, rt *tailscaleObserverRuntime) (promoted *tailscaleObserverRuntime) {
++	reg.mu.Lock()
++	defer reg.mu.Unlock()
++	entry, ok := reg.entries[key]
++	if !ok {
++		return nil
++	}
++	if entry.owner == rt {
++		entry.owner = nil
++		for len(entry.waiters) > 0 {
++			next := entry.waiters[0]
++			entry.waiters = entry.waiters[1:]
++			if next != nil && next != rt {
++				entry.owner = next
++				promoted = next
++				break
++			}
++		}
++	} else if len(entry.waiters) > 0 {
++		filtered := entry.waiters[:0]
++		for _, w := range entry.waiters {
++			if w != nil && w != rt {
++				filtered = append(filtered, w)
++			}
++		}
++		entry.waiters = filtered
++	}
++	if entry.owner == nil && len(entry.waiters) == 0 {
++		delete(reg.entries, key)
++	}
++	return promoted
++}
++
++func (reg *observerIdentityRegistry) count(key string) int {
++	reg.mu.Lock()
++	defer reg.mu.Unlock()
++	entry, ok := reg.entries[key]
++	if !ok {
++		return 0
++	}
++	n := len(entry.waiters)
++	if entry.owner != nil {
++		n++
++	}
++	return n
++}
++
++func defaultServerNodeKeyLookup(ctx context.Context, srv *tsnet.Server) string {
++	if srv == nil {
++		return ""
++	}
++	lc, err := srv.LocalClient()
++	if err != nil || lc == nil {
++		return ""
++	}
++	lookupCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
++	defer cancel()
++	st, err := lc.StatusWithoutPeers(lookupCtx)
++	if err != nil || st == nil || st.Self == nil {
++		return ""
++	}
++	return st.Self.PublicKey.String()
++}
++
++// tailscaleObserverRuntime manages the dormant-until-start lifecycle of the
++// embedded Observer collector on a Tailscale outbound (`PRD 7.5`, `T32`, `T35`, `T38`).
++type tailscaleObserverRuntime struct {
++	enabled        bool
++	stateDir       string
++	option         *TailscaleObserverOption
++	evidence       *tailscaleUnderlayEvidence
++	statusLookupFn func(context.Context, *tsnet.Server) string
++
++	mu               sync.Mutex
++	started          bool
++	closed           bool
++	deduplicated     bool
++	ownsRegistrySlot bool
++	identityKey      string
++	parentCtx        context.Context
++	binding          observerServerBinding
++	cancel           context.CancelFunc
++	sub              *magicsock.ObserverPathSubscription
++	lastEvents       []magicsock.ObserverPathEvent
++	lastTraffic      []magicsock.ObserverPeerTraffic
++	wg               sync.WaitGroup
++}
++
++func newTailscaleObserverRuntime(option TailscaleOption) *tailscaleObserverRuntime {
++	var optCopy *TailscaleObserverOption
++	enabled := false
++	if option.Observer != nil {
++		cp := *option.Observer
++		optCopy = &cp
++		enabled = cp.Enabled
++	}
++	var evidence *tailscaleUnderlayEvidence
++	if enabled {
++		evidence = newTailscaleUnderlayEvidence(option.DialerProxy)
++	}
++	return &tailscaleObserverRuntime{
++		enabled:     enabled,
++		stateDir:    option.StateDir,
++		option:      optCopy,
++		evidence:    evidence,
++		identityKey: ObserverIdentityKey(option.StateDir, ""),
++	}
++}
++
++func (r *tailscaleObserverRuntime) isEnabled() bool {
++	return r != nil && r.enabled
++}
++
++func (r *tailscaleObserverRuntime) isStarted() bool {
++	if r == nil {
++		return false
++	}
++	r.mu.Lock()
++	s := r.started && !r.closed
++	r.mu.Unlock()
++	return s
++}
++
++func (r *tailscaleObserverRuntime) IdentityKey() string {
++	if r == nil {
++		return ""
++	}
++	r.mu.Lock()
++	k := r.identityKey
++	r.mu.Unlock()
++	return k
++}
++
++func (r *tailscaleObserverRuntime) isDeduplicated() bool {
++	if r == nil {
++		return false
++	}
++	r.mu.Lock()
++	d := r.deduplicated
++	r.mu.Unlock()
++	return d
++}
++
++func (r *tailscaleObserverRuntime) wrapSystemDialer(fn func(context.Context, string, string) (net.Conn, error)) func(context.Context, string, string) (net.Conn, error) {
++	if r == nil || !r.enabled || r.evidence == nil {
++		return fn
++	}
++	return r.evidence.wrapSystemDialer(fn)
++}
++
++func (r *tailscaleObserverRuntime) wrapSystemPacketListener(fn func(context.Context, string, string) (net.PacketConn, error)) func(context.Context, string, string) (net.PacketConn, error) {
++	if r == nil || !r.enabled || r.evidence == nil {
++		return fn
++	}
++	return r.evidence.wrapSystemPacketListener(fn)
++}
++
++func (r *tailscaleObserverRuntime) wrapLookupHook(fn func(context.Context, string) ([]netip.Addr, error)) func(context.Context, string) ([]netip.Addr, error) {
++	if r == nil || !r.enabled || r.evidence == nil {
++		return fn
++	}
++	return r.evidence.wrapLookupHook(fn)
++}
++
++// startServer launches asynchronous identity lookup and collector binding without blocking
++// the caller's startOnce/data-path critical section (`D04`, `T26`, `T45`).
++func (r *tailscaleObserverRuntime) startServer(parentCtx context.Context, srv *tsnet.Server) {
++	if r == nil || !r.enabled || srv == nil {
++		return
++	}
++	if parentCtx == nil {
++		parentCtx = context.Background()
++	}
++
++	r.mu.Lock()
++	if r.closed || r.started {
++		r.mu.Unlock()
++		return
++	}
++	ctx, cancel := context.WithCancel(parentCtx)
++	r.started = true
++	r.parentCtx = parentCtx
++	r.cancel = cancel
++	lookupFn := r.statusLookupFn
++	if lookupFn == nil {
++		lookupFn = defaultServerNodeKeyLookup
++	}
++	r.wg.Add(1)
++	r.mu.Unlock()
++
++	go r.bootstrapAndRun(ctx, cancel, srv, lookupFn)
++}
++
++func (r *tailscaleObserverRuntime) bootstrapAndRun(ctx context.Context, cancel context.CancelFunc, srv *tsnet.Server, lookupFn func(context.Context, *tsnet.Server) string) {
++	defer r.wg.Done()
++
++	var ms observerMagicSock
++	if sys := srv.Sys(); sys != nil {
++		if c := sys.MagicSock.Get(); c != nil {
++			ms = c
++		}
++	}
++
++	nodeKey := lookupFn(ctx, srv)
++	if ctx.Err() != nil {
++		return
++	}
++
++	idKey := ObserverIdentityKey(r.stateDir, nodeKey)
++	binding := observerServerBinding{
++		magicSock: ms,
++		nodeKey:   nodeKey,
++	}
++
++	r.mu.Lock()
++	if r.closed || ctx.Err() != nil {
++		r.mu.Unlock()
++		return
++	}
++	r.identityKey = idKey
++	r.binding = binding
++	isPrimary := globalObserverIdentities.acquire(idKey, r)
++	r.ownsRegistrySlot = true
++	if !isPrimary {
++		r.deduplicated = true
++		r.cancel = nil
++		r.mu.Unlock()
++		cancel()
++		return
++	}
++
++	var sub *magicsock.ObserverPathSubscription
++	if ms != nil {
++		if s, err := ms.SubscribeObserverPathEvents(64); err == nil {
++			sub = s
++		}
++	}
++	r.deduplicated = false
++	r.sub = sub
++	r.mu.Unlock()
++
++	r.runCollectorLoop(ctx, ms, sub)
++}
++
++func (r *tailscaleObserverRuntime) startWithBinding(parentCtx context.Context, binding observerServerBinding) {
++	if r == nil || !r.enabled {
++		return
++	}
++	if parentCtx == nil {
++		parentCtx = context.Background()
++	}
++
++	idKey := ObserverIdentityKey(r.stateDir, binding.nodeKey)
++
++	r.mu.Lock()
++	if r.closed || r.started {
++		r.mu.Unlock()
++		return
++	}
++	r.identityKey = idKey
++	r.parentCtx = parentCtx
++	r.binding = binding
++	r.started = true
++	isPrimary := globalObserverIdentities.acquire(idKey, r)
++	r.ownsRegistrySlot = true
++	if !isPrimary {
++		r.deduplicated = true
++		r.mu.Unlock()
++		return
++	}
++
++	var sub *magicsock.ObserverPathSubscription
++	if binding.magicSock != nil {
++		if s, err := binding.magicSock.SubscribeObserverPathEvents(64); err == nil {
++			sub = s
++		}
++	}
++
++	ctx, cancel := context.WithCancel(parentCtx)
++	r.ctxCancelSetLocked(cancel, sub)
++	r.wg.Add(1)
++	r.mu.Unlock()
++
++	go r.runCollector(ctx, binding.magicSock, sub)
++}
++
++func (r *tailscaleObserverRuntime) promoteToPrimary() *tailscaleObserverRuntime {
++	if r == nil {
++		return nil
++	}
++
++	r.mu.Lock()
++	if r.closed || !r.ownsRegistrySlot {
++		idKey := r.identityKey
++		r.mu.Unlock()
++		return globalObserverIdentities.release(idKey, r)
++	}
++
++	parent := r.parentCtx
++	if parent == nil {
++		parent = context.Background()
++	}
++	ms := r.binding.magicSock
++	var sub *magicsock.ObserverPathSubscription
++	if ms != nil {
++		if s, err := ms.SubscribeObserverPathEvents(64); err == nil {
++			sub = s
++		}
++	}
++	ctx, cancel := context.WithCancel(parent)
++	r.deduplicated = false
++	r.ctxCancelSetLocked(cancel, sub)
++	r.wg.Add(1)
++	r.mu.Unlock()
++
++	go r.runCollector(ctx, ms, sub)
++	return nil
++}
++
++func (r *tailscaleObserverRuntime) ctxCancelSetLocked(cancel context.CancelFunc, sub *magicsock.ObserverPathSubscription) {
++	r.cancel = cancel
++	r.sub = sub
++}
++
++func (r *tailscaleObserverRuntime) runCollector(ctx context.Context, ms observerMagicSock, sub *magicsock.ObserverPathSubscription) {
++	defer r.wg.Done()
++	r.runCollectorLoop(ctx, ms, sub)
++}
++
++func (r *tailscaleObserverRuntime) runCollectorLoop(ctx context.Context, ms observerMagicSock, sub *magicsock.ObserverPathSubscription) {
++	defer func() {
++		if sub != nil {
++			sub.Close()
++		}
++	}()
++
++	var eventsCh <-chan magicsock.ObserverPathEvent
++	if sub != nil {
++		eventsCh = sub.Events()
++	}
++
++	ticker := time.NewTicker(15 * time.Second)
++	defer ticker.Stop()
++
++	for {
++		select {
++		case <-ctx.Done():
++			return
++		case ev, ok := <-eventsCh:
++			if !ok {
++				eventsCh = nil
++				continue
++			}
++			r.mu.Lock()
++			if len(r.lastEvents) >= 64 {
++				copy(r.lastEvents, r.lastEvents[1:])
++				r.lastEvents[len(r.lastEvents)-1] = ev
++			} else {
++				r.lastEvents = append(r.lastEvents, ev)
++			}
++			r.mu.Unlock()
++		case <-ticker.C:
++			if ms != nil {
++				snap := ms.SnapshotObserverPeerTraffic()
++				r.mu.Lock()
++				r.lastTraffic = snap
++				r.mu.Unlock()
++			}
++		}
++	}
++}
++
++func (r *tailscaleObserverRuntime) stop() {
++	if r == nil {
++		return
++	}
++	r.mu.Lock()
++	r.closed = true
++	cancel := r.cancel
++	sub := r.sub
++	owns := r.ownsRegistrySlot
++	idKey := r.identityKey
++	r.cancel = nil
++	r.sub = nil
++	r.ownsRegistrySlot = false
++	r.mu.Unlock()
++
++	if cancel != nil {
++		cancel()
++	}
++	if sub != nil {
++		sub.Close()
++	}
++	r.wg.Wait()
++	if owns {
++		promoted := globalObserverIdentities.release(idKey, r)
++		for promoted != nil {
++			promoted = promoted.promoteToPrimary()
++		}
++	}
++}
+diff --git a/adapter/outbound/tailscale_observer_test.go b/adapter/outbound/tailscale_observer_test.go
+new file mode 100644
+index 0000000..03eb69c
+--- /dev/null
++++ b/adapter/outbound/tailscale_observer_test.go
+@@ -0,0 +1,597 @@
++//go:build with_gvisor && !no_tailscale
++
++package outbound
++
++import (
++	"context"
++	"errors"
++	"fmt"
++	"net"
++	"net/netip"
++	"path/filepath"
++	"runtime"
++	"strings"
++	"testing"
++	"time"
++
++	"github.com/metacubex/mihomo/common/structure"
++	"github.com/metacubex/mihomo/common/yaml"
++	C "github.com/metacubex/mihomo/constant"
++	"github.com/metacubex/tailscale/tsnet"
++	"github.com/metacubex/tailscale/wgengine/magicsock"
++)
++
++type stubMagicSock struct {
++	conn magicsock.Conn
++}
++
++func (s *stubMagicSock) SubscribeObserverPathEvents(bufSize int) (*magicsock.ObserverPathSubscription, error) {
++	return s.conn.SubscribeObserverPathEvents(bufSize)
++}
++
++func (s *stubMagicSock) SnapshotObserverPeerTraffic() []magicsock.ObserverPeerTraffic {
++	return nil
++}
++
++func withTempMihomoHome(t *testing.T) string {
++	t.Helper()
++	prev := C.Path.HomeDir()
++	tmp := t.TempDir()
++	C.SetHomeDir(tmp)
++	t.Cleanup(func() {
++		C.SetHomeDir(prev)
++	})
++	return tmp
++}
++
++func TestTailscaleObserver_DecodeAndValidationRedaction(t *testing.T) {
++	withTempMihomoHome(t)
++
++	rawYAML := `
++proxies:
++  - name: ts-scheme-c
++    type: tailscale
++    hostname: phone-edge
++    auth-key: tskey-auth-secret-should-not-leak
++    state-dir: ts-a
++    udp: true
++    observer:
++      enabled: true
++      server: https://observer.example.com:8443
++      server_node_id: node-srv-001
++      server_tailnet_ip: 100.100.10.20
++      token: obs-tok-supersecret-9988
++      mode: adaptive
++      transport: tailnet
++      public_backup_url: https://backup.example.com/ingest
++`
++	var doc struct {
++		Proxies []map[string]any `yaml:"proxies"`
++	}
++	if err := yaml.Unmarshal([]byte(rawYAML), &doc); err != nil {
++		t.Fatalf("yaml.Unmarshal: %v", err)
++	}
++	if len(doc.Proxies) != 1 {
++		t.Fatalf("unexpected proxy count: %d", len(doc.Proxies))
++	}
++
++	decoder := structure.NewDecoder(structure.Option{
++		TagName:          "proxy",
++		WeaklyTypedInput: true,
++		KeyReplacer:      structure.DefaultKeyReplacer,
++	})
++	opt := &TailscaleOption{}
++	if err := decoder.Decode(doc.Proxies[0], opt); err != nil {
++		t.Fatalf("decoder.Decode: %v", err)
++	}
++	ts, err := NewTailscale(*opt)
++	if err != nil {
++		t.Fatalf("NewTailscale: %v", err)
++	}
++	defer ts.Close()
++
++	if opt.Observer == nil || !opt.Observer.Enabled {
++		t.Fatalf("expected observer enabled after decode, got %+v", opt.Observer)
++	}
++	if opt.Observer.ServerNodeID != "node-srv-001" || opt.Observer.ServerTailnetIP != "100.100.10.20" {
++		t.Fatalf("unexpected decoded observer fields: %s", opt.Observer.RedactedSummary())
++	}
++
++	summary := RedactedTailscaleOptionSummary(*opt) + " " + opt.Observer.String() + " " + fmt.Sprintf("%v", opt.Observer)
++	forbidden := []string{"tskey-auth-secret-should-not-leak", "obs-tok-supersecret-9988"}
++	for _, s := range forbidden {
++		if strings.Contains(summary, s) {
++			t.Fatalf("summary leaked secret %q: %s", s, summary)
++		}
++	}
++	if !strings.Contains(summary, "token(redacted)") {
++		t.Fatalf("expected redacted token marker in summary: %s", summary)
++	}
++
++	// Verify URL query/userinfo credentials are stripped by RedactedSummary/String.
++	urlSecretOpt := TailscaleObserverOption{
++		Enabled:         true,
++		Server:          "https://user:passsecret@observer.example.com/path?token=querysecret99",
++		PublicBackupURL: "https://u:p@backup.example.com/?auth=backupsecret77",
++		BootstrapToken:  "boot-secret-55",
++	}
++	urlSum := urlSecretOpt.String()
++	for _, secret := range []string{"passsecret", "querysecret99", "backupsecret77", "boot-secret-55"} {
++		if strings.Contains(urlSum, secret) {
++			t.Fatalf("String() leaked secret %q: %s", secret, urlSum)
++		}
++	}
++
++	badCases := []struct {
++		name      string
++		opt       TailscaleObserverOption
++		forbidden []string
++	}{
++		{
++			name: "conflicting-token-and-bootstrap",
++			opt: TailscaleObserverOption{
++				Enabled:        true,
++				Server:         "http://100.100.10.20:8080",
++				Token:          "secret-tok-abc",
++				BootstrapToken: "secret-boot-xyz",
++			},
++			forbidden: []string{"secret-tok-abc", "secret-boot-xyz"},
++		},
++		{
++			name: "conflicting-bootstrap-and-tokenref",
++			opt: TailscaleObserverOption{
++				Enabled:        true,
++				Server:         "http://100.100.10.20:8080",
++				BootstrapToken: "secret-boot-123",
++				TokenRef:       "secret-ref-456",
++			},
++			forbidden: []string{"secret-boot-123", "secret-ref-456"},
++		},
++		{
++			name: "empty-server-when-enabled",
++			opt: TailscaleObserverOption{
++				Enabled: true,
++				Token:   "secret-tok-empty-srv",
++			},
++			forbidden: []string{"secret-tok-empty-srv"},
++		},
++		{
++			name: "invalid-server-tailnet-ip",
++			opt: TailscaleObserverOption{
++				Enabled:         true,
++				Server:          "https://observer.example.com",
++				ServerTailnetIP: "not-an-ip",
++				Token:           "secret-tok-badip",
++			},
++			forbidden: []string{"secret-tok-badip"},
++		},
++		{
++			name: "fakeip-server-tailnet-ip-rejected",
++			opt: TailscaleObserverOption{
++				Enabled:         true,
++				Server:          "https://observer.example.com",
++				ServerTailnetIP: "198.18.0.5",
++				Token:           "secret-tok-fakeip",
++			},
++			forbidden: []string{"secret-tok-fakeip"},
++		},
++		{
++			name: "public-server-tailnet-ip-rejected",
++			opt: TailscaleObserverOption{
++				Enabled:         true,
++				Server:          "https://observer.example.com",
++				ServerTailnetIP: "8.8.8.8",
++				Token:           "secret-tok-publicip",
++			},
++			forbidden: []string{"secret-tok-publicip"},
++		},
++		{
++			name: "scheme-a-ip-conflict",
++			opt: TailscaleObserverOption{
++				Enabled:         true,
++				Server:          "http://100.100.10.20:8080",
++				ServerTailnetIP: "100.100.10.99",
++			},
++		},
++		{
++			name: "public-backup-rejects-http",
++			opt: TailscaleObserverOption{
++				Enabled:         true,
++				Server:          "http://100.100.10.20:8080",
++				PublicBackupURL: "http://backup.example.com/ingest",
++			},
++		},
++		{
++			name: "server-url-query-secret-rejected",
++			opt: TailscaleObserverOption{
++				Enabled: true,
++				Server:  "https://observer.example.com/?token=urltoksecret",
++			},
++			forbidden: []string{"urltoksecret"},
++		},
++	}
++
++	for _, tc := range badCases {
++		t.Run(tc.name, func(t *testing.T) {
++			err := tc.opt.Validate()
++			if err == nil {
++				t.Fatalf("expected validation error for %s", tc.name)
++			}
++			for _, sec := range tc.forbidden {
++				if strings.Contains(err.Error(), sec) {
++					t.Fatalf("validation error leaked secret %q: %v", sec, err)
++				}
++			}
++			if _, newErr := NewTailscale(TailscaleOption{
++				Name:     "bad-" + tc.name,
++				StateDir: "ts-bad",
++				Observer: &tc.opt,
++			}); newErr == nil {
++				t.Fatalf("NewTailscale should fail validation for %s", tc.name)
++			}
++		})
++	}
++}
++
++func TestTailscaleObserver_LazyStartGuarantee(t *testing.T) {
++	withTempMihomoHome(t)
++
++	// Warm up one cycle so one-time runtime/package init does not skew goroutine baseline.
++	warm, err := NewTailscale(TailscaleOption{
++		Name:     "ts-warm",
++		StateDir: "ts-warm",
++	})
++	if err != nil {
++		t.Fatalf("warmup NewTailscale: %v", err)
++	}
++	if err := warm.Close(); err != nil {
++		t.Fatalf("warmup Close: %v", err)
++	}
++	runtime.Gosched()
++	baseline := runtime.NumGoroutine()
++
++	ts, err := NewTailscale(TailscaleOption{
++		Name:     "ts-lazy",
++		StateDir: "ts-lazy",
++		Observer: &TailscaleObserverOption{
++			Enabled: true,
++			Server:  "http://100.100.10.20:8080",
++			Token:   "tok-lazy-1",
++		},
++	})
++	if err != nil {
++		t.Fatalf("NewTailscale: %v", err)
++	}
++
++	if ts.serverStarted {
++		t.Fatal("NewTailscale must NOT start t.server eagerly")
++	}
++	if ts.observer == nil || ts.observer.isStarted() {
++		t.Fatal("NewTailscale must keep observer dormant until start() succeeds")
++	}
++	if got := runtime.NumGoroutine(); got > baseline {
++		t.Fatalf("dormant NewTailscale spawned goroutines: before=%d after=%d", baseline, got)
++	}
++
++	if err := ts.Close(); err != nil {
++		t.Fatalf("Close dormant Tailscale: %v", err)
++	}
++	if ts.serverStarted {
++		t.Fatal("Close of dormant Tailscale must leave serverStarted=false")
++	}
++}
++
++func TestTailscaleObserver_ReloadLifecycleZeroGoroutineLeak(t *testing.T) {
++	withTempMihomoHome(t)
++
++	// Stabilize goroutine baseline.
++	warm, err := NewTailscale(TailscaleOption{
++		Name:     "ts-reload-warm",
++		StateDir: "ts-reload-warm",
++		Observer: &TailscaleObserverOption{
++			Enabled: true,
++			Server:  "http://100.100.10.20:8080",
++			Token:   "tok-warm",
++		},
++	})
++	if err != nil {
++		t.Fatalf("warmup NewTailscale: %v", err)
++	}
++	warm.Close()
++	runtime.Gosched()
++	time.Sleep(10 * time.Millisecond)
++	baseline := runtime.NumGoroutine()
++
++	for i := 0; i < 10; i++ {
++		ts, err := NewTailscale(TailscaleOption{
++			Name:     fmt.Sprintf("ts-reload-%d", i),
++			StateDir: filepath.Join("reload", fmt.Sprintf("node-%d", i)),
++			Observer: &TailscaleObserverOption{
++				Enabled:      true,
++				Server:       "http://100.100.10.20:8080",
++				ServerNodeID: "node-srv",
++				Token:        fmt.Sprintf("tok-reload-%d", i),
++			},
++		})
++		if err != nil {
++			t.Fatalf("cycle %d NewTailscale: %v", i, err)
++		}
++		ms := &stubMagicSock{}
++		ts.observer.startWithBinding(ts.ctx, observerServerBinding{
++			magicSock: ms,
++			nodeKey:   fmt.Sprintf("nodekey:reload-%d", i),
++		})
++		if !ts.observer.isStarted() {
++			t.Fatalf("cycle %d: expected observer started after startWithBinding", i)
++		}
++		if err := ts.Close(); err != nil {
++			t.Fatalf("cycle %d Close: %v", i, err)
++		}
++		if ts.observer.isStarted() {
++			t.Fatalf("cycle %d: expected observer stopped after Close", i)
++		}
++	}
++
++	// Allow scheduler a brief moment to reap exited goroutines.
++	deadline := time.Now().Add(time.Second)
++	for time.Now().Before(deadline) {
++		runtime.Gosched()
++		if runtime.NumGoroutine() <= baseline {
++			break
++		}
++		time.Sleep(5 * time.Millisecond)
++	}
++	if after := runtime.NumGoroutine(); after > baseline {
++		t.Fatalf("goroutine leak after 10 reload cycles: baseline=%d after=%d", baseline, after)
++	}
++}
++
++func TestTailscaleObserver_SharedStateDirIdentityDeduplication(t *testing.T) {
++	home := withTempMihomoHome(t)
++
++	ts1, err := NewTailscale(TailscaleOption{
++		Name:     "ts-shared-1",
++		StateDir: "shared-ts",
++		Observer: &TailscaleObserverOption{
++			Enabled: true,
++			Server:  "http://100.100.10.20:8080",
++			Token:   "tok-shared-1",
++		},
++	})
++	if err != nil {
++		t.Fatalf("ts1 NewTailscale: %v", err)
++	}
++	ts2, err := NewTailscale(TailscaleOption{
++		Name:     "ts-shared-2",
++		StateDir: filepath.Join(home, "shared-ts", "."),
++		Observer: &TailscaleObserverOption{
++			Enabled: true,
++			Server:  "http://100.100.10.20:8080",
++			Token:   "tok-shared-2",
++		},
++	})
++	if err != nil {
++		t.Fatalf("ts2 NewTailscale: %v", err)
++	}
++	tsOther, err := NewTailscale(TailscaleOption{
++		Name:     "ts-distinct",
++		StateDir: "distinct-ts",
++		Observer: &TailscaleObserverOption{
++			Enabled: true,
++			Server:  "http://100.100.10.20:8080",
++			Token:   "tok-distinct",
++		},
++	})
++	if err != nil {
++		t.Fatalf("tsOther NewTailscale: %v", err)
++	}
++	defer tsOther.Close()
++
++	if ts1.observer.IdentityKey() != ts2.observer.IdentityKey() {
++		t.Fatalf("shared StateDir should yield identical initial key: %s vs %s", ts1.observer.IdentityKey(), ts2.observer.IdentityKey())
++	}
++	if ts1.observer.IdentityKey() == tsOther.observer.IdentityKey() {
++		t.Fatalf("distinct StateDir should yield distinct identity key")
++	}
++
++	sharedNodeKey := "nodekey:shared-identity-001"
++	ms1 := &stubMagicSock{}
++	ms2 := &stubMagicSock{}
++	ts1.observer.startWithBinding(ts1.ctx, observerServerBinding{magicSock: ms1, nodeKey: sharedNodeKey})
++	ts2.observer.startWithBinding(ts2.ctx, observerServerBinding{magicSock: ms2, nodeKey: sharedNodeKey})
++
++	if ts1.observer.IdentityKey() != ts2.observer.IdentityKey() {
++		t.Fatalf("bound identity keys mismatch: %s vs %s", ts1.observer.IdentityKey(), ts2.observer.IdentityKey())
++	}
++	if ts1.observer.isDeduplicated() {
++		t.Fatal("first outbound for shared identity should be primary owner")
++	}
++	if !ts2.observer.isDeduplicated() {
++		t.Fatal("second outbound sharing same StateDir/nodeKey should be deduplicated")
++	}
++
++	sharedIDKey := ts1.observer.IdentityKey()
++	if got := globalObserverIdentities.count(sharedIDKey); got != 2 {
++		t.Fatalf("registry refcount = %d, want 2", got)
++	}
++
++	ts1.Close()
++	if got := globalObserverIdentities.count(sharedIDKey); got != 1 {
++		t.Fatalf("registry refcount after closing ts1 = %d, want 1", got)
++	}
++	if ts2.observer.isDeduplicated() {
++		t.Fatal("ts2 should be promoted to primary collector after ts1 closes")
++	}
++	if !ts2.observer.isStarted() {
++		t.Fatal("promoted ts2 observer must remain started")
++	}
++	ts2.Close()
++	if got := globalObserverIdentities.count(sharedIDKey); got != 0 {
++		t.Fatalf("registry refcount after closing ts2 = %d, want 0", got)
++	}
++
++	// Concurrent close race safety when owner and waiter close simultaneously.
++	race1, err := NewTailscale(TailscaleOption{
++		Name:     "ts-race-1",
++		StateDir: "race-shared-ts",
++		Observer: &TailscaleObserverOption{
++			Enabled: true,
++			Server:  "http://100.100.10.20:8080",
++			Token:   "tok-race-1",
++		},
++	})
++	if err != nil {
++		t.Fatalf("race1 NewTailscale: %v", err)
++	}
++	race2, err := NewTailscale(TailscaleOption{
++		Name:     "ts-race-2",
++		StateDir: "race-shared-ts",
++		Observer: &TailscaleObserverOption{
++			Enabled: true,
++			Server:  "http://100.100.10.20:8080",
++			Token:   "tok-race-2",
++		},
++	})
++	if err != nil {
++		t.Fatalf("race2 NewTailscale: %v", err)
++	}
++	raceNodeKey := "nodekey:shared-race-002"
++	race1.observer.startWithBinding(race1.ctx, observerServerBinding{magicSock: &stubMagicSock{}, nodeKey: raceNodeKey})
++	race2.observer.startWithBinding(race2.ctx, observerServerBinding{magicSock: &stubMagicSock{}, nodeKey: raceNodeKey})
++	raceKey := race1.observer.IdentityKey()
++	doneCh := make(chan struct{}, 2)
++	go func() { race1.Close(); doneCh <- struct{}{} }()
++	go func() { race2.Close(); doneCh <- struct{}{} }()
++	<-doneCh
++	<-doneCh
++	if got := globalObserverIdentities.count(raceKey); got != 0 {
++		t.Fatalf("registry refcount after concurrent close = %d, want 0", got)
++	}
++}
++
++func TestTailscaleObserver_StartServerNonBlockingDataPath(t *testing.T) {
++	withTempMihomoHome(t)
++
++	ts, err := NewTailscale(TailscaleOption{
++		Name:     "ts-async-start",
++		StateDir: "ts-async-start",
++		Observer: &TailscaleObserverOption{
++			Enabled: true,
++			Server:  "http://100.100.10.20:8080",
++			Token:   "tok-async-1",
++		},
++	})
++	if err != nil {
++		t.Fatalf("NewTailscale: %v", err)
++	}
++
++	lookupStarted := make(chan struct{})
++	lookupExited := make(chan struct{})
++	ts.observer.statusLookupFn = func(ctx context.Context, _ *tsnet.Server) string {
++		close(lookupStarted)
++		<-ctx.Done()
++		close(lookupExited)
++		return ""
++	}
++
++	startBegin := time.Now()
++	ts.observer.startServer(ts.ctx, ts.server)
++	if elapsed := time.Since(startBegin); elapsed >= 50*time.Millisecond {
++		t.Fatalf("startServer blocked caller goroutine for %v (must be non-blocking < 50ms)", elapsed)
++	}
++
++	select {
++	case <-lookupStarted:
++	case <-time.After(time.Second):
++		t.Fatal("expected async statusLookupFn to start")
++	}
++
++	if err := ts.Close(); err != nil {
++		t.Fatalf("Close: %v", err)
++	}
++	select {
++	case <-lookupExited:
++	case <-time.After(time.Second):
++		t.Fatal("expected async statusLookupFn to unblock and exit on Close")
++	}
++}
++
++type fakeNetConn struct{ net.Conn }
++type fakePacketConn struct{ net.PacketConn }
++
++func TestTailscaleObserver_UnderlayEvidenceReadOnlyNonBlocking(t *testing.T) {
++	ev := newTailscaleUnderlayEvidence("proxy-underlay")
++
++	sentinelConn := &fakeNetConn{}
++	sentinelDialErr := errors.New("dial blocked")
++	dialFn := ev.wrapSystemDialer(func(ctx context.Context, network, address string) (net.Conn, error) {
++		switch address {
++		case "fail:443":
++			return nil, sentinelDialErr
++		case "leak-tskey:443":
++			return nil, errors.New("connect failed with tskey-auth-test-secret")
++		case "leak-url:443":
++			return nil, errors.New("proxy https://alice:pw@proxy.example.com:8080?token=toksecret99 unreachable")
++		case "leak-bearer:443":
++			return nil, errors.New("auth rejected Authorization: Bearer jwt-secret-123")
++		}
++		return sentinelConn, nil
++	})
++
++	c1, err1 := dialFn(context.Background(), "tcp", "controlplane.tailscale.com:443")
++	if c1 != sentinelConn || err1 != nil {
++		t.Fatalf("dial wrapper altered return values: (%v, %v)", c1, err1)
++	}
++	c2, err2 := dialFn(context.Background(), "tcp", "fail:443")
++	if c2 != nil || !errors.Is(err2, sentinelDialErr) {
++		t.Fatalf("dial wrapper altered error return: (%v, %v)", c2, err2)
++	}
++	_, _ = dialFn(context.Background(), "tcp", "leak-tskey:443")
++	_, _ = dialFn(context.Background(), "tcp", "leak-url:443")
++	_, _ = dialFn(context.Background(), "tcp", "leak-bearer:443")
++
++	sentinelPC := &fakePacketConn{}
++	pktFn := ev.wrapSystemPacketListener(func(ctx context.Context, network, address string) (net.PacketConn, error) {
++		return sentinelPC, nil
++	})
++	pc, pcErr := pktFn(context.Background(), "udp", ":0")
++	if pc != sentinelPC || pcErr != nil {
++		t.Fatalf("packet listener wrapper altered return values: (%v, %v)", pc, pcErr)
++	}
++
++	wantIPs := []netip.Addr{netip.MustParseAddr("192.0.2.44")}
++	lookupFn := ev.wrapLookupHook(func(ctx context.Context, host string) ([]netip.Addr, error) {
++		return wantIPs, nil
++	})
++	gotIPs, lookupErr := lookupFn(context.Background(), "derp.example.com")
++	if lookupErr != nil || len(gotIPs) != 1 || gotIPs[0] != wantIPs[0] {
++		t.Fatalf("lookup wrapper altered return values: (%v, %v)", gotIPs, lookupErr)
++	}
++
++	recs := ev.Snapshot()
++	if len(recs) != 7 {
++		t.Fatalf("expected 7 evidence records, got %d", len(recs))
++	}
++	if recs[0].Kind != UnderlayEvidenceDial || !recs[0].Success || recs[0].DialerProxy != "proxy-underlay" {
++		t.Errorf("unexpected record[0]: %+v", recs[0])
++	}
++	if recs[1].Kind != UnderlayEvidenceDial || recs[1].Success || recs[1].ErrSummary != "dial blocked" {
++		t.Errorf("unexpected record[1]: %+v", recs[1])
++	}
++	for _, rec := range recs[2:5] {
++		for _, secret := range []string{"tskey-auth-test-secret", "alice:pw", "toksecret99", "jwt-secret-123"} {
++			if strings.Contains(rec.ErrSummary, secret) {
++				t.Fatalf("ErrSummary leaked secret %q: %q", secret, rec.ErrSummary)
++			}
++		}
++		if !strings.Contains(rec.ErrSummary, "[REDACTED]") {
++			t.Fatalf("expected [REDACTED] marker in sanitized ErrSummary: %q", rec.ErrSummary)
++		}
++	}
++	if recs[5].Kind != UnderlayEvidenceListenPacket || !recs[5].Success {
++		t.Errorf("unexpected record[5]: %+v", recs[5])
++	}
++	if recs[6].Kind != UnderlayEvidenceLookup || !recs[6].Success || recs[6].ResultCount != 1 {
++		t.Errorf("unexpected record[6]: %+v", recs[6])
++	}
++}
+diff --git a/adapter/tailscale_observer_test.go b/adapter/tailscale_observer_test.go
+new file mode 100644
+index 0000000..4e0c778
+--- /dev/null
++++ b/adapter/tailscale_observer_test.go
+@@ -0,0 +1,94 @@
++//go:build with_gvisor && !no_tailscale
++
++package adapter_test
++
++import (
++	"strings"
++	"testing"
++
++	"github.com/metacubex/mihomo/adapter"
++	"github.com/metacubex/mihomo/adapter/outbound"
++	"github.com/metacubex/mihomo/common/yaml"
++	C "github.com/metacubex/mihomo/constant"
++)
++
++func TestTailscaleObserver_ParseProxyEndToEnd(t *testing.T) {
++	prev := C.Path.HomeDir()
++	C.SetHomeDir(t.TempDir())
++	defer C.SetHomeDir(prev)
++
++	cfgYAML := `
++proxies:
++  - name: Tailscale-Observed
++    type: tailscale
++    hostname: android-flclash
++    state-dir: ts-parse-e2e
++    udp: true
++    observer:
++      enabled: true
++      server: http://100.100.10.20:8080
++      server_node_id: srv-node-01
++      token: tok-e2e-secret-should-never-echo
++      mode: adaptive
++      transport: tailnet
++      public_backup_url: https://backup.example.com/ingest
++`
++	var raw struct {
++		Proxies []map[string]any `yaml:"proxies"`
++	}
++	if err := yaml.Unmarshal([]byte(cfgYAML), &raw); err != nil {
++		t.Fatalf("yaml.Unmarshal: %v", err)
++	}
++	if len(raw.Proxies) != 1 {
++		t.Fatalf("expected 1 proxy, got %d", len(raw.Proxies))
++	}
++
++	proxy, err := adapter.ParseProxy(raw.Proxies[0])
++	if err != nil {
++		t.Fatalf("adapter.ParseProxy failed: %v", err)
++	}
++	defer proxy.Close()
++
++	if proxy.Type() != C.Tailscale {
++		t.Fatalf("proxy type = %v, want %v", proxy.Type(), C.Tailscale)
++	}
++	ts, ok := proxy.Adapter().(*outbound.Tailscale)
++	if !ok {
++		// Unwrap AutoCloseProxyAdapter if wrapped.
++		if unwrapper, ok := proxy.Adapter().(interface {
++			Unwrap(*C.Metadata, bool) C.Proxy
++		}); ok {
++			_ = unwrapper
++		}
++		if proxy.Name() != "Tailscale-Observed" {
++			t.Fatalf("unexpected proxy name %q", proxy.Name())
++		}
++	} else {
++		_ = ts
++	}
++
++	conflictYAML := `
++proxies:
++  - name: Tailscale-Conflict
++    type: tailscale
++    state-dir: ts-conflict
++    observer:
++      enabled: true
++      server: http://100.100.10.20:8080
++      token: tok-conflict-a
++      bootstrap_token: boot-conflict-b
++`
++	var bad struct {
++		Proxies []map[string]any `yaml:"proxies"`
++	}
++	if err := yaml.Unmarshal([]byte(conflictYAML), &bad); err != nil {
++		t.Fatalf("yaml.Unmarshal conflict: %v", err)
++	}
++	_, err = adapter.ParseProxy(bad.Proxies[0])
++	if err == nil {
++		t.Fatal("expected adapter.ParseProxy to reject conflicting token and bootstrap_token")
++	}
++	if strings.Contains(err.Error(), "tok-conflict-a") || strings.Contains(err.Error(), "boot-conflict-b") {
++		t.Fatalf("adapter.ParseProxy error leaked secrets: %v", err)
++	}
++}

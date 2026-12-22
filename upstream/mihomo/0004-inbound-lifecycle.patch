@@ -1,0 +1,485 @@
+diff --git a/adapter/outbound/tailscale_inbound.go b/adapter/outbound/tailscale_inbound.go
+index 3409bdd..5edc4c7 100644
+--- a/adapter/outbound/tailscale_inbound.go
++++ b/adapter/outbound/tailscale_inbound.go
+@@ -298,10 +298,13 @@ func (r *tailscaleInboundRuntime) startAsync(parentCtx context.Context, ensureSt
+ 
+ 	go func() {
+ 		defer r.wg.Done()
++		// No call to Wait from the startup goroutine. If binding fails, an
++		// already bound listener must be released even before outbound.Close.
++		defer r.shutdown()
+ 		if ensureStarted != nil {
+ 			if err := ensureStarted(ctx); err != nil {
+ 				if ctx.Err() == nil {
+-					log.Warnln("[Tailscale](%s) inbound start failed: %v", r.outboundName, err)
++					log.Warnln("[Tailscale] inbound start failed")
+ 				}
+ 				return
+ 			}
+@@ -309,9 +312,13 @@ func (r *tailscaleInboundRuntime) startAsync(parentCtx context.Context, ensureSt
+ 		if ctx.Err() != nil {
+ 			return
+ 		}
+-		if err := r.bindAndServe(ctx, provider); err != nil && ctx.Err() == nil {
+-			log.Warnln("[Tailscale](%s) inbound listen failed: %v", r.outboundName, err)
++		if err := r.bindAndServe(ctx, provider); err != nil {
++			if ctx.Err() == nil {
++				log.Warnln("[Tailscale] inbound listen failed")
++			}
++			return
+ 		}
++		<-ctx.Done()
+ 	}()
+ }
+ 
+@@ -331,10 +338,12 @@ func (r *tailscaleInboundRuntime) startWithProvider(parentCtx context.Context, p
+ 	ctx, cancel := context.WithCancel(parentCtx)
+ 	r.started = true
+ 	r.cancel = cancel
++	r.wg.Add(1)
+ 	r.mu.Unlock()
++	defer r.wg.Done()
+ 
+ 	if err := r.bindAndServe(ctx, provider); err != nil {
+-		r.stop()
++		r.shutdown()
+ 		return err
+ 	}
+ 	return nil
+@@ -346,7 +355,7 @@ func (r *tailscaleInboundRuntime) bindAndServe(ctx context.Context, provider tai
+ 		closed := r.closed
+ 		r.mu.Unlock()
+ 		if closed || ctx.Err() != nil {
+-			return ctx.Err()
++			return context.Canceled
+ 		}
+ 
+ 		ln, err := provider.Listen(rs.spec.network, rs.spec.listenAddr)
+@@ -357,14 +366,23 @@ func (r *tailscaleInboundRuntime) bindAndServe(ctx context.Context, provider tai
+ 		r.mu.Lock()
+ 		if r.closed || ctx.Err() != nil {
+ 			r.mu.Unlock()
+-			_ = ln.Close()
++			closeInbound(ln)
+ 			return errors.New("tailscale inbound closed during listen")
+ 		}
+ 		r.listeners = append(r.listeners, ln)
+-		r.wg.Add(1)
+ 		r.mu.Unlock()
++	}
+ 
+-		go r.acceptLoop(ctx, rs, ln)
++	// Publish the complete ruleset together. No traffic is forwarded until
++	// every port is bound, so a later bind error cannot leave a partial rule.
++	r.mu.Lock()
++	defer r.mu.Unlock()
++	if r.closed || ctx.Err() != nil {
++		return context.Canceled
++	}
++	r.wg.Add(len(r.listeners))
++	for i, ln := range r.listeners {
++		go r.acceptLoop(ctx, r.rules[i], ln)
+ 	}
+ 	return nil
+ }
+@@ -381,7 +399,7 @@ func (r *tailscaleInboundRuntime) acceptLoop(ctx context.Context, rs *inboundRul
+ 		case rs.sem <- struct{}{}:
+ 		default:
+ 			rs.rejectedConns.Add(1)
+-			_ = srcConn.Close()
++			closeInbound(srcConn)
+ 			continue
+ 		}
+ 
+@@ -389,7 +407,7 @@ func (r *tailscaleInboundRuntime) acceptLoop(ctx context.Context, rs *inboundRul
+ 		if r.closed || ctx.Err() != nil {
+ 			r.mu.Unlock()
+ 			<-rs.sem
+-			_ = srcConn.Close()
++			closeInbound(srcConn)
+ 			return
+ 		}
+ 		r.activeConns[srcConn] = struct{}{}
+@@ -405,7 +423,7 @@ func (r *tailscaleInboundRuntime) acceptLoop(ctx context.Context, rs *inboundRul
+ func (r *tailscaleInboundRuntime) handleConn(ctx context.Context, rs *inboundRuleState, srcConn net.Conn) {
+ 	defer func() {
+ 		r.untrackConn(srcConn)
+-		_ = srcConn.Close()
++		closeInbound(srcConn)
+ 		rs.activeConns.Add(-1)
+ 		<-rs.sem
+ 		r.wg.Done()
+@@ -422,7 +440,7 @@ func (r *tailscaleInboundRuntime) handleConn(ctx context.Context, rs *inboundRul
+ 	r.mu.Lock()
+ 	if r.closed || ctx.Err() != nil {
+ 		r.mu.Unlock()
+-		_ = dstConn.Close()
++		closeInbound(dstConn)
+ 		return
+ 	}
+ 	r.activeConns[dstConn] = struct{}{}
+@@ -430,7 +448,7 @@ func (r *tailscaleInboundRuntime) handleConn(ctx context.Context, rs *inboundRul
+ 
+ 	defer func() {
+ 		r.untrackConn(dstConn)
+-		_ = dstConn.Close()
++		closeInbound(dstConn)
+ 	}()
+ 
+ 	relayLoopbackBidirectional(srcConn, dstConn, rs.spec.idleTimeout, &rs.bytesIn, &rs.bytesOut)
+@@ -449,7 +467,11 @@ func (r *tailscaleInboundRuntime) stop() {
+ 	if r == nil {
+ 		return
+ 	}
++	r.shutdown()
++	r.wg.Wait()
++}
+ 
++func (r *tailscaleInboundRuntime) shutdown() {
+ 	r.mu.Lock()
+ 	r.closed = true
+ 	cancel := r.cancel
+@@ -467,31 +489,18 @@ func (r *tailscaleInboundRuntime) stop() {
+ 		cancel()
+ 	}
+ 	for _, ln := range listeners {
+-		_ = ln.Close()
++		closeInbound(ln)
+ 	}
+ 	for _, c := range conns {
+-		_ = c.Close()
+-	}
+-	r.wg.Wait()
+-}
+-
+-type idleTimeoutConn struct {
+-	net.Conn
+-	timeout time.Duration
+-}
+-
+-func (c *idleTimeoutConn) Read(p []byte) (int, error) {
+-	if c.timeout > 0 {
+-		_ = c.Conn.SetReadDeadline(time.Now().Add(c.timeout))
++		closeInbound(c)
+ 	}
+-	return c.Conn.Read(p)
+ }
+ 
+-func (c *idleTimeoutConn) Write(p []byte) (int, error) {
+-	if c.timeout > 0 {
+-		_ = c.Conn.SetWriteDeadline(time.Now().Add(c.timeout))
++// Concurrent owner shutdown and normal completion can both reach Close.
++func closeInbound(c io.Closer) {
++	if err := c.Close(); err != nil && !errors.Is(err, net.ErrClosed) && !errors.Is(err, io.ErrClosedPipe) {
++		log.Warnln("[Tailscale] inbound close failed")
+ 	}
+-	return c.Conn.Write(p)
+ }
+ 
+ type closeWriter interface {
+@@ -499,43 +508,67 @@ type closeWriter interface {
+ }
+ 
+ func relayLoopbackBidirectional(srcConn, dstConn net.Conn, idleTimeout time.Duration, bytesIn, bytesOut *atomic.Uint64) {
+-	srcWrapped := &idleTimeoutConn{Conn: srcConn, timeout: idleTimeout}
+-	dstWrapped := &idleTimeoutConn{Conn: dstConn, timeout: idleTimeout}
+-
+-	var wg sync.WaitGroup
+-	wg.Add(2)
+-
+-	copySide := func(dst io.Writer, src io.Reader, rawDst net.Conn, counter *atomic.Uint64) {
+-		defer wg.Done()
++	// A healthy transfer can have long one-way phases. Use one monotonic
++	// inactivity timer per connection, never a separate idle clock per side.
++	start := time.Now()
++	var last atomic.Int64
++	finished := make(chan error, 2)
++	copySide := func(dst, src net.Conn, counter *atomic.Uint64) error {
+ 		buf := make([]byte, 32*1024)
+ 		for {
+ 			n, rerr := src.Read(buf)
+ 			if n > 0 {
+-				written := 0
+-				for written < n {
++				last.Store(int64(time.Since(start)))
++				for written := 0; written < n; {
+ 					wn, werr := dst.Write(buf[written:n])
+ 					if wn > 0 {
+ 						written += wn
+ 						counter.Add(uint64(wn))
++						last.Store(int64(time.Since(start)))
+ 					}
+ 					if werr != nil {
+-						_ = rawDst.Close()
+-						return
++						return werr
++					}
++					if wn == 0 {
++						return io.ErrShortWrite
+ 					}
+ 				}
+ 			}
+ 			if rerr != nil {
+-				if cw, ok := rawDst.(closeWriter); ok {
+-					_ = cw.CloseWrite()
+-				} else {
+-					_ = rawDst.Close()
++				if errors.Is(rerr, io.EOF) {
++					if cw, ok := dst.(closeWriter); ok {
++						return cw.CloseWrite()
++					}
+ 				}
+-				return
++				return rerr
+ 			}
+ 		}
+ 	}
+ 
+-	go copySide(dstWrapped, srcWrapped, dstConn, bytesIn)
+-	go copySide(srcWrapped, dstWrapped, srcConn, bytesOut)
+-	wg.Wait()
++	timer := time.NewTimer(idleTimeout)
++	defer timer.Stop()
++	go func() { finished <- copySide(dstConn, srcConn, bytesIn) }()
++	go func() { finished <- copySide(srcConn, dstConn, bytesOut) }()
++	for n := 2; n > 0; {
++		select {
++		case err := <-finished:
++			n--
++			if err == nil || n == 0 {
++				continue
++			}
++		case <-timer.C:
++			left := idleTimeout - (time.Since(start) - time.Duration(last.Load()))
++			if left > 0 {
++				timer.Reset(left)
++				continue
++			}
++		}
++		// Cancelling both sockets interrupts blocked reads and writes.
++		// A concurrent outbound shutdown may have closed them already.
++		closeInbound(srcConn)
++		closeInbound(dstConn)
++		for ; n > 0; n-- {
++			<-finished
++		}
++	}
+ }
+diff --git a/adapter/outbound/tailscale_inbound_lifecycle_test.go b/adapter/outbound/tailscale_inbound_lifecycle_test.go
+new file mode 100644
+--- /dev/null
++++ b/adapter/outbound/tailscale_inbound_lifecycle_test.go
+@@ -0,0 +1,212 @@
++//go:build with_gvisor && !no_tailscale
++
++package outbound
++
++import (
++	"context"
++	"errors"
++	"io"
++	"net"
++	"sync/atomic"
++	"testing"
++	"testing/synctest"
++	"time"
++)
++
++// Use local sockets in place of tsnet listeners. Never start an outbound.
++type trackedInboundListener struct {
++	net.Listener
++	accepting chan struct{}
++	closed    chan struct{}
++	calls     atomic.Uint32
++}
++
++func (l *trackedInboundListener) Accept() (net.Conn, error) {
++	if l.calls.Add(1) == 1 {
++		close(l.accepting)
++	}
++	return l.Listener.Accept()
++}
++
++func (l *trackedInboundListener) Close() error {
++	err := l.Listener.Close()
++	if err == nil {
++		close(l.closed)
++	}
++	return err
++}
++
++func trackInbound(t *testing.T) *trackedInboundListener {
++	t.Helper()
++	ln, err := net.Listen("tcp", "127.0.0.1:0")
++	if err != nil {
++		t.Fatal(err)
++	}
++	t.Cleanup(func() {
++		if err := ln.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
++			t.Error(err)
++		}
++	})
++	return &trackedInboundListener{Listener: ln, accepting: make(chan struct{}), closed: make(chan struct{})}
++}
++
++func awaitInbound(t *testing.T, signal <-chan struct{}, stage string) {
++	t.Helper()
++	select {
++	case <-signal:
++	case <-time.After(3 * time.Second):
++		t.Fatal(stage)
++	}
++}
++
++func TestTailscaleInbound_PartialFailure(t *testing.T) {
++	first := trackInbound(t)
++	rt := newTailscaleInboundRuntime("test", []TailscaleInboundOption{
++		{Listen: ":18091", Target: "127.0.0.1:8001"},
++		{Listen: ":18092", Target: "[::1]:8002"},
++	})
++	defer rt.stop()
++	provider := &fakeTailscaleListenerProvider{listenerByEp: map[string]net.Listener{"tcp::18091": first}}
++	rt.startAsync(t.Context(), nil, provider)
++	awaitInbound(t, first.closed, "first listener remained open after second bind failed")
++	if first.calls.Load() != 0 {
++		t.Fatal("part of a failed ruleset began accepting traffic")
++	}
++	// Prove the old port is available to the next configuration.
++	next, err := net.Listen("tcp", first.Addr().String())
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err := next.Close(); err != nil {
++		t.Fatal(err)
++	}
++}
++
++func TestTailscaleInbound_ParentCleanup(t *testing.T) {
++	first := trackInbound(t)
++	rt := newTailscaleInboundRuntime("test", []TailscaleInboundOption{{Listen: ":18091", Target: "127.0.0.1:8001"}})
++	defer rt.stop()
++	ctx, cancel := context.WithCancel(t.Context())
++	defer cancel()
++	rt.startAsync(ctx, nil, &fakeTailscaleListenerProvider{listenerByEp: map[string]net.Listener{"tcp::18091": first}})
++	awaitInbound(t, first.accepting, "listener did not start")
++	cancel()
++	awaitInbound(t, first.closed, "parent cancellation did not release the listener")
++	rt.stop()
++	if rt.Stats()[0].ActiveConns != 0 {
++		t.Fatal("connections remained after stop")
++	}
++}
++
++func TestTailscaleInbound_ActiveOneWay(t *testing.T) {
++	// Virtual time makes the idle boundary independent of the build host load.
++	synctest.Test(t, func(t *testing.T) {
++		client, src := net.Pipe()
++		dst, service := net.Pipe()
++		for _, c := range []net.Conn{client, src, dst, service} {
++			defer func() {
++				if err := c.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
++					t.Error(err)
++				}
++			}()
++		}
++		var in, out atomic.Uint64
++		done := make(chan struct{})
++		go func() { defer close(done); relayLoopbackBidirectional(src, dst, time.Second, &in, &out) }()
++		synctest.Wait()
++		round := func(sender, reader net.Conn) {
++			t.Helper()
++			if _, err := sender.Write([]byte{33}); err != nil {
++				t.Fatal("active stream was closed", err)
++			}
++			var b [1]byte
++			if _, err := io.ReadFull(reader, b[:]); err != nil || b[0] != 33 {
++				t.Fatal("one-way transfer failed", err)
++			}
++			synctest.Wait()
++		}
++		for i := 0; i < 4; i++ {
++			time.Sleep(750 * time.Millisecond)
++			round(client, service)
++		}
++		round(service, client)
++		if in.Load() != 4 || out.Load() != 1 {
++			t.Fatal("wrong directional totals")
++		}
++		time.Sleep(2 * time.Second)
++		synctest.Wait()
++		select {
++		case <-done:
++		default:
++			t.Fatal("truly idle relay was not released")
++		}
++	})
++}
++
++func TestTailscaleInbound_TCPHalfClose(t *testing.T) {
++	for _, bind := range []string{"127.0.0.1:0", "[::1]:0"} {
++		t.Run(bind, func(t *testing.T) {
++			backend, err := net.Listen("tcp", bind)
++			if err != nil {
++				t.Fatal(err)
++			}
++			defer func() {
++				if err := backend.Close(); err != nil {
++					t.Error(err)
++				}
++			}()
++			first := trackInbound(t)
++			rt := newTailscaleInboundRuntime("test", []TailscaleInboundOption{{Listen: ":18091", Target: backend.Addr().String(), MaxConnections: 1, IdleTimeout: 5}})
++			defer rt.stop()
++			rt.startAsync(t.Context(), nil, &fakeTailscaleListenerProvider{listenerByEp: map[string]net.Listener{"tcp::18091": first}})
++			awaitInbound(t, first.accepting, "listener did not start")
++			deadline := time.Now().Add(5 * time.Second)
++			if err := backend.(*net.TCPListener).SetDeadline(deadline); err != nil {
++				t.Fatal(err)
++			}
++			client, err := (&net.Dialer{Deadline: deadline}).DialContext(t.Context(), "tcp", first.Addr().String())
++			if err != nil {
++				t.Fatal(err)
++			}
++			defer func() {
++				if err := client.Close(); err != nil {
++					t.Error(err)
++				}
++			}()
++			local, err := backend.Accept()
++			if err != nil {
++				t.Fatal(err)
++			}
++			defer func() {
++				if err := local.Close(); err != nil {
++					t.Error(err)
++				}
++			}()
++			for _, c := range []net.Conn{client, local} {
++				if err := c.SetDeadline(deadline); err != nil {
++					t.Fatal(err)
++				}
++			}
++			request := func(sender, reader net.Conn, body string) {
++				t.Helper()
++				if _, err := io.WriteString(sender, body); err != nil {
++					t.Fatal(err)
++				}
++				if err := sender.(*net.TCPConn).CloseWrite(); err != nil {
++					t.Fatal(err)
++				}
++				got, err := io.ReadAll(io.LimitReader(reader, 64))
++				if err != nil || string(got) != body {
++					t.Fatal("half-close did not preserve payload and EOF", err)
++				}
++			}
++			request(client, local, "request")
++			request(local, client, "reply")
++			rt.stop()
++			stats := rt.Stats()[0]
++			if stats.AcceptedConns != 1 || stats.ActiveConns != 0 || stats.DialErrors != 0 || stats.BytesIn != 7 || stats.BytesOut != 5 {
++				t.Fatal("unexpected final counters")
++			}
++		})
++	}
++}

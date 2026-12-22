@@ -1,0 +1,701 @@
+diff --git a/go.mod b/go.mod
+index 748fd5e..be46e70 100644
+--- a/go.mod
++++ b/go.mod
+@@ -1,6 +1,6 @@
+ module github.com/metacubex/mihomo
+ 
+-go 1.20
++go 1.26.1
+ 
+ require (
+ 	github.com/bahlo/generic-list-go v0.2.0
+@@ -64,6 +64,18 @@ require (
+ 	go4.org/netipx v0.0.0-20260823151212-3075585bcbeb
+ )
+ 
++require (
++	github.com/dustin/go-humanize v1.1.0 // indirect
++	github.com/google/uuid v1.6.0 // indirect
++	github.com/mattn/go-isatty v0.0.24 // indirect
++	github.com/ncruces/go-strftime v1.1.0 // indirect
++	github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec // indirect
++	modernc.org/libc v1.80.1 // indirect
++	modernc.org/mathutil v1.7.1 // indirect
++	modernc.org/memory v1.12.1 // indirect
++	modernc.org/sqlite v1.64.0 // indirect
++)
++
+ // lastest version compatible with golang1.20
+ require (
+ 	github.com/insomniacslk/dhcp v0.0.0-20250109001534-8abf58130905
+@@ -71,11 +83,11 @@ require (
+ 	github.com/mdlayher/netlink v1.7.2
+ 	github.com/miekg/dns v1.1.63
+ 	github.com/oschwald/maxminddb-golang v1.12.0
+-	golang.org/x/crypto v0.33.0
++	golang.org/x/crypto v0.59.0
+ 	golang.org/x/exp v0.0.0-20240904232852-e7e105dedf7e
+-	golang.org/x/net v0.35.0
+-	golang.org/x/sync v0.11.0
+-	golang.org/x/sys v0.30.0
++	golang.org/x/net v0.62.0
++	golang.org/x/sync v0.25.0
++	golang.org/x/sys v0.50.0
+ 	google.golang.org/protobuf v1.34.2
+ )
+ 
+@@ -101,8 +113,8 @@ require (
+ 	github.com/gobwas/pool v0.2.1 // indirect
+ 	github.com/golang/groupcache v0.0.0-20241129210726-2c02b8208cf8 // indirect
+ 	github.com/google/btree v1.1.3 // indirect
+-	github.com/google/go-cmp v0.6.0 // indirect
+-	github.com/google/pprof v0.0.0-20240727154555-813a5fbdbec8 // indirect
++	github.com/google/go-cmp v0.7.0 // indirect
++	github.com/google/pprof v0.0.0-20261016150608-1facf8f91b50 // indirect
+ 	github.com/hashicorp/golang-lru/v2 v2.0.7 // indirect
+ 	github.com/josharian/native v1.1.0 // indirect
+ 	github.com/jsimonetti/rtnetlink v1.4.0 // indirect
+@@ -120,6 +132,7 @@ require (
+ 	github.com/metacubex/wazero v0.0.0-20260628025728-9ae6bdcf2a7d // indirect
+ 	github.com/metacubex/yamux v0.0.0-20250918083631-dd5f17c0be49 // indirect
+ 	github.com/mitchellh/go-ps v1.0.0 // indirect
++	github.com/molicherry/Tailnet-Observer v0.0.0
+ 	github.com/oasisprotocol/deoxysii v0.0.0-20220228165953-2091330c22b7 // indirect
+ 	github.com/pierrec/lz4/v4 v4.1.27 // indirect
+ 	github.com/pires/go-proxyproto v0.8.0 // indirect
+@@ -131,7 +144,7 @@ require (
+ 	github.com/stangelandcl/ppmd v0.1.1 // indirect
+ 	github.com/tailscale/certstore v0.1.1-0.20260409135935-3638fb84b77d // indirect
+ 	github.com/tailscale/go-winio v0.0.0-20231025203758-c4f33415bf55 // indirect
+-	github.com/tailscale/hujson v0.0.0-20221223112325-20486734a56a // indirect
++	github.com/tailscale/hujson v0.0.0-20261208193648-91791f591629 // indirect
+ 	github.com/tailscale/peercred v0.0.0-20250107143737-35a0c7bd7edc // indirect
+ 	github.com/u-root/uio v0.0.0-20230220225925-ffce2a382923 // indirect
+ 	github.com/ulikunitz/xz v0.5.15 // indirect
+@@ -140,11 +153,11 @@ require (
+ 	github.com/x448/float16 v0.8.4 // indirect
+ 	gitlab.com/yawning/bsaes.git v0.0.0-20190805113838-0a714cd429ec // indirect
+ 	go4.org/mem v0.0.0-20240501181205-ae6ca9944745 // indirect
+-	golang.org/x/mod v0.20.0 // indirect
+-	golang.org/x/term v0.29.0 // indirect
+-	golang.org/x/text v0.22.0 // indirect
++	golang.org/x/mod v0.42.0 // indirect
++	golang.org/x/term v0.48.0 // indirect
++	golang.org/x/text v0.44.0 // indirect
+ 	golang.org/x/time v0.10.0 // indirect
+-	golang.org/x/tools v0.24.0 // indirect
++	golang.org/x/tools v0.52.0 // indirect
+ )
+ 
+ // for https://github.com/golang/protobuf/issues/1704
+diff --git a/go.sum b/go.sum
+index f1b11ab..9229734 100644
+--- a/go.sum
++++ b/go.sum
+@@ -27,6 +27,8 @@ github.com/dlclark/regexp2 v1.12.0 h1:0j4c5qQmnC6XOWNjP3PIXURXN2gWx76rd3KvgdPkCz
+ github.com/dlclark/regexp2 v1.12.0/go.mod h1:DHkYz0B9wPfa6wondMfaivmHpzrQ3v9q8cnmRbL6yW8=
+ github.com/dunglas/httpsfv v1.0.2 h1:iERDp/YAfnojSDJ7PW3dj1AReJz4MrwbECSSE59JWL0=
+ github.com/dunglas/httpsfv v1.0.2/go.mod h1:zID2mqw9mFsnt7YC3vYQ9/cjq30q41W+1AnDwH8TiMg=
++github.com/dustin/go-humanize v1.1.0 h1:dbKTrvD0klcbBV/h4AWJdMuZogJACoMlvWIWZ5b2xWg=
++github.com/dustin/go-humanize v1.1.0/go.mod h1:hc1CvRkJMsgxqjmjMQF3QNRAZBwY8AXBAzKYoSX9sFI=
+ github.com/easytier/easytier/easytier-go v0.0.0-20261111015056-2abb1676b475 h1:L5C1yfYJyzcX7lCWi6aEX8H/0gBKqnlGcVxaBfQVTY8=
+ github.com/easytier/easytier/easytier-go v0.0.0-20261111015056-2abb1676b475/go.mod h1:fCEi5+K2yt+sPDONSWO1uNpOifrwPgFGvm3J0YrFRvk=
+ github.com/enfein/mieru/v3 v3.39.0 h1:22WJN9i7I4FrY1cTAVp5KfKOFm4sWrXVOXhqf5fkdr8=
+@@ -67,9 +69,14 @@ github.com/google/btree v1.1.3 h1:CVpQJjYgC4VbzxeGVHfvZrv1ctoYCAI8vbl07Fcxlyg=
+ github.com/google/btree v1.1.3/go.mod h1:qOPhT0dTNdNzV6Z/lhRX0YXUafgPLFUh+gZMl761Gm4=
+ github.com/google/go-cmp v0.6.0 h1:ofyhxvXcZhMsU5ulbFiLKl/XBFqE1GSq7atu8tAmTRI=
+ github.com/google/go-cmp v0.6.0/go.mod h1:17dUlkBOakJ0+DkrSSNjCkIjxS6bF9zb3elmeNGIjoY=
++github.com/google/go-cmp v0.7.0/go.mod h1:pXiqmnSA92OHEEa9HXL2W4E7lf9JzCmGVUdgjX3N/iU=
+ github.com/google/pprof v0.0.0-20240727154555-813a5fbdbec8 h1:FKHo8hFI3A+7w0aUQuYXQ+6EN5stWmeY/AZqtM8xk9k=
+ github.com/google/pprof v0.0.0-20240727154555-813a5fbdbec8/go.mod h1:K1liHPHnj73Fdn/EKuT8nrFqBihUSKXoLYU0BuatOYo=
++github.com/google/pprof v0.0.0-20261016150608-1facf8f91b50 h1:PlNWJRxu5APSV0pWqfIsZ0qt9OOGHSWfZQ4zvx+WgWs=
++github.com/google/pprof v0.0.0-20261016150608-1facf8f91b50/go.mod h1:yUo1AMMpsPIDFGuwDK8nLcf8+vvAd5l2O6JDZ6hpwrM=
+ github.com/google/tink/go v1.6.1 h1:t7JHqO8Ath2w2ig5vjwQYJzhGEZymedQc90lQXUBa4I=
++github.com/google/uuid v1.6.0 h1:NIvaJDMOsjHA8n1jAhLSgzrAzy1Hgr+hNrb57e+94F0=
++github.com/google/uuid v1.6.0/go.mod h1:TIyPZe4MgqvfeYDBFedMoGGpEw/LqOeaOT+nhxU+yHo=
+ github.com/hashicorp/golang-lru/v2 v2.0.7 h1:a+bsQ5rvGLjzHuww6tVxozPZFVghXaHOwFs4luLUK2k=
+ github.com/hashicorp/golang-lru/v2 v2.0.7/go.mod h1:QeFd9opnmA6QUJc5vARoKUSoFhyfM2/ZepoAG6RGpeM=
+ github.com/insomniacslk/dhcp v0.0.0-20250109001534-8abf58130905 h1:q3OEI9RaN/wwcx+qgGo6ZaoJkCiDYe/gjDLfq7lQQF4=
+@@ -87,6 +94,8 @@ github.com/klauspost/reedsolomon v1.12.3 h1:tzUznbfc3OFwJaTebv/QdhnFf2Xvb7gZ24Xa
+ github.com/klauspost/reedsolomon v1.12.3/go.mod h1:3K5rXwABAvzGeR01r6pWZieUALXO/Tq7bFKGIb4m4WI=
+ github.com/kr/pretty v0.3.1 h1:flRD4NNwYAUpkphVc1HcthR4KEIFJ65n8Mw5qdRn3LE=
+ github.com/kr/text v0.2.0 h1:5Nx0Ya0ZqY2ygV366QzturHI13Jq95ApcVaJBhpS+AY=
++github.com/mattn/go-isatty v0.0.24 h1:tGZZoVgT/KiqK1c8ocVLeDS8BSWMRd47J3Lbz7vsReI=
++github.com/mattn/go-isatty v0.0.24/go.mod h1:nMCL3Zebbrt45jsMDgnfIwz6ydEQApk5oEI3HqDio6A=
+ github.com/mdlayher/netlink v1.7.2 h1:/UtM3ofJap7Vl4QWCPDGXY8d3GIY2UGSDbK+QWmY8/g=
+ github.com/mdlayher/netlink v1.7.2/go.mod h1:xraEF7uJbxLhc5fpHL4cPe221LI2bdttWlU+ZGLfQSw=
+ github.com/mdlayher/socket v0.5.1 h1:VZaqt6RkGkt2OE9l3GcC6nZkqD3xKeQLyfleW/uBcos=
+@@ -197,6 +206,8 @@ github.com/mitchellh/go-ps v1.0.0 h1:i6ampVEEF4wQFF+bkYfwYgY+F/uYJDktmvLPf7qIgjc
+ github.com/mitchellh/go-ps v1.0.0/go.mod h1:J4lOc8z8yJs6vUwklHw2XEIiT4z4C40KtWVN3nvg8Pg=
+ github.com/mroth/weightedrand/v2 v2.1.0 h1:o1ascnB1CIVzsqlfArQQjeMy1U0NcIbBO5rfd5E/OeU=
+ github.com/mroth/weightedrand/v2 v2.1.0/go.mod h1:f2faGsfOGOwc1p94wzHKKZyTpcJUW7OJ/9U4yfiNAOU=
++github.com/ncruces/go-strftime v1.1.0 h1:vtPmPWMkb539RGV9WpWT9EwJGvrOCKvMNI4obWL47Hk=
++github.com/ncruces/go-strftime v1.1.0/go.mod h1:yVaq7iwCN09vHRrKBrrflXT0M9tTMG2KmZ9Fj7xeG/g=
+ github.com/oasisprotocol/deoxysii v0.0.0-20220228165953-2091330c22b7 h1:1102pQc2SEPp5+xrS26wEaeb26sZy6k9/ZXlZN+eXE4=
+ github.com/oasisprotocol/deoxysii v0.0.0-20220228165953-2091330c22b7/go.mod h1:UqoUn6cHESlliMhOnKLWr+CBH+e3bazUPvFj1XZwAjs=
+ github.com/openacid/errors v0.8.1/go.mod h1:GUQEJJOJE3W9skHm8E8Y4phdl2LLEN8iD7c5gcGgdx0=
+@@ -216,6 +227,8 @@ github.com/pmezard/go-difflib v1.0.0/go.mod h1:iKH77koFhYxTK1pcRnkKkqfTogsbg7gZN
+ github.com/prashantv/gostub v1.1.0 h1:BTyx3RfQjRHnUWaGF9oQos79AlQ5k8WNktv7VGvVH4g=
+ github.com/rasky/go-lzo v0.0.0-20200203143853-96a758eda86e h1:dCWirM5F3wMY+cmRda/B1BiPsFtmzXqV9b0hLWtVBMs=
+ github.com/rasky/go-lzo v0.0.0-20200203143853-96a758eda86e/go.mod h1:9leZcVcItj6m9/CfHY5Em/iBrCz7js8LcRQGTKEEv2M=
++github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec h1:W09IVJc94icq4NjY3clb7Lk8O1qJ8BdBEF8z0ibU0rE=
++github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec/go.mod h1:qqbHyh8v60DhA7CoWK5oRCqLrMHRGoxYCSS9EjAz6Eo=
+ github.com/rogpeppe/go-internal v1.12.0 h1:exVL4IDcn6na9z1rAb56Vxr+CgyK3nn3O+epU5NdKM8=
+ github.com/safchain/ethtool v0.3.0 h1:gimQJpsI6sc1yIqP/y8GYgiXn/NjgvpM0RNoWLVVmP0=
+ github.com/safchain/ethtool v0.3.0/go.mod h1:SA9BwrgyAqNo7M+uaL6IYbxpm5wk3L7Mm6ocLW+CJUs=
+@@ -251,6 +264,8 @@ github.com/tailscale/go-winio v0.0.0-20231025203758-c4f33415bf55 h1:Gzfnfk2TWrk8
+ github.com/tailscale/go-winio v0.0.0-20231025203758-c4f33415bf55/go.mod h1:4k4QO+dQ3R5FofL+SanAUZe+/QfeK0+OIuwDIRu2vSg=
+ github.com/tailscale/hujson v0.0.0-20221223112325-20486734a56a h1:SJy1Pu0eH1C29XwJucQo73FrleVK6t4kYz4NVhp34Yw=
+ github.com/tailscale/hujson v0.0.0-20221223112325-20486734a56a/go.mod h1:DFSS3NAGHthKo1gTlmEcSBiZrRJXi28rLNd/1udP1c8=
++github.com/tailscale/hujson v0.0.0-20261208193648-91791f591629 h1:UpQLzQUK28v6AUsRQZMhiSFxSuSRgU7EpmCMuCat02g=
++github.com/tailscale/hujson v0.0.0-20261208193648-91791f591629/go.mod h1:8/zr1Tv0+cKpVtGCEB/7YfRXr2TszsMxMXLaT8YuBgU=
+ github.com/tailscale/peercred v0.0.0-20250107143737-35a0c7bd7edc h1:24heQPtnFR+yfntqhI3oAu9i27nEojcQ4NuBQOo5ZFA=
+ github.com/tailscale/peercred v0.0.0-20250107143737-35a0c7bd7edc/go.mod h1:f93CXfllFsO9ZQVq+Zocb1Gp4G5Fz0b0rXHLOzt/Djc=
+ github.com/u-root/uio v0.0.0-20230220225925-ffce2a382923 h1:tHNk7XK9GkmKUR6Gh8gVBKXc2MVSZ4G/NnWLtzw4gNA=
+@@ -290,19 +305,26 @@ golang.org/x/crypto v0.0.0-20190308221718-c2843e01d9a2/go.mod h1:djNgcEr1/C05ACk
+ golang.org/x/crypto v0.0.0-20191011191535-87dc89f01550/go.mod h1:yigFU9vqHzYiE8UmvKecakEJjdnWj3jj499lnFckfCI=
+ golang.org/x/crypto v0.33.0 h1:IOBPskki6Lysi0lo9qQvbxiQ+FvsCC/YWOecCHAixus=
+ golang.org/x/crypto v0.33.0/go.mod h1:bVdXmD7IV/4GdElGPozy6U7lWdRXA4qyRVGJV57uQ5M=
++golang.org/x/crypto v0.59.0 h1:xS2jhqYbzNrpvkWP2YTDf4TJwBy3ykR03i8vFDxEc7c=
++golang.org/x/crypto v0.59.0/go.mod h1:veDyUwATGs3c+vN3VfTbzViMGXeTBk3WyhBOkn+F/4U=
+ golang.org/x/exp v0.0.0-20240904232852-e7e105dedf7e h1:I88y4caeGeuDQxgdoFPUq097j7kNfw6uvuiNxUBfcBk=
+ golang.org/x/exp v0.0.0-20240904232852-e7e105dedf7e/go.mod h1:akd2r19cwCdwSwWeIdzYQGa/EZZyqcOdwWiwj5L5eKQ=
+ golang.org/x/lint v0.0.0-20200302205851-738671d3881b/go.mod h1:3xt1FjdF8hUf6vQPIChWIBhFzV8gjjsPE/fR3IyQdNY=
+ golang.org/x/mod v0.1.1-0.20191105210325-c90efee705ee/go.mod h1:QqPTAvyqsEbceGzBzNggFXnrqF1CaUcvgkdR5Ot7KZg=
+ golang.org/x/mod v0.20.0 h1:utOm6MM3R3dnawAiJgn0y+xvuYRsm1RKM/4giyfDgV0=
+ golang.org/x/mod v0.20.0/go.mod h1:hTbmBsO62+eylJbnUtE2MGJUyE7QWk4xUqPFrRgJ+7c=
++golang.org/x/mod v0.42.0/go.mod h1:u5fzIrRInkL8MaO1cbRkUHT64v303YIT5KEqpNr7jRs=
+ golang.org/x/net v0.0.0-20190404232315-eb5bcb51f2a3/go.mod h1:t9HGtf8HONx5eT2rtn7q6eTqICYqUVnKs3thJo3Qplg=
+ golang.org/x/net v0.0.0-20190620200207-3b0461eec859/go.mod h1:z5CRVTTTmAJ677TzLLGU+0bjPO0LkuOLi4/5GtJWs/s=
+ golang.org/x/net v0.35.0 h1:T5GQRQb2y08kTAByq9L4/bz8cipCdA8FbRTXewonqY8=
+ golang.org/x/net v0.35.0/go.mod h1:EglIi67kWsHKlRzzVMUD93VMSWGFOMSZgxFjparz1Qk=
++golang.org/x/net v0.62.0 h1:18ELalfM5+XNRwzM2nYqXsZQ9ByS1uhj2O/U7+5jqRY=
++golang.org/x/net v0.62.0/go.mod h1:WgDCOTH8iwtB66T4/GfI94AHo/hhdb7Hah9NDseQfiI=
+ golang.org/x/sync v0.0.0-20190423024810-112230192c58/go.mod h1:RxMgew5VJxzue5/jJTE5uejpjVlOe/izrB70Jof72aM=
+ golang.org/x/sync v0.11.0 h1:GGz8+XQP4FvTTrjZPzNKTMFtSXH80RAzG+5ghFPgK9w=
+ golang.org/x/sync v0.11.0/go.mod h1:Czt+wKu1gCyEFDUtn0jG5QVvpJ6rzVqr5aXyt9drQfk=
++golang.org/x/sync v0.25.0 h1:dJnifr0nMV8/SBnBvdo4eSGGnrc3O4FFx6IqvtLcmRs=
++golang.org/x/sync v0.25.0/go.mod h1:sUUOizhqBxiL6pEWpqNLUiaJn1ShEbZ6BBqskPbjZm0=
+ golang.org/x/sys v0.0.0-20190215142949-d0b11bdaac8a/go.mod h1:STP8DvDyc/dI5b8T5hshtkjS+E42TnysNCUPdjciGhY=
+ golang.org/x/sys v0.0.0-20190412213103-97732733099d/go.mod h1:h1NjWce9XRLGQEsW7wpKNCjG9DtNlClVuFLEZdDNbEs=
+ golang.org/x/sys v0.0.0-20190606203320-7fc4e5ec1444/go.mod h1:h1NjWce9XRLGQEsW7wpKNCjG9DtNlClVuFLEZdDNbEs=
+@@ -314,18 +336,33 @@ golang.org/x/sys v0.5.0/go.mod h1:oPkhp1MJrh7nUepCBck5+mAzfO9JrbApNNgaTdGDITg=
+ golang.org/x/sys v0.6.0/go.mod h1:oPkhp1MJrh7nUepCBck5+mAzfO9JrbApNNgaTdGDITg=
+ golang.org/x/sys v0.30.0 h1:QjkSwP/36a20jFYWkSue1YwXzLmsV5Gfq7Eiy72C1uc=
+ golang.org/x/sys v0.30.0/go.mod h1:/VUhepiaJMQUp4+oa/7Zr1D23ma6VTLIYjOOTFZPUcA=
++golang.org/x/sys v0.50.0 h1:dkKZEFTEKaLr1sjhs0WiKqoi8Jj5nHbS3Njmx1UoMJs=
++golang.org/x/sys v0.50.0/go.mod h1:hNLxWAXmnKAxqDtdwIYC4bM9oQPEecfsnNMuSxOs3og=
+ golang.org/x/term v0.29.0 h1:L6pJp37ocefwRRtYPKSWOWzOtWSxVajvz2ldH/xi3iU=
+ golang.org/x/term v0.29.0/go.mod h1:6bl4lRlvVuDgSf3179VpIxBF0o10JUpXWOnI7nErv7s=
++golang.org/x/term v0.48.0 h1:G6UU1eiSB8nl3DzeUGt7Mg+2SctI8tPS6Z5/mBt6cOk=
++golang.org/x/term v0.48.0/go.mod h1:BRDLHCZr2SUjIeBHHpRyQeC9xzSAVbzY2rvKgafnHf4=
+ golang.org/x/text v0.3.0/go.mod h1:NqM8EUOU14njkJ3fqMW+pc6Ldnwhi/IjpwHt7yyuwOQ=
+ golang.org/x/text v0.22.0 h1:bofq7m3/HAFvbF51jz3Q9wLg3jkvSPuiZu/pD1XwgtM=
+ golang.org/x/text v0.22.0/go.mod h1:YRoo4H8PVmsu+E3Ou7cqLVH8oXWIHVoX0jqUWALQhfY=
++golang.org/x/text v0.44.0 h1:YItdp/mQNGnsmrgpcdA5yQ3bnRxCfo/Tj/iByGW9GGo=
++golang.org/x/text v0.44.0/go.mod h1:S4FR1waQ9LbjQTls97SyRjDaUUVkaM+cXwwuG/G+MwY=
+ golang.org/x/time v0.10.0 h1:3usCWA8tQn0L8+hFJQNgzpWbd89begxN66o1Ojdn5L4=
+ golang.org/x/time v0.10.0/go.mod h1:3BpzKBy/shNhVucY/MWOyx10tF3SFh9QdLuxbVysPQM=
+ golang.org/x/tools v0.0.0-20200130002326-2f3ba24bd6e7/go.mod h1:TB2adYChydJhpapKDTa4BR/hXlZSLoq2Wpct/0txZ28=
+ golang.org/x/tools v0.24.0 h1:J1shsA93PJUEVaUSaay7UXAyE8aimq3GW0pjlolpa24=
+ golang.org/x/tools v0.24.0/go.mod h1:YhNqVBIfWHdzvTLs0d8LCuMhkKUgSUKldakyV7W/WDQ=
++golang.org/x/tools v0.52.0/go.mod h1:ItcP5UNaVGG+Yc4eIYmaFLNJ4soEopkx5Y2d4lcEurs=
+ golang.org/x/xerrors v0.0.0-20191011141410-1b5146add898/go.mod h1:I/5z698sn9Ka8TeJc9MKroUUfqBBauWjQqLJ2OPfmY0=
+ gopkg.in/check.v1 v0.0.0-20161208181325-20d25e280405/go.mod h1:Co6ibVJAznAaIkqp8huTwlJQCZ016jof/cbN4VW5Yz0=
+ gopkg.in/yaml.v3 v3.0.0-20200313102051-9f266ea9e77c/go.mod h1:K4uyk7z7BCEPqu6E+C64Yfv1cQ7kz7rIZviUmN+EgEM=
+ gopkg.in/yaml.v3 v3.0.1/go.mod h1:K4uyk7z7BCEPqu6E+C64Yfv1cQ7kz7rIZviUmN+EgEM=
++modernc.org/libc v1.80.1 h1:ejn7HtTV3GknNKbklqWQ1nvUrfX8mTxs1D+xp/JQwy4=
++modernc.org/libc v1.80.1/go.mod h1:pvo25Rs3OJEbDqhUV9jdEGevxeLJrJeDmNid/AcQV1g=
++modernc.org/mathutil v1.7.1 h1:GCZVGXdaN8gTqB1Mf/usp1Y/hSqgI2vAGGP4jZMCxOU=
++modernc.org/mathutil v1.7.1/go.mod h1:4p5IwJITfppl0G4sUEDtCr4DthTaT47/N3aT6MhfgJg=
++modernc.org/memory v1.12.1 h1:nFMiWrpStgZczNl6XI9GnIk/rWhYIyHGUaR04pGbp9g=
++modernc.org/memory v1.12.1/go.mod h1:/JP4VbVC+K5sU2wZi9bHoq2MAkCnrt2r98UGeSK7Mjw=
++modernc.org/sqlite v1.64.0 h1:xCoLcRc2g33gLkmaRrcsJLitr4TRMQGGb3H4HYs3mbM=
++modernc.org/sqlite v1.64.0/go.mod h1:Jzjh1mt4s0HuQ0KvtB1LIuHiGRmU2D5pgj8dUhW7/SE=
+ software.sslmate.com/src/go-pkcs12 v0.4.0 h1:H2g08FrTvSFKUj+D309j1DPfk5APnIdAQAB8aEykJ5k=
+diff --git a/adapter/outbound/tailscale_observer.go b/adapter/outbound/tailscale_observer.go
+index 8bed7d5..9a19694 100644
+--- a/adapter/outbound/tailscale_observer.go
++++ b/adapter/outbound/tailscale_observer.go
+@@ -15,6 +15,7 @@ import (
+ 	"regexp"
+ 	"strings"
+ 	"sync"
++	"sync/atomic"
+ 	"time"
+ 
+ 	"github.com/metacubex/tailscale/tsnet"
+@@ -297,11 +298,12 @@ type UnderlayEvidenceRecord struct {
+ const maxUnderlayEvidenceRecords = 64
+ 
+ type tailscaleUnderlayEvidence struct {
+-	dialerProxy string
+-	mu          sync.Mutex
+-	records     [maxUnderlayEvidenceRecords]UnderlayEvidenceRecord
+-	next        int
+-	count       int
++	total, failed atomic.Uint64
++	dialerProxy   string
++	mu            sync.Mutex
++	records       [maxUnderlayEvidenceRecords]UnderlayEvidenceRecord
++	next          int
++	count         int
+ }
+ 
+ func newTailscaleUnderlayEvidence(dialerProxy string) *tailscaleUnderlayEvidence {
+@@ -312,7 +314,15 @@ func (e *tailscaleUnderlayEvidence) record(rec UnderlayEvidenceRecord) {
+ 	if e == nil {
+ 		return
+ 	}
+-	e.mu.Lock()
++	if rec.Kind == UnderlayEvidenceDial {
++		e.total.Add(1)
++		if !rec.Success {
++			e.failed.Add(1)
++		}
++	}
++	if !e.mu.TryLock() {
++		return
++	}
+ 	e.records[e.next] = rec
+ 	e.next = (e.next + 1) % maxUnderlayEvidenceRecords
+ 	if e.count < maxUnderlayEvidenceRecords {
+@@ -427,6 +437,7 @@ type observerMagicSock interface {
+ }
+ 
+ type observerServerBinding struct {
++	server    *tsnet.Server
+ 	magicSock observerMagicSock
+ 	nodeKey   string
+ }
+@@ -677,6 +688,7 @@ func (r *tailscaleObserverRuntime) bootstrapAndRun(ctx context.Context, cancel c
+ 
+ 	idKey := ObserverIdentityKey(r.stateDir, nodeKey)
+ 	binding := observerServerBinding{
++		server:    srv,
+ 		magicSock: ms,
+ 		nodeKey:   nodeKey,
+ 	}
+@@ -698,17 +710,12 @@ func (r *tailscaleObserverRuntime) bootstrapAndRun(ctx context.Context, cancel c
+ 		return
+ 	}
+ 
+-	var sub *magicsock.ObserverPathSubscription
+-	if ms != nil {
+-		if s, err := ms.SubscribeObserverPathEvents(64); err == nil {
+-			sub = s
+-		}
+-	}
++	// The real writer reads the bounded choice journal directly. Do not
++	// duplicate events in a second, unconsumed subscription.
+ 	r.deduplicated = false
+-	r.sub = sub
+ 	r.mu.Unlock()
+ 
+-	r.runCollectorLoop(ctx, ms, sub)
++	r.runCollectorLoop(ctx, ms, nil)
+ }
+ 
+ func (r *tailscaleObserverRuntime) startWithBinding(parentCtx context.Context, binding observerServerBinding) {
+@@ -771,7 +778,7 @@ func (r *tailscaleObserverRuntime) promoteToPrimary() *tailscaleObserverRuntime
+ 	}
+ 	ms := r.binding.magicSock
+ 	var sub *magicsock.ObserverPathSubscription
+-	if ms != nil {
++	if ms != nil && r.binding.server == nil {
+ 		if s, err := ms.SubscribeObserverPathEvents(64); err == nil {
+ 			sub = s
+ 		}
+@@ -803,6 +810,11 @@ func (r *tailscaleObserverRuntime) runCollectorLoop(ctx context.Context, ms obse
+ 		}
+ 	}()
+ 
++	if r.binding.server != nil {
++		r.stream(ctx, r.binding.server)
++		return
++	}
++
+ 	var eventsCh <-chan magicsock.ObserverPathEvent
+ 	if sub != nil {
+ 		eventsCh = sub.Events()
+diff --git a/adapter/outbound/tailscale_observer_writer.go b/adapter/outbound/tailscale_observer_writer.go
+new file mode 100644
+index 0000000..07a7e49
+--- /dev/null
++++ b/adapter/outbound/tailscale_observer_writer.go
+@@ -0,0 +1,250 @@
++//go:build with_gvisor && !no_tailscale
++
++package outbound
++
++import (
++	"context"
++	"encoding/json"
++	"errors"
++	"net"
++	"net/netip"
++	"runtime"
++	"strings"
++	"time"
++
++	"github.com/metacubex/mihomo/log"
++	"github.com/metacubex/tailscale/client/local"
++	"github.com/metacubex/tailscale/ipn"
++	"github.com/metacubex/tailscale/ipn/ipnstate"
++	"github.com/metacubex/tailscale/tsnet"
++	"github.com/metacubex/tailscale/wgengine/magicsock"
++	"github.com/molicherry/Tailnet-Observer/integrations/embedded"
++	"github.com/molicherry/Tailnet-Observer/pkg/protocol"
++)
++
++var errObserverNode = errors.New("observer: unavailable outbound identity")
++
++type observerBoundCore struct {
++	srv      *tsnet.Server
++	client   *local.Client
++	ms       *magicsock.Conn
++	evidence *tailscaleUnderlayEvidence
++	node     string
++}
++
++func (r *tailscaleObserverRuntime) stream(ctx context.Context, srv *tsnet.Server) {
++	opt := r.option
++	if opt == nil || !opt.Enabled || ctx.Err() != nil {
++		return
++	}
++	if opt.Token == "" || opt.TokenRef != "" || opt.BootstrapToken != "" || opt.ServerNodeID == "" || opt.PublicFallbackEnabled || opt.effectiveBackupURL() != "" ||
++		opt.Mode != "" && !strings.EqualFold(opt.Mode, "passive") {
++		log.Warnln("observer: this build requires passive mode and a private direct token")
++		return
++	}
++	lc, err := srv.LocalClient()
++	if err != nil || lc == nil {
++		return
++	}
++	core := &observerBoundCore{srv: srv, client: lc, ms: srv.Sys().MagicSock.Get(), evidence: r.evidence}
++	if core.ms == nil || core.evidence == nil {
++		return
++	}
++	// Starting the outbound is the owner's job. Do not trigger login with Up.
++	ticker := time.NewTicker(3 * time.Second)
++	defer ticker.Stop()
++	for {
++		check, cancel := context.WithTimeout(ctx, 5*time.Second)
++		st, err := core.live(check)
++		cancel()
++		if err == nil {
++			core.node = string(st.Self.ID)
++			break
++		}
++		select {
++		case <-ctx.Done():
++			return
++		case <-ticker.C:
++		}
++	}
++	cfg := embedded.Config{Self: core.node, StateDir: r.stateDir, Server: opt.Server, ServerNodeID: opt.ServerNodeID, ServerTailnetIP: opt.ServerTailnetIP, Token: protocol.NewSecretString(opt.Token)}
++	if err := embedded.Run(ctx, cfg, core); err != nil && ctx.Err() == nil {
++		log.Warnln("observer: private reporting stopped. Check the selected node, token and storage")
++	}
++}
++
++func (c *observerBoundCore) live(ctx context.Context) (*ipnstate.Status, error) {
++	prefs, err := c.client.GetPrefs(ctx)
++	if err != nil || prefs == nil || prefs.ControlURL != "" && !ipn.IsLoginServerSynonym(prefs.ControlURL) {
++		return nil, errObserverNode
++	}
++	st, err := c.client.Status(ctx)
++	if err != nil || st == nil || st.Self == nil || st.Self.ID == "" || !st.HaveNodeKey || st.CurrentTailnet == nil ||
++		st.BackendState != "Running" || expiredObserverPeer(st.Self) || c.node != "" && c.node != string(st.Self.ID) || c.srv.Sys().MagicSock.Get() != c.ms {
++		return nil, errObserverNode
++	}
++	return st, nil
++}
++
++func expiredObserverPeer(p *ipnstate.PeerStatus) bool {
++	return p.Expired || p.KeyExpiry != nil && !p.KeyExpiry.IsZero() && !p.KeyExpiry.After(time.Now())
++}
++
++func verifiedObserverPeer(st *ipnstate.Status, ip netip.Addr, server string) bool {
++	if st == nil || st.Self == nil || server == "" || server == string(st.Self.ID) || !protocol.IsTailnetIP(ip) || ip.Is4In6() {
++		return false
++	}
++	found := false
++	for _, p := range st.Peer {
++		if p == nil {
++			continue
++		}
++		for _, a := range p.TailscaleIPs {
++			if a != ip {
++				continue
++			}
++			if found || string(p.ID) != server || p.ShareeNode || p.AltSharerUserID != 0 || expiredObserverPeer(p) {
++				return false
++			}
++			found = true
++		}
++	}
++	return found
++}
++
++func (c *observerBoundCore) Verify(ctx context.Context, self string, ip netip.Addr, server string) error {
++	st, err := c.live(ctx)
++	if err != nil || self != c.node || !verifiedObserverPeer(st, ip, server) {
++		return errObserverNode
++	}
++	who, err := c.client.WhoIs(ctx, netip.AddrPortFrom(ip, 1).String())
++	if err != nil || who == nil || who.Node == nil || string(who.Node.StableID) != server {
++		return errObserverNode
++	}
++	return nil
++}
++
++func (c *observerBoundCore) Dial(ctx context.Context, network, addr string) (net.Conn, error) {
++	dst, err := netip.ParseAddrPort(addr)
++	if err != nil || network != "tcp" || !protocol.IsTailnetIP(dst.Addr()) || dst.Addr().Is4In6() {
++		return nil, errObserverNode
++	}
++	stack, err := c.srv.Netstack(ctx)
++	if err != nil {
++		return nil, errObserverNode
++	}
++	v4, v6 := c.srv.TailscaleIPs()
++	src := v4
++	if dst.Addr().Is6() {
++		src = v6
++	}
++	if !protocol.IsTailnetIP(src) || src.BitLen() != dst.Addr().BitLen() {
++		return nil, errObserverNode
++	}
++	conn, err := stack.DialContextTCPWithBind(ctx, src, dst)
++	if err != nil {
++		return nil, errObserverNode
++	}
++	return conn, nil
++}
++
++// No auth URL, node key, raw endpoint or subscription value enters the
++// adapter. The existing passive parser also drops DNS suffixes.
++type observerStatusRow struct {
++	ID, HostName, DNSName, OS string
++	TailscaleIPs              []netip.Addr
++	Online, Expired, Active   bool
++	KeyExpiry                 *time.Time
++}
++
++func statusRow(p *ipnstate.PeerStatus) observerStatusRow {
++	return observerStatusRow{string(p.ID), p.HostName, p.DNSName, p.OS, p.TailscaleIPs, p.Online, p.Expired, p.Active, p.KeyExpiry}
++}
++
++func projectObserverStatus(st *ipnstate.Status) ([]byte, error) {
++	self := statusRow(st.Self)
++	self.OS = runtime.GOOS
++	peers := make(map[string]observerStatusRow)
++	for _, p := range st.Peer {
++		if p == nil || p.ID == "" || p.ID == st.Self.ID || p.ShareeNode || p.AltSharerUserID != 0 {
++			continue
++		}
++		if _, exists := peers[string(p.ID)]; exists {
++			return nil, errObserverNode
++		}
++		peers[string(p.ID)] = statusRow(p)
++	}
++	return json.Marshal(struct {
++		BackendState, MagicDNSSuffix string
++		Self                         observerStatusRow
++		Peer                         map[string]observerStatusRow
++	}{st.BackendState, st.CurrentTailnet.MagicDNSSuffix, self, peers})
++}
++func (c *observerBoundCore) Status(ctx context.Context) ([]byte, error) {
++	st, err := c.live(ctx)
++	if err != nil {
++		return nil, err
++	}
++	return projectObserverStatus(st)
++}
++
++func observedKind(k magicsock.ObserverPathKind) protocol.PathType {
++	switch k {
++	case magicsock.ObserverPathDirectIPv4:
++		return protocol.PathTypeDirectIPv4
++	case magicsock.ObserverPathDirectIPv6:
++		return protocol.PathTypeDirectIPv6
++	case magicsock.ObserverPathPeerRelayIPv4, magicsock.ObserverPathPeerRelayIPv6:
++		return protocol.PathTypePeerRelay
++	case magicsock.ObserverPathDERP:
++		return protocol.PathTypeDERP
++	default:
++		return protocol.PathTypeUnknown
++	}
++}
++
++func projectEmbedded(st *ipnstate.Status, rows []magicsock.ObserverPeerTraffic, changes []magicsock.ObserverChoice, f *embedded.Frame) error {
++	f.Peers = make(map[string]protocol.CorePeer)
++	for _, r := range rows {
++		p := st.Peer[r.NodeKey]
++		if p == nil || p.ID == "" || p.ID == st.Self.ID || p.ShareeNode || p.AltSharerUserID != 0 || expiredObserverPeer(p) {
++			continue
++		}
++		id := string(p.ID)
++		if _, exists := f.Peers[id]; exists {
++			return errObserverNode
++		}
++		f.Peers[id] = protocol.CorePeer{Generation: r.Generation, Selected: observedKind(r.Selected), Paths: map[protocol.PathType]protocol.PathCounters{
++			protocol.PathTypeDirectIPv4: {TxBytes: r.TxBytesDirectIPv4, RxBytes: r.RxBytesDirectIPv4, TxPackets: r.TxPacketsDirectIPv4, RxPackets: r.RxPacketsDirectIPv4},
++			protocol.PathTypeDirectIPv6: {TxBytes: r.TxBytesDirectIPv6, RxBytes: r.RxBytesDirectIPv6, TxPackets: r.TxPacketsDirectIPv6, RxPackets: r.RxPacketsDirectIPv6},
++			protocol.PathTypeDERP:       {TxBytes: r.TxBytesDERP, RxBytes: r.RxBytesDERP, TxPackets: r.TxPacketsDERP, RxPackets: r.RxPacketsDERP},
++			protocol.PathTypePeerRelay:  {TxBytes: r.TxBytesPeerRelayIPv4 + r.TxBytesPeerRelayIPv6, RxBytes: r.RxBytesPeerRelayIPv4 + r.RxBytesPeerRelayIPv6, TxPackets: r.TxPacketsPeerRelayIPv4 + r.TxPacketsPeerRelayIPv6, RxPackets: r.RxPacketsPeerRelayIPv4 + r.RxPacketsPeerRelayIPv6},
++		}}
++	}
++	now := time.Now()
++	for _, e := range changes {
++		p := st.Peer[e.NodeKey]
++		if p == nil || p.ShareeNode || p.AltSharerUserID != 0 || expiredObserverPeer(p) || e.Generation == 0 || f.Peers[string(p.ID)].Generation != e.Generation {
++			continue
++		}
++		a, b := observedKind(e.Previous), observedKind(e.Current)
++		if a == b {
++			continue
++		}
++		f.Events = append(f.Events, embedded.Change{Peer: string(p.ID), Initial: e.Initial, Sequence: e.Sequence, At: e.At.UTC(), AgeNS: now.Sub(e.At).Nanoseconds(), Previous: a, Current: b})
++	}
++	return nil
++}
++
++func (c *observerBoundCore) Capture(ctx context.Context) (embedded.Frame, error) {
++	source, cursor, drops, changes := c.ms.ObserverChoices()
++	rows := c.ms.SnapshotObserverPeerTraffic()
++	st, err := c.live(ctx)
++	if err != nil {
++		return embedded.Frame{}, err
++	}
++	failed := c.evidence.failed.Load()
++	frame := embedded.Frame{Revision: embedded.Revision, Self: c.node, Source: source, Cursor: cursor, Dropped: drops, Dials: &embedded.DialCounts{Failed: failed, Total: c.evidence.total.Load()}}
++	err = projectEmbedded(st, rows, changes, &frame)
++	return frame, err
++}
+diff --git a/adapter/outbound/tailscale_observer_writer_test.go b/adapter/outbound/tailscale_observer_writer_test.go
+new file mode 100644
+index 0000000..e5f30b4
+--- /dev/null
++++ b/adapter/outbound/tailscale_observer_writer_test.go
+@@ -0,0 +1,118 @@
++//go:build with_gvisor && !no_tailscale
++
++package outbound
++
++import (
++	"bytes"
++	"net/netip"
++	"testing"
++	"time"
++
++	"github.com/metacubex/tailscale/ipn/ipnstate"
++	"github.com/metacubex/tailscale/types/key"
++	"github.com/metacubex/tailscale/wgengine/magicsock"
++	"github.com/molicherry/Tailnet-Observer/integrations/embedded"
++	"github.com/molicherry/Tailnet-Observer/pkg/protocol"
++)
++
++func observerStatusFixture() (*ipnstate.Status, key.NodePublic) {
++	k := key.NewNode().Public()
++	return &ipnstate.Status{
++		BackendState: "Running", CurrentTailnet: &ipnstate.TailnetStatus{MagicDNSSuffix: "test.invalid"},
++		AuthURL: "https://login.invalid/no-export",
++		Self:    &ipnstate.PeerStatus{ID: "device", TailscaleIPs: []netip.Addr{netip.MustParseAddr("100.64.0.2")}},
++		Peer:    map[key.NodePublic]*ipnstate.PeerStatus{k: {ID: "server", PublicKey: k, CurAddr: "192.0.2.1:443", Online: true, HostName: "observed", TailscaleIPs: []netip.Addr{netip.MustParseAddr("100.64.0.3"), netip.MustParseAddr("fd7a:115c:a1e0::3")}}},
++	}, k
++}
++
++func TestTailscaleObserver_BoundTarget(t *testing.T) {
++	st, k := observerStatusFixture()
++	p := st.Peer[k]
++	for _, ip := range p.TailscaleIPs {
++		if !verifiedObserverPeer(st, ip, "server") || verifiedObserverPeer(st, ip, "other") || verifiedObserverPeer(st, ip, "device") {
++			t.Fatal("identity check")
++		}
++	}
++	for _, a := range []string{"198.18.0.1", "192.0.2.1", "100.64.0.4", "::ffff:100.64.0.3"} {
++		if verifiedObserverPeer(st, netip.MustParseAddr(a), "server") {
++			t.Fatal("address accepted")
++		}
++	}
++	expired := time.Now().Add(-time.Hour)
++	for _, change := range []func(*ipnstate.PeerStatus){
++		func(p *ipnstate.PeerStatus) { p.Expired = true },
++		func(p *ipnstate.PeerStatus) { p.ShareeNode = true },
++		func(p *ipnstate.PeerStatus) { p.AltSharerUserID = 1 },
++		func(p *ipnstate.PeerStatus) { p.KeyExpiry = &expired },
++	} {
++		st, k := observerStatusFixture()
++		change(st.Peer[k])
++		if verifiedObserverPeer(st, p.TailscaleIPs[0], "server") {
++			t.Fatal("expired or shared peer accepted")
++		}
++	}
++	st.Peer[key.NewNode().Public()] = &ipnstate.PeerStatus{ID: "other", TailscaleIPs: p.TailscaleIPs}
++	if verifiedObserverPeer(st, p.TailscaleIPs[0], "server") {
++		t.Fatal("ambiguous peer accepted")
++	}
++}
++
++func TestTailscaleObserver_PrivateProjection(t *testing.T) {
++	st, k := observerStatusFixture()
++	hidden := key.NewNode().Public()
++	st.Peer[hidden] = &ipnstate.PeerStatus{ID: "no-export", ShareeNode: true}
++	b, err := projectObserverStatus(st)
++	if err != nil || !bytes.Contains(b, []byte("observed")) {
++		t.Fatal("missing local peer")
++	}
++	for _, s := range []string{"no-export", "AuthURL", "PublicKey", k.String(), "192.0.2.1"} {
++		if bytes.Contains(b, []byte(s)) {
++			t.Fatal("non-allowlisted status field")
++		}
++	}
++	frame := embedded.Frame{}
++	rows := []magicsock.ObserverPeerTraffic{
++		{NodeKey: hidden, Generation: 1}, {NodeKey: k, Generation: 3, Selected: magicsock.ObserverPathPeerRelayIPv4, TxBytesPeerRelayIPv4: 5, TxBytesPeerRelayIPv6: 7, RxPacketsDERP: 8},
++	}
++	now := time.Now()
++	changes := []magicsock.ObserverChoice{
++		{At: now, NodeKey: hidden, Generation: 1, Sequence: 1, Current: magicsock.ObserverPathDERP},
++		{At: now, NodeKey: k, Generation: 2, Sequence: 2, Current: magicsock.ObserverPathDERP},
++		{At: now, NodeKey: k, Generation: 3, Sequence: 3, Previous: magicsock.ObserverPathPeerRelayIPv4, Current: magicsock.ObserverPathPeerRelayIPv6},
++		{At: now, NodeKey: k, Generation: 3, Sequence: 4, Previous: magicsock.ObserverPathDERP, Current: magicsock.ObserverPathPeerRelayIPv4},
++	}
++	if projectEmbedded(st, rows, changes, &frame) != nil || len(frame.Peers) != 1 || len(frame.Events) != 1 || frame.Events[0].Sequence != 4 || frame.Events[0].Peer != "server" {
++		t.Fatal("peer, generation or normalized path mismatch")
++	}
++	r := frame.Peers["server"]
++	if r.Selected != protocol.PathTypePeerRelay || r.Paths[protocol.PathTypePeerRelay].TxBytes != 12 || r.Paths[protocol.PathTypeDERP].RxPackets != 8 {
++		t.Fatal("counters")
++	}
++	if projectEmbedded(st, append(rows, rows[1]), nil, &embedded.Frame{}) == nil {
++		t.Fatal("ambiguous counter generation accepted")
++	}
++}
++
++func TestTailscaleObserver_NonblockingDialTotals(t *testing.T) {
++	e := newTailscaleUnderlayEvidence("unused")
++	e.mu.Lock()
++	done := make(chan struct{})
++	go func() {
++		defer close(done)
++		for i := 0; i < 100; i++ {
++			e.record(UnderlayEvidenceRecord{Kind: UnderlayEvidenceDial, Success: i%2 == 0})
++			e.record(UnderlayEvidenceRecord{Kind: UnderlayEvidenceListenPacket})
++			e.record(UnderlayEvidenceRecord{Kind: UnderlayEvidenceLookup})
++		}
++	}()
++	select {
++	case <-done:
++		e.mu.Unlock()
++	case <-time.After(time.Second):
++		e.mu.Unlock()
++		t.Fatal("underlay hook blocked")
++	}
++	if e.total.Load() != 100 || e.failed.Load() != 50 || len(e.Snapshot()) != 0 {
++		t.Fatal("contended hook lost or invented dial totals")
++	}
++}

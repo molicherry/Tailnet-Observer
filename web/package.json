@@ -1,0 +1,23 @@
+{
+  "name": "web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vue-tsc --noEmit && vite build",
+    "test": "node --test tests/*.test.mjs",
+    "test:browser": "go test -tags=integration,observer_web -timeout=210s -count=1 -run TestBrowser ."
+  },
+  "dependencies": {
+    "@lucide/vue": "1.91.0",
+    "echarts": "6.1.0",
+    "vue": "3.5.47"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.0",
+    "@types/node": "24.19.5",
+    "@vitejs/plugin-vue": "6.1.1",
+    "typescript": "6.0.3",
+    "vite": "8.4.2",
+    "vue-tsc": "3.4.1"
+  }
+}

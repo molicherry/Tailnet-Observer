@@ -1,0 +1,144 @@
+//go:build windows && amd64 && observer_migration
+
+package main
+
+import (
+	"context"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"time"
+
+	kitrelease "github.com/molicherry/Tailnet-Observer/internal/release"
+	"github.com/molicherry/Tailnet-Observer/internal/windowsfull"
+	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/svc"
+)
+
+var trialPublicKey string
+
+func init() { windowsTrialEntry = runWindowsTrial }
+
+const trialHelp = `observer-migrate.exe windows (separate local migration build, x64)
+  wizard [--restore-only]  (local interactive preserve-identity installation or rollback)
+  plan [--preserve-identity]
+  begin --recovery-console --baseline-verified (--relogin | --preserve-identity)
+  status
+  verify RUN_ID EXPECTED_NODE_ID  (original ID for --preserve-identity)
+  confirm RUN_ID --business-verified
+  rollback RUN_ID --recovery-console
+  guard  (pre-installed independent Windows service only)
+No paths, login URLs, passwords or tokens. Use a separate recovery console.`
+
+var errTrialDenied = errors.New("the dedicated trusted Windows kit, local administrator and supported Windows x64 host are required")
+
+func trialCommand(args []string) (command, bool) {
+	if len(args) == 2 && args[0] == "wizard" && args[1] == "--restore-only" {
+		return command{action: "wizard-restore"}, true
+	}
+	if len(args) == 2 && args[0] == "plan" && args[1] == "--preserve-identity" ||
+		len(args) == 4 && args[0] == "begin" && args[1] == "--recovery-console" && args[2] == "--baseline-verified" && args[3] == "--preserve-identity" {
+		return command{action: args[0], preserve: true}, true
+	}
+	if len(args) == 1 && (args[0] == "guard" || args[0] == "wizard") {
+		return command{action: args[0]}, true
+	}
+	c, ok := parse(args)
+	if !ok || c.action == "watch" || c.action == "check-original" {
+		return command{}, false
+	}
+	return c, true
+}
+
+func localTrial(ctx context.Context, guard bool) (nativeWindows, error) {
+	if !digest.MatchString(trialPublicKey) || strings.Trim(trialPublicKey, "0") == "" {
+		return nativeWindows{}, errTrialDenied
+	}
+	key, err := hex.DecodeString(trialPublicKey)
+	if err != nil {
+		return nativeWindows{}, errTrialDenied
+	}
+	p, err := windowsfull.LocalTrialPaths()
+	if err != nil {
+		return nativeWindows{}, errTrialDenied
+	}
+	exe, err := os.Executable()
+	if err == nil && strings.EqualFold(exe, p.RecoverySlot(true).Recovery) {
+		p = p.RecoverySlot(true)
+	}
+	if err != nil || !strings.EqualFold(exe, p.Recovery) || windowsfull.TrialLocation(ctx, exe, false) != "present" {
+		return nativeWindows{}, errTrialDenied
+	}
+	fromSCM, err := svc.IsWindowsService()
+	if err != nil || fromSCM != guard {
+		return nativeWindows{}, errTrialDenied
+	}
+	access, err := adminAccess()
+	if err != nil {
+		return nativeWindows{}, errTrialDenied
+	}
+	token := windows.GetCurrentProcessToken()
+	user, err := token.GetTokenUser()
+	if err != nil || user.User.Sid.IsWellKnown(windows.WinLocalSystemSid) != guard {
+		return nativeWindows{}, errTrialDenied
+	}
+	if !guard {
+		member, e := windows.Token(0).IsMember(access.principal)
+		if e != nil || !member || !token.IsElevated() {
+			return nativeWindows{}, errTrialDenied
+		}
+	}
+	// The operator must check this program out of band before installing it.
+	// The recovery release and candidate have distinct signed target versions.
+	if kitrelease.Verify(ctx, filepath.Dir(exe), kitrelease.Target{Version: kitrelease.WindowsRecovery, Arch: "amd64"}, key) != nil {
+		return nativeWindows{}, errTrialDenied
+	}
+	if p.UsesUpdatedRecovery() {
+		var pins windowsfull.TrialLock
+		verify := pins.VerifyWizard(ctx, filepath.Dir(exe), key)
+		if errors.Join(verify, pins.Close()) != nil || !windowsfull.TrialDirectory(ctx, access.principal, filepath.Dir(exe), false) {
+			return nativeWindows{}, errTrialDenied
+		}
+	}
+	return nativeWindows{paths: p, vault: winVault{p.Private, access}, key: key}, nil
+}
+
+func runWindowsTrial(args []string, w io.Writer) error {
+	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
+		_, err := fmt.Fprintln(w, trialHelp)
+		return err
+	}
+	cmd, ok := trialCommand(args)
+	if !ok {
+		return errors.New(trialHelp)
+	}
+	parent, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	ctx, cancel := context.WithTimeout(parent, 3*time.Minute)
+	defer cancel()
+	wizard := cmd.action == "wizard" || cmd.action == "wizard-restore"
+	host, err := localTrial(ctx, cmd.action == "guard")
+	if err != nil {
+		if wizard {
+			return showWizardResult(transaction{}, errTrialDenied)
+		}
+		return errTrialDenied
+	}
+	if wizard {
+		// No operation lock or command timeout spans a human decision.
+		return host.wizard(parent, cmd.action == "wizard-restore")
+	}
+	if cmd.action == "guard" {
+		if svc.Run(windowsfull.RecoveryService, winGuard{host}) != nil {
+			return errWinGuard
+		}
+		return nil
+	}
+	t, err := winOperator(ctx, cmd, host.run)
+	return winReport(w, cmd, t, err)
+}

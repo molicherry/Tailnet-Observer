@@ -1,0 +1,39 @@
+# 架构示意配置（非可直接运行的完整生产配置，具体镜像、Secrets 与 Origin override 将在 Phase 2/4 落地）。
+# 依据 PRD.md 第 11.2 节，镜像尚未发布，请勿直接执行 docker compose up。
+
+services:
+  server:
+    image: ${OBSERVER_SERVER_IMAGE}
+    restart: unless-stopped
+    volumes:
+      - ./server/config:/config:ro
+      - ./server/data:/data
+      - ./server/state:/state
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    # 可选 Origin 的独立网络由启用时的 Compose override 添加；默认不启动 Origin。
+    # 默认内嵌 tsnet 提供 Tailnet HTTP（方案 A）；无需域名/证书；按本地配置选用方案 C，不映射公网端口。
+
+  derp-manager:
+    image: ${OBSERVER_MANAGER_IMAGE}
+    restart: unless-stopped
+    profiles: [derp]
+    volumes:
+      - ./manager/config:/config:ro
+      - ./manager/data:/data
+      - ./manager/state:/state
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    # 默认使用本机 CLI 高风险审批；独立自有域名 HTTPS 审批页按需启用。
+    # 严禁将 derp-manager 接入 observer-origin 网络或暴露至公网。
+
+  cloudflared-tunnel:
+    image: ${CLOUDFLARED_IMAGE}
+    restart: unless-stopped
+    profiles: [public-tunnel]
+    # 仅在用户独立启用公网 Web 或备用遥测后启动。
+    # 通过专用 Origin 网络访问 server，绝不直接连接 tsnet Listener 或 Manager。
+    networks: [observer-origin]
+
+networks:
+  observer-origin: {}  # 与 Manager/Runner 隔离；cloudflared 仍需受控公网出站

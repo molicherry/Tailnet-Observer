@@ -1,0 +1,146 @@
+import type { Report } from './model'
+
+export const pathNames = {
+  direct_ipv4: 'IPv4 直连', direct_ipv6: 'IPv6 直连', peer_relay: '设备中继', derp: 'DERP 中继', unknown: '路径未确认',
+}
+export type Path = keyof typeof pathNames
+export interface Traffic { sent: number; received: number }
+export interface Row {
+  slot: string
+  name: string
+  active: boolean
+  online: boolean
+  exit?: boolean
+  path: Path
+  handshake?: string
+  lastSend?: string
+  bytes?: Traffic
+  delta?: Traffic
+  packets?: Traffic
+  changes?: { at: string; from: Path; to: Path }[]
+  transfers?: { path: Path; bytes: Traffic }[]
+}
+export interface Connections {
+  rows: Row[]
+  measured: boolean
+  seconds?: number
+  more?: number
+  measuring?: string
+}
+
+const count = (n: unknown): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0
+const numbers = (v?: Traffic): v is Traffic => !!v && count(v.sent) && count(v.received)
+const label = (s: unknown) => typeof s === 'string' && /^[a-z0-9][a-z0-9_-]{0,62}$/i.test(s) && !/^tskey-/i.test(s)
+const path = (s: unknown): s is Path => typeof s === 'string' && Object.hasOwn(pathNames, s)
+
+function date(s: unknown, at: number) {
+  return s === undefined || typeof s === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z$/.test(s)
+    && Date.parse(s) >= 0 && Date.parse(s) <= at
+}
+
+function validRow(row: Row, v: Connections, at: number) {
+  if (!row || typeof row.slot !== 'string' || !/^[A-Z2-7]{16}$/.test(row.slot) || row.name !== '' && !label(row.name) || !path(row.path) || typeof row.active !== 'boolean' ||
+      typeof row.online !== 'boolean' || (row.exit !== undefined && typeof row.exit !== 'boolean') ||
+      (!row.active && row.path !== 'unknown') || !date(row.handshake, at) || !date(row.lastSend, at)) return false
+  if (row.bytes !== undefined && (!v.measured || !numbers(row.bytes))) return false
+  if (row.changes !== undefined && (!v.measured || !Array.isArray(row.changes) || row.changes.length > 3 ||
+      !row.changes.every(e => e && typeof e.at === 'string' && date(e.at, at) && path(e.from) && path(e.to)
+        && e.from !== e.to && e.from !== 'unknown' && e.to !== 'unknown'))) return false
+  if (row.delta === undefined) return row.transfers === undefined && row.packets === undefined
+  if (row.packets !== undefined && !numbers(row.packets)) return false
+  if (!v.seconds || !row.bytes || !numbers(row.delta) ||
+      row.delta.sent > row.bytes.sent || row.delta.received > row.bytes.received) return false
+  const parts = row.transfers === undefined ? [] : row.transfers
+  if (!Array.isArray(parts) || parts.length > 4) return false
+  const seen = new Set()
+  let sent = 0, received = 0
+  for (const part of parts) {
+    if (!part || !path(part.path) || part.path === 'unknown' || seen.has(part.path) ||
+        !numbers(part.bytes) || !(part.bytes.sent || part.bytes.received)) return false
+    seen.add(part.path)
+    sent += part.bytes.sent
+    received += part.bytes.received
+  }
+  return row.delta.sent === sent && row.delta.received === received
+}
+
+// Accept only the recent, bounded view from an independently verified Full
+// session. No display text is used as an identifier for a native command.
+export function connectionView(data: Report | undefined, managed: boolean) {
+  if (!managed || !data || data.network.state !== 'Running') return
+  const v = data.connections
+  const at = Date.parse(data.at)
+  if (!v || !Number.isFinite(at) || !Array.isArray(v.rows) || v.rows.length > 128 || typeof v.measured !== 'boolean' ||
+      !count(data.network.peers) || !count(data.network.active) || !count(data.network.expired) ||
+      (v.more !== undefined && (!count(v.more) || v.rows.length !== 128)) ||
+      (v.seconds !== undefined && (!v.measured || !Number.isFinite(v.seconds) || v.seconds < 1 || v.seconds > 75)) ||
+      (v.measuring !== undefined && !label(v.measuring)) ||
+      v.rows.length + (v.more ?? 0) + data.network.expired > data.network.peers ||
+      !v.rows.every(row => validRow(row, v, at)) || new Set(v.rows.map(row => row.slot)).size !== v.rows.length || v.rows.filter(r => r.active).length > data.network.active) return
+  return v
+}
+
+export function bytes(n?: number) {
+  if (n === undefined || !Number.isFinite(n) || n < 0) return '—'
+  if (n > 0 && n < 1) return '<1 B'
+  const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB']
+  const i = n < 1024 ? 0 : Math.min(units.length - 1, Math.floor(Math.log2(n) / 10))
+  const v = n / 1024 ** i
+  return Number(v.toFixed(i > 0 && v < 100 ? 1 : 0)) + ' ' + units[i]
+}
+
+export function rate(n?: number, seconds?: number) {
+  return n !== undefined && seconds ? bytes(n / seconds) + '/s' : '—'
+}
+
+export function moving(row: Row) {
+  return !!row.delta && (row.delta.sent > 0 || row.delta.received > 0)
+}
+
+const clock = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' })
+export function moment(at: string, value?: string) {
+  if (!value) return '未记录'
+  const when = new Date(value)
+  return when.toDateString() === new Date(at).toDateString() ? clock.format(when) : when.toLocaleString('zh-CN', { hour12: false })
+}
+
+const outcomes = { received: '收到回包', timeout: '超时', unavailable: '无法核实', canceled: '已取消' } as const
+export interface EchoSample {
+  at: string
+  outcome: keyof typeof outcomes
+  rttMs?: number
+}
+function delay(ms: number) {
+  return ms < .1 ? '<0.1 ms' : Number(ms.toFixed(1)) + ' ms'
+}
+
+// Only the locally validated, recent frames for this authorized focus.
+// Keep the denominator explicit, never treat a skipped check as a lost packet.
+export function echoView(data?: Report) {
+  const m = data?.monitor
+  const samples = m?.samples
+  if (!data || data.network.state !== 'Running' || m?.registration !== 'approved' || m.action !== 'monitor-stop' ||
+      !['running', 'gap', 'delayed'].includes(m.state) || m.revision !== data.controls?.revision ||
+      !m.revision || !m.probing || !m.canPassive || m.canProbe || !Array.isArray(samples) ||
+      samples.length < 1 || samples.length > 12) return
+  const now = Date.parse(data.at)
+  let previous = now - 3600000
+  if (!Number.isFinite(now)) return
+  for (const s of samples) {
+    if (!s || !s.at || !date(s.at, now) || Date.parse(s.at) <= previous ||
+        typeof s.outcome !== 'string' || !Object.hasOwn(outcomes, s.outcome) ||
+        (s.outcome === 'received' ? typeof s.rttMs !== 'number' || !(s.rttMs > 0 && s.rttMs <= 3000) : s.rttMs !== undefined)) return
+    previous = Date.parse(s.at)
+  }
+  const received = samples.filter(s => s.outcome === 'received').length
+  const timeouts = samples.filter(s => s.outcome === 'timeout').length
+  const canceled = samples.filter(s => s.outcome === 'canceled').length
+  const valid = received + timeouts
+  const unavailable = samples.length - valid - canceled
+  const rows = samples.map(s => ({
+    id: s.at, at: moment(data.at, s.at), outcome: s.outcome, label: outcomes[s.outcome],
+    value: s.rttMs !== undefined ? delay(s.rttMs) : outcomes[s.outcome],
+  }))
+  return { rows, last: rows[rows.length - 1]!, valid, received, timeouts, unavailable, canceled,
+    loss: valid > 0 ? Number((timeouts * 100 / valid).toFixed(1)) + '%' : '暂无有效样本' }
+}

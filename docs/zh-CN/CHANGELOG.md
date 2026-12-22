@@ -1,0 +1,84 @@
+[English](../../CHANGELOG.md) | [简体中文](CHANGELOG.md)
+
+# 变更日志（CHANGELOG）
+
+本文档记录 Tailnet Observer 的所有重要版本与基线变更。  
+格式遵循 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)，版本号遵循 [docs/VERSIONING.md](../VERSIONING.md)。
+
+---
+
+## [Unreleased]
+
+### CI 与发布检查
+
+- 增加 [CI 验收回执](../CI.md)，将必需任务、指定 Go 测试、依赖扫描和验收矩阵关联到被测提交。任务摘要单列各包覆盖率，实机验收另行核对。
+- 分开设置只读的 Beta 与正式版工作流。Beta 计划标记为预发布，不争用最新版。正式版计划要求扫描无发现、独立签名和 P0 证据。两条工作流都不创建标签、不上传发布制品、不执行部署。
+
+### Full 客户端与私网面板
+
+- [私网首页](../adr/0058-overview-and-local-ui.md)汇总所有采集器的观测，另设单机概览。选中拓扑节点即可查看连接，再从卡片进入详情。
+- [Windows Full](../adr/0061-windows-connections-and-sharing.md) 展示活跃及近期对端、已观测的路径变化、收发速率与可选的 ICMP 结果。侧栏可以折叠，自动刷新保留焦点与展开项。测量对端选择窗支持搜索，分别提示取消与错误。
+- Windows Full 新增个人设备间的 Taildrop 文件收发、当前会话内的 Taildrive 目录共享，以及同一 Windows 用户已登录账号之间的切换。切换时停止本窗口的采集和共享。跨设备实网验收仍待完成。
+- [单文件安装向导](../adr/0060-windows-setup-launch.md)会说明启动核验失败的原因。已安装 Full 的设备可更新受支持的旧版桌面组件，无须重新迁移 VPN。
+- 各平台新装与迁移统一使用 Observer 客户端。Windows 增加托盘操作与可撤销的登录启动项。Linux 提供命令行与 GTK 3 桌面，兼容的 1.106.4 安装可试用同机保留身份。
+- 增加可点击的全网预览、保留筛选的节点卡片、中英界面、主题、刷新周期、私网上报周期与只读账号。私网 Web 账户库由 v1 升至 v2，更新前务必备份。独立公网库保持 v1。
+- 增加分方向的加密收发增量、Full 本地可选回显、服务端超时比例、RTT 分位数和抖动。无样本和不可用请求不计入丢包。见 [ADR-0056](../adr/0056-private-settings-and-client.md) 与 [ADR-0057](../adr/0057-linux-observer-client.md)。
+
+### 修复（Fixed）
+
+- [全网拓扑](../adr/0050-private-network-topology.md)按采集器分别展示观测和历史链接。拖动画面不会打开节点。
+- [Windows Full 安装向导](../adr/0051-windows-setup-steps.md)首次进入安装方式页或从诊断返回时，等待用户自己选择。修复原生单选框接收焦点时可能自动选中并启用「下一步」的问题。
+- [Windows Full 安装和恢复](../adr/0054-windows-stock-revision.md)支持已核实的 x64 原版 `1.106.6-1` 构建。仅有受支持的准备组件、没有迁移记录时，向导可在单独确认后更新空闲恢复服务。此步骤保持 Tailscale 运行并保留新旧程序。
+- [Windows Full 安装向导](../../deploy/full/WINDOWS-MIGRATION.md#只读诊断窗口)把安装和诊断合并到同一个 EXE。三个页面均可查看并复制脱敏结果，单独说明 `1.106.6-1` 等额外构建修订号和身份核对失败。安装程序自带签名清单、构建记录与许可说明，旧恢复程序的兼容范围保持不变。
+- [Windows Full 安装向导](../../deploy/full/WINDOWS-MIGRATION.md#上次检查失败或连接中断)区分已准备组件与已有迁移记录，部署前检查无人值守，并说明各选项的适用条件。新版恢复程序已通过 [14 个原版](../adr/0052-windows-prepared-retry.md)的隔离状态读写与回退测试。已部署的恢复程序保留原来的版本限制。
+
+- 修复 [Mihomo 和 FlClash 重载配置](../adr/0043-ephemeral-outbound-reload.md)时，旧配置释放导致已交接的临时 Tailscale 出站被注销的问题。未配置入站规则时也能保留该节点。[Android 方案 A 实测](../../test/phase3b/ANDROID-SUBSCRIPTION-2026-12-17.md#0009-常规-apk-方案-a-实网复测)中，两次 HTTP 503 后重试成功，3 个样本全部入库且无重复。
+- [Embedded 探测和链路历史](../adr/0040-embedded-sample-clock.md)使用同一采样时刻为探测和选路变化排序，避免采集过程中的延迟导致有效探测被遗漏。服务端和仪表盘保留查询边界的小数毫秒精度，使样本数与流量统计一致。
+- [Windows Full 驱动检查](../../test/phase3c/MSI-READBACK-2026-12-16.md)现在分别提示文件缺失或摘要不符、签名不受信任、缺少吊销信息等情况。仍须同时通过文件摘要与本机缓存签名验证。
+
+### 变更（Changed）
+
+- [Windows Full](../adr/0049-windows-full-1066-setup.md) 升级至 Tailscale 1.106.6。接收端兼容新旧两个 Windows 版本，Linux 与 Embedded 仍使用各自固定版本。部署时先更新接收端。[x64 安装流程](../../deploy/full/WINDOWS-MIGRATION.md#图形安装与恢复)提供只读预检和须独立验签的安装入口，支持干净安装、同机试用和恢复。[隔离验证](../../test/phase3c/SETUP-2026-12-21.md)覆盖三个原版。修复 Windows 快照版本校验后，一台 [Server 2025 实机](../../test/phase3c/SETUP-2026-12-21.md#server-2025-正式确认)保留原身份，通过远程登录和业务核对后正式确认。各平台完整验收仍待完成。
+- [Windows Full](../adr/0046-windows-server-full.md) 的安装器、迁移检查和桌面控制可识别 Windows Server 2022/2025 x64 桌面体验版。域控制器和 Server Core 仍在范围外。已有客户端仍会阻止全新安装。
+
+- [Android 真机验收](../adr/0042-android-device-eligibility.md)可使用已 root 或未 root 的设备。原版和增强版均须在同一台设备上以普通应用权限运行，报告分别记录安装方式和运行权限。
+- [Mihomo 和 FlClash 重载配置](../adr/0035-inbound-profile-handoff.md)时，身份、网络设置和受信根证书相同的直连 Tailscale 出站可保留已就绪的节点和未变更的 TCP 监听。更改规则会关闭原有转发。完全重启仍需重新建立连接。
+
+### 新增（Added）
+
+- [Windows Full](../adr/0055-windows-full-enrollment.md) 在安装完成或确认迁移后提供监控配置。已有 Full 可以用同一安装包补齐桌面客户端，无须切换 VPN 服务。填写接收端私网地址，在面板核对两项标识并批准，客户端会自动开始采集。隐藏到托盘时继续，退出客户端时停止。
+- [Linux Full 安装包](../../deploy/full/README.md)为全新 x86_64 systemd 主机提供默认只读检查和显式 `setup.sh prepare`。准备程序和服务单元后保留停用状态，由管理员另行启动网络并注册采集器。
+
+- 私网[全网拓扑](../adr/0050-private-network-topology.md)在一张图中展示全部已授权采集器上报的方向。每份观测保留自己的时效、路径和历史入口，缺少反向上报时保持未观测。
+- [Windows Full x64 分步向导](../adr/0051-windows-setup-steps.md)支持首次直接安装。已有原版或恢复记录时可按本机检查结果选择同机迁移或继续恢复。只读预览不会执行安装。
+
+- [Windows 同机迁移候选](../adr/0048-windows-preserve-identity.md)新增 `--preserve-identity`，适用于符合条件、已启用无人值守的 1.104.7 和 1.106.4 客户端。[Server 2025 签名实测](../../test/phase3c/PRESERVE-SERVER-2026-12-20.md)无需重新登录，保留原节点、地址、名称、账号、标签和设置。显式回退首次返回 `recovering`，独立恢复服务后续完成回退。首次 RDP 端口检查双栈均超时，后续五轮均通过。
+- Windows 迁移工具可识别原版目录的四条等价权限记录。后续命令行改动会报告恢复失败次数，原版就绪检查超时后可只读复查同一事务，最多等待 30 秒。该改动只在本地验证，未替换现场签名包。
+
+- [Embedded 注册与测量](../PHASE3B-EMBEDDED.md)支持一次性邀请、本机凭据引用、有界自适应探测和独立的探测历史。备用上报需要宿主保护和独立授权。先备份完整私有状态，再升级 Server 和采集授权库 v3。
+- 单独构建的 [Windows x64 迁移工具](../../deploy/full/WINDOWS-MIGRATION.md)校验独立发行签名、保留原安装，通过恢复服务约束 15 分钟试用。[Server 2025 实测](../../test/phase3c/SERVER-2026-12-20.md#真实切换与显式回退)已验证重新登录、RDP 端口连通和显式回退。跨重启和实际超时恢复仍待验证。当前源码允许状态查询和身份核验在独占锁忙时等待最多 2 秒。
+
+- Linux amd64 Full 开发包新增 [observer-migrate](../../deploy/full/MIGRATION.md)，适用于受支持的 systemd 安装。工具保留原客户端，在本机备份状态和配置，使用独立目录重登，检查失败或试用超时自动恢复原服务。实际主机切换仍待验证。
+- 新增 [Linux amd64 Full 开发包](../PHASE3A-FULL.md)，包含固定核心补丁、systemd 和隔离 Compose 示例、本机只读检查与独立的私网采集器。私网 Web 和 CLI 支持分路径流量和切换记录。Full 和 Lite 独立授权。升级监控库 v4、采集授权库 v3 前请备份完整服务状态。系统级 VPN 联网和迁移仍待实测。
+- 新增分别授权的[只读面板和备用批次 Tunnel 入口](../TUNNEL.md)，默认关闭。已注册的 Lite 在收到私网 ACK 后可申请独立授权，连续三次确认连接不可达才切换到 HTTPS 备用上报。参见[隔离验证](../../test/phase2/TUNNEL-2026-12-14.md)与[私网套件升级记录](../../test/phase2/PRIVATE-UPGRADE-2026-12-14.md)。
+- 新增[被动诊断](../adr/0017-lite-diagnostics.md)、不发送凭据的私网通路检查和本机 CLI。[监控库 v3](../adr/0018-history-rollups.md)支持 7 天和自选时段、分层保留及迟到重算。升级前请备份完整服务状态。[方案 C 实测](../adr/0019-transient-field-identity.md)可使用 Linux 临时专用身份。
+- 在 Windows 上构建的[私网试用包](../SYSTEMD.md)保留 Linux 程序的执行权限。离线校验同时检查归档内的 Unix 文件权限和内容摘要。
+- [私网 Linux 服务](../adr/0016-private-collectors.md)可接入多台 Windows 或 Linux 只写 Lite。原管理面板和服务账号可逐台批准、拒绝或撤销。读取端可以切换采集视角，对照正反向各自的观测。请将新增的 `collectors.sqlite` 授权库纳入私有状态备份。
+- 新增[单采集端拓扑和方向矩阵](../adr/0015-lite-link-views.md)、私网只读接口和 Windows `lite-links` 命令。监控与业务链路单独展示。升级 Server 后原采集端可继续上报。
+- 私网面板优先显示 [Tailscale 机器名](../adr/0014-lite-node-presence.md)。在线、离线、状态未知与链路活动分开显示，密钥已过期可独立标记和筛选。先升级 Server，再升级 Lite。旧快照保留原名称或 ID，在线状态显示未知。
+- 新增 [Lite 24 小时单向历史](../adr/0013-lite-link-history.md)、小时与分钟视图、覆盖率、路径切换记录及只读 `lite-history` 命令。[Server 数据库版本 2](../SYSTEMD.md) 迁移前备份版本 1，回退旧程序需要配套备份。Web 账户库不变。
+- Linux 试用包内嵌[私网监控面板](../../web/README.md)。配对读取节点通过限时浏览器授权创建独立账户，查看最新 Lite 快照、节点列表与单向观测证据。过期路径与采集器联系状态分开判断。
+- 新增一个 Windows Lite 采集端与 [Linux systemd 服务](../SYSTEMD.md)配对的[常驻试用包](../PRIVATE-RUNTIME.md)。Lite 默认每 30 秒采样一次，用有界 SQLite 队列缓存待发送批次，补传时保留原始采样时间。[手动配对与服务重启](../../test/phase2/PRIVATE-RUNTIME-2026-12-13.md)已通过实测。新增可选的 Talus Connect 0.5.0 方案 A 配对脚本。
+- 新增[方案 C 跨主机测试](../SCHEME-C-FIELD-TEST.md)，支持 Linux 证书预检、显式 HTTPS 配对和指定 Tailnet IPv4 或 IPv6 直拨。使用 HTTP-01 签发的证书已通过[双栈公共 CA 实测](../../test/phase2/SCHEME-C-2026-12-14.md)。DNS-01 续期待验证。
+- 新增[方案 A 测试命令 `field-auto`](../SCHEME-A-FIELD-TEST.md)，使用可选的 Talus Connect SSH 适配器。[Windows Lite 到 Linux 的跨主机实测](../../test/phase0/SCHEME-A-CROSS-HOST-2026-12-12.md)通过注册、快照上报与读回、权限隔离、重放及清理检查。服务端重开监听和 SQLite 数据库后，原快照仍可读。
+- 新增[私有 tsnet 服务原型](../../integrations/tsnetserver/README.md)、显式启用的本机 WhoIs 验证与 [Windows 服务宿主和自检](../../test/phase0/g04-windows-full/LOCAL-SERVICE.md)。Windows 的 `live-check` 命令可用临时 Server 节点和当前 Lite 客户端验证方案 A。Full VPN 后端仍待完成。
+- 启动 Phase 2，支持 [Lite 被动快照、本地 SQLite 导入与节点查询](../PHASE2-LOCAL.md)，并用模拟对端验证私有 HTTP 接口。新增 [Android 与 Windows 构建条件只读清点](../../test/phase0/LOCAL-CHECK.md)。
+- Windows SDK 缓存文件创建时设置仅当前用户可访问的 ACL，写入前读回核验。Unix 保留 `0600`。
+- 将 Phase 0 重复基础件（`T40` 敏感凭据脱敏、`T77` 单调/双向估计时钟、Tailnet IP / FakeIP 校验）收敛至纯标准库 `pkg/protocol`，并记录 [ADR-0003](../adr/0003-phase1-protocol-sdk-freeze.md)。
+- 在 `pkg/protocol` 中冻结协议 v1 数据模型、幂等批次帧格式、单 Tailnet 绑定契约，以及 `observer` 与 `proxies[].inbounds`（`T81`）解耦配置模型。
+- 实现只读非阻塞 `pkg/sdk`（`CoreObserverAdapter`、`SystemDial` 包装器、持锁零 I/O 的有界内存/磁盘缓冲队列、Fail-Closed 方案 A/C 校验拨号器、`HTTPUploader`、`ProbeGovernance` `T79`、`TargetIsolatedClient` `T73`），并扩展 [test/arch/boundary_test.go](../../test/arch/boundary_test.go) 禁止 `pkg/sdk` 非测试代码耦合 `(*tsnet.Server).Sys()`。
+- 确立根目录唯一权威产品需求基线 [PRD.md](../../PRD.md)（`v1.4`，稳定编号 `D01–D10`、`T1–T81`、`AT01–AT35`、`G01–G08`、`A01–A14`），新增 [ADR-0002](../adr/0002-tailscale-inbound-forwarding.md) Embedded Tailscale TCP 回环入站转发（`T81`、`AT35`）及补丁 `upstream/mihomo/0002-tailscale-inbound-forwarding.patch`。
+- 建立开发红线 [AGENTS.md](../../AGENTS.md) 及自动化 Go AST 包边界与生产 TLS 校验守卫 [test/arch/boundary_test.go](../../test/arch/boundary_test.go)。
+- 搭建工程规范体系：[ARCHITECTURE.md](../ARCHITECTURE.md)、[PROTOCOL.md](../PROTOCOL.md)、[DERP.md](../DERP.md)、[DEPLOYMENT.md](../DEPLOYMENT.md)、[UPSTREAM.md](../UPSTREAM.md)、[TESTING.md](../TESTING.md)、[ROADMAP.md](../ROADMAP.md)、[VERSIONING.md](../VERSIONING.md)、[DOCS.md](../DOCS.md) 与 [adr/](../adr/README.md)。
+- 建立根目录英文关键文档与 `docs/zh-CN/` 中文关键文档双向互链（`README.md`、`CONTRIBUTING.md`、`SECURITY.md`、`CHANGELOG.md`）。
+- 搭建 Phase 0 Go 模块骨架（`cmd/`、`pkg/`、`internal/`）、`test/phase0/` 报告模板、`.golangci.yml`、`scripts/check-docs.ps1` 与 GitHub Actions CI 工作流。

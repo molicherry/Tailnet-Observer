@@ -1,0 +1,54 @@
+name: Validate release inputs without publishing
+description: Match an annotated tag to its main CI run and prepare a read-only plan.
+inputs:
+  channel:
+    description: Fixed by the calling workflow
+    required: true
+  tag:
+    description: Existing annotated version tag
+    required: true
+  token:
+    description: Read access to CI runs and artifacts in this repository
+    required: true
+  public-key:
+    description: Independent Ed25519 SPKI public key in PEM form
+    required: false
+    default: ''
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+      with:
+        node-version: 24
+        package-manager-cache: false
+    - name: Select successful main CI for this exact tag
+      id: select
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        RELEASE_CHANNEL: ${{ inputs.channel }}
+        RELEASE_TAG: ${{ inputs.tag }}
+      run: node scripts/ci/release.mjs resolve
+    - name: Read the matching run and attempt only
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+      with:
+        github-token: ${{ inputs.token }}
+        run-id: ${{ steps.select.outputs.run }}
+        name: ci-acceptance-${{ steps.select.outputs.run }}-${{ steps.select.outputs.attempt }}
+        path: ${{ runner.temp }}/verified-ci
+        digest-mismatch: error
+    - name: Check the receipt and channel policy
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        RELEASE_CHANNEL: ${{ inputs.channel }}
+        RELEASE_TAG: ${{ inputs.tag }}
+        RELEASE_VERIFY_KEY: ${{ inputs.public-key }}
+      run: node scripts/ci/release.mjs plan
+    - name: Save the plan without product binaries
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+      with:
+        name: ${{ inputs.channel }}-plan-${{ github.run_id }}-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/release-ci/release-plan.json
+        if-no-files-found: error
+        retention-days: 14

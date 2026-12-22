@@ -1,0 +1,126 @@
+# CI 验收与发布预检
+
+依据 [PRD v1.4](../PRD.md) 第 11.3、11.4、13、14、15.3 节，T27、T40、T41、T55–T57、AT01–AT35、A05。
+设计见 [ADR-0062](adr/0062-ci-release-acceptance.md)，测试条件见[测试规范](TESTING.md)，版本规则见[发布规范](VERSIONING.md)。
+
+**目前只生成验收回执和发布计划。** 工作流没有发布写权限，不会创建标签、Release、镜像或部署。
+CI 不持有发布私钥、Android 发布证书、服务器或 Tailnet 凭据。开发构建不作为客户安装包交付。
+
+## 三个入口
+
+| 工作流 | 触发条件 | 结果 |
+|---|---|---|
+| [CI](../.github/workflows/ci.yml) | 主干推送、目标为主干的 PR、手动运行 | 七项必需任务和一项汇总。成功后保存 `acceptance.json` 30 天 |
+| [Beta 预发布](../.github/workflows/release-beta.yml) | 新建 `vX.Y.Z-beta.N` 标签，或在 `main` 手动选择已有标签 | `prerelease: true`，`make_latest: "false"`。列出未完成的 P0 和待复核的扫描组 |
+| [正式版](../.github/workflows/release-stable.yml) | 仅在 `main` 手动选择已有 `vX.Y.Z` 标签 | `prerelease: false`，`make_latest: "true"`。扫描有发现、缺少签名或缺少必需证据都会失败 |
+
+两个版本入口分别生成 `beta-plan-<run>-<attempt>` 或 `stable-plan-<run>-<attempt>`，保留 14 天。
+其中 `release-plan.json` 明确标记 `mode: "ci-only"`、`publishes: false` 和 `payloadBytesCheckedInCI: false`。
+`make_latest` 只是计划参数。`0.x` 仍是里程碑版本，不能宣称达到 v1.0 GA。Alpha、RC 和带构建后缀的版本暂不走这两个入口。
+
+## 怎样读一次 CI 结果
+
+| 必需任务 | 自动核对内容 |
+|---|---|
+| `go-scaffold` | Go 格式、模块完整性、静态检查、普通与竞态测试、架构守卫、编译和语句覆盖率。单独运行 G08 的 SQLite 并发读写、在线备份、保留清理和磁盘预算 |
+| `private-dashboard` | Web 锁定依赖、单测、构建、隔离浏览器、私网服务有无嵌入资源两种构建、资源与软件物料清单（SBOM）回读 |
+| `linux-full` | 固定上游补丁、开发包、SBOM、断网容器对照、迁移故障恢复、包摘要与部署示例 |
+| `embedded` | Mihomo 和 FlClash 补丁与适配器、三种目标产物、SBOM、断网容器里的入站重载与首连。未验证实机 Android 生命周期 |
+| `windows-full` | 原生安装条件与受限 MSI 会话、模拟迁移与恢复、采集短测、GUI 和客户端接口、x64 与 ARM64 开发包及 SBOM。未对现网执行安装 |
+| `docs-check` | PRD 稳定编号、文档链接、格式、公开文档双语互链 |
+| `supply-chain` | 工作流静态检查、CI 与发布规则测试、Go 根模块源码与两份 npm 锁文件扫描 |
+
+[指定测试检查](../scripts/ci/go-test.mjs)核对 Go 实际通过的测试名和包结果。缺项、跳过必需测试或空匹配都失败。
+Web 检查分别核对主面板和偏好设置两组用例。历史数据准备和 Playwright 执行分别计时，
+整个 Go 测试仍受 210 秒限制，限流恢复必须真实等待服务端返回的 60 秒。
+[覆盖率摘要](../scripts/ci/coverage.mjs)按语句数统计并展示测试规范第 5.3 节的建议值。低于建议值单列提醒。
+只有声明且没有可测语句的包标为未测。该摘要不提供性能、控制面或联网验收结论。
+
+[扫描脚本](../scripts/ci/scan.mjs)还在各平台任务中核对服务端、Linux Full、Mihomo、Windows 开发程序。
+Go 按组内不同的公告编号计数，npm 按各锁文件的审计总数计数，组间可能重叠。
+工具故障、无效报告或漏扫会使 CI 失败。有效报告中的发现保留计数并阻止正式版预检，Beta 预览会标明待复核。
+实际运行会使用 Go 漏洞库和 npm 官方审计服务。二进制命中需要结合源码、平台和使用路径复核。
+结果对应当次扫描时间，旧回执不代表当前仍安全。
+
+最后的 `CI acceptance` 即使前置任务失败也会尝试生成摘要。只有七项都成功、五组扫描都有结果、
+[验收矩阵](TESTING.md)与 PRD 的 35 个编号和约定优先级相符时，才生成 `ci-acceptance-<run>-<attempt>`。
+回执只含允许的字段，不包含日志、业务内容或签名私钥。`fieldAcceptance: "separate"` 表示实机证据另审。
+需要现场授权的 VPN 迁移、设备登录、DNS 与证书、真实 Tunnel、Android、长时间压测和独立签发都不在普通 CI 执行。
+
+## 保护主干与核对 PR
+
+主干首次通过后，在仓库 `Settings → Rules → Rulesets` 新建分支规则集，目标指定 `main`。
+建议启用 `Require a pull request before merging`、`Require status checks to pass`、
+`Require branches to be up to date before merging`、`Restrict deletions` 和 `Block force pushes`。
+把 **`CI acceptance`** 选为必需检查，来源选 GitHub Actions。保持绕过列表为空，保存时选择 `Active`。
+个人独立维护时可先设置为 0 人批准，另有审阅者时再要求至少 1 人批准。
+
+目标为 `main` 的 PR 创建、重开或更新时，检查页应出现七项前置任务和汇总任务。
+汇总必须对应当前合并测试提交，旧提交、手动执行和发版预检的结果不能代替它。
+Beta 与正式版工作流均不在 PR 触发，不要把它们设为必需检查。
+当前工作流不监听 `merge_group`，启用合并队列前要另行适配并验证。
+若找不到检查名，先确认该仓库最近七天内成功运行过对应检查。
+详见 GitHub 的[规则集配置](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/creating-rulesets-for-a-repository)
+和[必需检查故障排查](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks)。
+
+## 版本预检如何绑定主干
+
+1. 负责人按[版本规范](VERSIONING.md)同步更新两份变更日志。标签所在提交须各有一个非空的
+   `## [X.Y.Z] - YYYY-MM-DD` 或 `## [X.Y.Z-beta.N] - YYYY-MM-DD` 小节，允许版本前有 `v`，两边日期必须相同。
+2. 只接受同名且直接指向 `main` 第一父链提交的带注释标签。版本数字不能有多余前导零，Beta 的序号从 1 开始。
+   轻量、嵌套、重命名标签和仅在合入前侧支出现的提交都会被拒绝。预检从主干检出检查程序，不执行标签中的构建脚本。
+3. [共用预检步骤](../.github/actions/release-preflight/action.yml)按仓库、完整提交和主干 `push` 查找最近一次 `ci.yml`。
+   必须已成功结束。只下载与该次运行编号和重试次数一致的回执，校验归档摘要，并在生成计划前重查运行和回执。
+   PR、手动 CI、过期产物或上一次重试均不能顶替。旧流程没有新回执时，应先让被测主干提交通过新流程。
+4. Beta 没有签名档案时仅做预览。存在档案就必须整套验证。正式版必须配置独立核实的仓库变量
+   `RELEASE_VERIFY_KEY`（Ed25519 SPKI PEM 公钥），且已有以下签名证据。不要向变量或仓库写入私钥。
+
+## 本地核验候选制品
+
+本节的 `observer-release-v1` 是跨平台交付清单。Windows Full 包内的[组件清单](../internal/release/windows.go)
+即使同名也有独立格式和签名用途。保留包内原有验证，不用私有测试包的密钥代替发布信任根。
+
+发布负责人准备独立的交付目录、空的元数据目录、下载的主干回执和证据索引。
+`proofs.json` 是恰含 `AT01` 到 `AT35` 的对象，值为脱敏验收报告的 64 位小写 SHA-256。
+Beta 未完成项填写 `null`。正式版只有 AT19 可填 `null`，AT34 仍须提供 P0 部分的证据。
+保留原报告并核实来源、版本和测试范围。签名只能证明签署人确认过这些摘要，不能证明报告内容真实。
+不得把节点标识、凭据、真实地址、原始记录或压测数据写入索引。
+
+[制品检查程序](../scripts/ci/manifest.mjs)只接受明确列出的普通非空文件。所有候选目录都需要
+`CHANGELOG.md`、`COMPATIBILITY.md`、`CONTRIBUTING.md`、`LICENSE`、`NOTICE`、`PROVENANCE.json`、
+`RELEASE_PUBLIC_KEY.pem`、`SBOM.cdx.json`、`SECURITY.md`、`THIRD_PARTY_NOTICES.txt`、`UPGRADE.md`
+和至少一项实际产品。公钥用标准 SPKI PEM、LF 换行。产品命名见[发布模板](../.github/release-template.md)。
+包含 Mihomo 或 FlClash 就必须提供 `gpl-source-<tag>.tar.gz` 和对应的构建脚本。
+正式 v1 及以上还要齐备平台矩阵、Windows EXE 或 MSI、Android APK、镜像摘要清单 `IMAGES.json`。
+程序检查名称、尺寸、摘要与签名。许可证、SBOM 内容、镜像溯源、GPL 源码完备性、驱动和 APK 的平台签名由负责人另审。
+
+以下命令只读候选目录。示例版本用于说明参数，不代表已存在发行版。使用 Node.js 24，在仓库根目录执行。
+
+```sh
+node scripts/ci/manifest.mjs prepare ./payload ./metadata ./acceptance.json v1.2.3 ./proofs.json
+```
+
+此步只生成无签名的 `RELEASE_MANIFEST.txt` 和 `SHA256SUMS`。独立签发人先复核交付字节、来源和报告，
+再于 CI 之外签署清单原始字节，返回 64 字节的 Ed25519 分离签名 `RELEASE_MANIFEST.txt.sig`。
+验证时从独立可信渠道取得公钥，不能使用交付目录自带的副本作为信任来源。
+
+```sh
+node scripts/ci/manifest.mjs verify ./payload ./metadata ./acceptance.json v1.2.3 ./trusted-release-public.pem
+```
+
+验证通过后，仅将上述三份元数据作为后续主干提交归档在 `release-evidence/<tag>/`。
+清单绑定仓库、版本、标签所指提交、回执摘要、文件名、尺寸、文件摘要、校验和文件摘要和验收报告摘要。
+CI 只读取这些元数据。最终发布前还须对实际待分发字节再次运行 `verify`，核对原始证据并获得发布授权。
+
+## 修改流程时的本地回归
+
+在干净副本中按 [AGENTS.md](../AGENTS.md) 执行 Go、竞态和文档检查，并运行下列检查。
+测试中的标签位于临时 Git 仓库，签名私钥只在测试进程内存中生成。
+
+```sh
+node --test scripts/ci/*.test.mjs
+go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 -color
+```
+
+需要复核某个指定测试时，在工作流规定的目录中重跑对应的 `node …/go-test.mjs` 命令。
+如需查看失败细节，在隔离环境中运行相同参数的 `go test -race -count=1 -mod=readonly`，不要上传原始输出。

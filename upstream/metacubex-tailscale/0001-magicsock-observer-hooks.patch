@@ -1,0 +1,1075 @@
+diff --git a/wgengine/magicsock/derp.go b/wgengine/magicsock/derp.go
+index 96e5c3c..3cfcf1d 100644
+--- a/wgengine/magicsock/derp.go
++++ b/wgengine/magicsock/derp.go
+@@ -767,6 +767,7 @@ func (c *Conn) processDERPReadResult(dm derpReadResult, b []byte) (n int, ep *en
+ 	}
+ 
+ 	ep.noteRecvActivity(srcAddr, mono.Now())
++	ep.recordRxDERP(srcAddr.ap.Port(), uint64(n))
+ 	if update := c.connCounter.Load(); update != nil {
+ 		update(0, netip.AddrPortFrom(ep.nodeAddr, 0), srcAddr.ap, 1, dm.n, true)
+ 	}
+diff --git a/wgengine/magicsock/endpoint.go b/wgengine/magicsock/endpoint.go
+index dfa7f84..b012206 100644
+--- a/wgengine/magicsock/endpoint.go
++++ b/wgengine/magicsock/endpoint.go
+@@ -65,7 +65,8 @@ type endpoint struct {
+ 	lastRecvWG            mono.Time // last time there were incoming packets from this peer destined for wireguard-go (e.g. not disco)
+ 	lastRecvUDPAny        mono.Time // last time there were incoming UDP packets from this peer of any kind
+ 	numStopAndResetAtomic int64
+-	debugUpdates          *ringlog.RingLog[EndpointChange]
++	observerCounters
++	debugUpdates *ringlog.RingLog[EndpointChange]
+ 
+ 	// These fields are initialized once and never modified.
+ 	c            *Conn
+@@ -152,6 +153,7 @@ func (de *endpoint) setBestAddrLocked(v addrQuality) {
+ 			de.c.logf("magicsock: new contact: peer=%s usec=%d cached=%v via=direct",
+ 				de.publicKey.ShortString(), int64(mono.Since(de.c.initializedAt)/time.Microsecond), isCached)
+ 		}
++		de.observerEmitPathChangeLocked(de.bestAddr.epAddr, v.epAddr)
+ 	}
+ 	de.bestAddr = v
+ }
+@@ -1120,8 +1122,11 @@ func (de *endpoint) send(buffs [][]byte, offset int) error {
+ 		}
+ 
+ 		// TODO(raggi): needs updating for accuracy, as in error conditions we may have partial sends.
+-		if update := de.c.connCounter.Load(); err == nil && update != nil {
+-			update(0, netip.AddrPortFrom(de.nodeAddr, 0), udpAddr.ap, len(buffs), txBytes, false)
++		if err == nil {
++			de.recordTxUDP(udpAddr, uint64(len(buffs)), uint64(txBytes))
++			if update := de.c.connCounter.Load(); update != nil {
++				update(0, netip.AddrPortFrom(de.nodeAddr, 0), udpAddr.ap, len(buffs), txBytes, false)
++			}
+ 		}
+ 	}
+ 	if derpAddr.IsValid() {
+@@ -1133,7 +1138,9 @@ func (de *endpoint) send(buffs [][]byte, offset int) error {
+ 			const isGeneveEncap = false
+ 			ok, _ := de.c.sendAddr(derpAddr, de.publicKey, buff, isDisco, isGeneveEncap)
+ 			txBytes += len(buff)
+-			if !ok {
++			if ok {
++				de.recordTxDERP(derpAddr.Port(), uint64(len(buff)))
++			} else {
+ 				allOk = false
+ 			}
+ 		}
+diff --git a/wgengine/magicsock/magicsock.go b/wgengine/magicsock/magicsock.go
+index 6ecdf19..d0ab9cc 100644
+--- a/wgengine/magicsock/magicsock.go
++++ b/wgengine/magicsock/magicsock.go
+@@ -282,6 +282,9 @@ type Conn struct {
+ 	// usingCacheNetmap is whether the latest update to self and peersByID are from a cached network map.
+ 	usingCachedNetmap atomic.Bool
+ 
++	// observerSub holds the optional non-blocking path-change subscriber.
++	observerSub atomic.Pointer[ObserverPathSubscription]
++
+ 	// ============================================================
+ 	// mu guards all following fields; see userspaceEngine lock
+ 	// ordering rules against the engine. For derphttp, mu must
+@@ -1935,6 +1938,7 @@ func (c *Conn) receiveIP(b []byte, ipp netip.AddrPort, cache *epAddrEndpointCach
+ 	now := mono.Now()
+ 	ep.lastRecvUDPAny.StoreAtomic(now)
+ 	connNoted := ep.noteRecvActivity(src, now)
++	ep.recordRxUDP(src, uint64(geneveInclusivePacketLen))
+ 	if buildfeatures.HasNetLog {
+ 		if update := c.connCounter.Load(); update != nil {
+ 			update(0, netip.AddrPortFrom(ep.nodeAddr, 0), ipp, 1, geneveInclusivePacketLen, true)
+@@ -3634,6 +3638,7 @@ func (c *Conn) Close() error {
+ 	}
+ 
+ 	deregisterMetrics()
++	c.closeObserverSubscription()
+ 
+ 	return nil
+ }
+diff --git a/wgengine/magicsock/observer.go b/wgengine/magicsock/observer.go
+new file mode 100644
+index 0000000..6a38420
+--- /dev/null
++++ b/wgengine/magicsock/observer.go
+@@ -0,0 +1,359 @@
++// Copyright (c) Tailscale Inc & contributors
++// SPDX-License-Identifier: BSD-3-Clause
++
++package magicsock
++
++import (
++	"errors"
++	"net/netip"
++	"sync"
++	"sync/atomic"
++	"time"
++
++	"github.com/metacubex/tailscale/tailcfg"
++	"github.com/metacubex/tailscale/types/key"
++)
++
++// ObserverPathKind classifies the physical/overlay transport path used by a peer endpoint.
++type ObserverPathKind uint8
++
++const (
++	ObserverPathUnknown ObserverPathKind = iota
++	ObserverPathDirectIPv4
++	ObserverPathDirectIPv6
++	ObserverPathPeerRelayIPv4
++	ObserverPathPeerRelayIPv6
++	ObserverPathDERP
++)
++
++func (k ObserverPathKind) String() string {
++	switch k {
++	case ObserverPathDirectIPv4:
++		return "direct_ipv4"
++	case ObserverPathDirectIPv6:
++		return "direct_ipv6"
++	case ObserverPathPeerRelayIPv4:
++		return "peer_relay_ipv4"
++	case ObserverPathPeerRelayIPv6:
++		return "peer_relay_ipv6"
++	case ObserverPathDERP:
++		return "derp"
++	default:
++		return "unknown"
++	}
++}
++
++// observerCounters holds lock-free, zero-allocation per-peer path counters embedded directly in endpoint.
++type observerCounters struct {
++	txPacketsDirectIPv4 atomic.Uint64
++	txBytesDirectIPv4   atomic.Uint64
++	rxPacketsDirectIPv4 atomic.Uint64
++	rxBytesDirectIPv4   atomic.Uint64
++
++	txPacketsDirectIPv6 atomic.Uint64
++	txBytesDirectIPv6   atomic.Uint64
++	rxPacketsDirectIPv6 atomic.Uint64
++	rxBytesDirectIPv6   atomic.Uint64
++
++	txPacketsPeerRelayIPv4 atomic.Uint64
++	txBytesPeerRelayIPv4   atomic.Uint64
++	rxPacketsPeerRelayIPv4 atomic.Uint64
++	rxBytesPeerRelayIPv4   atomic.Uint64
++
++	txPacketsPeerRelayIPv6 atomic.Uint64
++	txBytesPeerRelayIPv6   atomic.Uint64
++	rxPacketsPeerRelayIPv6 atomic.Uint64
++	rxBytesPeerRelayIPv6   atomic.Uint64
++
++	txPacketsDERP atomic.Uint64
++	txBytesDERP   atomic.Uint64
++	rxPacketsDERP atomic.Uint64
++	rxBytesDERP   atomic.Uint64
++
++	lastDERPRegion atomic.Uint32
++	activePathKind atomic.Uint32
++}
++
++func (oc *observerCounters) recordTxUDP(addr epAddr, packets, bytes uint64) {
++	if packets == 0 {
++		return
++	}
++	switch {
++	case addr.ap.Addr().Is4():
++		if addr.vni.IsSet() {
++			oc.txPacketsPeerRelayIPv4.Add(packets)
++			oc.txBytesPeerRelayIPv4.Add(bytes)
++		} else {
++			oc.txPacketsDirectIPv4.Add(packets)
++			oc.txBytesDirectIPv4.Add(bytes)
++		}
++	case addr.ap.Addr().Is6():
++		if addr.vni.IsSet() {
++			oc.txPacketsPeerRelayIPv6.Add(packets)
++			oc.txBytesPeerRelayIPv6.Add(bytes)
++		} else {
++			oc.txPacketsDirectIPv6.Add(packets)
++			oc.txBytesDirectIPv6.Add(bytes)
++		}
++	}
++}
++
++func (oc *observerCounters) recordRxUDP(src epAddr, bytes uint64) {
++	switch {
++	case src.ap.Addr().Is4():
++		if src.vni.IsSet() {
++			oc.rxPacketsPeerRelayIPv4.Add(1)
++			oc.rxBytesPeerRelayIPv4.Add(bytes)
++		} else {
++			oc.rxPacketsDirectIPv4.Add(1)
++			oc.rxBytesDirectIPv4.Add(bytes)
++		}
++	case src.ap.Addr().Is6():
++		if src.vni.IsSet() {
++			oc.rxPacketsPeerRelayIPv6.Add(1)
++			oc.rxBytesPeerRelayIPv6.Add(bytes)
++		} else {
++			oc.rxPacketsDirectIPv6.Add(1)
++			oc.rxBytesDirectIPv6.Add(bytes)
++		}
++	}
++}
++
++func (oc *observerCounters) recordTxDERP(regionID uint16, bytes uint64) {
++	oc.txPacketsDERP.Add(1)
++	oc.txBytesDERP.Add(bytes)
++	if regionID != 0 {
++		oc.lastDERPRegion.Store(uint32(regionID))
++	}
++	oc.activePathKind.CompareAndSwap(uint32(ObserverPathUnknown), uint32(ObserverPathDERP))
++}
++
++func (oc *observerCounters) recordRxDERP(regionID uint16, bytes uint64) {
++	oc.rxPacketsDERP.Add(1)
++	oc.rxBytesDERP.Add(bytes)
++	if regionID != 0 {
++		oc.lastDERPRegion.Store(uint32(regionID))
++	}
++	oc.activePathKind.CompareAndSwap(uint32(ObserverPathUnknown), uint32(ObserverPathDERP))
++}
++
++// ObserverPathEvent describes a non-blocking observed change in an endpoint's selected best path.
++type ObserverPathEvent struct {
++	NodeKey            key.NodePublic
++	NodeAddr           netip.Addr
++	PreviousKind       ObserverPathKind
++	CurrentKind        ObserverPathKind
++	PreviousAddr       netip.AddrPort
++	CurrentAddr        netip.AddrPort
++	PreviousVNI        uint32
++	CurrentVNI         uint32
++	ObservedAtUnixNano int64
++}
++
++// ObserverPathSubscription receives non-blocking bounded path-change events from a Conn.
++type ObserverPathSubscription struct {
++	conn    *Conn
++	mu      sync.RWMutex
++	closed  bool
++	ch      chan ObserverPathEvent
++	dropped atomic.Uint64
++}
++
++// Events returns the bounded channel of path-change events. It is closed when Close or Conn.Close is called.
++func (s *ObserverPathSubscription) Events() <-chan ObserverPathEvent {
++	return s.ch
++}
++
++// Dropped returns the count of events dropped because the bounded channel was full.
++func (s *ObserverPathSubscription) Dropped() uint64 {
++	return s.dropped.Load()
++}
++
++// Close detaches the subscription from the Conn and closes the event channel.
++func (s *ObserverPathSubscription) Close() {
++	if s == nil {
++		return
++	}
++	if s.conn != nil {
++		s.conn.observerSub.CompareAndSwap(s, nil)
++	}
++	s.mu.Lock()
++	if !s.closed {
++		s.closed = true
++		close(s.ch)
++	}
++	s.mu.Unlock()
++}
++
++func (s *ObserverPathSubscription) emit(ev ObserverPathEvent) {
++	if s == nil {
++		return
++	}
++	s.mu.RLock()
++	if !s.closed {
++		select {
++		case s.ch <- ev:
++		default:
++			s.dropped.Add(1)
++		}
++	}
++	s.mu.RUnlock()
++}
++
++// SubscribeObserverPathEvents registers a bounded non-blocking path-change subscription on c.
++func (c *Conn) SubscribeObserverPathEvents(bufSize int) (*ObserverPathSubscription, error) {
++	if c == nil {
++		return nil, errors.New("magicsock: nil Conn")
++	}
++	if bufSize <= 0 {
++		return nil, errors.New("magicsock: observer path subscription bufSize must be > 0")
++	}
++	sub := &ObserverPathSubscription{
++		conn: c,
++		ch:   make(chan ObserverPathEvent, bufSize),
++	}
++	if !c.observerSub.CompareAndSwap(nil, sub) {
++		return nil, errors.New("magicsock: observer path subscription already active")
++	}
++	return sub, nil
++}
++
++func (c *Conn) closeObserverSubscription() {
++	if c == nil {
++		return
++	}
++	if sub := c.observerSub.Load(); sub != nil {
++		sub.Close()
++	}
++}
++
++func classifyObserverEpAddr(ea epAddr, derpFallback netip.AddrPort) (ObserverPathKind, netip.AddrPort, uint32) {
++	if !ea.ap.IsValid() {
++		if derpFallback.IsValid() {
++			return ObserverPathDERP, derpFallback, 0
++		}
++		return ObserverPathUnknown, netip.AddrPort{}, 0
++	}
++	var vni uint32
++	if ea.vni.IsSet() {
++		vni = ea.vni.Get()
++	}
++	addr := ea.ap.Addr()
++	if addr == tailcfg.DerpMagicIPAddr {
++		return ObserverPathDERP, ea.ap, 0
++	}
++	if addr.Is4() {
++		if ea.vni.IsSet() {
++			return ObserverPathPeerRelayIPv4, ea.ap, vni
++		}
++		return ObserverPathDirectIPv4, ea.ap, 0
++	}
++	if addr.Is6() {
++		if ea.vni.IsSet() {
++			return ObserverPathPeerRelayIPv6, ea.ap, vni
++		}
++		return ObserverPathDirectIPv6, ea.ap, 0
++	}
++	return ObserverPathUnknown, ea.ap, vni
++}
++
++func (de *endpoint) observerEmitPathChangeLocked(prev, next epAddr) {
++	derpFallback := de.derpAddr
++	prevKind, prevAddr, prevVNI := classifyObserverEpAddr(prev, derpFallback)
++	nextKind, nextAddr, nextVNI := classifyObserverEpAddr(next, derpFallback)
++	de.activePathKind.Store(uint32(nextKind))
++
++	if de.c == nil {
++		return
++	}
++	sub := de.c.observerSub.Load()
++	if sub == nil {
++		return
++	}
++	ev := ObserverPathEvent{
++		NodeKey:            de.publicKey,
++		NodeAddr:           de.nodeAddr,
++		PreviousKind:       prevKind,
++		CurrentKind:        nextKind,
++		PreviousAddr:       prevAddr,
++		CurrentAddr:        nextAddr,
++		PreviousVNI:        prevVNI,
++		CurrentVNI:         nextVNI,
++		ObservedAtUnixNano: time.Now().UnixNano(),
++	}
++	sub.emit(ev)
++}
++
++// ObserverPeerTraffic holds an atomic snapshot of a peer's per-path Tx/Rx counters.
++type ObserverPeerTraffic struct {
++	NodeID         tailcfg.NodeID
++	NodeKey        key.NodePublic
++	NodeAddr       netip.Addr
++	ActivePath     ObserverPathKind
++	LastDERPRegion uint16
++
++	TxPacketsDirectIPv4 uint64
++	TxBytesDirectIPv4   uint64
++	RxPacketsDirectIPv4 uint64
++	RxBytesDirectIPv4   uint64
++
++	TxPacketsDirectIPv6 uint64
++	TxBytesDirectIPv6   uint64
++	RxPacketsDirectIPv6 uint64
++	RxBytesDirectIPv6   uint64
++
++	TxPacketsPeerRelayIPv4 uint64
++	TxBytesPeerRelayIPv4   uint64
++	RxPacketsPeerRelayIPv4 uint64
++	RxBytesPeerRelayIPv4   uint64
++
++	TxPacketsPeerRelayIPv6 uint64
++	TxBytesPeerRelayIPv6   uint64
++	RxPacketsPeerRelayIPv6 uint64
++	RxBytesPeerRelayIPv6   uint64
++
++	TxPacketsDERP uint64
++	TxBytesDERP   uint64
++	RxPacketsDERP uint64
++	RxBytesDERP   uint64
++}
++
++// SnapshotObserverPeerTraffic returns a consistent snapshot of per-peer path counters without acquiring endpoint locks.
++func (c *Conn) SnapshotObserverPeerTraffic() []ObserverPeerTraffic {
++	if c == nil {
++		return nil
++	}
++	c.mu.Lock()
++	out := make([]ObserverPeerTraffic, 0, len(c.peerMap.byNodeKey))
++	c.peerMap.forEachEndpoint(func(ep *endpoint) {
++		out = append(out, ObserverPeerTraffic{
++			NodeID:                 ep.nodeID,
++			NodeKey:                ep.publicKey,
++			NodeAddr:               ep.nodeAddr,
++			ActivePath:             ObserverPathKind(ep.activePathKind.Load()),
++			LastDERPRegion:         uint16(ep.lastDERPRegion.Load()),
++			TxPacketsDirectIPv4:    ep.txPacketsDirectIPv4.Load(),
++			TxBytesDirectIPv4:      ep.txBytesDirectIPv4.Load(),
++			RxPacketsDirectIPv4:    ep.rxPacketsDirectIPv4.Load(),
++			RxBytesDirectIPv4:      ep.rxBytesDirectIPv4.Load(),
++			TxPacketsDirectIPv6:    ep.txPacketsDirectIPv6.Load(),
++			TxBytesDirectIPv6:      ep.txBytesDirectIPv6.Load(),
++			RxPacketsDirectIPv6:    ep.rxPacketsDirectIPv6.Load(),
++			RxBytesDirectIPv6:      ep.rxBytesDirectIPv6.Load(),
++			TxPacketsPeerRelayIPv4: ep.txPacketsPeerRelayIPv4.Load(),
++			TxBytesPeerRelayIPv4:   ep.txBytesPeerRelayIPv4.Load(),
++			RxPacketsPeerRelayIPv4: ep.rxPacketsPeerRelayIPv4.Load(),
++			RxBytesPeerRelayIPv4:   ep.rxBytesPeerRelayIPv4.Load(),
++			TxPacketsPeerRelayIPv6: ep.txPacketsPeerRelayIPv6.Load(),
++			TxBytesPeerRelayIPv6:   ep.txBytesPeerRelayIPv6.Load(),
++			RxPacketsPeerRelayIPv6: ep.rxPacketsPeerRelayIPv6.Load(),
++			RxBytesPeerRelayIPv6:   ep.rxBytesPeerRelayIPv6.Load(),
++			TxPacketsDERP:          ep.txPacketsDERP.Load(),
++			TxBytesDERP:            ep.txBytesDERP.Load(),
++			RxPacketsDERP:          ep.rxPacketsDERP.Load(),
++			RxBytesDERP:            ep.rxBytesDERP.Load(),
++		})
++	})
++	c.mu.Unlock()
++	return out
++}
+diff --git a/wgengine/magicsock/observer_test.go b/wgengine/magicsock/observer_test.go
+new file mode 100644
+index 0000000..c7019f3
+--- /dev/null
++++ b/wgengine/magicsock/observer_test.go
+@@ -0,0 +1,615 @@
++// Copyright (c) Tailscale Inc & contributors
++// SPDX-License-Identifier: BSD-3-Clause
++
++package magicsock
++
++import (
++	"context"
++	"errors"
++	"net"
++	"net/netip"
++	"sync"
++	"sync/atomic"
++	"testing"
++	"time"
++
++	"github.com/metacubex/tailscale/feature/buildfeatures"
++	"github.com/metacubex/tailscale/net/netmon"
++	"github.com/metacubex/tailscale/net/packet"
++	"github.com/metacubex/tailscale/tailcfg"
++	"github.com/metacubex/tailscale/tstime/mono"
++	"github.com/metacubex/tailscale/types/key"
++	"github.com/metacubex/tailscale/util/eventbus"
++)
++
++type observerFakePacketConn struct {
++	local net.Addr
++	err   atomic.Pointer[error]
++	pkts  atomic.Uint64
++	bytes atomic.Uint64
++}
++
++func (f *observerFakePacketConn) WriteToUDPAddrPort(b []byte, addr netip.AddrPort) (int, error) {
++	if ep := f.err.Load(); ep != nil && *ep != nil {
++		return 0, *ep
++	}
++	f.pkts.Add(1)
++	f.bytes.Add(uint64(len(b)))
++	return len(b), nil
++}
++
++func (f *observerFakePacketConn) ReadFromUDPAddrPort(b []byte) (int, netip.AddrPort, error) {
++	return 0, netip.AddrPort{}, net.ErrClosed
++}
++
++func (f *observerFakePacketConn) Close() error                       { return nil }
++func (f *observerFakePacketConn) LocalAddr() net.Addr                { return f.local }
++func (f *observerFakePacketConn) SetDeadline(t time.Time) error      { return nil }
++func (f *observerFakePacketConn) SetReadDeadline(t time.Time) error  { return nil }
++func (f *observerFakePacketConn) SetWriteDeadline(t time.Time) error { return nil }
++
++func newObserverTestConn(t *testing.T) (*Conn, *observerFakePacketConn, *observerFakePacketConn, chan derpWriteRequest) {
++	t.Helper()
++	bus := eventbus.New()
++	t.Cleanup(bus.Close)
++
++	c := newConn(func(string, ...any) {})
++	c.netMon = netmon.NewStatic()
++	c.metrics = &metrics{}
++	c.eventBus = bus
++	c.eventClient = bus.Client("observer-test")
++	c.connCtx, c.connCtxCancel = context.WithCancel(context.Background())
++	c.donec = c.connCtx.Done()
++	c.privateKey = key.NewNode()
++	c.havePrivateKey.Store(true)
++	c.networkUp.Store(true)
++
++	v4Conn := &observerFakePacketConn{local: &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 41641}}
++	v6Conn := &observerFakePacketConn{local: &net.UDPAddr{IP: net.IPv6loopback, Port: 41641}}
++	c.pconn4.setConnLocked(v4Conn, "udp4", 1, nil)
++	c.pconn6.setConnLocked(v6Conn, "udp6", 1, nil)
++
++	derpWriteCh := make(chan derpWriteRequest, 16)
++	now := time.Now()
++	c.derpMap = &tailcfg.DERPMap{
++		Regions: map[int]*tailcfg.DERPRegion{
++			900: {RegionID: 900, RegionCode: "obs-a"},
++			901: {RegionID: 901, RegionCode: "obs-b"},
++		},
++	}
++	c.activeDerp = map[int]activeDerp{
++		900: {writeCh: derpWriteCh, lastWrite: &now},
++	}
++	close(c.derpStarted)
++
++	return c, v4Conn, v6Conn, derpWriteCh
++}
++
++func closeObserverTestConn(c *Conn) error {
++	c.mu.Lock()
++	delete(c.activeDerp, 900)
++	c.mu.Unlock()
++	return c.Close()
++}
++
++func addObserverTestPeer(c *Conn, id tailcfg.NodeID, nodeIP string) *endpoint {
++	ep := &endpoint{
++		c:                 c,
++		nodeID:            id,
++		publicKey:         key.NewNode().Public(),
++		nodeAddr:          netip.MustParseAddr(nodeIP),
++		heartbeatDisabled: true,
++		endpointState:     make(map[netip.AddrPort]*endpointState),
++	}
++	ep.updateDiscoKey(key.NewDisco().Public())
++	c.mu.Lock()
++	c.peerMap.upsertEndpoint(ep, key.DiscoPublic{})
++	c.mu.Unlock()
++	return ep
++}
++
++func makeWireGuardPayloadWithHeadroom(payloadLen int) []byte {
++	buf := make([]byte, packet.GeneveFixedHeaderLength+payloadLen)
++	buf[packet.GeneveFixedHeaderLength] = 4
++	return buf
++}
++
++func makeGeneveWireGuardPacket(vni uint32, payloadLen int) []byte {
++	pkt := make([]byte, packet.GeneveFixedHeaderLength+payloadLen)
++	gh := packet.GeneveHeader{
++		Protocol: packet.GeneveProtocolWireGuard,
++	}
++	gh.VNI.Set(vni)
++	if err := gh.Encode(pkt); err != nil {
++		panic(err)
++	}
++	pkt[packet.GeneveFixedHeaderLength] = 4
++	return pkt
++}
++
++func TestObserverPerPeerTrafficAttribution(t *testing.T) {
++	c, v4Conn, _, derpWriteCh := newObserverTestConn(t)
++	defer closeObserverTestConn(c)
++
++	peerA := addObserverTestPeer(c, 101, "100.64.0.1")
++	peerB := addObserverTestPeer(c, 102, "100.64.0.2")
++
++	direct4 := netip.MustParseAddrPort("192.0.2.10:41641")
++	direct6 := netip.MustParseAddrPort("[2001:db8::10]:41641")
++	relay4 := netip.MustParseAddrPort("198.51.100.20:40000")
++	relay6 := netip.MustParseAddrPort("[2001:db8::20]:40000")
++
++	var vni4, vni6 packet.VirtualNetworkID
++	vni4.Set(77)
++	vni6.Set(88)
++
++	setBest := func(ep *endpoint, ea epAddr, derpRegion uint16) {
++		ep.mu.Lock()
++		defer ep.mu.Unlock()
++		if derpRegion != 0 {
++			ep.derpAddr = netip.AddrPortFrom(tailcfg.DerpMagicIPAddr, derpRegion)
++		} else {
++			ep.derpAddr = netip.AddrPort{}
++		}
++		ep.setBestAddrLocked(addrQuality{epAddr: ea})
++		ep.trustBestAddrUntil = mono.Now().Add(time.Hour)
++	}
++
++	// Outbound Direct IPv4 (batch of 2 packets: 40 + 60 = 100 bytes)
++	setBest(peerA, epAddr{ap: direct4}, 900)
++	if err := peerA.send([][]byte{
++		makeWireGuardPayloadWithHeadroom(40),
++		makeWireGuardPayloadWithHeadroom(60),
++	}, packet.GeneveFixedHeaderLength); err != nil {
++		t.Fatalf("direct IPv4 send failed: %v", err)
++	}
++
++	// Failed UDP send must NOT increment counters.
++	simErr := errors.New("simulated udp error")
++	v4Conn.err.Store(&simErr)
++	if err := peerA.send([][]byte{makeWireGuardPayloadWithHeadroom(55)}, packet.GeneveFixedHeaderLength); err == nil {
++		t.Fatal("expected simulated UDP send error")
++	}
++	v4Conn.err.Store(nil)
++
++	// Outbound Direct IPv6 (75 bytes)
++	setBest(peerA, epAddr{ap: direct6}, 900)
++	if err := peerA.send([][]byte{makeWireGuardPayloadWithHeadroom(75)}, packet.GeneveFixedHeaderLength); err != nil {
++		t.Fatalf("direct IPv6 send failed: %v", err)
++	}
++
++	// Outbound PeerRelay IPv4 (80 bytes payload, matches upstream metric semantics without Geneve header)
++	setBest(peerA, epAddr{ap: relay4, vni: vni4}, 900)
++	if err := peerA.send([][]byte{makeWireGuardPayloadWithHeadroom(80)}, packet.GeneveFixedHeaderLength); err != nil {
++		t.Fatalf("peer relay IPv4 send failed: %v", err)
++	}
++
++	// Outbound PeerRelay IPv6 (90 bytes payload)
++	setBest(peerA, epAddr{ap: relay6, vni: vni6}, 900)
++	if err := peerA.send([][]byte{makeWireGuardPayloadWithHeadroom(90)}, packet.GeneveFixedHeaderLength); err != nil {
++		t.Fatalf("peer relay IPv6 send failed: %v", err)
++	}
++
++	// Outbound DERP fallback (region 900, 110 bytes)
++	setBest(peerA, epAddr{}, 900)
++	if err := peerA.send([][]byte{makeWireGuardPayloadWithHeadroom(110)}, packet.GeneveFixedHeaderLength); err != nil {
++		t.Fatalf("DERP send failed: %v", err)
++	}
++	select {
++	case req := <-derpWriteCh:
++		if len(req.b) != 110 {
++			t.Fatalf("unexpected DERP queued payload len: %d", len(req.b))
++		}
++	default:
++		t.Fatal("expected DERP packet to be queued")
++	}
++
++	// Failed DERP send (unknown region 999) must NOT increment DERP counters.
++	setBest(peerA, epAddr{}, 999)
++	if err := peerA.send([][]byte{makeWireGuardPayloadWithHeadroom(120)}, packet.GeneveFixedHeaderLength); err != nil {
++		t.Fatalf("unexpected err for unqueued DERP send: %v", err)
++	}
++
++	// Register peerA epAddrs for inbound receiveIP lookup.
++	// Note: peerMap retains a single relay epAddr per peer (relayEpAddrByNodeKey),
++	// so register and exercise relay4 before switching to relay6.
++	c.mu.Lock()
++	c.peerMap.setNodeKeyForEpAddr(epAddr{ap: direct4}, peerA.publicKey)
++	c.peerMap.setNodeKeyForEpAddr(epAddr{ap: direct6}, peerA.publicKey)
++	c.peerMap.setNodeKeyForEpAddr(epAddr{ap: relay4, vni: vni4}, peerA.publicKey)
++	c.mu.Unlock()
++
++	rxDirect := func(ipp netip.AddrPort, payloadLen int) {
++		pkt := make([]byte, payloadLen)
++		pkt[0] = 4
++		gotEP, size, isGeneve, ok := c.receiveIP(pkt, ipp, &epAddrEndpointCache{})
++		if !ok || isGeneve || size != payloadLen || gotEP != peerA {
++			t.Fatalf("receiveIP(%v) = (ep=%v, size=%d, isGeneve=%v, ok=%v), want (peerA, %d, false, true)", ipp, gotEP, size, isGeneve, ok, payloadLen)
++		}
++	}
++	rxRelay := func(ipp netip.AddrPort, vni uint32, payloadLen int) {
++		pkt := makeGeneveWireGuardPacket(vni, payloadLen)
++		gotEP, size, isGeneve, ok := c.receiveIP(pkt, ipp, &epAddrEndpointCache{})
++		le, isLazy := gotEP.(*lazyEndpoint)
++		if !ok || !isGeneve || size != payloadLen || (gotEP != peerA && (!isLazy || le.maybeEP != peerA)) {
++			t.Fatalf("receiveIP(%v) = (ep=%v, size=%d, isGeneve=%v, ok=%v), want (peerA or lazy(peerA), %d, true, true)", ipp, gotEP, size, isGeneve, ok, payloadLen)
++		}
++	}
++
++	rxDirect(direct4, 48)
++	rxDirect(direct6, 64)
++	rxRelay(relay4, 77, 50) // geneveInclusivePacketLen = 8 + 50 = 58
++
++	c.mu.Lock()
++	c.peerMap.setNodeKeyForEpAddr(epAddr{ap: relay6, vni: vni6}, peerA.publicKey)
++	c.mu.Unlock()
++	rxRelay(relay6, 88, 70) // geneveInclusivePacketLen = 8 + 70 = 78
++
++	// Inbound DERP via processDERPReadResult (region 901, 130 bytes)
++	derpPkt := make([]byte, 130)
++	derpPkt[0] = 4
++	dm := derpReadResult{
++		n:        len(derpPkt),
++		regionID: 901,
++		src:      peerA.publicKey,
++		copyBuf: func(dst []byte) int {
++			return copy(dst, derpPkt)
++		},
++	}
++	dstBuf := make([]byte, 256)
++	n, ep := c.processDERPReadResult(dm, dstBuf)
++	if n != len(derpPkt) || ep != peerA {
++		t.Fatalf("processDERPReadResult = (%d, %v), want (%d, peerA)", n, ep, len(derpPkt))
++	}
++
++	snaps := c.SnapshotObserverPeerTraffic()
++	if len(snaps) != 2 {
++		t.Fatalf("SnapshotObserverPeerTraffic len = %d, want 2", len(snaps))
++	}
++
++	byID := make(map[tailcfg.NodeID]ObserverPeerTraffic, len(snaps))
++	for _, s := range snaps {
++		byID[s.NodeID] = s
++	}
++
++	gotA := byID[101]
++	if gotA.TxPacketsDirectIPv4 != 2 || gotA.TxBytesDirectIPv4 != 100 {
++		t.Errorf("peerA Tx DirectIPv4 = (%d, %d), want (2, 100)", gotA.TxPacketsDirectIPv4, gotA.TxBytesDirectIPv4)
++	}
++	if gotA.RxPacketsDirectIPv4 != 1 || gotA.RxBytesDirectIPv4 != 48 {
++		t.Errorf("peerA Rx DirectIPv4 = (%d, %d), want (1, 48)", gotA.RxPacketsDirectIPv4, gotA.RxBytesDirectIPv4)
++	}
++	if gotA.TxPacketsDirectIPv6 != 1 || gotA.TxBytesDirectIPv6 != 75 {
++		t.Errorf("peerA Tx DirectIPv6 = (%d, %d), want (1, 75)", gotA.TxPacketsDirectIPv6, gotA.TxBytesDirectIPv6)
++	}
++	if gotA.RxPacketsDirectIPv6 != 1 || gotA.RxBytesDirectIPv6 != 64 {
++		t.Errorf("peerA Rx DirectIPv6 = (%d, %d), want (1, 64)", gotA.RxPacketsDirectIPv6, gotA.RxBytesDirectIPv6)
++	}
++	if gotA.TxPacketsPeerRelayIPv4 != 1 || gotA.TxBytesPeerRelayIPv4 != 80 {
++		t.Errorf("peerA Tx PeerRelayIPv4 = (%d, %d), want (1, 80)", gotA.TxPacketsPeerRelayIPv4, gotA.TxBytesPeerRelayIPv4)
++	}
++	if gotA.RxPacketsPeerRelayIPv4 != 1 || gotA.RxBytesPeerRelayIPv4 != 58 {
++		t.Errorf("peerA Rx PeerRelayIPv4 = (%d, %d), want (1, 58)", gotA.RxPacketsPeerRelayIPv4, gotA.RxBytesPeerRelayIPv4)
++	}
++	if gotA.TxPacketsPeerRelayIPv6 != 1 || gotA.TxBytesPeerRelayIPv6 != 90 {
++		t.Errorf("peerA Tx PeerRelayIPv6 = (%d, %d), want (1, 90)", gotA.TxPacketsPeerRelayIPv6, gotA.TxBytesPeerRelayIPv6)
++	}
++	if gotA.RxPacketsPeerRelayIPv6 != 1 || gotA.RxBytesPeerRelayIPv6 != 78 {
++		t.Errorf("peerA Rx PeerRelayIPv6 = (%d, %d), want (1, 78)", gotA.RxPacketsPeerRelayIPv6, gotA.RxBytesPeerRelayIPv6)
++	}
++	if gotA.TxPacketsDERP != 1 || gotA.TxBytesDERP != 110 {
++		t.Errorf("peerA Tx DERP = (%d, %d), want (1, 110)", gotA.TxPacketsDERP, gotA.TxBytesDERP)
++	}
++	if gotA.RxPacketsDERP != 1 || gotA.RxBytesDERP != 130 {
++		t.Errorf("peerA Rx DERP = (%d, %d), want (1, 130)", gotA.RxPacketsDERP, gotA.RxBytesDERP)
++	}
++	if gotA.LastDERPRegion != 901 {
++		t.Errorf("peerA LastDERPRegion = %d, want 901", gotA.LastDERPRegion)
++	}
++
++	gotB := byID[102]
++	if gotB.TxPacketsDirectIPv4 != 0 || gotB.RxPacketsDirectIPv4 != 0 ||
++		gotB.TxPacketsPeerRelayIPv4 != 0 || gotB.RxPacketsPeerRelayIPv6 != 0 ||
++		gotB.TxPacketsDERP != 0 || gotB.RxPacketsDERP != 0 {
++		t.Errorf("peerB must remain isolated at zero counters, got %+v", gotB)
++	}
++	_ = peerB
++}
++
++func TestObserverInboundIndependentOfHasNetLog(t *testing.T) {
++	c, _, _, _ := newObserverTestConn(t)
++	defer closeObserverTestConn(c)
++
++	c.connCounter.Store(nil)
++	peer := addObserverTestPeer(c, 201, "100.64.0.10")
++
++	direct4 := netip.MustParseAddrPort("192.0.2.50:41641")
++	c.mu.Lock()
++	c.peerMap.setNodeKeyForEpAddr(epAddr{ap: direct4}, peer.publicKey)
++	c.mu.Unlock()
++
++	pkt := make([]byte, 84)
++	pkt[0] = 4
++	if _, _, _, ok := c.receiveIP(pkt, direct4, &epAddrEndpointCache{}); !ok {
++		t.Fatal("receiveIP failed")
++	}
++	if gotPkts, gotBytes := peer.rxPacketsDirectIPv4.Load(), peer.rxBytesDirectIPv4.Load(); gotPkts != 1 || gotBytes != 84 {
++		t.Fatalf("HasNetLog=%v: got (%d, %d), want (1, 84)", buildfeatures.HasNetLog, gotPkts, gotBytes)
++	}
++}
++
++func TestObserverDERPOnlyPeerActivePath(t *testing.T) {
++	c, _, _, derpWriteCh := newObserverTestConn(t)
++	defer closeObserverTestConn(c)
++
++	derpOnly := addObserverTestPeer(c, 251, "100.64.0.51")
++	derpOnly.mu.Lock()
++	derpOnly.derpAddr = netip.AddrPortFrom(tailcfg.DerpMagicIPAddr, 900)
++	derpOnly.mu.Unlock()
++
++	if err := derpOnly.send([][]byte{makeWireGuardPayloadWithHeadroom(96)}, packet.GeneveFixedHeaderLength); err != nil {
++		t.Fatalf("derpOnly send failed: %v", err)
++	}
++	select {
++	case <-derpWriteCh:
++	default:
++		t.Fatal("expected DERP packet queued for derpOnly")
++	}
++
++	derpPkt := make([]byte, 64)
++	derpPkt[0] = 4
++	_, _ = c.processDERPReadResult(derpReadResult{
++		n:        len(derpPkt),
++		regionID: 900,
++		src:      derpOnly.publicKey,
++		copyBuf: func(dst []byte) int {
++			return copy(dst, derpPkt)
++		},
++	}, make([]byte, 128))
++
++	directPeer := addObserverTestPeer(c, 252, "100.64.0.52")
++	direct4 := netip.MustParseAddrPort("192.0.2.52:41641")
++	directPeer.mu.Lock()
++	directPeer.derpAddr = netip.AddrPortFrom(tailcfg.DerpMagicIPAddr, 900)
++	directPeer.setBestAddrLocked(addrQuality{epAddr: epAddr{ap: direct4}})
++	directPeer.mu.Unlock()
++
++	_, _ = c.processDERPReadResult(derpReadResult{
++		n:        len(derpPkt),
++		regionID: 900,
++		src:      directPeer.publicKey,
++		copyBuf: func(dst []byte) int {
++			return copy(dst, derpPkt)
++		},
++	}, make([]byte, 128))
++
++	byID := make(map[tailcfg.NodeID]ObserverPeerTraffic)
++	for _, s := range c.SnapshotObserverPeerTraffic() {
++		byID[s.NodeID] = s
++	}
++
++	if got := byID[251]; got.ActivePath != ObserverPathDERP || got.LastDERPRegion != 900 {
++		t.Fatalf("derpOnly peer = (ActivePath=%v, LastDERPRegion=%d), want (derp, 900)", got.ActivePath, got.LastDERPRegion)
++	}
++	if got := byID[252]; got.ActivePath != ObserverPathDirectIPv4 {
++		t.Fatalf("directPeer ActivePath = %v, want direct_ipv4 (must not be clobbered by DERP recv)", got.ActivePath)
++	}
++}
++
++func TestObserverPathChangeEvents(t *testing.T) {
++	c, _, _, _ := newObserverTestConn(t)
++
++	if _, err := c.SubscribeObserverPathEvents(0); err == nil {
++		t.Fatal("expected error for bufSize <= 0")
++	}
++	sub, err := c.SubscribeObserverPathEvents(16)
++	if err != nil {
++		t.Fatalf("SubscribeObserverPathEvents: %v", err)
++	}
++	if _, err := c.SubscribeObserverPathEvents(8); err == nil {
++		t.Fatal("expected error for duplicate active subscription")
++	}
++
++	peer := addObserverTestPeer(c, 301, "100.64.0.20")
++	direct4 := netip.MustParseAddrPort("192.0.2.100:41641")
++	relay6 := netip.MustParseAddrPort("[2001:db8::100]:40000")
++	var vni6 packet.VirtualNetworkID
++	vni6.Set(42)
++
++	peer.mu.Lock()
++	peer.derpAddr = netip.AddrPortFrom(tailcfg.DerpMagicIPAddr, 900)
++	peer.setBestAddrLocked(addrQuality{epAddr: epAddr{ap: direct4}})
++	peer.setBestAddrLocked(addrQuality{epAddr: epAddr{ap: direct4}})
++	peer.setBestAddrLocked(addrQuality{epAddr: epAddr{ap: relay6, vni: vni6}})
++	peer.clearBestAddrLocked()
++	peer.clearBestAddrLocked()
++	peer.mu.Unlock()
++
++	wgOnly := addObserverTestPeer(c, 302, "100.64.0.21")
++	direct6 := netip.MustParseAddrPort("[2001:db8::200]:41641")
++	wgOnly.mu.Lock()
++	wgOnly.isWireguardOnly = true
++	wgOnly.setBestAddrLocked(addrQuality{epAddr: epAddr{ap: direct6}})
++	wgOnly.clearBestAddrLocked()
++	wgOnly.mu.Unlock()
++
++	var events []ObserverPathEvent
++	for len(events) < 5 {
++		select {
++		case ev := <-sub.Events():
++			events = append(events, ev)
++		case <-time.After(time.Second):
++			t.Fatalf("timed out waiting for events; got %d", len(events))
++		}
++	}
++	select {
++	case extra := <-sub.Events():
++		t.Fatalf("unexpected extra event: %+v", extra)
++	default:
++	}
++
++	if events[0].PreviousKind != ObserverPathDERP || events[0].CurrentKind != ObserverPathDirectIPv4 || events[0].CurrentAddr != direct4 {
++		t.Errorf("event[0] mismatch: %+v", events[0])
++	}
++	if events[1].PreviousKind != ObserverPathDirectIPv4 || events[1].CurrentKind != ObserverPathPeerRelayIPv6 || events[1].CurrentVNI != 42 {
++		t.Errorf("event[1] mismatch: %+v", events[1])
++	}
++	if events[2].PreviousKind != ObserverPathPeerRelayIPv6 || events[2].CurrentKind != ObserverPathDERP || events[2].PreviousVNI != 42 || events[2].CurrentVNI != 0 {
++		t.Errorf("event[2] mismatch: %+v", events[2])
++	}
++	if events[3].PreviousKind != ObserverPathUnknown || events[3].CurrentKind != ObserverPathDirectIPv6 || events[3].CurrentAddr != direct6 {
++		t.Errorf("event[3] mismatch: %+v", events[3])
++	}
++	if events[4].PreviousKind != ObserverPathDirectIPv6 || events[4].CurrentKind != ObserverPathUnknown || events[4].CurrentAddr.IsValid() {
++		t.Errorf("event[4] mismatch: %+v", events[4])
++	}
++
++	sub.Close()
++	if _, ok := <-sub.Events(); ok {
++		t.Fatal("expected closed Events channel after Close()")
++	}
++	sub2, err := c.SubscribeObserverPathEvents(4)
++	if err != nil {
++		t.Fatalf("re-subscribe after Close failed: %v", err)
++	}
++	if err := closeObserverTestConn(c); err != nil {
++		t.Fatalf("Conn.Close: %v", err)
++	}
++	if _, ok := <-sub2.Events(); ok {
++		t.Fatal("expected Conn.Close to close active subscription")
++	}
++}
++
++func TestObserverBoundedQueueNonBlockingUnderConcurrency(t *testing.T) {
++	c, _, _, _ := newObserverTestConn(t)
++	defer closeObserverTestConn(c)
++
++	const bufCap = 8
++	sub, err := c.SubscribeObserverPathEvents(bufCap)
++	if err != nil {
++		t.Fatalf("SubscribeObserverPathEvents: %v", err)
++	}
++
++	const workers = 8
++	const perWorkerTransitions = 500
++	peers := make([]*endpoint, workers)
++	for i := 0; i < workers; i++ {
++		peers[i] = addObserverTestPeer(c, tailcfg.NodeID(400+i), "100.64.1.1")
++	}
++
++	addrA := netip.MustParseAddrPort("192.0.2.1:41641")
++	addrB := netip.MustParseAddrPort("192.0.2.2:41641")
++
++	done := make(chan struct{})
++	var wg sync.WaitGroup
++	for i := 0; i < workers; i++ {
++		wg.Add(1)
++		ep := peers[i]
++		go func() {
++			defer wg.Done()
++			for j := 0; j < perWorkerTransitions; j++ {
++				ep.mu.Lock()
++				if j%2 == 0 {
++					ep.setBestAddrLocked(addrQuality{epAddr: epAddr{ap: addrA}})
++				} else {
++					ep.setBestAddrLocked(addrQuality{epAddr: epAddr{ap: addrB}})
++				}
++				ep.mu.Unlock()
++			}
++		}()
++	}
++	go func() {
++		wg.Wait()
++		close(done)
++	}()
++
++	select {
++	case <-done:
++	case <-time.After(3 * time.Second):
++		t.Fatal("concurrent bounded event emission blocked when channel was full")
++	}
++
++	var raceWG sync.WaitGroup
++	raceWG.Add(2)
++	go func() {
++		defer raceWG.Done()
++		for j := 0; j < 100; j++ {
++			peers[0].mu.Lock()
++			peers[0].clearBestAddrLocked()
++			peers[0].setBestAddrLocked(addrQuality{epAddr: epAddr{ap: addrA}})
++			peers[0].mu.Unlock()
++		}
++	}()
++	go func() {
++		defer raceWG.Done()
++		sub.Close()
++	}()
++	raceWG.Wait()
++
++	drained := 0
++	for range sub.Events() {
++		drained++
++	}
++	dropped := sub.Dropped()
++	if drained != bufCap {
++		t.Errorf("drained = %d, want full buffer capacity %d", drained, bufCap)
++	}
++	if dropped == 0 {
++		t.Error("expected dropped > 0 under queue saturation")
++	}
++	const minExpected = uint64(workers * perWorkerTransitions)
++	if uint64(drained)+dropped < minExpected {
++		t.Errorf("drained(%d) + dropped(%d) = %d < %d", drained, dropped, uint64(drained)+dropped, minExpected)
++	}
++}
++
++func BenchmarkObserverCounterHotPath(b *testing.B) {
++	direct4 := epAddr{ap: netip.MustParseAddrPort("192.0.2.10:41641")}
++	var vni6 packet.VirtualNetworkID
++	vni6.Set(99)
++	relay6 := epAddr{ap: netip.MustParseAddrPort("[2001:db8::10]:40000"), vni: vni6}
++
++	b.Run("RecordTxDirectIPv4", func(b *testing.B) {
++		var oc observerCounters
++		b.ReportAllocs()
++		b.ResetTimer()
++		for i := 0; i < b.N; i++ {
++			oc.recordTxUDP(direct4, 1, 1280)
++		}
++	})
++
++	b.Run("RecordRxPeerRelayIPv6", func(b *testing.B) {
++		var oc observerCounters
++		b.ReportAllocs()
++		b.ResetTimer()
++		for i := 0; i < b.N; i++ {
++			oc.recordRxUDP(relay6, 1288)
++		}
++	})
++
++	b.Run("EmitPathChange_NoSubscriber", func(b *testing.B) {
++		c := newConn(func(string, ...any) {})
++		ep := &endpoint{c: c}
++		b.ReportAllocs()
++		b.ResetTimer()
++		for i := 0; i < b.N; i++ {
++			ep.observerEmitPathChangeLocked(direct4, relay6)
++		}
++	})
++
++	b.Run("EmitPathChange_FullQueueDrop", func(b *testing.B) {
++		c := newConn(func(string, ...any) {})
++		sub, err := c.SubscribeObserverPathEvents(1)
++		if err != nil {
++			b.Fatal(err)
++		}
++		defer sub.Close()
++		ep := &endpoint{c: c}
++		ep.observerEmitPathChangeLocked(direct4, relay6)
++		b.ReportAllocs()
++		b.ResetTimer()
++		for i := 0; i < b.N; i++ {
++			ep.observerEmitPathChangeLocked(direct4, relay6)
++		}
++	})
++}

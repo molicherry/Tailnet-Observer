@@ -1,0 +1,113 @@
+.shell { display: grid; grid-template-columns: 230px minmax(0,1fr); min-height: 100vh }
+.rail {
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  padding: 30px 16px 20px;
+  background: var(--deep);
+  color: #c0cfcc;
+  overflow: auto;
+}
+.brand { font-size: 18px; font-weight: 650; letter-spacing: -.45px; color: #fff; gap: 11px; white-space: nowrap }
+.rail .brand { padding-left: 6px }
+.rail nav { display: flex; flex-direction: column; gap: 6px; margin-top: 44px }
+.rail-heading { color: #9bb2b2; padding: 0 15px; margin-bottom: 6px; font-size: 12px; letter-spacing: .1em }
+nav a, .rail-info > *, .account { display: flex; align-items: center; gap: 12px }
+nav a { padding: 12px 15px; border-radius: 10px; font-size: 14px; font-weight: 550; color: #d4dfde }
+nav a:not([aria-current]):hover { background: #ffffff0a; color: #fff }
+nav a[aria-current] { background: #29483f; color: #b4ed8f }
+nav a svg.lucide { width: 19px; height: 19px }
+.rail-count { margin-left: auto; padding: 0 7px; background: #ffffff14; border-radius: 6px; font-size: 12px; min-width: 21px; text-align: center }
+.rail-bottom { margin-top: auto; padding-top: 52px }
+.rail-info { display: grid; gap: 14px; padding: 0 12px 25px; font-size: 13px; color: #b4c8c6 }
+.rail-info button { font-size: inherit }
+.rail-info button:hover { color: #fff }
+.rail-info .dot, .rail-info button svg.lucide:last-child { margin-left: auto; color: #adbebe }
+.rail-info .dot:not(.muted) { color: var(--lime) }
+.rail-info button svg.lucide:last-child { width: 14px; height: 14px }
+.account { padding: 18px 5px 0 10px; border-top: 1px solid #ffffff1c; gap: 10px }
+.account > div { flex: 1; min-width: 0 }
+.account strong { display: block; font-size: 14px; font-weight: 550; color: #f2f8f7; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.account > div span { display: block; font-size: 12px; color: #acbfbd }
+.avatar { border-radius: 50%; width: 34px; height: 34px; background: #3c5a57; display: grid; place-items: center; color: #e8f5e9; font-weight: 650 }
+.workspace { width: min(100%,1500px); margin-inline: auto; padding: 32px clamp(24px,3vw,50px) 18px; display: flex; flex-direction: column; gap: var(--gap); min-width: 0 }
+.topbar, .actions, .subtitle, footer, .notice { display: flex; align-items: center }
+.topbar { justify-content: space-between; gap: 14px; padding: 0 1px 5px }
+.subtitle, footer { font-size: 13px; gap: 10px; color: var(--muted) }
+.subtitle { margin-top: 6px }
+.subtitle button { font-size: 13px; gap: 5px }
+.subtitle button:hover { color: var(--green) }
+.subtitle svg.lucide { width: 14px; height: 14px }
+.actions { gap: 20px }
+.actions .toggle { font-size: 13px; color: #50646c; gap: 9px }
+.switch { border-radius: 20px; width: 32px; height: 18px; padding: 3px; background: #9aaab2; display: inline-flex }
+.switch::after { content: ''; width: 12px; height: 12px; border-radius: 50%; background: white; transition: transform .15s }
+[aria-checked="true"] .switch { background: #168861 }
+[aria-checked="true"] .switch::after { transform: translateX(14px) }
+.back { margin-bottom: 6px }
+.notice { border-radius: 10px; gap: 10px; border: 1px solid #efd8ab; color: #855519; font-size: 13px; padding: 12px 16px; background: #fff8e9 }
+.notice .text-link { margin-left: auto; flex-shrink: 0 }
+footer { justify-content: center; font-size: 12px; padding: 8px 0 4px }
+footer svg.lucide { width: 12px; height: 12px }
+dialog { border: none; color: var(--ink); border-radius: var(--radius); width: min(calc(100vw - 36px), 454px); padding: 23px; box-shadow: 0 12px 60px #0b252444 }
+dialog::backdrop { background: #09212670 }
+dialog .panel-head { padding: 0 }
+dialog p { margin-top: 12px; color: #4e646c; line-height: 1.8 }
+
+@media (max-width: 1210px) {
+  .shell { grid-template-columns: 208px minmax(0,1fr) }
+  .rail { padding-inline: 12px }
+  .rail .brand { font-size: 16px; gap: 9px }
+}
+@media (max-width: 1030px) {
+  .shell { display: block }
+  .rail { position: static; height: auto; flex-direction: row; gap: 30px; padding: 14px 23px; align-items: center; overflow: visible }
+  .rail .brand { padding: 0 }
+  .rail nav { margin: 0; flex-direction: row }
+  nav a { padding: 9px 12px; gap: 8px }
+  .rail-heading, .rail-info, .account > div { display: none }
+  .rail-bottom { margin: 0 0 0 auto; padding: 0 }
+  .account { border: 0; padding: 0 }
+  .workspace { padding: 25px 22px }
+}
+@media (min-width: 681px) and (max-width: 800px) {
+  .rail { gap: 14px; padding-inline: 15px }
+  .rail nav a { padding-inline: 7px; gap: 5px }
+  .rail-count { display: none }
+}
+@media (max-width: 440px) {
+  .rail-count { display: none }
+  .rail nav a { gap: 5px; padding-inline: 2px; font-size: 13px }
+}
+@media (max-width: 520px), (min-width: 681px) and (max-width: 900px) {
+  .rail nav a svg.lucide { display: none }
+  .rail nav a { white-space: nowrap; padding-inline: 1px }
+  .rail nav { gap: 3px }
+}
+@media (max-width: 360px) {
+  .rail nav a { font-size: 12px }
+}
+@media (max-width: 680px) {
+  .rail { padding: 14px 16px 10px; flex-wrap: wrap; gap: 12px }
+  .rail .brand { font-size: 17px }
+  .rail .brand img { width: 30px; height: 30px }
+  .rail nav { order: 3; width: 100% }
+  nav a { flex: 1; justify-content: center; padding: 9px 5px; border-radius: 8px }
+  nav a svg.lucide { width: 16px; height: 16px }
+  .rail-count { margin-left: 0 }
+  .avatar { width: 29px; height: 29px }
+  .workspace { padding: 21px 14px 15px }
+  .topbar { align-items: flex-start; position: relative; gap: 0; padding-bottom: 4px }
+  .subtitle { margin-top: 11px; gap: 7px }
+  .subtitle, .subtitle button { font-size: 11px }
+  .actions { position: absolute; right: 0; top: 0; flex-direction: column-reverse; align-items: flex-end; gap: 9px }
+  .actions .toggle { font-size: 11px; gap: 5px }
+  .actions .outline { font-size: 13px; min-height: 31px; padding: 0 10px; gap: 5px }
+  .switch { width: 26px; height: 15px; padding: 2px }
+  .switch::after { width: 11px; height: 11px }
+  [aria-checked="true"] .switch::after { transform: translateX(11px) }
+  footer { font-size: 11px; gap: 6px }
+}

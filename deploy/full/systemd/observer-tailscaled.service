@@ -1,0 +1,29 @@
+[Unit]
+Description=Tailnet Observer modified Tailscale system VPN
+After=network-pre.target
+Wants=network-pre.target
+ConditionFileIsExecutable=/opt/observer-full/bin/tailscaled
+# Never adopt another client's runtime directory. systemd removes our
+# temporary socket on exit, including an unclean daemon exit.
+ConditionPathExists=!/run/tailscale
+ConditionPathExists=!/sys/class/net/tailscale0
+StartLimitIntervalSec=300
+StartLimitBurst=3
+
+[Service]
+Type=exec
+RuntimeDirectory=tailscale
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=no
+WorkingDirectory=/opt/observer-full
+UMask=0077
+LimitCORE=0
+ExecStartPre=/opt/observer-full/preflight.sh start
+ExecStartPre=/opt/observer-full/bin/observer-migrate guard-start
+ExecStart=/opt/observer-full/bin/tailscaled --tun=tailscale0 --statedir=/var/lib/observer-tailscaled --socket=/run/tailscale/tailscaled.sock --port=0
+Restart=on-failure
+RestartSec=30
+TimeoutStopSec=45
+
+[Install]
+WantedBy=multi-user.target

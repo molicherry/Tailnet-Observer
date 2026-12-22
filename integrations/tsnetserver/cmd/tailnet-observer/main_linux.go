@@ -1,0 +1,150 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"golang.org/x/sys/unix"
+	"golang.org/x/term"
+)
+
+const help = `Tailnet Observer · Linux Full
+  tailnet-observer status | devices
+  tailnet-observer desktop | tray
+  tailnet-observer login | logout | connect | disconnect
+  tailnet-observer dns | routes | shields | exit-lan | advertise-exit  on|off
+  tailnet-observer exit-node 可用出口的网络地址|off
+  tailnet-observer monitor 接收端的网络地址|on|off
+  tailnet-observer probe 在线设备的网络IPv4地址|off
+回显仅限本次开机内的一个对端，约五分钟一次。停采时清除选择。
+更改操作须使用本机管理员权限。断开、退出和更换出口可能影响远程连接。
+申请后请在已配对面板批准。停用采集不会登出 VPN。
+首次运行和迁移请先读 /opt/observer-full/README.md`
+
+func main() {
+	if unix.Setrlimit(unix.RLIMIT_CORE, &unix.Rlimit{}) != nil {
+		fmt.Fprintln(os.Stderr, errCore)
+		os.Exit(1)
+	}
+	a, e := parse(os.Args[1:])
+	if e == nil && a.name == "help" {
+		fmt.Println(help)
+		return
+	}
+	if e == nil {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+		ctx, cancel := context.WithTimeout(ctx, 120*time.Second)
+		e = process(ctx, a)
+		cancel()
+		stop()
+	}
+	if e != nil {
+		fmt.Fprintln(os.Stderr, e)
+		os.Exit(1)
+	}
+}
+
+func process(ctx context.Context, a action) error {
+	if os.Geteuid() != os.Getuid() {
+		return errAuth
+	}
+	if exe, e := os.Executable(); e != nil || exe != root+"/bin/tailnet-observer" || !trusted(exe, false) {
+		return errCore
+	}
+	if a.name == "desktop" || a.name == "tray" {
+		if os.Geteuid() == 0 || !checked(ctx, "client.py") {
+			return fmt.Errorf("请在普通用户桌面会话中启动。如无 GTK 3，请使用 status 和 help")
+		}
+		if err := syscall.Exec("/usr/bin/python3", []string{"python3", "-I", "-B", root + "/client.py", a.name}, os.Environ()); err != nil {
+			return fmt.Errorf("桌面入口需要 Python 3 和 GTK 3。服务器可以直接使用命令行")
+		}
+		return nil
+	}
+	if !a.readonly() && os.Geteuid() != 0 {
+		return errAuth
+	}
+	if (a.name == "monitor" || a.name == "probe") && a.value == "off" {
+		return controlCollector(ctx, a, nil)
+	}
+	pid, e := installed(ctx, !a.readonly())
+	if e != nil {
+		return e
+	}
+	lc := localClient(dial(pid))
+	s, st, p, e := view(ctx, lc, !a.readonly())
+	if e != nil {
+		return e
+	}
+	if a.readonly() {
+		s.Probe = probeDisplay(ctx, st)
+		if u, err := service(ctx, agent); err == nil {
+			s.Collector = u.state
+		}
+		if a.name == "snapshot" {
+			if json.NewEncoder(os.Stdout).Encode(s) != nil {
+				return errCore
+			}
+			return nil
+		}
+		fmt.Printf("Tailnet Observer · Linux Full   %s   %s   %s\n", s.State, s.Self.Name, s.Self.IP)
+		fmt.Printf("可见设备 %d   采集进程 %s（上报结果请看面板）\n", len(s.Devices), s.Collector)
+		fmt.Printf("本次开机的回显选择 %s（实际测量请看面板）\n", s.Probe)
+		if a.name == "devices" {
+			for _, d := range s.Devices {
+				fmt.Printf("%-18s %-10s %s\n", d.IP, d.State, d.Name)
+			}
+		} else if p := s.Prefs; p != nil {
+			fmt.Printf("DNS %t   接受路由 %t   屏蔽入站 %t   使用出口 %t   出口访问本地网络 %t   发布出口 %t\n", p.DNS, p.Routes, p.Shields, p.HasExit, p.ExitLAN, p.AdvertiseExit)
+		} else {
+			fmt.Println("当前权限无法读取网络偏好")
+		}
+		return nil
+	}
+	if a.name == "monitor" || a.name == "probe" {
+		_, current, prefs, err := view(ctx, lc, true)
+		if err != nil || !same(st, current) || p == nil || prefs == nil || !prefs.Equals(p) || current.BackendState != "Running" {
+			return errCore
+		}
+		if a.value != "on" {
+			old, e := selected(st, a.value, false, time.Now())
+			cur, ce := selected(current, a.value, false, time.Now())
+			if e != nil || ce != nil || old != cur {
+				return errInput
+			}
+		}
+		return controlCollector(ctx, a, current)
+	}
+	if a.name == "login" {
+		f, err := os.OpenFile("/dev/tty", os.O_WRONLY|unix.O_NOFOLLOW, 0)
+		if err != nil {
+			return errAuth
+		}
+		if !term.IsTerminal(int(f.Fd())) {
+			if f.Close() != nil {
+				return errCore
+			}
+			return errAuth
+		}
+		err = apply(ctx, lc, a, st, p, f)
+		if f.Close() != nil {
+			return errCore
+		}
+		return err
+	}
+	private, err := loginDestination(a.name, os.Stdout)
+	if err != nil {
+		return err
+	}
+	if err = apply(ctx, lc, a, st, p, private); err != nil {
+		return err
+	}
+	if a.name != "login-window" {
+		fmt.Println("本机已接受操作，请刷新核对实际连接状态。")
+	}
+	return nil
+}

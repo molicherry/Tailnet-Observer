@@ -1,0 +1,225 @@
+diff --git a/log/log.go b/log/log.go
+index f1c68b4..e070070 100644
+--- a/log/log.go
++++ b/log/log.go
+@@ -3,6 +3,7 @@ package log
+ import (
+ 	"fmt"
+ 	"os"
++	"sync/atomic"
+ 
+ 	"github.com/metacubex/mihomo/common/observable"
+ 
+@@ -12,10 +13,11 @@ import (
+ var (
+ 	logCh  = make(chan Event)
+ 	source = observable.NewObservable[Event](logCh)
+-	level  = INFO
++	level  atomic.Int64
+ )
+ 
+ func init() {
++	SetLevel(INFO)
+ 	log.SetOutput(os.Stdout)
+ 	log.SetLevel(log.DebugLevel)
+ 	log.SetFormatter(&log.TextFormatter{
+@@ -72,15 +74,15 @@ func UnSubscribe(sub observable.Subscription[Event]) {
+ }
+ 
+ func Level() LogLevel {
+-	return level
++	return LogLevel(level.Load())
+ }
+ 
+ func SetLevel(newLevel LogLevel) {
+-	level = newLevel
++	level.Store(int64(newLevel))
+ }
+ 
+ func print(data Event) {
+-	if data.LogLevel < level {
++	if data.LogLevel < Level() {
+ 		return
+ 	}
+ 
+diff --git a/log/sing.go b/log/sing.go
+index 854b7b8..38693ba 100644
+--- a/log/sing.go
++++ b/log/sing.go
+@@ -10,59 +10,59 @@ import (
+ type singLogger struct{}
+ 
+ func (l singLogger) TraceContext(ctx context.Context, args ...any) {
+-	Debugln(fmt.Sprint(args...))
++	Debugln("%s", fmt.Sprint(args...))
+ }
+ 
+ func (l singLogger) DebugContext(ctx context.Context, args ...any) {
+-	Debugln(fmt.Sprint(args...))
++	Debugln("%s", fmt.Sprint(args...))
+ }
+ 
+ func (l singLogger) InfoContext(ctx context.Context, args ...any) {
+-	Infoln(fmt.Sprint(args...))
++	Infoln("%s", fmt.Sprint(args...))
+ }
+ 
+ func (l singLogger) WarnContext(ctx context.Context, args ...any) {
+-	Warnln(fmt.Sprint(args...))
++	Warnln("%s", fmt.Sprint(args...))
+ }
+ 
+ func (l singLogger) ErrorContext(ctx context.Context, args ...any) {
+-	Errorln(fmt.Sprint(args...))
++	Errorln("%s", fmt.Sprint(args...))
+ }
+ 
+ func (l singLogger) FatalContext(ctx context.Context, args ...any) {
+-	Fatalln(fmt.Sprint(args...))
++	Fatalln("%s", fmt.Sprint(args...))
+ }
+ 
+ func (l singLogger) PanicContext(ctx context.Context, args ...any) {
+-	Fatalln(fmt.Sprint(args...))
++	Fatalln("%s", fmt.Sprint(args...))
+ }
+ 
+ func (l singLogger) Trace(args ...any) {
+-	Debugln(fmt.Sprint(args...))
++	Debugln("%s", fmt.Sprint(args...))
+ }
+ 
+ func (l singLogger) Debug(args ...any) {
+-	Debugln(fmt.Sprint(args...))
++	Debugln("%s", fmt.Sprint(args...))
+ }
+ 
+ func (l singLogger) Info(args ...any) {
+-	Infoln(fmt.Sprint(args...))
++	Infoln("%s", fmt.Sprint(args...))
+ }
+ 
+ func (l singLogger) Warn(args ...any) {
+-	Warnln(fmt.Sprint(args...))
++	Warnln("%s", fmt.Sprint(args...))
+ }
+ 
+ func (l singLogger) Error(args ...any) {
+-	Errorln(fmt.Sprint(args...))
++	Errorln("%s", fmt.Sprint(args...))
+ }
+ 
+ func (l singLogger) Fatal(args ...any) {
+-	Fatalln(fmt.Sprint(args...))
++	Fatalln("%s", fmt.Sprint(args...))
+ }
+ 
+ func (l singLogger) Panic(args ...any) {
+-	Fatalln(fmt.Sprint(args...))
++	Fatalln("%s", fmt.Sprint(args...))
+ }
+ 
+ type singInfoToDebugLogger struct {
+@@ -70,11 +70,11 @@ type singInfoToDebugLogger struct {
+ }
+ 
+ func (l singInfoToDebugLogger) InfoContext(ctx context.Context, args ...any) {
+-	Debugln(fmt.Sprint(args...))
++	Debugln("%s", fmt.Sprint(args...))
+ }
+ 
+ func (l singInfoToDebugLogger) Info(args ...any) {
+-	Debugln(fmt.Sprint(args...))
++	Debugln("%s", fmt.Sprint(args...))
+ }
+ 
+ var SingLogger L.ContextLogger = singLogger{}
+diff --git a/log/observer_log_level_test.go b/log/observer_log_level_test.go
+new file mode 100644
+--- /dev/null
++++ b/log/observer_log_level_test.go
+@@ -0,0 +1,84 @@
++package log
++
++import (
++	"bytes"
++	"sync"
++	"testing"
++
++	"github.com/sirupsen/logrus"
++)
++
++// ApplyConfig sets the level on each reload, even when the value is
++// unchanged. A previous observer or an old proxy may still emit an event.
++func TestTailscaleInbound_LogLevelDuringReload(t *testing.T) {
++	previous := Level()
++	defer SetLevel(previous)
++	SetLevel(SILENT)
++	start := make(chan struct{})
++	var wg sync.WaitGroup
++	for i := 0; i < 3; i++ {
++		wg.Add(1)
++		go func() {
++			defer wg.Done()
++			<-start
++			for j := 0; j < 1024; j++ {
++				switch i {
++				case 0:
++					SetLevel(SILENT)
++				case 1:
++					if Level() != SILENT {
++						t.Error("unexpected log level")
++						return
++					}
++				case 2:
++					print(Event{LogLevel: WARNING, Payload: "synthetic"})
++				}
++			}
++		}()
++	}
++	close(start)
++	wg.Wait()
++}
++
++// Sing already assembled the message. Percent signs are text, including
++// when the adapter downgrades an info event to debug.
++func TestTailscaleInbound_LogBridge(t *testing.T) {
++	previous := Level()
++	defer SetLevel(previous)
++	SetLevel(DEBUG)
++	var out bytes.Buffer
++	original := logrus.StandardLogger().Out
++	logrus.SetOutput(&out)
++	defer logrus.SetOutput(original)
++	text := "synthetic 50% %s"
++	SingLogger.Warn(text)
++	SingInfoToDebugLogger.InfoContext(t.Context(), text)
++	if n := bytes.Count(out.Bytes(), []byte(text)); n != 2 {
++		t.Fatalf("preserved %d log messages, want 2", n)
++	}
++}
++
++func TestTailscaleInbound_LogFilter(t *testing.T) {
++	previous := Level()
++	defer SetLevel(previous)
++	if previous != INFO {
++		t.Fatal("unexpected initial level")
++	}
++	var out bytes.Buffer
++	original := logrus.StandardLogger().Out
++	logrus.SetOutput(&out)
++	defer logrus.SetOutput(original)
++	for _, threshold := range []LogLevel{DEBUG, INFO, WARNING, ERROR, SILENT} {
++		SetLevel(threshold)
++		if Level() != threshold {
++			t.Fatal("level not published")
++		}
++		for _, severity := range []LogLevel{DEBUG, INFO, WARNING, ERROR} {
++			out.Reset()
++			print(Event{LogLevel: severity, Payload: "synthetic"})
++			if bytes.Contains(out.Bytes(), []byte("synthetic")) != (severity >= threshold) {
++				t.Fatalf("level %v, event %v: unexpected print decision", threshold, severity)
++			}
++		}
++	}
++}

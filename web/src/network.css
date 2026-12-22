@@ -1,0 +1,131 @@
+.net, .net-list { font-size: 14px }
+.net-summary, .net-toolbar, .net-legend, .net-list-head, .net-help,
+.net-controls, .net-summary span, .net-legend span, .net-selection { display: flex; align-items: center; gap: 8px }
+.net-summary, .net-list-head { padding: 18px var(--pad); flex-wrap: wrap; gap: 12px 20px }
+.net-summary { border-bottom: 1px solid var(--line); color: var(--muted); font-size: 13px }
+.net-summary strong { color: var(--ink); font-size: 18px }
+.net-summary svg { color: var(--green) }
+.net-summary a, .net-list-head .link-pager { margin-left: auto }
+.net-toolbar { padding: 16px var(--pad); gap: 12px 18px; flex-wrap: wrap; font-size: 13px }
+.net-toolbar .link-switch button { padding: 7px 13px; color: var(--muted); border-radius: 8px; font-weight: 550 }
+.net-toolbar .link-switch [aria-pressed=true] { background: white; color: var(--green); box-shadow: 0 1px 5px #102d3021 }
+.net-toolbar .input-shell { flex: 1; min-width: 165px }
+.net-toolbar .link-recent { white-space: nowrap }
+.net-stage {
+  position: relative; border-block: 1px solid #e3ebec;
+  background-color: #f8fbfb; background-image: radial-gradient(#dce7e7 .85px, transparent 1px);
+  background-size: 18px 18px;
+}
+.net-stage > svg { width: 100%; display: block; height: clamp(400px, 57vh, 720px); user-select: none }
+.net-stage.zoomed > svg { touch-action: none; cursor: grab }
+.net-stage.zoomed > svg:active { cursor: grabbing }
+.net-controls {
+  position: absolute; top: 12px; right: 12px; gap: 0;
+  border-radius: 10px; border: 1px solid #d5e1e3; background: #ffffffed; box-shadow: 0 2px 5px #17363808;
+}
+.net-direct_ipv4 { color: #12855e }
+.net-direct_ipv6 { color: #129baf }
+.net-peer_relay { color: #7553c1 }
+.net-derp { color: #bd691e }
+.net-unknown { color: #68808b }
+.net-quiet { color: #93a4ad }
+.net-monitor { color: #487bc7 }
+.net-different { color: #bf4957 }
+.net-node, .net-edge { cursor: pointer }
+.net-node .status-pin { stroke:var(--surface,white); stroke-width:1.6; fill:#89979d }
+.net-node .status-pin.online { fill:#38b878 }
+.net-node .status-pin.expired,.net-node .status-pin.conflict { fill:#ee983c }
+.net-readings { min-width:0 }
+.net-node { text-decoration: none }
+.net-node:hover text { text-decoration: underline }
+.net-detail header, .net-local { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; padding: 17px var(--pad) }
+.net-detail header > div, .net-local > div { min-width: 0; overflow-wrap: anywhere }
+.net-detail header h2 { font-size: 21px; margin: 0 0 4px }
+.net-detail .mono, .net-peer-note { color: var(--muted); font-size: 13px }
+.net-detail .net-summary { background: var(--soft); border-top: 1px solid var(--line); padding-block: 12px }
+.net-local + .net-local { border-top: 1px solid var(--line) }
+.net-local .hint { margin-top: 4px }
+.net-peer-note { padding: 18px var(--pad); line-height: 1.6 }
+.net-other { display: flex; align-items: center; gap: 9px; max-width: 100%; color: var(--green); font-weight: 600 }
+.net-other:hover { text-decoration: underline }
+.net-edge { fill: none; outline: none }
+.net-ink { stroke: currentColor; stroke-width: 2.2 }
+.net-hit { stroke: transparent; stroke-width: 12 }
+.net-edge.net-quiet { opacity: .58 }
+.net-edge.net-quiet .net-ink { stroke-width: 1.2; stroke-dasharray: 4 5 }
+.net-edge.net-unknown .net-ink, .net-edge.net-monitor .net-ink { stroke-dasharray: 7 5 }
+.net-edge.lit, .net-edge:focus-visible { opacity: 1 }
+.net-edge:focus-visible .net-hit { stroke: currentColor; stroke-opacity: .16 }
+.net-edge.lit .net-ink, .net-edge:focus-visible .net-ink { stroke-width: 3.4 }
+.net-edge.faded { opacity: .09 }
+.net-node { color: #758c93; outline: none }
+.net-node.faded { opacity: .4 }
+.net-node.collector { color: #176353 }
+.net-node.observer { color: #487bc7 }
+.net-node.lit, .net-node:focus-visible { color: #0d835c; opacity: 1 }
+.net-node .net-halo { fill: #f8fbfb }
+.net-node.collector .net-halo { fill: #d6ede7 }
+.net-node.lit .net-halo, .net-node:focus-visible .net-halo { fill: #c6efbe; stroke: #368764; stroke-width: 1.5 }
+.net-disc { stroke: currentColor; stroke-width: 1.65; fill: #fff }
+.net-node.collector .net-disc { fill: currentColor }
+.net-node text { fill: #435963; font-size: 14px; font-weight: 550; paint-order: stroke; stroke: #f8fbfb; stroke-width: 5px; stroke-linejoin: round }
+.net-node.collector text, .net-node.lit text { fill: var(--deep); font-weight: 700 }
+.net-legend { margin: 16px var(--pad) 10px; flex-wrap: wrap; gap: 8px 20px; font-size: 13px }
+.net-legend i { border-top: 2px solid currentColor; width: 18px }
+.net-legend .net-quiet, .net-legend .net-unknown, .net-legend .net-monitor { border-top-style: dashed }
+.net-help, .net-source-info { color: var(--muted); font-size: 13px; line-height: 1.65; padding: 0 var(--pad) 16px; overflow-wrap: anywhere }
+.net-help { align-items: flex-start }
+.net-help svg { margin-top: 2px }
+.net-selection { color: var(--green); background: #e6f5ef; padding: 6px 9px; border-radius: 8px; max-width: 100%; font-size: 13px }
+.net-row {
+  display: grid; grid-template-columns: minmax(150px, .72fr) minmax(470px, 1.28fr);
+  padding: 8px var(--pad); gap: 8px 20px; align-items: center; border-top: 1px solid var(--line);
+}
+.net-pair { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; padding: 6px 0 }
+.net-pair > button:first-child { gap: 9px; font-weight: 600; max-width: 100%; text-align: left }
+.net-pair > button:first-child:hover, .net-pair > button:first-child svg { color: var(--green) }
+.net-pair span { overflow-wrap: anywhere }
+.net-reading {
+  display: grid; grid-template-columns: 76px 1fr 1.15fr 1.35fr auto; gap: 8px; font-size: 13px;
+  align-items: center; justify-items: start; padding: 12px 6px; border-radius: 8px;
+}
+.net-reading:hover { background: var(--soft) }
+.net-reading .state { white-space: nowrap }
+@media (max-width: 1150px) {
+  .net-reading { grid-template-columns: 67px 1fr 1.1fr 1.3fr auto }
+  .net-reading .hint { font-size: 12px }
+}
+@media (min-width: 681px) and (max-width: 1030px) {
+  .rail nav { gap: 3px; flex-wrap: wrap }
+  .rail nav a { padding-inline: 6px; white-space: nowrap }
+}
+@media (max-width: 780px) {
+  .net-row { display: block; padding-block: 13px }
+  .net-pair { flex-direction: row; align-items: center; gap: 7px 12px; flex-wrap: wrap }
+  .net-toolbar { gap: 10px }
+  .net-toolbar .link-switch { width: 100%; justify-content: space-between }
+  .net-toolbar .link-switch button { padding-inline: 6px; flex: 1 0 auto; justify-content: center }
+  .net-stage > svg { height: clamp(295px, 70vw, 440px) }
+  .net-summary { gap: 8px 14px }
+  .net-summary a { margin-left: 0 }
+}
+@media (max-width: 680px) {
+  .net-stage > svg { height: auto; max-height: 78vh }
+  .net-node text { font-size: 15px }
+  .net-controls { position: static; width: fit-content; margin: 6px 6px 0 auto }
+  .workspace > footer { flex-wrap: wrap; font-size: 11px }
+  .rail nav { flex-wrap: wrap }
+  .rail nav a { white-space: nowrap }
+}
+@media (max-width: 540px) {
+  .rail nav { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) }
+  .net-reading { grid-template-columns: 68px 1fr auto; gap: 5px 8px; padding-inline: 0 }
+  .net-reading .hint { grid-column: span 2 }
+  .net-reading .text-link, .net-reading .badge, .net-reading .neutral { justify-self: end }
+  .net-toolbar .input-shell { flex-basis: 100% }
+  .net-toolbar .text-link { margin-left: auto }
+  .net-controls { top: 5px; right: 6px }
+  .net-controls .icon-button { height: 30px; width: 30px }
+  .net-legend { font-size: 12px; gap: 6px 13px }
+  .net-list-head { gap: 9px }
+}

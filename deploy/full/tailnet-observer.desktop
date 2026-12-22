@@ -1,0 +1,17 @@
+[Desktop Entry]
+Type=Application
+Name=Tailnet Observer
+Comment=Manage this device's Full connection and monitoring
+Comment[zh_CN]=管理本机的 Full 连接与采集
+Icon=network-vpn
+Exec=/opt/observer-full/bin/tailnet-observer desktop
+TryExec=/opt/observer-full/bin/tailnet-observer
+Terminal=false
+Categories=Network;Settings;
+StartupNotify=true
+Actions=Tray;
+
+[Desktop Action Tray]
+Name=Open in notification area
+Name[zh_CN]=在系统托盘中打开
+Exec=/opt/observer-full/bin/tailnet-observer tray

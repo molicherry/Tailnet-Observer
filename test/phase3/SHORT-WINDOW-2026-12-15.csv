@@ -1,0 +1,13 @@
+checkpoint,stage,writer,mode,sampled,uploads,queued,oldest_pending_ms,connects,os_timeouts,first_dial_no,last_dial_no
+6,scheduled,0,full,7,6,1,9998,10,4,3,10
+6,scheduled,1,embedded,7,6,1,9998,16,4,9,16
+6,scheduled,2,full,7,5,2,39999,7,2,1,7
+6,scheduled,3,embedded,7,5,2,39998,13,3,6,13
+6,scheduled,4,full,7,6,1,10001,10,4,3,10
+6,scheduled,5,embedded,7,6,1,10013,16,4,9,16
+6,scheduled,6,full,7,6,1,10018,10,4,3,10
+6,scheduled,7,embedded,7,6,1,10017,16,4,9,16
+6,scheduled,8,full,7,6,1,10017,10,4,3,10
+6,scheduled,9,embedded,7,6,1,10019,16,4,9,16
+7,scheduled,3,embedded,8,5,3,69996,13,3,6,13
+7,shutdown,3,embedded,8,5,3,70095,13,3,6,13

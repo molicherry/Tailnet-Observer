@@ -1,0 +1,496 @@
+"""Local Linux Full controls. Run unprivileged through tailnet-observer desktop."""
+import json
+import os
+import re
+import stat
+import subprocess
+import sys
+import threading
+from contextlib import ExitStack
+
+try:
+    import gi
+    gi.require_version("Gtk", "3.0")
+    from gi.repository import Gio, GLib, Gtk
+except (ImportError, ValueError):
+    sys.exit("桌面需要 Python 3、PyGObject 和 GTK 3。可继续使用 tailnet-observer status。")
+
+CLIENT = "/opt/observer-full/bin/tailnet-observer"
+START_ITEM = "tailnet-observer-tray.desktop"
+START_TEXT = ("[Desktop Entry]\nType=Application\nName=Tailnet Observer\n"
+              "Icon=network-vpn\nTerminal=false\nExec=" + CLIENT + " tray\n").encode("ascii")
+ELEVATE = "/usr/bin/pkexec"
+URL = re.compile(r"https://login\.tailscale\.com/a/[A-Za-z0-9_-]{8,128}")
+STATE = {"Running": "已连接", "Stopped": "已断开", "NoState": "未配置",
+         "NeedsLogin": "需要登录", "NeedsMachineAuth": "等待设备批准",
+         "Starting": "正在连接", "InUseOtherUser": "其他用户正在使用"}
+PEER = {"online": "在线", "offline": "离线", "expired": "密钥已过期"}
+COLLECTOR = {"active": "进程运行中", "inactive": "已停止", "failed": "启动失败"}
+OPTIONS = (
+    ("DNS", "dns", "接受网络 DNS", "采用这张网络提供的名称解析设置"),
+    ("Routes", "routes", "接受子网路由", "允许通过网络中的子网路由器访问其他网段"),
+    ("Shields", "shields", "屏蔽入站连接", "会阻止其他节点主动连接本机"),
+    ("ExitLAN", "exit-lan", "使用出口时访问局域网", "仅在已选择出口节点时适用"),
+    ("AdvertiseExit", "advertise-exit", "将本机发布为出口", "还需系统支持转发，并在控制台批准"),
+)
+
+
+def tray_start(change=None):
+    """Manage only the signed-in desktop user's own unmodified launcher."""
+    if os.getuid() == 0 or os.getuid() != os.geteuid():
+        return None
+    config = GLib.get_user_config_dir()
+    if not os.path.isabs(config):
+        return None
+    with ExitStack() as stack:
+        directory = None
+        for name in (config, "autostart"):
+            if change is True:
+                try:
+                    os.mkdir(name, 0o700, dir_fd=directory)
+                except FileExistsError:
+                    pass
+            try:
+                directory = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=directory)
+            except FileNotFoundError:
+                return False
+            stack.callback(os.close, directory)
+            info = os.fstat(directory)
+            if info.st_uid != os.getuid() or info.st_mode & 0o022:
+                return None
+        try:
+            before = os.stat(START_ITEM, dir_fd=directory, follow_symlinks=False)
+        except FileNotFoundError:
+            if change is not True:
+                return False
+            fd = os.open(START_ITEM, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=directory)
+            with os.fdopen(fd, "wb") as target:
+                target.write(START_TEXT)
+                target.flush()
+                os.fsync(target.fileno())
+            os.fsync(directory)
+            before = os.stat(START_ITEM, dir_fd=directory, follow_symlinks=False)
+        if (not stat.S_ISREG(before.st_mode) or before.st_uid != os.getuid() or before.st_nlink != 1
+                or before.st_size != len(START_TEXT) or before.st_mode & 0o022):
+            return None
+        fd = os.open(START_ITEM, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+        with os.fdopen(fd, "rb") as source:
+            if not os.path.samestat(before, os.fstat(source.fileno())) or source.read(len(START_TEXT) + 1) != START_TEXT:
+                return None
+            if change is False:
+                if not os.path.samestat(before, os.stat(START_ITEM, dir_fd=directory, follow_symlinks=False)):
+                    return None
+                os.unlink(START_ITEM, dir_fd=directory)
+                os.fsync(directory)
+                return False
+        return True
+
+
+def tray_preference(change=None):
+    try:
+        return tray_start(change)
+    except (OSError, ValueError):
+        return None
+
+
+def run(args):
+    if args in (["tray-start", "on"], ["tray-start", "off"]):
+        enable = args[1] == "on"
+        return tray_preference(enable) is enable, "登录启动选项已更新。下次登录当前桌面时生效。"
+    # Only a whitelisted application command is privileged. No desktop,
+    # shell, browser, URL, account password or general-purpose terminal.
+    reading = args in (["snapshot"], ["read-settings"])
+    cmd = ([CLIENT] if args == ["snapshot"] else [ELEVATE, CLIENT]) + (["snapshot"] if reading else args)
+    try:
+        p = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                           stderr=subprocess.DEVNULL, timeout=12 if args == ["snapshot"] else 135,
+                           check=False, close_fds=True)
+        if p.returncode != 0 or len(p.stdout) > 1048576:
+            return False, None
+        if reading:
+            data = json.loads(p.stdout)
+            if (not isinstance(data, dict) or data.get("State") not in STATE or
+                    not isinstance(data.get("Devices"), list)):
+                return False, None
+            return True, data
+        text = p.stdout.decode("utf-8").strip()
+        if args == ["login-window"]:
+            return (True, text) if URL.fullmatch(text) else (False, None)
+        if args[0] in ("monitor", "probe") and re.fullmatch(r"[\u4e00-\u9fff0-9a-z ，。（）-]{1,180}", text):
+            return True, text
+        return True, "本机已接受操作，请核对最新状态。"
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return False, None
+
+
+def caption(text, secondary=False):
+    item = Gtk.Label(label=text, xalign=0)
+    item.set_line_wrap(True)
+    item.set_max_width_chars(58)
+    if secondary:
+        item.get_style_context().add_class("dim-label")
+    return item
+
+
+def block(spacing=8):
+    return Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=spacing)
+
+
+def button(title, callback, suggested=False):
+    b = Gtk.Button.new_with_label(title)
+    b.connect("clicked", lambda _: callback())
+    if suggested:
+        b.get_style_context().add_class("suggested-action")
+    return b
+
+
+def row(parent, title, hint, control=None):
+    line = Gtk.Box(spacing=14)
+    info = block(4)
+    info.pack_start(caption(title), False, False, 0)
+    if hint:
+        info.pack_start(caption(hint, True), False, False, 0)
+    line.pack_start(info, True, True, 0)
+    if control:
+        control.set_valign(Gtk.Align.CENTER)
+        line.pack_end(control, False, False, 0)
+    parent.pack_start(line, False, False, 4)
+
+
+class Observer(Gtk.Application):
+    def __init__(self, hidden=False):
+        super().__init__(application_id="org.tailnetobserver.Full")
+        self.hidden, self.window, self.icon = hidden, None, None
+        self.busy, self.state, self.closing = False, {}, False
+        self.menu = None
+        self.tray_enabled = None
+
+    def do_activate(self):
+        if self.window:
+            self.open()
+            return
+        self.window = Gtk.ApplicationWindow(application=self)
+        self.window.set_title("Tailnet Observer")
+        self.window.set_default_size(625, 542)
+        self.window.set_size_request(460, 380)
+        self.window.set_position(Gtk.WindowPosition.CENTER)
+        self.window.set_icon_name("network-vpn")
+        self.window.connect("delete-event", self.close)
+        header = Gtk.HeaderBar(title="Tailnet Observer", subtitle="Linux Full · 1.106.4")
+        header.set_show_close_button(True)
+        self.refresh_button = button("刷新", self.refresh)
+        header.pack_end(self.refresh_button)
+        self.window.set_titlebar(header)
+        body = block(14)
+        body.set_border_width(18)
+        self.window.add(body)
+        self.headline = caption("正在检查本机服务…")
+        self.headline.get_style_context().add_class("title")
+        self.headline.set_selectable(True)
+        body.pack_start(self.headline, False, False, 0)
+        self.tabs = Gtk.Notebook()
+        self.pages = []
+        for title in ("连接", "设备", "网络设置", "监控"):
+            page = block(10)
+            page.set_border_width(16)
+            scroll = Gtk.ScrolledWindow()
+            scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+            scroll.add(page)
+            self.tabs.append_page(scroll, Gtk.Label(label=title))
+            self.pages.append(page)
+        body.pack_start(self.tabs, True, True, 0)
+        self.notice = caption("VPN 和监控可独立运行。关闭窗口不会断开连接。", True)
+        self.notice.set_selectable(True)
+        body.pack_end(self.notice, False, False, 0)
+        self.icon = Gtk.StatusIcon.new_from_icon_name("network-vpn")
+        self.icon.set_tooltip_text("Tailnet Observer")
+        self.icon.connect("activate", lambda _: self.open())
+        self.icon.connect("notify::embedded", self.tray_changed)
+        self.icon.connect("popup-menu", self.popup)
+        self.icon.set_visible(True)
+        body.show_all()
+        if not self.hidden:
+            self.open()
+        else:
+            GLib.timeout_add(1600, self.check_tray)
+        self.refresh()
+        GLib.timeout_add_seconds(25, self.tick)
+
+    def open(self, tab=None):
+        self.hidden = False
+        self.window.show_all()
+        if tab is not None:
+            self.tabs.set_current_page(tab)
+        self.window.present()
+
+    def tray_changed(self, *_):
+        if not self.closing and not self.icon.is_embedded():
+            GLib.timeout_add(1400, self.check_tray)
+
+    def check_tray(self):
+        if not self.closing and not self.icon.is_embedded() and not self.window.get_visible():
+            self.notice.set_text("当前桌面未提供传统托盘，请使用这个窗口或命令行。")
+            self.open()
+        return False
+
+    def close(self, *_):
+        if self.icon.is_embedded():
+            self.window.hide()
+        else:
+            self.finish()
+        return True
+
+    def finish(self):
+        if self.busy:
+            self.open()
+            self.notice.set_text("正在核对操作结果，请稍后退出。")
+            return
+        self.closing = True
+        self.icon.set_visible(False)
+        self.quit()
+
+    def tick(self):
+        if not self.busy and not self.closing:
+            self.refresh()
+        return not self.closing
+
+    def refresh(self):
+        self.dispatch(["snapshot"])
+
+    def dispatch(self, args):
+        if self.busy or self.closing:
+            return
+        self.busy = True
+        self.tabs.set_sensitive(False)
+        self.refresh_button.set_sensitive(False)
+
+        def worker():
+            ok, value = run(args)
+            tray_enabled = tray_preference() if args in (["snapshot"], ["read-settings"]) else None
+            GLib.idle_add(self.done, args, ok, value, tray_enabled)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def done(self, args, ok, value, tray_enabled=None):
+        self.busy = False
+        self.tabs.set_sensitive(True)
+        self.refresh_button.set_sensitive(True)
+        if args in (["snapshot"], ["read-settings"]):
+            self.tray_enabled = tray_enabled
+            if args == ["read-settings"]:
+                self.notice.set_text("已刷新本次网络设置。后台刷新仍使用普通权限。" if ok else "未获得设置。请核对本机授权。")
+            self.render(value if ok else self.state if args == ["read-settings"] else {})
+            if not self.window.get_visible() and not self.hidden:
+                self.check_tray()
+            return False
+        if args == ["login-window"] and ok:
+            try:
+                Gtk.show_uri_on_window(self.window, value, Gtk.get_current_event_time())
+                value = "请在官方页面完成批准，然后刷新。"
+            except GLib.Error:
+                ok = False
+        failure = "未确认操作。请核对本机权限、迁移状态及目标，刷新后再试。"
+        if args[0] == "tray-start":
+            failure = "无法核实桌面启动项。请检查个人启动应用目录或同名文件，不要修改其他应用的启动项。"
+        if args[0] == "probe":
+            failure = "未确认回显设置。请核对采集器和在线设备，不能选择接收端或本机。"
+        self.notice.set_text(value if ok else failure)
+        self.refresh()
+        return False
+
+    def request(self, title, *args):
+        if self.busy or self.closing:
+            return
+        self.open()
+        prompt = Gtk.MessageDialog(transient_for=self.window, modal=True,
+                                   message_type=Gtk.MessageType.QUESTION, text=title)
+        if args[0] == "read-settings":
+            prompt.format_secondary_text("只读取一次本机设置，不修改网络。")
+        elif args[0] == "tray-start":
+            prompt.format_secondary_text("仅调整当前用户的桌面启动项，不修改系统服务或 VPN。桌面没有托盘时会打开窗口。")
+        elif args[0] == "probe":
+            prompt.format_secondary_text(
+                "只重启采集进程，不切换 VPN。关闭后不再发起新测量。" if args[1] == "off" else
+                "仅本次开机有效。只重启采集进程，获批并收到上报回执后每五分钟最多向此设备发送一个 ICMP 回显。"
+                "超时率用于参考，无法反映具体业务丢包。请勿选择接收端。")
+        elif args[0] == "monitor":
+            prompt.format_secondary_text("仅管理本机采集器。新申请须在接收端批准，首次上报以网络面板为准。")
+        elif args[0] == "login-window":
+            prompt.format_secondary_text("将通过当前桌面的浏览器打开 Tailscale 官方登录页。")
+        else:
+            prompt.format_secondary_text("这可能中断本机联网或远程访问。请确认已保存工作且可以从独立控制台恢复。")
+        prompt.add_button("取消", Gtk.ResponseType.CANCEL)
+        prompt.add_button("继续", Gtk.ResponseType.OK)
+        prompt.set_default_response(Gtk.ResponseType.CANCEL)
+        self.busy = True
+        decision = prompt.run()
+        prompt.destroy()
+        self.busy = False
+        if decision == Gtk.ResponseType.OK:
+            self.notice.set_text("正在核对桌面启动项…" if args[0] == "tray-start" else "正在请求本机授权并核对结果…")
+            self.dispatch(list(args))
+
+    def commands(self):
+        state = self.state.get("State")
+        if state == "Running":
+            return [("断开连接", "disconnect"), ("退出登录", "logout")]
+        if state == "Stopped":
+            return [("连接", "connect"), ("退出登录", "logout")]
+        if state == "NeedsLogin":
+            return [("登录 Tailscale", "login-window")]
+        return []
+
+    def popup(self, _icon, number, timestamp):
+        self.menu = Gtk.Menu()
+
+        def add(title, callback=None):
+            item = Gtk.MenuItem.new_with_label(title)
+            if callback:
+                item.connect("activate", lambda _: callback())
+            else:
+                item.set_sensitive(False)
+            self.menu.append(item)
+
+        add("Tailnet Observer · " + STATE.get(self.state.get("State"), "尚未核实"))
+        add("打开客户端", lambda: self.open(0))
+        if not self.busy:
+            for title, cmd in self.commands():
+                add(title, lambda t=title, c=cmd: self.request(t, c))
+        self.menu.append(Gtk.SeparatorMenuItem())
+        add("网络设备", lambda: self.open(1))
+        add("网络设置", lambda: self.open(2))
+        add("监控", lambda: self.open(3))
+        add("退出客户端", self.finish)
+        self.menu.show_all()
+        self.menu.popup(None, None, None, None, number, timestamp)
+
+    def startup_row(self, home):
+        starts = self.tray_enabled
+        if starts is None:
+            row(home, "桌面启动项未核实", "保留现有文件，请检查当前用户的启动应用目录。")
+            return
+        title = "关闭" if starts else "开启"
+        row(home, "登录桌面后启动托盘 · " + ("开" if starts else "关"), "只影响当前用户，后台 VPN 独立运行",
+            button(title, lambda: self.request(title + "登录时启动托盘", "tray-start", "off" if starts else "on")))
+
+    def render(self, data):
+        self.state = data
+        for i, page in enumerate(self.pages):
+            if i == 3 and data and hasattr(self, "address") and self.address.get_parent():
+                # Keep text and keyboard focus during unchanged periodic reads.
+                if self.monitor_key == self.monitor_signature(data):
+                    continue
+            for widget in page.get_children():
+                page.remove(widget)
+        state = data.get("State")
+        current = data.get("Self") or {}
+        name = current.get("Name") or "本机"
+        desc = STATE.get(state, "无法确认本机 Full 服务")
+        self.icon.set_tooltip_text("Tailnet Observer · " + desc)
+        self.headline.set_text("   ·   ".join(s for s in (name, desc, current.get("IP")) if s))
+        home, devices, prefs, monitor = self.pages
+        if not data:
+            row(home, "当前无法读取连接", "请核对 observer-tailscaled.service 是否已启动，或使用本机终端执行 tailnet-observer status。")
+            self.startup_row(home)
+            for page in (devices, prefs, monitor):
+                row(page, "本机状态尚未核实", "服务恢复后请刷新。")
+            self.tabs.show_all()
+            return
+        peers = data.get("Devices", [])
+        row(home, "本机 VPN", "登录与网络配置由本机的 Observer Full 核心处理。")
+        actions = Gtk.Box(spacing=12)
+        for title, cmd in self.commands():
+            actions.pack_start(button(title, lambda t=title, c=cmd: self.request(t, c), cmd != "logout"), False, False, 0)
+        home.pack_start(actions, False, False, 2)
+        online = sum(p["State"] == "online" for p in peers)
+        row(home, "网络设备", f"{len(peers)} 台可见 · {online} 台在线" if state == "Running" else "连接后查看设备", button("查看设备", lambda: self.open(1)))
+        row(home, "网络设置", "DNS、子网路由、入站保护与出口节点", button("设置", lambda: self.open(2)))
+        row(home, "采集器", COLLECTOR.get(data.get("Collector"), "进程状态未知"), button("管理监控", lambda: self.open(3)))
+        self.startup_row(home)
+        if not peers:
+            row(devices, "暂无可见设备", "请检查本机连接和访问策略。")
+        for d in peers:
+            ip = d["IP"]
+            control = Gtk.Box(spacing=6)
+            if d["Exit"] and not d["Selected"]:
+                control.pack_start(button("设为出口", lambda a=ip: self.request("使用出口 " + a, "exit-node", a)), False, False, 0)
+            if (data.get("Collector") == "active" and data.get("Probe") == "off" and
+                    d["State"] == "online" and ip and ":" not in ip):
+                control.pack_start(button("测量丢包", lambda a=ip: self.request("测量到 " + a + " 的回显丢包", "probe", a)), False, False, 0)
+            if ip and data.get("Probe") == ip:
+                control.pack_start(button("停止测量", self.probe_off), False, False, 0)
+            status = PEER.get(d["State"], "未知") + (" · 当前出口" if d["Selected"] else "")
+            row(devices, d["Name"] + " · " + status, ip or "地址未知", control)
+        if not data.get("Prefs"):
+            row(prefs, "读取网络设置", "此设备限制了普通用户读取偏好。只授权本次查询。", button("授权读取", lambda: self.request("查看网络设置", "read-settings")))
+        for field, cmd, title, note in OPTIONS if data.get("Prefs") else ():
+            val = (data.get("Prefs") or {}).get(field)
+            if val is None:
+                row(prefs, title, "当前权限下未读取到设置")
+                continue
+            change = "关闭" if val else "开启"
+            ctl = button(change, lambda t=change+title, c=cmd, v=val: self.request(t, c, "off" if v else "on"))
+            if state not in ("Running", "Stopped") or field == "ExitLAN" and not val and not data["Prefs"]["HasExit"]:
+                ctl.set_sensitive(False)
+            row(prefs, title + (" · 开" if val else " · 关"), note, ctl)
+        if (data.get("Prefs") or {}).get("HasExit"):
+            row(prefs, "出口节点", "使用本机直接访问互联网", button("停用出口", lambda: self.request("停用出口节点", "exit-node", "off")))
+        elif data.get("Prefs"):
+            row(prefs, "出口节点", "从可用设备中选择", button("去选择", lambda: self.open(1)))
+        if not hasattr(self, "address") or not self.address.get_parent():
+            self.monitor_key = self.monitor_signature(data)
+            can_start = data.get("Collector") in ("inactive", "failed") and state == "Running" and data.get("Probe", "off") == "off"
+            active = data.get("Collector") == "active"
+            self.monitor_status = caption(COLLECTOR.get(data.get("Collector"), "未核实"))
+            monitor.pack_start(self.monitor_status, False, False, 0)
+            tip = "请先登录并连接 VPN。" if state != "Running" else "输入接收端的 Tailnet IPv4。批准后自动上报，请在面板核对首报。"
+            if active:
+                tip = "启动进程后可能仍在等待批准，请在面板核对授权和首报。"
+            monitor.pack_start(caption(tip, True), False, False, 0)
+            self.address = Gtk.Entry()
+            self.address.set_max_length(45)
+            self.address.set_placeholder_text("接收端的 Tailnet IPv4")
+            self.address.set_sensitive(can_start)
+            monitor.pack_start(self.address, False, False, 0)
+            apply_button = button("申请注册", self.enroll, True)
+            apply_button.set_sensitive(can_start)
+            monitor.pack_start(apply_button, False, False, 0)
+            start = button("启动采集", lambda: self.request("启动采集", "monitor", "on"))
+            start.set_sensitive(can_start)
+            stop = button("停止采集", lambda: self.request("停止采集", "monitor", "off"))
+            stop.set_sensitive(active)
+            row(monitor, "已有注册", "继续使用本机已核实的目标", start)
+            row(monitor, "暂停上报", "保留授权和现有 VPN，清除测量选择", stop)
+            probe = data.get("Probe", "off")
+            if probe == "off":
+                row(monitor, "回显丢包 · 未开启", "启动采集后，在设备列表选择一个在线对端", button("查看设备", lambda: self.open(1)))
+            else:
+                target = probe if probe not in ("unknown", "unresolved") else "未核实"
+                row(monitor, "回显目标 · " + target, "选择仅本次开机有效，实际发包以面板记录为准", button("关闭测量", self.probe_off))
+        self.tabs.show_all()
+
+    @staticmethod
+    def monitor_signature(data):
+        return (data.get("Self"), data.get("State"), data.get("Collector"), data.get("Probe"))
+
+    def probe_off(self):
+        self.request("关闭回显丢包测量", "probe", "off")
+
+    def enroll(self):
+        from ipaddress import ip_address
+        raw = self.address.get_text().strip()
+        try:
+            addr = ip_address(raw)
+            if addr.version != 4 or not 0x64400000 <= int(addr) <= 0x647fffff or str(addr) != raw:
+                raise ValueError()
+        except ValueError:
+            self.notice.set_text("请填写接收端的 Tailnet IPv4，不要填写网址、端口或令牌。")
+            return
+        self.request("向 " + raw + " 申请注册", "monitor", raw)
+
+
+if __name__ == "__main__":
+    if os.geteuid() == 0 or sys.argv[1:] not in (["desktop"], ["tray"]):
+        sys.exit("请从普通桌面用户启动 tailnet-observer desktop。")
+    app = Observer(sys.argv[1] == "tray")
+    sys.exit(app.run([CLIENT]))

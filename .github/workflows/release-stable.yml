@@ -1,0 +1,30 @@
+name: Stable release CI
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing annotated vX.Y.Z tag on main'
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  stable-preflight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/release-preflight
+        with:
+          channel: stable
+          tag: ${{ inputs.tag }}
+          token: ${{ github.token }}
+          public-key: ${{ vars.RELEASE_VERIFY_KEY }}

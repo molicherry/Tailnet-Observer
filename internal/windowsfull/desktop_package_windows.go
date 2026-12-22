@@ -1,0 +1,196 @@
+package windowsfull
+
+import (
+	"context"
+	"crypto/sha256"
+	"debug/buildinfo"
+	"encoding/hex"
+	"io"
+	"io/fs"
+	"maps"
+	"os"
+	"path/filepath"
+)
+
+// DesktopFiles is the complete, flat inventory that can be installed beside
+// a signed Full directory. No driver, service, user profile or recovery code.
+func DesktopFiles() []string {
+	return []string{desktopName, monitorName, "Desktop-Notices.txt", "Go-LICENSE.txt",
+		"Tailscale-LICENSE.txt", "Tailscale-Notices.md", "Tailscale-PATENTS.txt",
+		"Tailscale-Windows.md", "Wails-LICENSE.txt", "BUILD.txt"}
+}
+
+func desktopDigest(ctx context.Context, src fs.FS, name string) (sum [32]byte, err error) {
+	f, err := src.Open(name)
+	if err != nil {
+		return sum, errTrial
+	}
+	defer func() {
+		if f.Close() != nil {
+			err = errTrial
+		}
+	}()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Size() < 1 || info.Size() > 64<<20 {
+		return sum, errTrial
+	}
+	h := sha256.New()
+	buf := make([]byte, 64<<10)
+	var n int64
+	for ctx.Err() == nil {
+		count, readErr := f.Read(buf)
+		n += int64(count)
+		if n > info.Size() {
+			return sum, errTrial
+		}
+		if _, err := h.Write(buf[:count]); err != nil {
+			return sum, errTrial
+		}
+		if readErr == io.EOF {
+			break
+		}
+		if readErr != nil || count == 0 {
+			return sum, errTrial
+		}
+	}
+	if n != info.Size() || ctx.Err() != nil {
+		return sum, errTrial
+	}
+	copy(sum[:], h.Sum(nil))
+	return sum, nil
+}
+
+// PinDesktop compares the actual files to the outer signature's embedded
+// payload. A build tag or an existing directory alone never authorizes launch.
+func (l *TrialLock) PinDesktop(ctx context.Context, dir string, embedded fs.FS) error {
+	if embedded == nil {
+		return errTrial
+	}
+	return l.pinDesktopFiles(ctx, dir, embedded, nil)
+}
+
+// Desktop21h is a closed allowlist from the signed 21h BUILD.txt. It can
+// authorize archiving this exact prior release, never a launch or a merge.
+func Desktop21h() map[string]string {
+	return map[string]string{
+		"Observer-Desktop.exe":    "4f6208c0d5afee209006a852af91924524811e2284612645757d1c33fbbfeaac",
+		"observer-agent-full.exe": "72b6d2a5b9ee24c637edfe6c3949ef9773d451b9cee967271a091252e31dab80",
+		"Desktop-Notices.txt":     "d3f8f7285819d2dd0a406e3537ab9be6c2b5c3eb9f4ed139b95d9dcb19de4b1d",
+		"Go-LICENSE.txt":          "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad",
+		"Tailscale-LICENSE.txt":   "a7ca6186a7963a0a60740f6047760eecd7a0234e8c38bd7e1e0bbcb324bda45b",
+		"Tailscale-Notices.md":    "73f5be3bc5db0ddc4141b9b702595a2c5908d6cb2913c0e3c5184b918bcafed1",
+		"Tailscale-PATENTS.txt":   "debc5ca73d082a6c7de743fecdba6f75deafdf9200acfbddeb8ca32d66e6e128",
+		"Tailscale-Windows.md":    "6498be82d4908e06a462b1a9483ef8e8b64ba9a1f0ccfa3d2f74645f82de5055",
+		"Wails-LICENSE.txt":       "cede95c28e6e9d67d1c1e49e8ba3c20250c7d4080c3faca1579b6732327ae40d",
+		"BUILD.txt":               "3ac9b122f21efca1454da6e3e815d1916385d750832354e5e4154680254dcd6a",
+	}
+}
+
+// Desktop22b has the same notices as 21h. Match the entire signed set,
+// including both binaries and their build record, as a single release.
+func Desktop22b() map[string]string {
+	files := Desktop21h()
+	files[desktopName] = "44a72bc739a43bd67cb9987af37aaafb0560333c2f01395f46ad55206892fdb1"
+	files[monitorName] = "e97f404a5bcd8ef957587394624ca093bd47afd5c8c2070583013f202e565f8d"
+	files["BUILD.txt"] = "d5febe90ec0e73e54c98d84b3b5951b83fc3753a1f2b5e5eff039e8a73c00a43"
+	return files
+}
+
+// Desktop22d is the signed single-file delivery, not the unsigned 22c
+// input. Only this exact ten-file set can be archived as 22d.
+func Desktop22d() map[string]string {
+	files := Desktop22b()
+	files[desktopName] = "100d1c0ff2fb3f6df45e161dd809d6ff4ed9060295255ff30e133ba2f9d42ea3"
+	files[monitorName] = "6161d1a15c81357c250d80d606f4475494690ec9a039caaf6625376dd0574567"
+	files["BUILD.txt"] = "cf9a4055b11ee47d97006ee87ad01f511289831e0aef5deae69e88f910c1251b"
+	return files
+}
+
+func desktopRelease(files map[string]string) (string, error) {
+	switch {
+	case maps.Equal(files, Desktop21h()):
+		return "21h", nil
+	case maps.Equal(files, Desktop22b()):
+		return "22b", nil
+	case maps.Equal(files, Desktop22d()):
+		return "22d", nil
+	default:
+		return "", errTrial
+	}
+}
+
+// PinPreviousDesktop returns only a verified revision suitable for archival.
+func (l *TrialLock) PinPreviousDesktop(ctx context.Context, dir string) (string, error) {
+	files := make(map[string]string)
+	if err := l.pinDesktopFiles(ctx, dir, nil, files); err != nil {
+		return "", err
+	}
+	return desktopRelease(files)
+}
+
+func (l *TrialLock) pinDesktopFiles(ctx context.Context, dir string, embedded fs.FS, previous map[string]string) error {
+	names := DesktopFiles()
+	if l == nil || ctx.Err() != nil || l.pin(ctx, dir, names) != nil {
+		return errTrial
+	}
+	actual := os.DirFS(dir)
+	sources := []fs.FS{actual}
+	if embedded != nil {
+		sources = append(sources, embedded)
+	}
+	for _, src := range sources {
+		files, err := fs.ReadDir(src, ".")
+		if err != nil || len(files) != len(names) {
+			return errTrial
+		}
+		for _, entry := range files {
+			if !entry.Type().IsRegular() {
+				return errTrial
+			}
+		}
+	}
+	for _, name := range names {
+		have, err := desktopDigest(ctx, actual, name)
+		if err != nil {
+			return errTrial
+		}
+		if embedded == nil {
+			if previous == nil {
+				return errTrial
+			}
+			previous[name] = hex.EncodeToString(have[:])
+			continue
+		}
+		want, err := desktopDigest(ctx, embedded, name)
+		if err != nil || want != have {
+			return errTrial
+		}
+	}
+	if !kitFile(filepath.Join(dir, desktopName), "github.com/molicherry/Tailnet-Observer/desktop", "desktop,production,ts_omit_logtail") ||
+		!kitFile(filepath.Join(dir, monitorName), "github.com/molicherry/Tailnet-Observer/integrations/tsnetserver", "ts_omit_logtail,observer_windows_full") {
+		return errTrial
+	}
+	return ctx.Err()
+}
+
+// PinCleanDesktopHost accepts only the service and driver recorded in the
+// verified clean MSI's bill of materials. Never accept a migration daemon here.
+func (l *TrialLock) PinCleanDesktopHost(ctx context.Context, dir string, core, driver [32]byte) error {
+	names := []string{"tailscaled.exe", "wintun.dll"}
+	if l == nil || ctx.Err() != nil || l.pin(ctx, dir, names) != nil {
+		return errTrial
+	}
+	for i, want := range [][32]byte{core, driver} {
+		have, err := desktopDigest(ctx, os.DirFS(dir), names[i])
+		if err != nil || have != want {
+			return errTrial
+		}
+	}
+	info, err := buildinfo.ReadFile(filepath.Join(dir, names[0]))
+	if err != nil || info.GoVersion != "go1.27.4" ||
+		!kitBuild(info, "tailscale.com/cmd/tailscaled", "ts_omit_logtail,observer_full") ||
+		CheckPackageDriver(ctx, dir) != nil {
+		return errTrial
+	}
+	return ctx.Err()
+}

@@ -1,0 +1,77 @@
+# VERSIONING.md — 版本、兼容性与发布规范
+
+[Phase 3A 开发构建](PHASE3A-FULL.md) 使用 v1 私网封装，Full 写入配置为 `full-1`，只兼容
+[ADR-0021](adr/0021-linux-full-telemetry.md) 对应的固定核心和新版 Server。旧 Lite 可继续上报。
+监控库 v4、采集授权库 v3 和 私网 Web 账户库 v2（独立公网仍为 v1） 的[停服备份与回退](SYSTEMD.md#更新停止和恢复)须一起核对。
+[ADR-0056](adr/0056-private-settings-and-client.md) 的私网回执可选 `report_seconds`，缺失时维持原有间隔。
+[ADR-0057](adr/0057-linux-observer-client.md) 的 Linux 保留身份事务为 v3。重登沿用 v1，不会转换未完成的事务。
+该 ZIP 附构建信息和文件摘要，不提供发布签名。系统联网、迁移、性能和分发审查仍为发布前置项。
+
+[Linux 迁移工具](../deploy/full/MIGRATION.md)使用独立的本机恢复记录 v1。
+遇到未知结构或损坏时拒绝切换。T22、T30、T42 的兼容边界见 [ADR-0022](adr/0022-linux-full-migration.md)。
+原版状态只由原版打开，Full 重新登录。保留原二进制和原配置才可自动撤回。禁止使用新状态降级。
+
+> 版本规范基线含 Phase 3A 开发兼容说明。
+>
+> 权威依据：[PRD.md](../PRD.md)（`T27`、`T30`、`T41`、`T55–T57`；第 11.3、11.4 节）
+
+---
+
+## 1. 语义化版本规则（SemVer 2.0.0）
+
+本项目主仓库对外发布的组件统一采用 `vMAJOR.MINOR.PATCH` 语义化版本：
+
+| 阶段 | 版本形态 | 含义与准入条件 |
+|---|---|---|
+| **Phase 0–5 内部/预发布迭代** | `v0.MINOR.PATCH[-alpha.N \| -beta.N \| -rc.N]` | `0.x` 允许在架构冻结前经 ADR 调整未稳定接口；不得将 `0.x` 标称为满足全部 P0 的 v1.0 GA |
+| **v1.0.0 正式发布（GA）** | `v1.0.0` | **必须全部满足 [PRD.md](../PRD.md) 的 P0 需求与 `AT01–AT35`（P1 项除外）并留存验证证据** |
+| **后续特性迭代（v1.x）** | `v1.MINOR.0` | 向后兼容的新增能力（如 P1 Headscale、P1 告警/导出等），不得破坏既有协议与状态格式 |
+| **缺陷与安全补丁** | `v1.MINOR.PATCH` | 仅包含向后兼容的缺陷修复或安全补丁，禁止包含破坏性结构迁移 |
+
+### Git Tag 与发布分支规则
+
+- [CI 验收与发布预检](CI.md)将 Beta 和正式版分开处理。Beta 预览标为 Pre-release，正式版需独立签名的验收清单。
+  两条工作流都只读，输出计划供复核。归档要求见 [ADR-0062](adr/0062-ci-release-acceptance.md)。
+- 正式与预发布 Tag（`vX.Y.Z*`）必须为 **annotated tag**（`git tag -a vX.Y.Z`），且**只能打在经过完整 CI 与验收验证的 `main` 分支提交上**。
+- 每次发版前必须同步更新 [CHANGELOG.md](../CHANGELOG.md) 与 [docs/zh-CN/CHANGELOG.md](zh-CN/CHANGELOG.md)，将 `[Unreleased]` 归档至对应版本号及日期。
+
+---
+
+## 2. 多组件、协议与数据库兼容矩阵
+
+### 2.1 组件版本协同与协议窗口（`PROTOCOL.md`, `T30`）
+
+- **同一主版本对齐**：同一套发布的 `observer-server`、`observer-agent-lite`、`observer-agent-full`、`observer-derp-manager`、`observer-derp-runner`、`observer-cli` 共享同一主版本号与版本兼容矩阵（`T57`）。
+- **遥测协议窗口（`schema_version`）**：
+  - `schema_version` 为整数，向后兼容的字段扩充**不升主版本号**；服务端忽略可安全忽略的新增可选字段，客户端不得依赖未协商的新必选字段。
+  - 若未来引入破坏性 `schema_version`，`Server` 必须在至少 **1 个 MINOR 发布周期**内同时兼容上一版本 `schema_version`，或对明确不支持的旧版返回可诊断的版本不兼容响应（`8.5`）。
+- **DERP Runner 与 `derper` 绑定**：受管 `derper` 与同机成员验证用 `tailscaled` 必须锁定到经验证的**同一上游 git revision**（`PRD 9.3`, `9.6`），禁止混合发布不匹配版本。
+
+### 2.2 SQLite 迁移与禁止不安全降级（`T30`, `8.7`）
+
+- `Server` 与 `Manager` 各自维护独立版本化迁移脚本（向前递增，禁止修改已发布迁移文件的历史语义）。
+- 升级前必须通过 SQLite 原生在线备份接口（`VACUUM INTO` / Backup API）保存一致快照。
+- 若旧版本程序检测到更高版本的本地状态或数据库 schema，**必须拒绝启动并给出明确的升级/恢复指引，严禁静默降级覆盖状态目录**。
+
+---
+
+## 3. 发布产物清单、签名与上游合规（`PRD 11.3`, `11.4`, `T56`）
+
+每次正式发布（`v0.x` 里程碑制品及 `v1.0.0+`）统一使用 [.github/release-template.md](../.github/release-template.md) 模板，按统一命名规范（`<component>_vX.Y.Z_<os>_<arch>.tar.gz`/`.zip`、`Observer-Setup-vX.Y.Z-x64.exe`、`FlClash-Observer-vX.Y.Z-arm64-v8a.apk`）配套发布以下校验与合规文件：
+
+| 产物 / 清单 | 发布与校验要求 |
+|---|---|
+| 二进制与镜像 | `observer-server`、`observer-agent-lite`、`observer-agent-full`、`observer-derp-manager`、`observer-derp-runner`（附同 revision `derper` 及验证 `tailscaled`）、`observer-cli`（覆盖支持平台矩阵） |
+| Windows 客户端 | `Observer-Setup-vX.Y.Z-x64.exe` / MSI（应用层允许未签名；**驱动层复用合规上游微软 WHQL 签名 `wintun.dll`**；不得要求关闭安全防护） |
+| Android 客户端 | `FlClash-Observer-vX.Y.Z-arm64-v8a.apk`（使用项目独立 Release Keystore 签名；签名密钥与普通 CI 凭据物理隔离） |
+| 校验与签名清单 | 全部制品的 `SHA256SUMS` + **独立签名发布清单（`RELEASE_MANIFEST.txt.sig`）+ 可信验证公钥** + 构建溯源（不得将 SHA-256 哈希宣称为发布者身份认证） |
+| 合规文档与源码 | `SBOM`、`LICENSE`、`NOTICE`、第三方声明、版本兼容矩阵（`T57`）、对应上游补丁与 **GPL 衍生制品（`mihomo-observer` / `FlClash-Observer`）完整对应源码及构建脚本** |
+
+---
+
+## 4. 安全热修复与发布撤回（Yank / Rollback）
+
+- **安全修复 SLA（[SECURITY.md](../SECURITY.md)）**：高危漏洞确认后 24 小时内完成评估与临时缓解公告，目标 7 天内发布修复补丁版本（依赖上游修复时同步披露上游进度）。
+- **缺陷版本撤回**：若已发布版本出现导致数据损坏、安全边界失效或安装不可逆故障的回归：
+  1. 立即在 GitHub Release 与发布清单中标记为撤回（Yanked/Deprecated），保留历史 Tag 但停止推荐；
+  2. 发布说明中给出明确的客户端/DERP 回滚步骤（参考 `T30` / `T80`）与受影响状态目录恢复方法。

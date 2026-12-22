@@ -1,0 +1,48 @@
+.settings-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:var(--gap); align-items:stretch }
+.preferences, .pref-feedback { padding:var(--pad) }
+.preferences { display:flex; flex-direction:column; min-width:0; gap:9px }
+.preferences h2, .pref-heading, .pref-row, .pref-row > span, .pref-actions, .pref-foot, .pref-feedback,
+.account-row, .account-id, .themes button span { display:flex; align-items:center; gap:10px }
+.preferences h2 svg, .pref-row svg, .pref-feedback { color:var(--green) }
+.preferences .hint { font-size:13px; line-height:1.65 }
+.pref-heading, .pref-foot, .pref-row, .account-row { justify-content:space-between; flex-wrap:wrap }
+.pref-row, .account-row { border-top:1px solid var(--line); padding:14px 0 5px }
+.pref-row select, .account-edit input { background:var(--surface,white); border:1px solid var(--line); border-radius:9px; padding:8px 11px; min-width:110px; max-width:100%; color:var(--ink) }
+.option-block { margin:12px 0 7px }
+.themes, .periods { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; margin-top:11px }
+.themes button { display:flex; flex-direction:column; align-items:stretch; font-size:13px; gap:8px }
+.themes button span { justify-content:center; gap:6px }
+.themes button[aria-pressed=true], .periods button[aria-pressed=true] { color:var(--green); font-weight:650 }
+.themes .swatch, .periods button { border-radius:10px; border:1px solid var(--line); padding:5px; justify-content:center }
+.themes .swatch { height:68px; background:#edf2f5; display:grid; grid-template-columns:24% 1fr; grid-template-rows:18px auto; gap:5px }
+.swatch i { border-radius:5px; height:100%; background:#fff }
+.swatch i:first-child { grid-row:span 2; background:#234337 }
+.swatch i:nth-child(2) { background:#addcc9 }
+.swatch.dark { background:#102322 }
+.swatch.dark i { background:#2a4541 }
+.swatch.dark i:nth-child(2) { background:#518572 }
+.swatch.system { background:linear-gradient(120deg,#edf2f5 48%,#172e30 49%) }
+.swatch.system i:not(:first-child) { background:#88ad9d8a }
+.themes button[aria-pressed=true] .swatch, .periods button[aria-pressed=true] { border-color:var(--green); box-shadow:0 0 0 1px var(--green) }
+.periods button { height:43px }
+.periods button[aria-pressed=true], .pref-feedback { background:var(--faint) }
+.pref-feedback.caution { color:var(--warn,#914b19); background:var(--soft) }
+.pref-foot { margin-top:auto; padding-top:14px; font-size:13px; color:var(--muted) }
+.accounts, .pref-feedback { grid-column:1/-1 }
+.account-id { min-width:0; max-width:100%; overflow-wrap:anywhere }
+.account-id .avatar { flex:none }
+.account-id small { border-radius:5px; background:var(--soft); color:var(--muted); padding:3px 7px; white-space:nowrap }
+.pref-actions { gap:10px 18px; flex-wrap:wrap; margin-left:auto }
+.account-edit form, .account-edit label { display:grid; gap:7px }
+.account-edit form { gap:15px; margin-top:19px }
+.account-edit input:read-only { background:var(--soft) }
+.destructive, .text-link.destructive { color:var(--danger,#bb4049) }
+.primary.remove { background:#a4283c; color:white }
+@media(max-width:850px) { .settings-grid { grid-template-columns:1fr } }
+@media(max-width:490px) {
+  .themes .swatch { height:53px }
+  .themes button { font-size:12px }
+  .themes svg { display:none }
+  .account-row .pref-actions { margin-left:0 }
+  .pref-row, .periods button { font-size:13px }
+}
