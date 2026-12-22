@@ -293,17 +293,20 @@ func (k Keys) install(parent context.Context, p windowsfull.TrialPaths, action r
 // Run executes only in the elevated setup process. All signers are
 // pinned at build time. Verify the outer release as well as the inner kits.
 func Run(ctx context.Context, payload fs.FS, keys Keys) (err error) {
-	if !keys.Valid() || !windows.GetCurrentProcessToken().IsElevated() {
+	if !keys.Valid() {
 		return errPackage
 	}
+	if !windows.GetCurrentProcessToken().IsElevated() {
+		return errLaunchAdmin
+	}
 	exe, err := os.Executable()
-	if err != nil || filepath.Base(exe) != windowsfull.SetupName {
-		return errPackage
+	if err != nil {
+		return errLaunchFile
 	}
 	var lock windowsfull.TrialLock
 	defer func() { err = errors.Join(err, lock.Close()) }()
-	if lock.VerifySetupFile(ctx, exe, public(keys.Setup)) != nil {
-		return errPackage
+	if err := pinLauncher(ctx, &lock, exe, keys); err != nil {
+		return err
 	}
 	var trace attemptTrace
 	var checks diagnosticLog

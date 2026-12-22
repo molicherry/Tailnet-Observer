@@ -42,6 +42,8 @@ func TestFullEchoRequiresConsentAndExplicitSend(t *testing.T) {
 				t.Fatal("implicit active measurement")
 			}
 			c.Diagnostics.FullEcho = true
+			preview := make(chan EchoSample, 1)
+			c.Diagnostics.EchoSamples = preview
 			for _, bad := range [][]string{nil, {c.Namespace.ServerNodeID}, {c.Namespace.LocalNodeID}, {"other", "extra"}} {
 				c.Diagnostics.Focus = bad
 				if c.valid() {
@@ -84,7 +86,7 @@ func TestFullEchoRequiresConsentAndExplicitSend(t *testing.T) {
 			d.workers.Wait()
 			d.observe(ctx, base, time.Now())
 			d.workers.Wait()
-			if calls.Load() != 1 {
+			if calls.Load() != 1 || len(preview) != 0 {
 				t.Fatalf("wrong attempt count %d", calls.Load())
 			}
 			b := sample()
@@ -92,6 +94,16 @@ func TestFullEchoRequiresConsentAndExplicitSend(t *testing.T) {
 				t.Fatal("invalid probe projection", len(b.Events))
 			}
 			e := &b.Events[0]
+			select {
+			case got := <-preview:
+				if got.Outcome != tc.want || !got.At.Equal(e.ObservedAt) ||
+					tc.want == ingest.ProbeReceived && got.RTT != 10*time.Millisecond ||
+					tc.want != ingest.ProbeReceived && got.RTT != 0 {
+					t.Fatal("local result disagreed with the accepted projection")
+				}
+			default:
+				t.Fatal("missing local result")
+			}
 			for key, val := range map[string]string{"method": "disco", "path": string(protocol.PathTypeDERP), "attempt": "2"} {
 				old := e.Attributes[key]
 				e.Attributes[key] = val
@@ -125,5 +137,67 @@ func TestFullEchoRequiresConsentAndExplicitSend(t *testing.T) {
 				t.Fatalf("wrong aggregate %+v %v", report.ProbeStats, err)
 			}
 		})
+	}
+}
+
+func TestEchoPreviewIsOptionalAndLocal(t *testing.T) {
+	c, f := coreFixture(t, true)
+	defer c.Token.Clear()
+	preview := make(chan EchoSample, 1)
+	c.Diagnostics = &EmbeddedDiagnostics{
+		FullEcho: true, EchoSamples: preview, Focus: []string{"other"},
+		Ledger: filepath.Join(t.TempDir(), "ledger.sqlite"), DERPAfter: time.Minute,
+		Ping: func(context.Context, string) (protocol.PathType, time.Duration, error) {
+			t.Fatal("preview must not trigger a probe")
+			return protocol.PathTypeUnknown, 0, context.Canceled
+		},
+	}
+	d := openTestDiagnostics(t, c, protocol.RealClock{})
+	n := time.Now().UTC()
+	r := probeReading{probeTarget: probeTarget{id: "other", source: f.Source, reason: ingest.ProbeReasonFocus, generation: 1},
+		at: n, path: protocol.PathTypeUnknown, outcome: ingest.ProbeTimeout, attempt: 1, used: 1}
+	d.config.FullEcho = false
+	d.previewEcho(r)
+	d.config.FullEcho = true
+	d.config.Focus = []string{"elsewhere"}
+	d.previewEcho(r)
+	if len(preview) != 0 {
+		t.Fatal("unrelated sample disclosed")
+	}
+	d.config.Focus = []string{"other"}
+	d.tracks = map[string]linkObservation{"other": {source: f.Source, generation: 1}}
+	s, q := newSampler(), testOutbox(t, c)
+	s.start = s.start.Add(-time.Minute)
+	node, err := c.Collect(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	captured := time.Now()
+	b := s.batch(q, node, captured)
+	b.Node.LatestDiagnostic.OfflineCacheStatus = protocol.OfflineCacheEmpty
+	if err := s.core.AttachAt(b, *f, captured); err != nil {
+		t.Fatal(err)
+	}
+	b.Node.Binding.NodeID = ""
+	d.results <- r
+	d.attach(b, captured)
+	if len(preview) != 0 || len(b.Events) != 0 || d.tracks["other"].delay != nil {
+		t.Fatal("rejected merge reached preview")
+	}
+	d.previewEcho(r)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for range 1000 {
+			d.previewEcho(r)
+		}
+	}()
+	select {
+	case <-done:
+		if len(preview) != 1 {
+			t.Fatal("expected only the first sample")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("backlogged preview blocked collector")
 	}
 }

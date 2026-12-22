@@ -13,10 +13,11 @@ import (
 // MonitorTarget exists only in native code and on the inherited input pipe.
 // Domain selects Scheme C and never participates in name resolution.
 type MonitorTarget struct {
-	Focus  string
-	IP     netip.Addr
-	Domain string
-	Renew  bool
+	Focus       string
+	EchoResults bool
+	IP          netip.Addr
+	Domain      string
+	Renew       bool
 }
 
 const (
@@ -35,9 +36,9 @@ func (t MonitorTarget) Valid() bool {
 	// A focus request may only resume the already approved writer. A new
 	// enrollment can never inherit an active measurement policy.
 	if t.Focus != "" {
-		return t == (MonitorTarget{Focus: t.Focus}) && ingest.ValidID(t.Focus)
+		return t == (MonitorTarget{Focus: t.Focus, EchoResults: t.EchoResults}) && ingest.ValidID(t.Focus)
 	}
-	if !protocol.IsTailnetIP(t.IP) || t.IP.Is4In6() {
+	if t.EchoResults || !protocol.IsTailnetIP(t.IP) || t.IP.Is4In6() {
 		return false
 	}
 	if t.Domain == "" {
@@ -95,7 +96,8 @@ func ParseMonitorTarget(address, pin string) (MonitorTarget, bool) {
 var errMonitorFrame = errors.New("invalid private monitor request")
 
 // TOF1 is the original resume-only binding. TOF2 adds one fixed-size
-// extension. IP length and zero padding are checked, so there is one wire
+// extension. TOF3 resumes one local focus and TOF4 also requests a local
+// preview of its results. IP length and zero padding are checked for one wire
 // representation for each request. No path, secret, port or command.
 const monitorExtension = 3 + 16 + 253
 
@@ -111,6 +113,9 @@ func MonitorRequest(hello MonitorHello, target MonitorTarget) ([]byte, error) {
 	}
 	if target.Focus != "" {
 		hello[3] = '3'
+		if target.EchoResults {
+			hello[3] = '4'
+		}
 		return append(append(hello[:], byte(len(target.Focus))), target.Focus...), nil
 	}
 	frame := make([]byte, len(hello)+monitorExtension)
@@ -137,7 +142,8 @@ func ReadMonitorRequest(input io.Reader) (MonitorHello, MonitorTarget, error) {
 		return hello, t, nil
 	case "TOF2":
 		hello[3] = '1'
-	case "TOF3":
+	case "TOF3", "TOF4":
+		t.EchoResults = hello[3] == '4'
 		hello[3] = '1'
 		var n [1]byte
 		if _, err := io.ReadFull(input, n[:]); err != nil || n[0] == 0 || n[0] > 128 {

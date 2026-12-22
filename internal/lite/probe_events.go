@@ -86,10 +86,28 @@ func (d *diagnostics) attach(b *protocol.TelemetryBatch, captured time.Time) {
 			}
 			record.delay.add(r)
 			d.tracks[r.id] = record
+			d.previewEcho(r)
 		}
 	}
 	if missed {
 		d.notify("Lite diagnostic sample omitted. No matching recent observation")
+	}
+}
+
+// Only after the entire merge and the current track have been verified.
+// The optional UI may fall behind without interfering with the outbox.
+func (d *diagnostics) previewEcho(r probeReading) {
+	c := &d.config
+	if c.EchoSamples == nil || !c.FullEcho || len(c.Focus) != 1 || r.id != c.Focus[0] {
+		return
+	}
+	s := EchoSample{At: r.at.UTC(), Outcome: r.outcome}
+	if r.outcome == ingest.ProbeReceived {
+		s.RTT = r.rtt
+	}
+	select {
+	case c.EchoSamples <- s:
+	default:
 	}
 }
 

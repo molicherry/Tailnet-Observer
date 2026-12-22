@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/molicherry/Tailnet-Observer/internal/ingest"
+	"github.com/molicherry/Tailnet-Observer/internal/lite"
 	"github.com/molicherry/Tailnet-Observer/internal/windowsfull"
 	"golang.org/x/sys/windows"
 	"tailscale.com/client/local"
@@ -33,8 +34,8 @@ func desktopFull(parent context.Context) error {
 		return errProfile
 	}
 	client := desktopLocalReader(instance)
-	run := func(ctx context.Context, hello windowsfull.MonitorHello, target windowsfull.MonitorTarget, report func(string)) error {
-		return desktopWriter(ctx, desktopProfiles(root), client, instance, hello, target, report)
+	run := func(ctx context.Context, hello windowsfull.MonitorHello, target windowsfull.MonitorTarget, report func(string), samples chan<- lite.EchoSample) error {
+		return desktopWriter(ctx, desktopProfiles(root), client, instance, hello, target, report, samples)
 	}
 	if err := monitorSession(parent, os.Stdin, os.Stdout, run); err != nil {
 		return errProfile
@@ -117,10 +118,11 @@ func monitorEvent(message string) byte {
 	}
 }
 
-type monitorWorker func(context.Context, windowsfull.MonitorHello, windowsfull.MonitorTarget, func(string)) error
+type monitorWorker func(context.Context, windowsfull.MonitorHello, windowsfull.MonitorTarget, func(string), chan<- lite.EchoSample) error
 
-// The only value-bearing event is a public Full application identifier for
-// the native approval comparison. No free-form strings cross the pipe.
+// The only value in these control events is a public Full application
+// identifier for the native approval comparison. No free-form strings cross
+// the pipe. Optional numeric previews use a separate, lower priority queue.
 func monitorFrame(message string) []byte {
 	if id, ok := strings.CutPrefix(message, "application/"); ok && ingest.FullCollector(id) {
 		b, err := hex.DecodeString(id[3:])
@@ -129,6 +131,30 @@ func monitorFrame(message string) []byte {
 		}
 	}
 	return []byte{monitorEvent(message)}
+}
+
+// A single writer serializes complete frames. Prefer queued state transitions.
+// A slow desktop drops previews rather than consuming status queue space.
+func nextMonitorOutput(queue <-chan []byte, samples <-chan lite.EchoSample) ([]byte, bool) {
+	for {
+		select {
+		case event, ok := <-queue:
+			return event, ok
+		default:
+		}
+		select {
+		case event, ok := <-queue:
+			return event, ok
+		case s, ok := <-samples:
+			if !ok {
+				event, more := <-queue
+				return event, more
+			}
+			if frame, valid := (windowsfull.EchoResult{At: s.At, Outcome: s.Outcome, RTT: s.RTT}).Frame(); valid {
+				return frame, true
+			}
+		}
+	}
 }
 
 // A closed or malformed input cancels the private writer. Unexpected messages
@@ -178,9 +204,17 @@ func monitorSession(parent context.Context, input io.ReadCloser, output io.Write
 		return errProfile
 	}
 	queue := make(chan []byte, 16)
+	var samples chan lite.EchoSample
+	if req.target.EchoResults && req.target.Focus != "" {
+		samples = make(chan lite.EchoSample, 4)
+	}
 	sent := make(chan error, 1)
 	go func() {
-		for event := range queue {
+		for {
+			event, ok := nextMonitorOutput(queue, samples)
+			if !ok {
+				break
+			}
 			if n, err := output.Write(event); err != nil || n != len(event) {
 				cancel()
 				sent <- errProfile
@@ -202,7 +236,7 @@ func monitorSession(parent context.Context, input io.ReadCloser, output io.Write
 			cancel()
 		}
 	}
-	err = run(ctx, req.hello, req.target, notify)
+	err = run(ctx, req.hello, req.target, notify, samples)
 	if ctx.Err() == nil {
 		switch {
 		case errors.Is(err, errDenied):

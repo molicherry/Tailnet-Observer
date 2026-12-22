@@ -34,10 +34,10 @@ func (d *Desktop) trayItems() []menuItem {
 			for _, item := range []menuItem{
 				{trayLogin, "登录网络…"}, {trayConnect, "连接…"}, {trayDisconnect, "断开连接…"},
 				{trayDevices, "网络设备和地址…"}, {trayChooseExit, "选择出口节点…"},
-				{trayClearExit, "停止使用出口节点…"}, {trayLogout, "退出网络账号…"},
+				{trayClearExit, "停止使用出口节点…"}, {trayAccountSwitch, "切换账号…"}, {trayLogout, "退出网络账号…"},
 			} {
 				if slices.Contains(view.control.Actions, trayDestination(item.act)) {
-					if item.act == trayLogout {
+					if item.act == trayAccountSwitch || item.act == trayLogout && !slices.Contains(view.control.Actions, "account-switch") {
 						items = append(items, menuItem{})
 					}
 					items = append(items, item)
@@ -45,8 +45,9 @@ func (d *Desktop) trayItems() []menuItem {
 			}
 		}
 	}
-	return append(items, menuItem{}, menuItem{traySettings, "VPN 设置"}, menuItem{trayMonitor, "监控与测量"},
-		menuItem{trayVersions, "诊断和版本"}, menuItem{}, menuItem{trayHide, "隐藏到托盘"}, menuItem{trayExit, "退出桌面程序（停止本次采集）"})
+	return append(items, menuItem{}, menuItem{trayConnections, "对端连接"}, menuItem{trayMonitor, "监控与测量"},
+		menuItem{trayFiles, "文件与共享"}, menuItem{traySettings, "VPN 设置"}, menuItem{trayVersions, "诊断和版本"},
+		menuItem{}, menuItem{trayHide, "隐藏到托盘"}, menuItem{trayExit, "退出桌面程序（停止采集和共享）"})
 }
 
 func chosenMenuItem(items []menuItem, id uintptr) trayAction {
@@ -70,6 +71,12 @@ func trayDestination(a trayAction) string {
 		return "logout"
 	case trayDevices:
 		return "devices"
+	case trayConnections:
+		return "connections"
+	case trayFiles:
+		return "files"
+	case trayAccountSwitch:
+		return "account-switch"
 	case trayChooseExit:
 		return "exit-choose"
 	case trayClearExit:

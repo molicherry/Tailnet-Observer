@@ -13,14 +13,24 @@
 - 在 `web` 运行 `npm run build`、`npm test`，回仓库根运行 `go test -count=1 -tags=integration,observer_web -timeout=240s -run TestBrowser ./web`。使用独立浏览器与回环 SQLite 实例。检查私网首页不显示采集视角、单机选择不改变全网计数、切回首页时的并发请求、同向冲突、失联和过期。公网只读页不得取得全网数据。
 - 在 `desktop/frontend` 运行 `npm run build`、`npm test` 和 `npx --no-install playwright test`。在 `desktop` 分别运行 `go test -race -count=1 -tags=integration,observer_setup_ui,desktoplab .` 与 `go test -count=1 -tags=desktop,production,ts_omit_logtail,integration,wailslab -run TestWailsLocalBinding .`。前者使用本机合成窗口与内存复制接收器，后者只读核对本机服务与真实 WebView2 的字段边界和图标加载。
 - 若更改 `web/public/observer.svg`，先安装 `web` 的锁定依赖和测试浏览器，在根目录运行 `node web/icons.mjs`、`go test ./internal/branding`。同步提交生成的 ICO 和校验文件。图形入口打包时会核验生产前端的 SVG 及桌面和安装器两份 PE 资源中 16 至 256 像素的图标。
-- 在已验签的 21h 和 22b 成品上分别运行 `TestPriorDesktopInventory`，指定 `-previous-desktop-version`、`-delivery`、`-delivery-pub` 和 `-customer-setup`。使用构建标签 `integration,observer_setup_release,observer_previous_desktop`。验证完整清单、混装拒绝、已有备份保护和目录换入中断恢复。不得在生产安装目录制作故障。
+- 在已验签的 21h、22b 和 22d 成品上分别运行 `TestPriorDesktopInventory`，指定 `-previous-desktop-version`、`-delivery`、`-delivery-pub` 和 `-customer-setup`。使用构建标签 `integration,observer_setup_release,observer_previous_desktop`。验证完整清单、混装拒绝、已有备份保护和目录换入中断恢复。不得在生产安装目录制作故障。
 
 ### Windows 上游客户端能力评估
 
-按 [ADR-0059 提议](adr/0059-windows-client-extensions.md)评估 PRD 第 7.4 节之外的候选能力时，在 `desktop` 执行
+复核 [ADR-0059](adr/0059-windows-client-extensions.md) 的接口评估时，在 `desktop` 执行
 `go test -race -count=3 -mod=readonly '-tags=integration,clientcontract' -run '^TestWindowsClientContracts$' .`。
 [接口测试](../desktop/client_extensions_windows_test.go)用内存传输替代本机服务，检查固定版本上游库的 Taildrop、共享列表、账号切换、拒绝访问和 SSH 平台限制。
 不使用真实守护进程、用户文件、凭据或网络。通过这些测试不能据此宣布客户端功能可用。
+
+### Windows 连接与本机操作回归
+
+按 [ADR-0061](adr/0061-windows-connections-and-sharing.md)、PRD 第 7.4 节及 T2、T9、T11、T37、T40、T56、T67、AT06，依次复核以下项目。使用仓库指定 Go 版本，切到相应模块运行。
+
+- 在根模块运行 `go test -race -count=1 ./internal/lite ./internal/windowsfull ./internal/winsetup ./scripts/build-windows-setup`。拒绝预览未通过合并校验的结果。检查管道事件长度、枚举、时间范围、非法值、旧版协商和版本变更。探测不可用、取消不计丢包。收到的回包才允许出现 RTT。
+- 在 `integrations/tsnetserver` 运行 `go test -race -count=1 -tags=ts_omit_logtail,observer_windows_full -run "Desktop|Echo" .`，另用 Windows 固定模块复核，检查状态优先级、取消和探测展示不影响上报队列。该测试不应连接实际账号。
+- 在 `desktop/frontend` 执行上节构建与测试。检查同名对端排序、展开和搜索、折叠栏、窄屏、采集切换及隐藏后清空。让 30 秒检查停在回执前，验证焦点、DOM、滚动位置和按钮亮度。导出不能出现短名、文件、测量明细、原始标识或控制版本。
+- 在 `desktop` 运行 `go test -race -count=1 -tags=desktop,production,ts_omit_logtail,integration,observer_setup_ui,clientcontract .`。仅使用测试进程的原生窗口、独立文件和当前用户临时命名管道。检查窗口取消、传输中止、保留原文件、硬链接、目录搜索、管道权限、真实上游代理与共享读写、撤权以及换账号的身份隔离。对照结果见[本机验收](../test/phase3c/DESKTOP-CONNECTIONS-2026-12-22.md)。
+- 实际账号与文件操作需要单独批准。只准使用自有测试设备、合成文件、专用目录和预设授权。不能用代理对照代替真实双端收发、策略、持续挂载或切换后连通的验收。
 
 ## Phase 3A Linux Full 定向回归
 
@@ -448,6 +458,20 @@ if ($LASTEXITCODE) { throw 'Enrollment checks failed.' }
    仅运行成品诊断、模拟恢复或通过合成注册不能计作这项实测。
 5. 按 [ADR-0050](adr/0050-private-network-topology.md) 在私网面板检查全网节点详情、仅对端、同名多来源、
    返回后保留视图、键盘筛选、拖动与过期链接。核对 Windows Full 的地址文件、可选文本和命令行切换。
+
+### 复核 Windows 安装器启动提示
+
+依据 [ADR-0060](adr/0060-windows-setup-launch.md) 和 [PRD](../PRD.md) T28、T40、T56，在 Windows x64 核对同名文件。
+将 `$customerExe` 设为已完成封装的成品，`$signingInput` 设为签发前的同名入口。两者都使用绝对路径。
+`$setupPublicHex` 为从独立渠道取得的 64 位十六进制公钥。测试只读锁定文件，不运行待测程序，不启动提权或安装。
+
+```powershell
+go test -race -count=1 -mod=readonly '-tags=integration,observer_setup_launch' -run '^TestLaunchDelivery$' ./internal/winsetup -args "-launch-customer=$customerExe" "-launch-input=$signingInput" "-launch-public=$setupPublicHex"
+if ($LASTEXITCODE) { throw 'Setup launch verification failed.' }
+```
+
+两次独立打开均须接受成品，且拒绝签发前入口并显示对应的 PKG03 提示。常规单元测试另行核对文件名、硬链接、读取失败、签名及摘要异常、取消和提权参数。
+仍须运行完整签名包复核和独立重建。不能以启动提示代替发行核验。
 
 ### 复核 Windows 诊断窗口
 

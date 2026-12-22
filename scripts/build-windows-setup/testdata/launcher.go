@@ -37,7 +37,7 @@ func main() {
 		os.Exit(4)
 	}
 	if err != nil {
-		if _, showErr := winsetup.Dialog("未能验证或完成安装。请确认使用完整的 Observer-Setup-x64.exe 并检查管理员权限。如下载不完整，请从原发行渠道重新获取安装包。请保留原版程序、恢复记录和备份。", windows.MB_ICONERROR); showErr != nil {
+		if _, showErr := winsetup.Dialog(winsetup.LaunchGuidance(err), windows.MB_ICONERROR); showErr != nil {
 			os.Exit(2)
 		}
 		os.Exit(1)

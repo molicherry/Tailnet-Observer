@@ -1,0 +1,295 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/molicherry/Tailnet-Observer/internal/full"
+	"github.com/molicherry/Tailnet-Observer/internal/ingest"
+	"github.com/molicherry/Tailnet-Observer/pkg/protocol"
+	"tailscale.com/client/local"
+	"tailscale.com/ipn"
+	"tailscale.com/ipn/ipnstate"
+	"tailscale.com/types/key"
+)
+
+func connectionFixture(now time.Time) controlState {
+	st := &ipnstate.Status{BackendState: "Running", HaveNodeKey: true, Self: &ipnstate.PeerStatus{ID: "internal-self"},
+		Peer: map[key.NodePublic]*ipnstate.PeerStatus{
+			key.NewNode().Public(): {ID: "internal-id", Active: true, Online: true, DNSName: "Camera.secret-tailnet.test.", CurAddr: "192.0.2.15:4321", LastHandshake: now.Add(-time.Minute), LastWrite: now.Add(-time.Second)},
+			key.NewNode().Public(): {ID: "offline", HostName: "last-laptop", LastWrite: now.Add(-3 * time.Minute), Relay: "private-derp", CurAddr: "192.0.2.16:4321"},
+			key.NewNode().Public(): {ID: "silent", Online: true, HostName: "unrelated", Relay: "hidden", LastWrite: now.Add(time.Hour)},
+			key.NewNode().Public(): {ID: "expired", Expired: true, Active: true, HostName: "expired-peer"},
+			key.NewNode().Public(): {ID: "active-bad-name", Active: true, HostName: "bad-display@private", Relay: "private-derp"},
+		}}
+	sample := statusLinks(st, summarize(st, now), now)
+	p := protocol.CorePeer{Generation: 2, Selected: protocol.PathTypeDERP, Paths: make(map[protocol.PathType]protocol.PathCounters)}
+	for _, path := range protocol.CorePaths() {
+		p.Paths[path] = protocol.PathCounters{TxBytes: 112, RxBytes: 88}
+	}
+	sample.frame = full.Frame{Self: "internal-self", Source: "mc-" + strings.Repeat("2", 32), Revision: ingest.WindowsFullRevision, Peers: map[string]protocol.CorePeer{"internal-id": p}}
+	return controlState{state: "Running", node: "internal-self", profile: "internal-profile", user: "this-user", links: sample}
+}
+
+func findRow(t *testing.T, v *ConnectionView, name string) ConnectionRow {
+	t.Helper()
+	for _, row := range v.Rows {
+		if row.Name == name {
+			return row
+		}
+	}
+	t.Fatal("missing expected projection")
+	return ConnectionRow{}
+}
+
+func TestLinkViewUsesActualCountersAndNoAddressBook(t *testing.T) {
+	now := time.Now()
+	s := connectionFixture(now)
+	view, prior := linkView(s, nil)
+	if len(view.Rows) != 3 || !view.Measured || view.Seconds != 0 || view.paths.DERP != 1 || view.paths.Direct4 != 0 || s.links.network.Paths.Direct4 != 1 || s.links.network.Paths.DERP != 0 {
+		t.Fatal("incoherent point counts")
+	}
+	b, _ := json.Marshal(view)
+	for _, private := range []string{"private", "internal", "secret-tailnet", "192.0.2", "expired-peer", "unrelated", "bad-display", "mc-", "this-user"} {
+		if strings.Contains(string(b), private) {
+			t.Error("unexpected local detail")
+		}
+	}
+	r := findRow(t, view, "camera")
+	if r.Path != protocol.PathTypeDERP || !r.Online || !r.Active || r.Delta != nil || r.Bytes == nil || *r.Bytes != (LinkBytes{448, 352}) {
+		t.Fatal("wrong baseline")
+	}
+	if r := findRow(t, view, "last-laptop"); r.Active || r.Online || r.Path != protocol.PathTypeUnknown {
+		t.Fatal("stale endpoint presented as active")
+	}
+	if findRow(t, view, "").Path != protocol.PathTypeUnknown {
+		t.Fatal("configured DERP turned into evidence")
+	}
+	s = connectionFixture(now.Add(30 * time.Second))
+	peer := s.links.frame.Peers["internal-id"]
+	peer.Paths[protocol.PathTypeDirectIPv4] = protocol.PathCounters{TxBytes: 190, RxBytes: 88}
+	peer.Paths[protocol.PathTypeDERP] = protocol.PathCounters{TxBytes: 112, RxBytes: 109}
+	next, _ := linkView(s, prior)
+	r = findRow(t, next, "camera")
+	if next.Seconds != 30 || !moving(r) || *r.Delta != (LinkBytes{78, 21}) || len(r.Transfers) != 2 || r.Transfers[1].Path != protocol.PathTypeDERP {
+		t.Fatal("missing path breakdown")
+	}
+}
+
+func TestLinkViewRequiresContinuousEvidence(t *testing.T) {
+	now := time.Now()
+	_, prev := linkView(connectionFixture(now), nil)
+	for _, cause := range []string{"node", "profile", "source", "counter", "generation", "missing", "overflow", "stale", "user", "time", "invalid"} {
+		t.Run(cause, func(t *testing.T) {
+			s := connectionFixture(now.Add(30 * time.Second))
+			frame := &s.links.frame
+			p := frame.Peers["internal-id"]
+			switch cause {
+			case "node":
+				s.node = "another"
+			case "profile":
+				s.profile = "different"
+			case "user":
+				s.user = "another-user"
+			case "source":
+				frame.Source = "mc-" + strings.Repeat("a", 32)
+			case "counter":
+				p.Paths[protocol.PathTypeDERP] = protocol.PathCounters{TxBytes: 1, RxBytes: 9999}
+			case "generation":
+				p.Generation++
+			case "missing":
+				delete(p.Paths, protocol.PathTypeDERP)
+			case "overflow":
+				p.Paths[protocol.PathTypeDERP] = protocol.PathCounters{TxBytes: 1 << 60, RxBytes: 8}
+			case "stale":
+				s.links.at = now.Add(90 * time.Second)
+			case "time":
+				s.links.at = now
+			case "invalid":
+				frame.Revision = "unverified"
+			}
+			frame.Peers["internal-id"] = p
+			v, _ := linkView(s, prev)
+			r := findRow(t, v, "camera")
+			if r.Delta != nil || r.Transfers != nil {
+				t.Fatal("counter discontinuity bridged")
+			}
+			if cause == "invalid" || cause == "missing" || cause == "node" {
+				if r.Path != protocol.PathTypeDirectIPv4 || r.Bytes != nil || v.Measured {
+					t.Fatal("bad frame affected link")
+				}
+			}
+		})
+	}
+}
+
+func TestViewSlotTracksOnlyThisWindowsSession(t *testing.T) {
+	now := time.Now()
+	s := connectionFixture(now)
+	for i := range s.links.links {
+		s.links.links[i].row.Name = "same"
+	}
+	first, baseline := linkView(s, nil)
+	if len(first.Rows) != 3 || first.Rows[0].Slot == first.Rows[1].Slot || len(first.Rows[0].Slot) != 16 {
+		t.Fatal("same names share an expansion")
+	}
+	id := "internal-id"
+	original := baseline.slots[id]
+	if original == "" {
+		t.Fatal("activity missing")
+	}
+	for _, tc := range []struct {
+		change string
+		same   bool
+	}{
+		{"same", true}, {"no-core", true}, {"different-profile", false}, {"different-user", false}, {"expired", false}, {"dropped", false},
+	} {
+		next := connectionFixture(now.Add(30 * time.Second))
+		switch tc.change {
+		case "no-core":
+			next.links.frame = full.Frame{}
+		case "different-profile":
+			next.profile = "secondary"
+		case "different-user":
+			next.user = "other"
+		case "expired":
+			next.links.at = now.Add(76 * time.Second)
+		case "dropped":
+			next.links.links = nil
+		}
+		_, newView := linkView(next, baseline)
+		if (newView.slots[id] == original) != tc.same || tc.change == "dropped" && len(newView.slots) != 0 {
+			t.Fatal("unexpected row retention", tc.change)
+		}
+	}
+}
+func TestChangeHistoryAndPacketIncrements(t *testing.T) {
+	at := time.Now().UTC()
+	start := connectionFixture(at.Add(-30 * time.Second))
+	_, previous := linkView(start, nil)
+	s := connectionFixture(at)
+	f := &s.links.frame
+	p := f.Peers["internal-id"]
+	a := p.Paths[protocol.PathTypeDirectIPv4]
+	a.TxPackets = 71
+	a.RxPackets = 42
+	a.TxBytes += 6400
+	a.RxBytes += 3200
+	p.Paths[protocol.PathTypeDirectIPv4] = a
+	for i := 0; i < 6; i++ {
+		from, to := protocol.PathTypeDERP, protocol.PathTypeDirectIPv4
+		if i%2 == 1 {
+			from, to = to, from
+		}
+		f.Cursor++
+		f.Events = append(f.Events, full.Change{Peer: "internal-id", Sequence: f.Cursor, At: at.Add(time.Duration(i-5) * time.Second), AgeNS: int64(time.Duration(5-i) * time.Second), Previous: from, Current: to})
+	}
+	prior := *s.links.network.Paths
+	for range 2 {
+		v, _ := linkView(s, previous)
+		r := findRow(t, v, "camera")
+		if len(r.Changes) != 3 || !r.Changes[0].At.Equal(at) || r.Changes[0].From != protocol.PathTypeDirectIPv4 || r.Changes[0].To != protocol.PathTypeDERP {
+			t.Fatal("inaccurate path history")
+		}
+		if r.Packets == nil || r.Packets.Sent != 71 || r.Packets.Received != 42 || v.paths.DERP != 1 || v.paths.Direct4 != 0 || *s.links.network.Paths != prior {
+			t.Fatal("snapshot mutation or bad packet delta")
+		}
+	}
+	f.Events = []full.Change{
+		{Initial: true, Peer: "internal-id", Sequence: 1, At: at, Previous: protocol.PathTypeUnknown, Current: protocol.PathTypeDERP},
+		{Peer: "internal-id", Sequence: 2, At: at.Add(time.Hour), Previous: protocol.PathTypeDERP, Current: protocol.PathTypePeerRelay},
+		{Peer: "internal-id", Sequence: 3, At: at.Add(-time.Hour), Previous: protocol.PathTypeDERP, Current: protocol.PathTypeDirectIPv6},
+		{Peer: "internal-id", Sequence: 4, At: at, AgeNS: int64(time.Hour), Previous: protocol.PathTypeDERP, Current: protocol.PathTypeDirectIPv6},
+	}
+	a.TxPackets = 1 << 55
+	p.Paths[protocol.PathTypeDirectIPv4] = a
+	v, _ := linkView(s, previous)
+	r := findRow(t, v, "camera")
+	if len(r.Changes) != 0 || r.Packets != nil || !v.Measured || r.Delta == nil {
+		t.Fatal("stale event or invalid packet value")
+	}
+	if safeShortName("TSKEY-synthetic") || safeShortName("test.invalid") {
+		t.Fatal("unsafe display label")
+	}
+}
+
+func TestPrivateCounterReadRechecksOwner(t *testing.T) {
+	for _, tc := range []string{"ok", "switched", "denied", "mixed", "trailing"} {
+		t.Run(tc, func(t *testing.T) {
+			s := connectionFixture(time.Now())
+			if tc == "mixed" {
+				s.links.frame.Self = "another"
+			}
+			record, err := json.Marshal(s.links.frame)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.links.frame = full.Frame{}
+			auth := `{"ID":"internal-profile","LocalUserID":"this-user","NodeID":"internal-self"}`
+			tr := localOnly{mockIPC(func(r *http.Request) (*http.Response, error) {
+				switch r.Method + " " + r.URL.RequestURI() {
+				case "GET /localapi/v0/observer/full":
+					if tc == "denied" {
+						return mockResponse(403, "denied"), nil
+					}
+					if tc == "trailing" {
+						return mockResponse(200, string(record)+"{}"), nil
+					}
+					return mockResponse(200, string(record)), nil
+				case "GET /localapi/v0/profiles/current":
+					if tc == "switched" {
+						auth = strings.ReplaceAll(auth, "this-user", "somebody-else")
+					}
+					return mockResponse(200, auth), nil
+				}
+				t.Fatal("unknown request")
+				return nil, errControl
+			})}
+			api := localCore{Client: &local.Client{OmitAuth: true, UseSocketOnly: true, Transport: tr}}
+			if ok := api.completeLinks(t.Context(), &s); ok != (tc != "switched") {
+				t.Fatal("account gate")
+			}
+			if (s.links.frame.Source != "") != (tc == "ok") {
+				t.Fatal("counter gate")
+			}
+		})
+	}
+}
+
+func TestPickerCannotReportFalseCancellation(t *testing.T) {
+	for _, response := range []string{"probe-picker", "probe-skipped", "probe-review"} {
+		t.Run(response, func(t *testing.T) {
+			d, f, _ := testDesktop(t, "Running", ipn.Prefs{WantRunning: true})
+			f.state.peers = []exitChoice{{"peer", "sample"}}
+			var stopped bool
+			c := &monitorChild{owner: f.state, cancel: func() { stopped = true }}
+			d.monitor = &desktopMonitor{child: c, status: MonitorView{State: "running", Registration: "approved"}}
+			defer func() { d.monitor.child = nil }()
+			d.actions.choose = func(_ context.Context, _ []exitChoice, action string) (int, error) {
+				if action != "monitor-probe" {
+					t.Fatal("wrong picker")
+				}
+				switch response {
+				case "probe-picker":
+					return -1, errControl
+				case "probe-skipped":
+					return -1, nil
+				}
+				return 0, nil
+			}
+			d.actions.confirm = func(context.Context, string) (bool, error) { return false, errControl }
+			ctrl := d.preview(t.Context(), Network{State: "Running"})
+			if !d.monitorView().CanProbe || slices.Contains(ctrl.Actions, "monitor-probe") {
+				t.Fatal("wrong permissions")
+			}
+			if v := d.Control("monitor-probe", ctrl.Revision); v != response || stopped {
+				t.Fatalf("got %s", v)
+			}
+		})
+	}
+}

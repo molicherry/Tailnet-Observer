@@ -1,0 +1,211 @@
+<script setup lang="ts">
+import { computed, nextTick, ref, watch } from 'vue'
+import { ArrowDown, ArrowRight, ArrowUp, ChevronDown, CircleHelp, Laptop, Network, Search, X } from '@lucide/vue'
+import { bytes, moment, moving, pathNames, rate, type Connections } from './links'
+
+const props = defineProps<{ links: Connections; at: string }>()
+const query = ref('')
+const which = ref<'recent' | 'active' | 'flow'>('recent')
+const expanded = ref('')
+const guidance = ref(false)
+const pinnedOrder = ref<string[]>([])
+const filters = [
+  { id: 'recent', label: '全部' }, { id: 'active', label: '活跃' }, { id: 'flow', label: '有收发' },
+] as const
+const rows = computed(() => {
+  const ordered = props.links.rows.slice()
+  if (expanded.value) {
+    const old = new Map(pinnedOrder.value.map((key, i) => [key, i]))
+    ordered.sort((a,b) => (old.get(a.slot) ?? 128) - (old.get(b.slot) ?? 128))
+  }
+  const totals = new Map<string, number>()
+  const seen = new Map<string, number>()
+  for (const row of ordered) totals.set(row.name, (totals.get(row.name) ?? 0) + 1)
+  return ordered.map(row => {
+    const n = (seen.get(row.name) ?? 0) + 1
+    seen.set(row.name, n)
+    const name = row.name || '未命名设备'
+    return { row, key: row.slot, label: totals.get(row.name)! > 1 ? name + ' · ' + n : name }
+  })
+})
+const visible = computed(() => {
+  const term = query.value.trim().toLowerCase()
+  return rows.value.filter(({ row, label }) => (which.value === 'recent' || (which.value === 'active' ? row.active : moving(row))) &&
+    label.toLowerCase().includes(term))
+})
+watch(visible, list => {
+  if (expanded.value && !list.some(item => item.key === expanded.value)) {
+    expanded.value = ''
+    pinnedOrder.value = []
+  }
+})
+async function toggle(key: string, event: MouseEvent) {
+  const article = (event.currentTarget as HTMLElement).closest('article')
+  pinnedOrder.value = rows.value.map(item => item.key)
+  expanded.value = expanded.value === key ? '' : key
+  if (expanded.value) {
+    await nextTick()
+    if (expanded.value === key) article?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }
+}
+const seconds = computed(() => props.links.seconds ? Math.round(props.links.seconds * 10) / 10 : undefined)
+</script>
+
+<template>
+  <div class="link-heading">
+    <h3><Network/>对端连接 <span class="total">{{ links.rows.length }}{{ links.more ? '+' : '' }}</span></h3>
+    <div class="period">
+      {{ seconds ? '最近 ' + seconds + ' 秒均速' : links.measured ? '等待第二次采样' : '仅连接状态' }}
+      <button class="explain" aria-label="连接数据说明" :aria-expanded="guidance" @click="guidance = !guidance"><CircleHelp/></button>
+    </div>
+  </div>
+  <p v-if="guidance" class="guide">
+    这里展示本机活跃、最近 15 分钟有握手或发送记录、或本次区间有流量的设备。在线由控制服务报告，活跃由本机核心报告。
+    当前路径与区间实际收发路径可能不同。速率来自连续两次可比的核心计数，未核实的数值用横线表示。不会为刷新而主动探测。
+  </p>
+  <div class="link-tools">
+    <div class="pills" role="group" aria-label="筛选对端">
+      <button v-for="f in filters" :key="f.id" :aria-pressed="which === f.id" @click="which = f.id">{{ f.label }}</button>
+    </div>
+    <div class="search">
+      <Search/><input aria-label="搜索连接设备" v-model="query" maxlength="63" spellcheck="false" autocomplete="off" placeholder="搜索设备" />
+      <button v-if="query" aria-label="清空搜索" @click="query = ''"><X/></button>
+    </div>
+  </div>
+  <div class="columns caption" aria-hidden="true">
+    <span>设备 / 状态</span><span>当前路径</span><span class="speed up"><ArrowUp/>发送</span><span class="speed down"><ArrowDown/>接收</span>
+    <span class="last">最近握手</span>
+  </div>
+  <div v-if="visible.length" class="entries">
+    <article v-for="{ row, key, label } in visible" :key="key">
+      <button class="columns link-row" :aria-expanded="expanded === key" @click="toggle(key, $event)">
+        <span class="device">
+          <span class="avatar" :class="{ live: row.online }"><Laptop/></span>
+          <span class="identity">
+            <strong :title="label">{{ label }}</strong>
+            <small><i :class="{ live: row.online }"/>{{ row.online ? '在线' : '离线' }} · {{ row.active ? '活跃' : moving(row) ? '区间有收发' : '近期联系' }}{{ row.exit ? ' · 出口' : '' }}</small>
+          </span>
+        </span>
+        <span class="route" :class="row.path">{{ row.active ? pathNames[row.path] : '当前未活跃' }}</span>
+        <span class="speed up" :class="{ muted: row.delta === undefined }"><ArrowUp/>{{ rate(row.delta?.sent, links.seconds) }}</span>
+        <span class="speed down" :class="{ muted: row.delta === undefined }"><ArrowDown/>{{ rate(row.delta?.received, links.seconds) }}</span>
+        <span class="last">{{ moment(at, row.handshake) }}</span>
+        <ChevronDown class="expand"/>
+      </button>
+      <div v-if="expanded === key" class="inspection">
+        <h4>{{ label }}</h4>
+        <div class="facts">
+          <span>最近握手 <b>{{ moment(at, row.handshake) }}</b></span><span>最近发送 <b>{{ moment(at, row.lastSend) }}</b></span>
+          <span>累计发送 <b>{{ bytes(row.bytes?.sent) }}</b></span><span>累计接收 <b>{{ bytes(row.bytes?.received) }}</b></span>
+        </div>
+        <template v-if="row.transfers?.length">
+          <p>最近 {{ seconds }} 秒实际收发路径</p>
+          <div v-for="part in row.transfers" :key="part.path" class="transfer">
+            <span class="route" :class="part.path">{{ pathNames[part.path] }}</span>
+            <span class="speed up"><ArrowUp/>{{ bytes(part.bytes.sent) }}</span>
+            <span class="speed down"><ArrowDown/>{{ bytes(part.bytes.received) }}</span>
+          </div>
+        </template>
+        <p v-else>{{ row.delta ? '本次采样区间未记录到字节增量。' : '缺少连续可比的计数，暂时无法计算速率。' }}</p>
+        <p v-if="row.packets">本次区间发送 {{ row.packets.sent.toLocaleString('zh-CN') }} 包，接收 {{ row.packets.received.toLocaleString('zh-CN') }} 包。收发计数无法推算丢包率。</p>
+        <div v-if="row.changes?.length" class="changes">
+          <h5>最近路径切换 <span>近 15 分钟，最多 3 条</span></h5>
+          <div v-for="(change, i) in row.changes" :key="i">
+            <time>{{ moment(at, change.at) }}</time>
+            <span class="route" :class="change.from">{{ pathNames[change.from] }}</span>
+            <ArrowRight aria-label="切换为"/>
+            <span class="route" :class="change.to">{{ pathNames[change.to] }}</span>
+          </div>
+        </div>
+        <p v-if="row.bytes">累计值从本轮核心计数开始，服务重启或计数重置后重新计算。</p>
+      </div>
+    </article>
+  </div>
+  <p class="empty" v-else-if="query">没有名称匹配的设备。</p>
+  <p class="empty" v-else-if="which === 'flow'">{{ seconds ? '本次没有确认发生收发的设备。' : '尚无两次可比采样，无法判断区间流量。' }}</p>
+  <p class="empty" v-else-if="which === 'active'">当前列表中没有活跃对端。</p>
+  <p class="empty" v-else>暂无可展示的活跃或近期连接。可以在“网络设备”里查看其他设备。</p>
+  <p v-if="links.more" class="limited">另有 {{ links.more }} 条连接未展示，筛选只适用于当前列表。</p>
+</template>
+
+<style scoped>
+.link-heading, .link-tools, .period, .pills, .search, .speed, .device, .transfer, small {
+  display: flex; align-items: center; gap: 7px;
+}
+.link-heading, .link-tools { justify-content: space-between; flex-wrap: wrap; }
+.total { padding: 0 7px; font-size: 12px; border-radius: 6px; background: #edf3f4; color: #435e69; }
+.period { color: var(--muted); font-size: 12px; gap: 4px; }
+.explain, .search button { min-height: 25px; width: 25px; padding: 0; border: 0; background: transparent; color: var(--muted); }
+.explain svg, .search svg { width: 15px; height: 15px; }
+.guide { background: #eef6f5; padding: 10px 12px; border-radius: 8px; margin-top: 10px; }
+.link-tools { margin: 13px 0 11px; }
+.pills { gap: 2px; padding: 3px; background: #edf2f4; border-radius: 9px; }
+.pills button { min-height: 28px; padding: 3px 15px; background: transparent; border: none; border-radius: 7px; font-size: 12px; color: #4a626f; font-weight: 500; }
+.pills button:hover { color: var(--teal); }
+.pills button[aria-pressed=true] { background: white; box-shadow: 0 1px 4px #1a3a4820; color: var(--teal); font-weight: 650; }
+.search { border: 1px solid #d5e1e5; border-radius: 8px; padding: 0 7px 0 10px; color: #68818b; width: clamp(150px, 27%, 280px); height: 34px; }
+.search:focus-within { outline: 2px solid var(--teal); outline-offset: 1px; }
+input { border: 0; min-width: 0; flex: 1; font: inherit; font-size: 13px; color: inherit; background: transparent; outline: none; }
+input::placeholder { color: #667a84; }
+.entries { max-height: 358px; overflow-y: auto; scrollbar-width: thin; }
+article { border-top: 1px solid #eaf0f2; }
+.columns { display: grid; grid-template-columns: minmax(120px, 2fr) minmax(92px, 1.12fr) repeat(2, minmax(84px, 1fr)) minmax(75px, 1fr) 15px; align-items: center; column-gap: 10px; }
+.caption { font-size: 12px; color: var(--muted); padding: 7px 10px; background: #f5f8f9; border-radius: 6px; }
+.link-row { border: 0; text-align: left; width: 100%; font-weight: 500; font-size: 13px; padding: 11px 10px; border-radius: 6px; color: #203d49; }
+.link-row:hover, .link-row[aria-expanded=true] { background: #f2f8f7; color: #203d49; }
+.link-row:focus-visible { outline-offset: -3px; }
+.device, .identity { min-width: 0; }
+.device { gap: 11px; }
+.avatar { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 10px; background: #eef2f5; color: #687d88; flex: none; }
+.avatar.live { background: #e9f6f2; color: var(--teal); }
+.avatar svg { width: 19px; height: 19px; }
+strong, small { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+strong { display: block; font-size: 14px; font-weight: 620; }
+small { color: var(--muted); font-size: 11px; gap: 5px; }
+i { width: 6px; height: 6px; border-radius: 50%; flex: none; background: #8c9ba9; }
+i.live { background: #15a17a; }
+.route { justify-self: start; border-radius: 6px; font-size: 12px; padding: 3px 8px; background: #eef2f5; color: #526875; white-space: nowrap; font-weight: 550; }
+.direct_ipv4, .direct_ipv6 { color: #036b53; background: #e2f6ee; }
+.direct_ipv6 { color: #09677e; background: #ddf4fb; }
+.peer_relay { color: #6342a9; background: #f0eaff; }
+.derp { color: #93530b; background: #fff2d8; }
+.speed { white-space: nowrap; gap: 3px; font-size: 12px; }
+.up svg { color: #276ec7; }
+.down svg { color: #088663; }
+.speed svg { width: 13px; height: 13px; stroke-width: 2.3; }
+.link-row .speed svg { display: none; }
+.last, .muted, .expand { color: var(--muted); font-size: 12px; }
+.expand { width: 15px; height: 15px; }
+.link-row[aria-expanded=true] .expand { transform: rotate(180deg); }
+.inspection { font-size: 12px; padding: 14px; background: #f7fafb; border-radius: 0 0 8px 8px; }
+h4 { overflow-wrap: anywhere; margin: 0 0 8px; font-size: 13px; }
+.facts { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; color: var(--muted); }
+.facts b { display: block; color: #254754; font-size: 13px; font-weight: 600; }
+.transfer { margin: 6px 0; gap: 16px; flex-wrap: wrap; }
+.transfer span { min-width: 82px; }
+.changes { padding-top: 10px; margin-top: 10px; border-top: 1px solid var(--stroke); }
+.changes h5 { margin: 0; font-weight: 600; font-size: 13px; }
+.changes h5 span { font-size: 12px; font-weight: 400; color: var(--muted); margin-left: 6px; }
+.changes div { margin: 5px 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.changes time { color: var(--muted); margin-right: 6px; }
+.changes svg { color: var(--muted); width: 14px; height: 14px; }
+.inspection p, .limited { font-size: 12px; }
+.empty { padding: 22px 8px; text-align: center; }
+@container (max-width: 640px) {
+  .columns { grid-template-columns: minmax(130px, 2fr) minmax(84px, 1fr) repeat(2,minmax(70px, 1fr)) 15px; gap: 6px; padding-inline: 5px; }
+  .device { gap: 7px; }
+  .last { display: none; }
+  .route { padding-inline: 6px; }
+  .facts { grid-template-columns: repeat(2, 1fr); }
+}
+@container (max-width: 478px) {
+  .caption { display: none; }
+  .columns { grid-template-columns: 1fr 1fr 15px; gap: 5px; }
+  .link-row .speed svg { display: block; }
+  .link-row .route { justify-self: end; }
+  .link-row .speed { margin-left: 0; grid-row: 2; }
+  .link-row .expand { grid-column: 3; grid-row: 1; }
+  .avatar { display: none; }
+  .pills button { padding-inline: 10px; }
+}
+</style>

@@ -2,9 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
-	"runtime"
-	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
@@ -86,49 +83,33 @@ func confirmLocal(ctx context.Context, text string) (bool, error) {
 	return (&localReview{ctx: ctx, message: text}).show(h)
 }
 
-func chooseExit(ctx context.Context, choices []exitChoice) (index int, err error) {
-	runtime.LockOSThread()
-	defer runtime.UnlockOSThread()
-	hwnd, err := activeWindow(ctx)
-	if err != nil || len(choices) == 0 || len(choices) > 128 {
+func choosePeer(ctx context.Context, choices []exitChoice, purpose string) (int, error) {
+	if len(choices) == 0 || len(choices) > 128 {
 		return -1, errControl
 	}
-	menu, _, _ := createMenu.Call()
-	if menu == 0 {
+	request := choiceRequest{accept: "下一步"}
+	switch purpose {
+	case "exit-choose":
+		request.title = "选择出口节点"
+		request.intro = "选择一台在线出口设备，下一步可以核对路由影响。"
+	case "monitor-probe":
+		request.title = "选择测量对端"
+		request.intro = "选择一台在线设备，下一步核对延迟和探测丢包率测量。"
+	default:
 		return -1, errControl
 	}
-	defer func() {
-		if ok, _, _ := destroyMenu.Call(menu); ok == 0 {
-			err = errors.Join(err, errControl)
-		}
-	}()
-	for i, c := range choices {
-		if !deviceLabel.MatchString(c.label) {
+	for _, v := range choices {
+		if !safeShortName(v.label) {
 			return -1, errControl
 		}
-		name, err := windows.UTF16PtrFromString(c.label)
-		if err != nil {
-			return -1, errControl
-		}
-		if ok, _, _ := appendMenu.Call(menu, 0, uintptr(i+1), uintptr(unsafe.Pointer(name))); ok == 0 {
-			return -1, errControl
-		}
+		request.items = append(request.items, choiceItem{title: v.label, note: "在线"})
 	}
-	var p point
-	if ok, _, _ := getCursor.Call(uintptr(unsafe.Pointer(&p))); ok == 0 || ctx.Err() != nil {
-		return -1, errControl
-	}
-	// Return only a one-based menu index. Do not dispatch WM_COMMAND.
-	selected, _, _ := trackMenu.Call(menu, 0x182, uintptr(p.X), uintptr(p.Y), 0, uintptr(hwnd), 0)
-	if selected == 0 {
-		return -1, nil
-	}
-	if selected > uintptr(len(choices)) || ctx.Err() != nil {
-		return -1, errControl
-	}
-	return int(selected) - 1, nil
+	return chooseLocal(ctx, request)
 }
 
 func newDesktop() *Desktop {
-	return &Desktop{monitor: &desktopMonitor{start: installedMonitor, configure: promptEnrollment, compare: compareEnrollment}, actions: &localActions{read: readManaged, confirm: confirmLocal, choose: chooseExit, devices: showDevices}}
+	return &Desktop{
+		monitor: &desktopMonitor{start: installedMonitor, configure: promptEnrollment, compare: compareEnrollment},
+		actions: &localActions{read: readManaged, confirm: confirmLocal, choose: choosePeer, devices: showDevices, tools: nativeTools()},
+	}
 }

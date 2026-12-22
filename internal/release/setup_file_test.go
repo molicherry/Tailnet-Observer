@@ -106,6 +106,49 @@ func TestSingleSetupExactContent(t *testing.T) {
 	}
 }
 
+type brokenSetupRead struct {
+	r      io.ReaderAt
+	failAt int64
+}
+
+func (f brokenSetupRead) ReadAt(p []byte, off int64) (int, error) {
+	if off == f.failAt {
+		return 0, errors.New("private read failure")
+	}
+	return f.r.ReadAt(p, off)
+}
+
+func TestSetupFailureCategories(t *testing.T) {
+	dir, key, body := setupFixture(t, Target{WindowsSetup, "amd64"}, SingleSetupRecord)
+	var out bytes.Buffer
+	if err := PackSetup(t.Context(), dir, key, &out); err != nil {
+		t.Fatal(err)
+	}
+	image := out.Bytes()
+	size := int64(len(image))
+	changed := bytes.Clone(image)
+	changed[0] ^= 1
+	for _, tc := range []struct {
+		name string
+		src  io.ReaderAt
+		size int64
+		want error
+	}{
+		{"signing input", bytes.NewReader(body), int64(len(body)), ErrSetupMetadata},
+		{"truncated", bytes.NewReader(image), size - 1, ErrSetupMetadata},
+		{"trailer unreadable", brokenSetupRead{bytes.NewReader(image), size - trailerLimit}, size, ErrSetupRead},
+		{"image unreadable", brokenSetupRead{bytes.NewReader(image), 0}, size, ErrSetupRead},
+		{"digest mismatch", bytes.NewReader(changed), size, ErrInvalid},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := VerifySetupFile(t.Context(), tc.src, tc.size, key)
+			if !errors.Is(err, ErrInvalid) || err != tc.want {
+				t.Fatalf("wrong failure classification: %v", err)
+			}
+		})
+	}
+}
+
 func TestSingleSetupRejectsOtherRolesAndLegacy(t *testing.T) {
 	for _, tc := range []struct {
 		target Target

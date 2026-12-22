@@ -69,4 +69,6 @@
 - [0056-private-settings-and-client.md](0056-private-settings-and-client.md) — 私网设置、质量统计与 Full 统一入口
 - [0057-linux-observer-client.md](0057-linux-observer-client.md) — Linux Full 统一客户端与同机保留配置
 - [0058-overview-and-local-ui.md](0058-overview-and-local-ui.md) — 全网概览与 Windows 本机交互
-- [0059-windows-client-extensions.md](0059-windows-client-extensions.md) — Windows 文件收发、共享、账号、会话和 SSH 的后续评估（提议中）
+- [0059-windows-client-extensions.md](0059-windows-client-extensions.md) — Windows 本机文件、账号和会话的评估（部分由 ADR-0061 采纳）
+- [0060-windows-setup-launch.md](0060-windows-setup-launch.md) — Windows 单文件安装器启动诊断
+- [0061-windows-connections-and-sharing.md](0061-windows-connections-and-sharing.md) — Windows 本机链路、测量与文件及账号操作

@@ -150,7 +150,7 @@ func publishDesktop(ctx context.Context, dir string, files fs.FS) error {
 		}
 		return updateDesktop(ctx, dir, files)
 	case "missing":
-		for _, revision := range []string{"21h", "22b"} {
+		for _, revision := range archiveRevisions() {
 			archive := dir + ".previous-" + revision
 			switch windowsfull.TrialLocation(ctx, archive, true) {
 			case "missing":

@@ -142,9 +142,15 @@ func (d *Desktop) keepMenu(ctx context.Context) {
 	defer tick.Stop()
 	for ctx.Err() == nil {
 		view := d.tray.Load()
-		if (view == nil || time.Since(view.at) >= 30*time.Second) && d.actions != nil {
+		session := d.sharing.Load()
+		if (view == nil || time.Since(view.at) >= 30*time.Second || session != nil) && d.actions != nil {
 			read, cancel := context.WithTimeout(ctx, 7*time.Second)
 			s, _, err := d.actions.read(read)
+			// The WebView does not poll while hidden. Fail closed only for
+			// the session observed before this read, never a replacement.
+			if session != nil && (err != nil || read.Err() != nil || !session.belongs(s)) {
+				session.cancel()
+			}
 			if err == nil && read.Err() == nil {
 				d.tray.CompareAndSwap(view, &trayView{time.Now(), s.state, s.view()})
 			} else {

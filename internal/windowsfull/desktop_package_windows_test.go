@@ -6,7 +6,7 @@ import (
 )
 
 func TestDesktopReleaseMatchesWholeInventory(t *testing.T) {
-	for revision, files := range map[string]map[string]string{"21h": Desktop21h(), "22b": Desktop22b()} {
+	for revision, files := range map[string]map[string]string{"21h": Desktop21h(), "22b": Desktop22b(), "22d": Desktop22d()} {
 		got, err := desktopRelease(files)
 		if err != nil || got != revision || len(files) != len(DesktopFiles()) {
 			t.Fatal("unrecognized desktop release", revision)
@@ -24,10 +24,17 @@ func TestDesktopReleaseMatchesWholeInventory(t *testing.T) {
 		}
 	}
 	for _, name := range []string{desktopName, monitorName, "BUILD.txt"} {
-		mixed := Desktop22b()
-		mixed[name] = Desktop21h()[name]
-		if _, err := desktopRelease(mixed); err == nil {
-			t.Fatal("accepted mixed releases", name)
+		for _, a := range []map[string]string{Desktop21h(), Desktop22b(), Desktop22d()} {
+			for _, b := range []map[string]string{Desktop21h(), Desktop22b(), Desktop22d()} {
+				if maps.Equal(a, b) {
+					continue
+				}
+				mixed := maps.Clone(a)
+				mixed[name] = b[name]
+				if _, err := desktopRelease(mixed); err == nil {
+					t.Fatal("accepted mixed releases", name)
+				}
+			}
 		}
 	}
 }

@@ -59,7 +59,7 @@ func (a localOnly) RoundTrip(r *http.Request) (*http.Response, error) {
 		return nil, errControl
 	}
 	switch r.Method + " " + u.RequestURI() {
-	case "GET /localapi/v0/status", "GET /localapi/v0/prefs", "GET /localapi/v0/profiles/current",
+	case "GET /localapi/v0/status", "GET /localapi/v0/prefs", "GET /localapi/v0/profiles/current", "GET /localapi/v0/observer/full",
 		"GET /localapi/v0/watch-ipn-bus?mask=0", "POST /localapi/v0/login-interactive", "POST /localapi/v0/logout", "PATCH /localapi/v0/prefs":
 	default:
 		return nil, errControl
@@ -164,11 +164,15 @@ func (lc localCore) snapshot(ctx context.Context, sid string, now time.Time) (co
 	if (n.State == "Running" || n.State == "Stopped") && !st.HaveNodeKey {
 		return s, errControl
 	}
-	s = controlState{profile: ref.ID, node: ref.NodeID, state: n.State, prefs: settings(prefs)}
+	s = controlState{profile: ref.ID, node: ref.NodeID, state: n.State, prefs: settings(prefs), user: ref.LocalUserID}
 	if n.State == "Running" && n.Peers != nil {
+		if st.Self.UserID != 0 && (st.Self.Tags == nil || st.Self.Tags.Len() == 0) && !st.Self.ShareeNode && st.Self.AltSharerUserID == 0 {
+			s.owner = st.Self.UserID
+		}
 		s.exits = exitOptions(st, now)
 		s.peers = nativeOptions(st, now, false)
 		s.devices = deviceLines(st, now)
+		s.links = statusLinks(st, n, now)
 	}
 	return s, nil
 }
@@ -209,7 +213,7 @@ func nativeOptions(st *ipnstate.Status, now time.Time, exits bool) []exitChoice 
 		if name == "" {
 			name = p.HostName
 		}
-		if !deviceLabel.MatchString(name) {
+		if !safeShortName(name) {
 			continue
 		}
 		name = strings.ToLower(name)

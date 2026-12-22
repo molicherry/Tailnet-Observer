@@ -9,6 +9,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/molicherry/Tailnet-Observer/internal/lite"
 	"github.com/molicherry/Tailnet-Observer/internal/windowsfull"
 	"github.com/molicherry/Tailnet-Observer/pkg/protocol"
 	"tailscale.com/client/local"
@@ -45,12 +46,15 @@ func desktopDestination(ctx context.Context, lc localIdentity, src liveNode, inp
 	return target, nil
 }
 
-func desktopWriter(ctx context.Context, store desktopStore, lc *local.Client, instance windowsfull.Installation, hello windowsfull.MonitorHello, input windowsfull.MonitorTarget, notify func(string)) (err error) {
+func desktopWriter(ctx context.Context, store desktopStore, lc *local.Client, instance windowsfull.Installation, hello windowsfull.MonitorHello, input windowsfull.MonitorTarget, notify func(string), samples chan<- lite.EchoSample) (err error) {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
 	focus := input.Focus
-	input.Focus = ""
+	if input.EchoResults != (samples != nil) || input.EchoResults && focus == "" {
+		return errProfile
+	}
+	input.Focus, input.EchoResults = "", false
 	configure := input != (windowsfull.MonitorTarget{})
 	if focus != "" && configure {
 		return errProfile
@@ -127,7 +131,10 @@ func desktopWriter(ctx context.Context, store desktopStore, lc *local.Client, in
 		// the user happened to pick that device in the native menu.
 		focus = eligibleDesktopFocus(focus, saved, notify)
 		cancel()
-		return runWriter(ctx, choice.root, lc, saved, "", false, withApplication(saved.AgentID), echoTarget{peer: focus})
+		if focus == "" {
+			samples = nil
+		}
+		return runWriter(ctx, choice.root, lc, saved, "", false, withApplication(saved.AgentID), echoTarget{peer: focus, samples: samples})
 	}
 	target, err := desktopDestination(check, lc, src, input)
 	if err != nil {

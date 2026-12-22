@@ -29,6 +29,7 @@ type localReview struct {
 	skin          dialogSkin
 	message       string
 	request, node string
+	detail        *localShare
 	lines         []reviewLine
 }
 type reviewLine struct {
@@ -42,6 +43,10 @@ func (d *localReview) template() []uint16 {
 	if d.request != "" {
 		b.heading("核对采集申请", "请在接收端的「采集器」页比对以下两项")
 		b.item(nativeLabel, reviewBody, drawLabel, "申请 ID  "+d.request+"\r\n节点 ID  "+d.node+"\r\n两项完全一致再批准。关闭后仍会等待审批。")
+		b.item(nativeButton, 2, drawButton, "关闭")
+	} else if d.detail != nil {
+		b.heading("共享详情", "查看此台电脑的共享设置。关闭不会改变访问权限。")
+		b.item(nativeLabel, reviewBody, drawLabel, d.detail.name+"\r\n"+d.detail.path)
 		b.item(nativeButton, 2, drawButton, "关闭")
 	} else {
 		b.heading("确认本机操作", "请先核对这项更改对当前连接的影响")
@@ -98,6 +103,14 @@ func (d *localReview) layout() bool {
 	d.lines = nil
 	y := 13
 	switch {
+	case d.detail != nil:
+		if !d.wrap(dc, d.detail.name, true, &y) || !d.wrap(dc, d.detail.path, false, &y) {
+			return false
+		}
+		y += 10
+		if !d.wrap(dc, "其他设备能否访问，还取决于本机文件服务和网络策略。", false, &y) {
+			return false
+		}
 	case d.request != "":
 		for _, field := range []struct{ label, value string }{{"申请 ID", d.request}, {"节点 ID", d.node}} {
 			if !d.wrap(dc, field.label, true, &y) || !d.wrap(dc, field.value, false, &y) {
@@ -131,7 +144,7 @@ func (d *localReview) layout() bool {
 	}
 	s.header(width)
 	s.place(reviewBody, 24, 84, width-48, panel)
-	if d.request == "" {
+	if d.request == "" && d.detail == nil {
 		s.place(2, width-252, panel+101, 100, 42)
 		s.place(reviewAccept, width-144, panel+101, 120, 42)
 	} else {
@@ -145,7 +158,7 @@ func (d *localReview) draw(v drawItem) bool {
 	switch v.id {
 	case reviewBody:
 		paper := s.soft
-		if d.request == "" {
+		if d.request == "" && d.detail == nil {
 			paper = s.warning
 		}
 		s.box(v.dc, v.rect, 10, paper, paper)
@@ -153,7 +166,7 @@ func (d *localReview) draw(v drawItem) bool {
 			face, ink := s.regular, s.ink
 			if line.title {
 				face, ink = s.bold, s.teal
-				if d.request == "" {
+				if d.request == "" && d.detail == nil {
 					ink = s.amber
 				}
 			}
@@ -162,7 +175,7 @@ func (d *localReview) draw(v drawItem) bool {
 			s.line(v.dc, r, face, ink, line.text, false)
 		}
 	case reviewAccept, 2:
-		s.button(v, enrollmentText(s.hwnd, uintptr(v.id)), v.id == reviewAccept || d.request != "")
+		s.button(v, enrollmentText(s.hwnd, uintptr(v.id)), v.id == reviewAccept || d.request != "" || d.detail != nil)
 	default:
 		return false
 	}
@@ -170,7 +183,7 @@ func (d *localReview) draw(v drawItem) bool {
 }
 
 func (d *localReview) accepts(hwnd, w, l, foreground uintptr) bool {
-	return d.request == "" && d.ctx.Err() == nil && hwnd != 0 && hwnd == d.skin.hwnd &&
+	return d.request == "" && d.detail == nil && d.ctx.Err() == nil && hwnd != 0 && hwnd == d.skin.hwnd &&
 		foreground == hwnd && w == reviewAccept && l != 0 && l == child(hwnd, reviewAccept)
 }
 

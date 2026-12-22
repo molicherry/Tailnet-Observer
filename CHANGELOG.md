@@ -11,13 +11,17 @@ Format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Full clients and private dashboard
 
+- The [private overview](docs/adr/0058-overview-and-local-ui.md) combines observations from all collectors and keeps per-collector views available separately. Select a topology node to see its connections, then open details from its card.
+- [Windows Full](docs/adr/0061-windows-connections-and-sharing.md) shows active and recent peers, observed path changes, traffic rates and optional ICMP results. The sidebar collapses and automatic updates preserve focus and expanded rows. The new searchable measurement picker distinguishes cancellation from errors.
+- Windows Full adds personal Taildrop transfers, session-based Taildrive sharing and switching between accounts already signed in by the same Windows user. Switching stops this client's collection and shares. Live cross-device acceptance is still pending.
+- The [single-file installer](docs/adr/0060-windows-setup-launch.md) explains startup verification failures and supports updating recognized desktop builds on an existing Full installation without migrating the VPN again.
 - New and migrated systems use the same Observer client per platform. Windows gains tray actions and a reversible sign-in shortcut. Linux adds a local CLI, GTK 3 controls and a same-device handoff trial for compatible 1.106.4 installations.
 - Added a clickable network preview, node cards that retain the filter, Chinese and English display preferences, themes, refresh options, private reporting intervals and viewer accounts. Back up the private Web database before upgrading from v1 to v2. The public origin keeps its separate v1 database.
 - Added encrypted traffic deltas by direction, optional local Full echo measurements, and server-side timeout ratios, RTT percentiles and jitter. Missing or ineligible measurements do not count as losses. See [ADR-0056](docs/adr/0056-private-settings-and-client.md) and [ADR-0057](docs/adr/0057-linux-observer-client.md).
 
 ### Fixed
 
-- [Network topology](docs/adr/0050-private-network-topology.md) now opens node details on click or Enter. Each visible collector has its own observations and history links. Shift-click or Space filters the graph by node. Dragging the graph no longer opens a node.
+- [Network topology](docs/adr/0050-private-network-topology.md) keeps each collector's observations and history links separate. Dragging the graph no longer opens a node.
 - [Windows Full setup](docs/adr/0051-windows-setup-steps.md) now waits for a choice on the installation method page, including after returning from diagnostics. Merely moving focus to a radio button could select a method and enable Next.
 - [Windows Full setup and recovery](docs/adr/0054-windows-stock-revision.md) now recognize the verified x64 Tailscale service reporting `1.106.6-1`. If setup previously prepared a supported kit without starting a trial, it can update the idle recovery service with separate consent. This step keeps Tailscale running and preserves both sets of files.
 - [Windows Full setup](deploy/full/WINDOWS-MIGRATION.md#只读诊断窗口) combines installation and diagnostics in one executable. The wizard distinguishes a service revision such as `1.106.6-1` from an identity failure and lets users copy redacted findings from all three pages. The installer includes its signed manifest, build record and licenses. Existing recovery programs keep their original compatibility limits.

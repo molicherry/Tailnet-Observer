@@ -22,6 +22,7 @@ import (
 type MonitorView struct {
 	CanProbe      bool       `json:"canProbe,omitempty"`
 	Probing       bool       `json:"probing,omitempty"`
+	Samples       []EchoView `json:"samples,omitempty"`
 	ProbeExcluded bool       `json:"probeExcluded,omitempty"`
 	CanPassive    bool       `json:"canPassive,omitempty"`
 	Configure     bool       `json:"configure,omitempty"`
@@ -35,7 +36,9 @@ type MonitorView struct {
 }
 
 type monitorChild struct {
+	echo        echoWindow
 	probing     bool
+	focus       string
 	cancel      context.CancelFunc
 	done        chan struct{}
 	owner       controlState
@@ -56,7 +59,7 @@ type desktopMonitor struct {
 }
 
 func sameOwner(s, t controlState) bool {
-	return s.node != "" && s.profile != "" && s.service == t.service && s.profile == t.profile && s.node == t.node
+	return s.node != "" && s.profile != "" && s.service == t.service && s.profile == t.profile && s.node == t.node && s.user == t.user
 }
 
 // Called only by Inspect while the view is exclusively owned. Stopping
@@ -92,6 +95,9 @@ func (d *Desktop) monitorView() *MonitorView {
 				(v.State == "running" || v.State == "delayed" || v.State == "gap") {
 				v.CanProbe = !v.Probing && len(d.last.state.peers) > 0
 				v.CanPassive = v.Probing
+				if v.Probing {
+					v.Samples = m.child.echo.snapshot(time.Now().UTC())
+				}
 			}
 			d.last.canProbe, d.last.canPassive = v.CanProbe, v.CanPassive
 		}
@@ -124,6 +130,9 @@ func (m *desktopMonitor) event(child *monitorChild, b byte) bool {
 		child.application[child.received-1] = b
 		child.received++
 		return true
+	}
+	if child.echo.pos != 0 || b == windowsfull.MonitorEcho {
+		return child.probing && child.focus != "" && child.echo.accept(b, v, time.Now().UTC())
 	}
 	preflight := v.State == "starting" || v.State == "waiting"
 	v.Retrying = false
@@ -209,8 +218,8 @@ func (m *desktopMonitor) launch(parent context.Context, s controlState, target w
 		return false
 	}
 	ctx, cancel := context.WithCancel(parent)
-	m.lastOwner = controlState{node: s.node, profile: s.profile, service: s.service}
-	child := &monitorChild{cancel: cancel, done: make(chan struct{}), owner: m.lastOwner, probing: target.Focus != ""}
+	m.lastOwner = controlState{node: s.node, profile: s.profile, service: s.service, user: s.user}
+	child := &monitorChild{cancel: cancel, done: make(chan struct{}), owner: m.lastOwner, probing: target.Focus != "", focus: target.Focus}
 	m.child = child
 	m.status = MonitorView{State: "starting", Registration: "unknown"}
 	go func() {
@@ -370,24 +379,33 @@ func (d *Desktop) changeProbe(ctx context.Context, o *observation, action string
 	var choice exitChoice
 	var target windowsfull.MonitorTarget
 	if adding {
-		idx, err := d.actions.choose(ctx, o.state.peers)
+		idx, err := d.actions.choose(ctx, o.state.peers, action)
 		if err != nil {
-			return "unavailable"
+			return "probe-picker"
+		}
+		if idx == -1 {
+			return "probe-skipped"
 		}
 		if idx < 0 || idx >= len(o.state.peers) {
-			return "cancelled"
+			return "probe-picker"
 		}
 		choice = o.state.peers[idx]
 		target.Focus = string(choice.id)
-		if !target.Valid() || choice.id == o.state.node || !deviceLabel.MatchString(choice.label) {
+		if !target.Valid() || choice.id == o.state.node || !safeShortName(choice.label) {
 			return "unavailable"
 		}
 	}
 	ok, err := d.actions.confirm(ctx, prompt(action, choice.label))
 	if err != nil {
-		return "unavailable"
+		if !adding {
+			return "tool-window"
+		}
+		return "probe-review"
 	}
 	if !ok {
+		if adding {
+			return "probe-skipped"
+		}
 		return "cancelled"
 	}
 	valid := func() bool {
@@ -462,6 +480,7 @@ func installedMonitor(ctx context.Context, state controlState, target windowsful
 	cmd := exec.CommandContext(live, path, "full-run", "--desktop")
 	cmd.Dir = filepath.Dir(path)
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NO_WINDOW}
+	target.EchoResults = target.Focus != ""
 	return followMonitor(cmd, binding, target, eventWriter{report, cancel})
 }
 
@@ -499,7 +518,10 @@ func followMonitor(cmd *exec.Cmd, binding windowsfull.MonitorHello, target windo
 }
 
 func (d *Desktop) withoutService(message string) (Overview, error) {
+	d.stopSharing()
+	d.tray.Store(nil)
 	d.last = nil
+	d.previous = nil
 	if v := d.monitorView(); v != nil && (v.Action == "monitor-stop" || v.State == "stopping") {
 		return Overview{
 			At: time.Now().UTC(), Service: windowsfull.ServiceSnapshot{State: "unknown", Location: "unknown", Startup: "unknown"},

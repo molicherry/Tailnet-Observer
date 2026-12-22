@@ -22,9 +22,9 @@ func TestTrayOnlyOffersRecentVerifiedActions(t *testing.T) {
 		age  time.Duration
 		have bool
 	}{{0, true}, {observationLifetime + time.Second, false}} {
-		d.tray.Store(&trayView{time.Now().Add(-test.age), "Running", &ControlView{Actions: []string{"disconnect", "exit-choose", "devices", "untrusted"}}})
+		d.tray.Store(&trayView{time.Now().Add(-test.age), "Running", &ControlView{Actions: []string{"disconnect", "exit-choose", "devices", "account-switch", "untrusted"}}})
 		menu := d.trayItems()
-		for _, action := range []trayAction{trayDisconnect, trayDevices, trayChooseExit} {
+		for _, action := range []trayAction{trayDisconnect, trayDevices, trayChooseExit, trayAccountSwitch} {
 			if (chosenMenuItem(menu, uintptr(action)) == action) != test.have {
 				t.Fatal("stale or absent tray action")
 			}
@@ -34,7 +34,7 @@ func TestTrayOnlyOffersRecentVerifiedActions(t *testing.T) {
 				t.Fatal("invalid tray selection")
 			}
 		}
-		for _, a := range []trayAction{traySettings, trayMonitor, trayVersions} {
+		for _, a := range []trayAction{traySettings, trayMonitor, trayVersions, trayConnections, trayFiles} {
 			if chosenMenuItem(menu, uintptr(a)) != a || trayDestination(a) == "" {
 				t.Fatal("missing navigation")
 			}

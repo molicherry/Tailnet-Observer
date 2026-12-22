@@ -31,6 +31,9 @@ const (
 	trayChooseExit
 	trayClearExit
 	trayLogout
+	trayConnections
+	trayFiles
+	trayAccountSwitch
 )
 
 const (

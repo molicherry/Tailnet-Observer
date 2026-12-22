@@ -11,13 +11,17 @@
 
 ### Full 客户端与私网面板
 
+- [私网首页](../adr/0058-overview-and-local-ui.md)汇总所有采集器的观测，另设单机概览。选中拓扑节点即可查看连接，再从卡片进入详情。
+- [Windows Full](../adr/0061-windows-connections-and-sharing.md) 展示活跃及近期对端、已观测的路径变化、收发速率与可选的 ICMP 结果。侧栏可以折叠，自动刷新保留焦点与展开项。测量对端选择窗支持搜索，分别提示取消与错误。
+- Windows Full 新增个人设备间的 Taildrop 文件收发、当前会话内的 Taildrive 目录共享，以及同一 Windows 用户已登录账号之间的切换。切换时停止本窗口的采集和共享。跨设备实网验收仍待完成。
+- [单文件安装向导](../adr/0060-windows-setup-launch.md)会说明启动核验失败的原因。已安装 Full 的设备可更新受支持的旧版桌面组件，无须重新迁移 VPN。
 - 各平台新装与迁移统一使用 Observer 客户端。Windows 增加托盘操作与可撤销的登录启动项。Linux 提供命令行与 GTK 3 桌面，兼容的 1.106.4 安装可试用同机保留身份。
 - 增加可点击的全网预览、保留筛选的节点卡片、中英界面、主题、刷新周期、私网上报周期与只读账号。私网 Web 账户库由 v1 升至 v2，更新前务必备份。独立公网库保持 v1。
 - 增加分方向的加密收发增量、Full 本地可选回显、服务端超时比例、RTT 分位数和抖动。无样本和不可用请求不计入丢包。见 [ADR-0056](../adr/0056-private-settings-and-client.md) 与 [ADR-0057](../adr/0057-linux-observer-client.md)。
 
 ### 修复（Fixed）
 
-- [全网拓扑](../adr/0050-private-network-topology.md)支持单击节点或按 Enter 进入详情，按采集器分别查看观测与历史。按住 Shift 单击或按空格可筛选相关方向。拖动画面不会打开节点。
+- [全网拓扑](../adr/0050-private-network-topology.md)按采集器分别展示观测和历史链接。拖动画面不会打开节点。
 - [Windows Full 安装向导](../adr/0051-windows-setup-steps.md)首次进入安装方式页或从诊断返回时，等待用户自己选择。修复原生单选框接收焦点时可能自动选中并启用「下一步」的问题。
 - [Windows Full 安装和恢复](../adr/0054-windows-stock-revision.md)支持已核实的 x64 原版 `1.106.6-1` 构建。仅有受支持的准备组件、没有迁移记录时，向导可在单独确认后更新空闲恢复服务。此步骤保持 Tailscale 运行并保留新旧程序。
 - [Windows Full 安装向导](../../deploy/full/WINDOWS-MIGRATION.md#只读诊断窗口)把安装和诊断合并到同一个 EXE。三个页面均可查看并复制脱敏结果，单独说明 `1.106.6-1` 等额外构建修订号和身份核对失败。安装程序自带签名清单、构建记录与许可说明，旧恢复程序的兼容范围保持不变。

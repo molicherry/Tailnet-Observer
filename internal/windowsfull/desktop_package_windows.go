@@ -96,12 +96,24 @@ func Desktop22b() map[string]string {
 	return files
 }
 
+// Desktop22d is the signed single-file delivery, not the unsigned 22c
+// input. Only this exact ten-file set can be archived as 22d.
+func Desktop22d() map[string]string {
+	files := Desktop22b()
+	files[desktopName] = "100d1c0ff2fb3f6df45e161dd809d6ff4ed9060295255ff30e133ba2f9d42ea3"
+	files[monitorName] = "6161d1a15c81357c250d80d606f4475494690ec9a039caaf6625376dd0574567"
+	files["BUILD.txt"] = "cf9a4055b11ee47d97006ee87ad01f511289831e0aef5deae69e88f910c1251b"
+	return files
+}
+
 func desktopRelease(files map[string]string) (string, error) {
 	switch {
 	case maps.Equal(files, Desktop21h()):
 		return "21h", nil
 	case maps.Equal(files, Desktop22b()):
 		return "22b", nil
+	case maps.Equal(files, Desktop22d()):
+		return "22d", nil
 	default:
 		return "", errTrial
 	}

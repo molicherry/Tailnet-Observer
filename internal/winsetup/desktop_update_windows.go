@@ -8,11 +8,14 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/molicherry/Tailnet-Observer/internal/windowsfull"
 	"golang.org/x/sys/windows"
 )
+
+func archiveRevisions() []string { return []string{"21h", "22b", "22d"} }
 
 func previousDesktop(ctx context.Context, dir string) (string, error) {
 	var lock windowsfull.TrialLock
@@ -43,7 +46,7 @@ func idleDesktop(dir string) error {
 // after the first rename, the next run verifies the archive before resuming.
 // Neither installed directory is ever recursively removed.
 func exchangeDesktop(ctx context.Context, src, live, revision string, validate func(context.Context, string, bool) error) (err error) {
-	if (revision != "21h" && revision != "22b") || filepath.Clean(live) != live || !filepath.IsAbs(live) || filepath.Base(live) != windowsfull.DesktopDirectory ||
+	if !slices.Contains(archiveRevisions(), revision) || filepath.Clean(live) != live || !filepath.IsAbs(live) || filepath.Base(live) != windowsfull.DesktopDirectory ||
 		filepath.Dir(filepath.Dir(src)) != filepath.Dir(live) || filepath.Base(src) != "Desktop" || ctx.Err() != nil {
 		return errDesktop
 	}

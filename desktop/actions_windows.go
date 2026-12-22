@@ -25,6 +25,7 @@ type ControlView struct {
 	ExitLAN     bool     `json:"exitLAN"`
 	UsingExit   bool     `json:"usingExit"`
 	Advertising bool     `json:"advertising"`
+	Sharing     int      `json:"sharing,omitempty"`
 }
 
 type exitChoice struct {
@@ -55,6 +56,10 @@ type controlState struct {
 	exits   []exitChoice
 	peers   []exitChoice // native menus only
 	devices []deviceLine
+	user    ipn.WindowsUserID
+	owner   tailcfg.UserID
+	links   *linkSample
+	sharing int
 }
 
 type observation struct {
@@ -73,9 +78,10 @@ type observation struct {
 // Prompts are implemented by native Windows code. Never accept prompt text,
 // a URL, a node identifier or arbitrary preferences from a WebView.
 type localActions struct {
+	tools   *localTools
 	read    func(context.Context) (controlState, controlAPI, error)
 	confirm func(context.Context, string) (bool, error)
-	choose  func(context.Context, []exitChoice) (int, error)
+	choose  func(context.Context, []exitChoice, string) (int, error)
 	devices func(context.Context, []deviceLine) error
 }
 
@@ -92,7 +98,7 @@ func (p preferenceState) same(o preferenceState) bool {
 }
 
 func (s controlState) same(o controlState) bool {
-	return s.service == o.service && s.profile == o.profile && s.node == o.node && s.state == o.state &&
+	return s.service == o.service && s.owner == o.owner && s.user == o.user && s.profile == o.profile && s.node == o.node && s.state == o.state &&
 		s.prefs.same(o.prefs) && slices.Equal(s.exits, o.exits)
 }
 
@@ -127,6 +133,19 @@ func (s controlState) view() *ControlView {
 		return nil
 	}
 	v.Actions = append(v.Actions, "logout", onOff("dns", p.dns), onOff("routes", p.routes), onOff("shields", p.shields), onOff("unattended", p.unattended))
+	if s.user != "" && safeProfileID(s.profile) {
+		v.Actions = append(v.Actions, "account-switch")
+		if s.state == "Running" {
+			v.Actions = append(v.Actions, "drive-list", "drive-share", "drive-unshare", "drive-start")
+			if s.sharing > 0 {
+				v.Sharing = s.sharing
+				v.Actions = append(v.Actions, "drive-stop")
+			}
+			if s.owner != 0 {
+				v.Actions = append(v.Actions, "file-send", "file-receive")
+			}
+		}
+	}
 	if s.state == "Running" && len(s.devices) > 0 {
 		v.Actions = append(v.Actions, "devices")
 	}
@@ -206,12 +225,26 @@ func (d *Desktop) preview(ctx context.Context, network Network) *ControlView {
 	if d.actions == nil {
 		return nil
 	}
-	s, _, err := d.actions.read(ctx)
+	s, api, err := d.actions.read(ctx)
 	if err != nil || s.state != network.State || ctx.Err() != nil {
 		return nil
 	}
+	if session := d.sharing.Load(); session != nil {
+		if !session.belongs(s) {
+			if !d.stopSharing() {
+				return nil
+			}
+		} else {
+			s.sharing = session.count()
+		}
+	}
 	v := s.view()
 	if v != nil {
+		if s.links != nil {
+			if lc, ok := api.(localCore); ok && !lc.completeLinks(ctx, &s) {
+				return nil
+			}
+		}
 		v.Revision = rand.Text()
 		d.last = &observation{revision: v.Revision, at: time.Now(), state: s}
 	}
@@ -222,7 +255,11 @@ func (d *Desktop) preview(ctx context.Context, network Network) *ControlView {
 // authority to control the service: the native prompt and SCM/IPC checks
 // are mandatory even when a caller knows the current revision.
 func (d *Desktop) Control(action, revision string) string {
-	ctx, finish, err := d.begin(2 * time.Minute)
+	timeout := 2 * time.Minute
+	if action == "file-send" || action == "file-receive" {
+		timeout = 15 * time.Minute
+	}
+	ctx, finish, err := d.begin(timeout)
 	if err != nil {
 		return "unavailable"
 	}
@@ -240,6 +277,10 @@ func (d *Desktop) Control(action, revision string) string {
 	if v == nil || !slices.Contains(v.Actions, action) {
 		return "unavailable"
 	}
+	switch action {
+	case "account-switch", "file-send", "file-receive", "drive-list", "drive-share", "drive-unshare", "drive-start", "drive-stop":
+		return d.runTool(ctx, selection, action)
+	}
 	if action == "devices" {
 		check, stop := context.WithTimeout(ctx, 8*time.Second)
 		fresh, api, err := d.actions.read(check)
@@ -254,7 +295,10 @@ func (d *Desktop) Control(action, revision string) string {
 	}
 	var exit exitChoice
 	if action == "exit-choose" {
-		idx, err := d.actions.choose(ctx, selection.state.exits)
+		if d.actions.choose == nil {
+			return "unavailable"
+		}
+		idx, err := d.actions.choose(ctx, selection.state.exits, action)
 		if err != nil {
 			return "unavailable"
 		}
@@ -282,6 +326,18 @@ func (d *Desktop) Control(action, revision string) string {
 	cancel()
 	if err != nil || api == nil || !state.same(selection.state) || ctx.Err() != nil || time.Since(selection.at) > observationLifetime {
 		return "refresh"
+	}
+	if (action == "logout" || action == "disconnect") && d.sharing.Load() != nil {
+		if !d.stopSharing() {
+			return "drive-unknown"
+		}
+		check, cancel := context.WithTimeout(ctx, 8*time.Second)
+		fresh, current, readErr := d.actions.read(check)
+		cancel()
+		if readErr != nil || current == nil || !fresh.same(state) || ctx.Err() != nil || time.Since(selection.at) > observationLifetime {
+			return "refresh"
+		}
+		api = current
 	}
 	write, stop := context.WithTimeout(ctx, 20*time.Second)
 	defer stop()

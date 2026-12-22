@@ -686,3 +686,247 @@ test('versions, startup and upgrade status stay local, current and sanitized', a
   expect(clean).not.toContain('Full 开发版')
   expect(clean).not.toContain('must-never-appear')
 })
+
+const extensionSample = () => {
+  const revision = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'
+  return {
+    ...sample, tray: true, at: '2026-12-01T07:16:33Z',
+    service: { state: 'running', location: 'companion', startup: 'automatic' },
+    platform: { ...sample.platform, wintun_0_14_1_sha256: 'match', wintun_signature: 'verified_cached' },
+    network: { state: 'Running', peers: 18, active: 3, expired: 1, paths: { direct4: 1, direct6: 1, peerRelay: 0, derp: 1, unknown: 0 } },
+    versions: { desktop: 'v0.0.0-dev', base: '1.106.6', core: '1.106.6', kind: 'observer-dev' },
+    controls: { revision, dns: true, routes: true, shields: false, unattended: true, usingExit: false, advertising: false,
+      actions: ['disconnect', 'logout', 'devices', 'dns-off', 'routes-off', 'unattended-off', 'shields-on', 'account-switch',
+        'file-send', 'file-receive', 'drive-list', 'drive-start', 'drive-share', 'drive-unshare', 'drive-stop'], sharing: 1 },
+    monitor: { revision, state: 'running', action: 'monitor-stop', registration: 'approved', receipt: '2026-12-01T07:16:27Z', canProbe: true },
+    connections: { measured: true, seconds: 30, rows: [
+      { slot: 'AAAAAAAAAAAAAAAA', name: 'studio-pc', active: true, online: true, handshake: '2026-12-01T07:15:55Z', lastSend: '2026-12-01T07:16:31Z',
+        packets: { sent: 2184, received: 7825 }, changes: [{ at: '2026-12-01T07:16:12Z', from: 'derp', to: 'direct_ipv4' }],
+        path: 'direct_ipv4', bytes: { sent: 109780181, received: 81376103 }, delta: { sent: 3145728, received: 9911296 },
+        transfers: [{ path: 'direct_ipv4', bytes: { sent: 3145728, received: 9910296 } }, { path: 'derp', bytes: { sent: 0, received: 1000 } }] },
+      { slot: 'BBBBBBBBBBBBBBBB', name: 'home-nas', active: true, online: true, path: 'direct_ipv6', handshake: '2026-12-01T07:14:02Z',
+        bytes: { sent: 163527418, received: 968333237 }, delta: { sent: 15425536, received: 73577271 },
+        transfers: [{ path: 'direct_ipv6', bytes: { sent: 15425536, received: 73577271 } }] },
+      { slot: 'CCCCCCCCCCCCCCCC', name: 'travel-laptop', active: true, online: true, path: 'derp', handshake: '2026-12-01T07:13:49Z',
+        bytes: { sent: 1200092, received: 1820800 }, delta: { sent: 0, received: 0 } },
+      { slot: 'DDDDDDDDDDDDDDDD', name: 'lab-tablet', active: false, online: false, path: 'unknown', lastSend: '2026-12-01T07:04:32Z' },
+    ] },
+  }
+}
+
+const installExtension = async page => {
+  await page.addInitScript(value => {
+    window.current = value
+    window.log = []
+    window.held = false
+    window.calls = 0
+    window.go = { main: { Desktop: {
+      Inspect: async () => {
+        window.calls++
+        if (window.held) await new Promise(resolve => { window.finish = resolve })
+        return structuredClone(window.current)
+      },
+      Control: async (...args) => {
+        window.log.push(args)
+        return window.reply ?? 'probe-skipped'
+      },
+    } } }
+  }, extensionSample())
+  await page.goto('http://desktop.invalid')
+  await expect(page.locator('.link-row')).toHaveCount(4)
+}
+
+test('recent connections use measured paths, visible counters and a collapsible rail without exporting peer labels', async ({ page }) => {
+  await installExtension(page)
+  const rows = page.locator('.link-row')
+  const button = name => page.getByRole('button', { name, exact: true })
+  await expect(rows.nth(0)).toContainText('102 KiB/s')
+  await expect(rows.nth(0)).toContainText('IPv4 直连')
+  await expect(rows.nth(1)).toContainText('IPv6 直连')
+  await expect(rows.nth(2)).toContainText('DERP 中继')
+  await expect(rows.nth(2)).toContainText('0 B/s')
+  await expect(rows.nth(3)).toContainText('离线')
+  await expect(rows.nth(3)).not.toContainText('0 B/s')
+  await expect(page.locator('.paths .legend b')).toHaveText(['1', '1', '0', '0', '1'])
+  const shot = async name => {
+    if (process.env.OBSERVER_DESKTOP_PREVIEW === '1') await page.screenshot({ path: resolve('../../build/desktop-connections/' + name + '.png'), animations:'disabled' })
+  }
+  await shot('home')
+  await button('折叠侧边栏').click()
+  await expect(button('展开侧边栏')).toHaveAttribute('aria-expanded', 'false')
+  await expect(button('网络设备')).toBeVisible()
+  await rows.first().click()
+  await expect(page.locator('.transfer')).toHaveCount(2)
+  await expect(page.locator('.transfer').last()).toContainText('1000 B')
+  await expect(page.locator('.changes time')).toHaveText('15:16:12')
+  await expect(page.locator('.changes .route')).toHaveText(['DERP 中继', 'IPv4 直连'])
+  await expect(page.locator('.inspection')).toContainText('发送 2,184 包')
+  await page.locator('.inspection').scrollIntoViewIfNeeded()
+  await expect(page.locator('.inspection')).toBeInViewport({ratio:0.99})
+  await shot('expanded')
+  await button('文件与共享').click()
+  await expect(page.getByRole('region', { name: '文件与共享' })).toBeInViewport()
+  await shot('sharing')
+  await button('本机概览').click()
+  await button('展开侧边栏').click()
+  for (const [width, height] of [[730, 600], [580, 720], [360, 740], [1080, 770]]) {
+    await page.setViewportSize({ width, height })
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+    await shot('narrow-' + width)
+    if (width === 730) {
+      await button('展开侧边栏').click()
+      await expect(button('折叠侧边栏')).toBeVisible()
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+    }
+  }
+  await button('有收发').click()
+  await expect(rows).toHaveCount(2)
+  await button('活跃').click()
+  await expect(rows).toHaveCount(3)
+  await page.getByRole('textbox', { name: '搜索连接设备' }).fill('NAS')
+  await expect(rows).toHaveCount(1)
+  await expect(rows).toContainText('home-nas')
+  await button('清空搜索').click()
+  await button('全部').click()
+  const download = page.waitForEvent('download')
+  await button('导出脱敏摘要').click()
+  const report = await readFile(await (await download).path(), 'utf8')
+  expect(report).toContain('DERP 中继　1')
+  expect(report).not.toMatch(/studio-pc|home-nas|travel-laptop|lab-tablet|NaN|undefined|9911296|[A-Z]{26}/)
+  await page.evaluate(() => { window.current.connections.rows[0].name = 'private.example.invalid' })
+  await button('刷新').click()
+  await expect(rows).toHaveCount(0)
+  await expect(page.locator('body')).not.toContainText('private.example.invalid')
+})
+
+test('automatic inspection holds the expanded row, focus, brightness and scroll position without replaying a click', async ({ page }) => {
+  await page.clock.install({ time: new Date('2026-12-01T00:00:00Z') })
+  await page.clock.pauseAt(new Date('2026-12-01T00:01:00Z'))
+  await installExtension(page)
+  await page.locator('.link-row').first().click()
+  const search = page.getByRole('textbox', { name: '搜索连接设备' })
+  await search.fill('studio')
+  await page.evaluate(() => {
+    window.held = true
+    window.scrollTo(0, 110)
+    window.first = document.querySelector('.link-row')
+  })
+  const snapshot = () => page.evaluate(() => ({
+    focused: document.activeElement === document.querySelector('.search input'),
+    row: document.querySelector('.link-row') === window.first, scroll: scrollY,
+    state: [...document.querySelectorAll('main button')].map(b => [b.textContent, b.disabled, b.offsetTop, getComputedStyle(b).opacity]),
+  }))
+  const previous = await snapshot()
+  await page.clock.runFor(30100)
+  await expect.poll(() => page.evaluate(() => window.calls)).toBe(2)
+  expect(await snapshot()).toEqual(previous)
+  await page.evaluate(() => {
+    window.current.connections.rows[0].bytes.sent += 1048576
+    window.finish()
+  })
+  await expect(page.locator('.inspection')).toContainText('106 MiB')
+  expect(await snapshot()).toEqual(previous)
+  await page.clock.runFor(30000)
+  await page.getByRole('button', { name: '断开连接' }).click()
+  await expect(page.getByRole('status')).toContainText('暂未执行')
+  await page.evaluate(() => { window.current.connections.rows = []; window.finish() })
+  await expect(page.locator('.link-row')).toHaveCount(0)
+  expect(await page.evaluate(() => window.log)).toEqual([])
+})
+
+test('explicit file, share, account and measurement controls use only a local operation and the active revision', async ({ page }) => {
+  await installExtension(page)
+  const commands = [
+    ['选择测量对端', 'monitor-probe', 'probe-skipped', '继续被动采集'],
+    ['选择测量对端', 'monitor-probe', 'probe-picker', '无法打开测量设备列表'],
+    ['发送文件', 'file-send', 'drop-empty', '同账号'],
+    ['接收文件', 'file-receive', 'file-exists', '未覆盖'],
+    ['查看共享', 'drive-list', 'drive-empty', '还没有共享目录'],
+    ['新建共享', 'drive-share', 'drive-exists', '已存在'],
+    ['启动已有共享', 'drive-start', 'drive-enabled', '取决于网络策略'],
+    ['停止本窗口共享', 'drive-stop', 'drive-stopped', '仍保留'],
+    ['移除共享', 'drive-unshare', 'drive-removed', '本地文件保留'],
+    ['切换账号', 'account-switch', 'profile-busy', '未切换账号'],
+  ]
+  for (const [label, command, reply, message] of commands) {
+    await page.evaluate(v => { window.reply = v }, reply)
+    await page.getByRole('button', { name: label, exact: true }).click()
+    await expect(page.getByRole('status')).toContainText(message)
+    await expect(page.getByRole('button', { name: '刷新' })).toBeEnabled()
+    expect(await page.evaluate(() => window.log.at(-1))).toEqual([command, extensionSample().controls.revision])
+    await page.getByRole('button', { name: '关闭提示' }).click()
+  }
+  expect(await page.evaluate(() => window.log.length)).toBe(commands.length)
+})
+
+test('local echo history uses recent, scoped ICMP results and never confuses skipped checks with loss', async ({ page }) => {
+  await installExtension(page)
+  const refresh = page.getByRole('button', { name: '刷新', exact: true })
+  const results = page.getByRole('region', { name: '本机 ICMP 测量结果' })
+  await expect(results).toHaveCount(0)
+  await page.evaluate(() => {
+    window.current.connections.measuring = 'home-nas'
+    Object.assign(window.current.monitor, { probing:true, canProbe:false, canPassive:true })
+  })
+  await refresh.click()
+  await expect(page.getByText(/正在低频测量 home-nas/)).toContainText('等待本机 ICMP 结果')
+  await expect(results).toHaveCount(0)
+  await page.evaluate(() => {
+    window.current.monitor.samples = [
+      { at: '2026-12-01T06:26:05Z', outcome: 'unavailable' },
+      { at: '2026-12-01T06:31:11Z', outcome: 'canceled' },
+    ]
+  })
+  await refresh.click()
+  await expect(results).toContainText('暂无有效样本')
+  await expect(results).not.toContainText('%')
+  await page.evaluate(() => {
+    window.current.monitor.samples.push(...[15.2,16.6,0,18.2,16.3,15.3,17.1,15.8,18.4].map((ms,i) => ({
+      at:new Date(Date.parse('2026-12-01T06:36:19Z')+i*300000).toISOString(),
+      ...(ms?{outcome:'received',rttMs:ms}:{outcome:'timeout'}),
+    })))
+  })
+  await refresh.click()
+  await page.getByRole('button', { name: '监控采集', exact: true }).click()
+  await expect(results).toContainText('18.4 ms')
+  await expect(results).toContainText('11.1%')
+  await expect(results).toContainText('有效探测 9 次')
+  await expect(results).toContainText('回包 8')
+  await results.locator('summary').click()
+  await expect(results.locator('li')).toHaveCount(11)
+  await expect(results.locator('li').nth(6)).toContainText('超时')
+  await expect(results.locator('li').nth(6)).not.toContainText('ms')
+  if (process.env.OBSERVER_DESKTOP_PREVIEW === '1') await page.screenshot({ path:resolve('../../build/desktop-connections/echo.png'), animations:'disabled' })
+  for (const width of [740,570,360,1000]) {
+    await page.setViewportSize({width,height:722})
+    await expect(results.locator('summary span').first()).toBeVisible()
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  }
+  await refresh.click()
+  await expect(results.locator('li').last()).toBeVisible()
+  await page.evaluate(() => { window.current.monitor.state='paused' })
+  await refresh.click()
+  await expect(results).toHaveCount(0)
+  await expect(page.getByText(/正在低频测量/)).toHaveCount(0)
+})
+
+test('same display name keeps the appropriate expanded link across ranking changes and resets with a new owner', async ({ page }) => {
+  await installExtension(page)
+  const refresh = page.getByRole('button', { name: '刷新', exact: true })
+  await page.evaluate(() => { window.current.connections.rows[1].name = 'studio-pc' })
+  await refresh.click()
+  const rows = page.locator('.link-row')
+  await expect(rows.nth(0)).toContainText('studio-pc · 1')
+  await expect(rows.nth(1)).toContainText('studio-pc · 2')
+  await rows.first().click()
+  await expect(page.locator('.inspection')).toContainText('105 MiB')
+  await page.evaluate(() => { window.current.connections.rows.reverse() })
+  await refresh.click()
+  await expect(rows.nth(0)).toHaveAttribute('aria-expanded', 'true')
+  await expect(rows.nth(0)).toContainText('IPv4 直连')
+  await expect(page.locator('.inspection')).toContainText('105 MiB')
+  await page.evaluate(() => { window.current.connections.rows.forEach((row,i) => row.slot=String.fromCharCode(75+i).repeat(16)) })
+  await refresh.click()
+  await expect(page.locator('.inspection')).toHaveCount(0)
+  await expect(rows.first()).toContainText('lab-tablet')
+})

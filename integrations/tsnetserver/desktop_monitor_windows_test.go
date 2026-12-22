@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/molicherry/Tailnet-Observer/internal/lite"
 	"github.com/molicherry/Tailnet-Observer/internal/windowsfull"
 	"github.com/molicherry/Tailnet-Observer/test/testutil"
 )
@@ -91,9 +92,9 @@ func TestDesktopMonitorPipeLifecycle(t *testing.T) {
 				output = blockedMonitorOutput{gate}
 			}
 			go func() {
-				respond <- monitorSession(ctx, reader, output, func(live context.Context, v windowsfull.MonitorHello, target windowsfull.MonitorTarget, notify func(string)) error {
+				respond <- monitorSession(ctx, reader, output, func(live context.Context, v windowsfull.MonitorHello, target windowsfull.MonitorTarget, notify func(string), samples chan<- lite.EchoSample) error {
 					close(started)
-					if v != hello || target != (windowsfull.MonitorTarget{}) {
+					if v != hello || target != (windowsfull.MonitorTarget{}) || samples != nil {
 						return errors.New("wrong hello")
 					}
 					switch name {

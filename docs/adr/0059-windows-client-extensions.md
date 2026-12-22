@@ -1,6 +1,6 @@
 # ADR-0059 Windows Full 客户端后续能力评估
 
-- 状态　提议中，等待项目负责人确定范围
+- 状态　历史评估。2026-12-22 负责人选择文件收发、共享和同一用户的 Tailscale 账号切换，见 [ADR-0061](0061-windows-connections-and-sharing.md)。其余候选项仍排除。
 - 日期　2026-12-22
 - 依据　[PRD v1.4](../../PRD.md) 第 7.4、8.3、15.3 节，D03、D04、T18、T21、T28、T40、T56、T73
 - 相关决策　[ADR-0056](0056-private-settings-and-client.md)、[ADR-0058](0058-overview-and-local-ui.md)

@@ -286,6 +286,50 @@ func TestNativeSurfaceIconSizes(t *testing.T) {
 	}
 }
 
+func TestSearchableChoiceNative(t *testing.T) {
+	runtime.LockOSThread()
+	t.Cleanup(runtime.UnlockOSThread)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	d := &choiceDialog{ctx: ctx, selected: -1, request: choiceRequest{title: "选择测量对端", intro: "选择一个在线设备，下一步可以核对测量范围。", accept: "下一步"}}
+	for i := range 36 {
+		d.request.items = append(d.request.items, choiceItem{fmt.Sprintf("studio-%02d", i+1), "在线"})
+	}
+	if !activeChoice.CompareAndSwap(nil, d) {
+		t.Fatal("busy")
+	}
+	t.Cleanup(func() { activeChoice.Store(nil) })
+	h := makeLocalDialog(t, d.template(), choiceProcedure)
+	ok := child(h, choiceOK)
+	if h == 0 || d.skin.hwnd != h || len(d.visible) != 36 || d.pick() != -1 || d.accept(h, choiceOK, ok, h) {
+		t.Fatal("implicit selection")
+	}
+	if !setCaption(h, devicesQuery, "DIO-3") || len(d.visible) != 7 || d.pick() != -1 {
+		t.Fatal("search")
+	}
+	list := child(h, devicesRows)
+	nativeSend.Call(list, listSelect, 3, 0)
+	nativeSend.Call(h, wmCommand, devicesRows|1<<16, list)
+	if d.pick() != 32 || d.accept(h, choiceOK, ok, 0) || d.accept(h, choiceOK, 0, h) || d.accept(h, choiceOK, list, h) {
+		t.Fatal("bad row or origin")
+	}
+	nativePreview(t, h, "measurement-choice")
+	if !d.accept(h, choiceOK, ok, h) || d.selected != 32 {
+		t.Fatal("must return original index")
+	}
+	if !setCaption(h, devicesQuery, "empty") || len(d.visible) != 0 || d.accept(h, choiceOK, ok, h) {
+		t.Fatal("stale selection")
+	}
+	if !setCaption(h, devicesQuery, "") || d.pick() != -1 {
+		t.Fatal("implicit selection after reset")
+	}
+	nativeSend.Call(list, listSelect, 0, 0)
+	cancel()
+	if d.accept(h, choiceOK, ok, h) {
+		t.Fatal("expired")
+	}
+}
+
 // Resolve the same Win32 exports used by copyDeviceIP without ever opening
 // the user's clipboard. The interaction test injects its own memory sink.
 func TestNativeSurfaceCopyBindings(t *testing.T) {

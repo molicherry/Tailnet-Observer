@@ -3,7 +3,8 @@ export interface Report {
   setup?: boolean
   tray?: boolean
   controls?: Controls
-  monitor?: { state: string; registration: string; receipt?: string; action?: MonitorAction; revision?: string; configure?: boolean; compare?: boolean; retrying?: boolean; canProbe?: boolean; probing?: boolean; canPassive?: boolean; probeExcluded?: boolean }
+  connections?: import('./links').Connections
+  monitor?: { state: string; registration: string; receipt?: string; samples?: import('./links').EchoSample[]; action?: MonitorAction; revision?: string; configure?: boolean; compare?: boolean; retrying?: boolean; canProbe?: boolean; probing?: boolean; canPassive?: boolean; probeExcluded?: boolean }
   platform: {
     windows_build: number
     native_arch: string
@@ -17,7 +18,7 @@ export interface Report {
   versions?: { desktop: string; base: string; core: string; kind: string }
   network: {
     state: string; peers: number | null; active: number | null; expired: number | null
-    paths?: { direct4: number; direct6: number; peerRelay: number; unknown: number }
+    paths?: { direct4: number; direct6: number; peerRelay: number; unknown: number; derp?: number }
   }
 }
 
@@ -106,7 +107,7 @@ export function summarize(data?: Report) {
   const counts = n && connected && known(n.peers) && known(n.expired) && known(n.active) &&
     n.expired + n.active <= n.peers ? [n.peers, n.active, n.expired] : [null, null, null]
   const p = n?.paths
-  const categories = p && [p.direct4, p.direct6, p.peerRelay, p.unknown]
+  const categories = p && [p.direct4, p.direct6, p.peerRelay, p.unknown, ...(p.derp === undefined ? [] : [p.derp])]
   const paths = categories && categories.every(known) &&
     categories.reduce((sum, count) => sum + count, 0) === counts[1] ? categories : null
   const build = platform?.windows_build
@@ -138,12 +139,14 @@ export interface Controls {
   shields?: boolean
   exitLAN?: boolean
   usingExit: boolean
+  sharing?: number
   advertising: boolean
 }
 
 const actionNames = ['login', 'logout', 'connect', 'disconnect', 'dns-on', 'dns-off',
   'routes-on', 'routes-off', 'unattended-on', 'unattended-off', 'exit-choose', 'exit-clear',
-  'advertise-on', 'advertise-off', 'shields-on', 'shields-off', 'exit-lan-on', 'exit-lan-off', 'devices'] as const
+  'advertise-on', 'advertise-off', 'shields-on', 'shields-off', 'exit-lan-on', 'exit-lan-off', 'devices',
+  'account-switch', 'file-send', 'file-receive', 'drive-list', 'drive-share', 'drive-start', 'drive-stop', 'drive-unshare'] as const
 
 export type LocalAction = typeof actionNames[number]
 
@@ -161,6 +164,15 @@ export function controlView(data?: Report) {
   if ((has('shields-on') || has('shields-off')) && typeof c.shields !== 'boolean' ||
       (has('exit-lan-on') || has('exit-lan-off')) && (!c.usingExit || typeof c.exitLAN !== 'boolean') ||
       has('devices') && data.network.state !== 'Running') return
+  const files = has('file-send')
+  const drive = has('drive-list')
+  const accounts = has('account-switch')
+  const sharing = c.sharing ?? 0
+  if ((accounts && (!has('logout') || !['Stopped', 'Running'].includes(data.network.state))) ||
+      (files || drive) && (!accounts || data.network.state !== 'Running') ||
+      files !== has('file-receive') || drive !== has('drive-share') || drive !== has('drive-start') || drive !== has('drive-unshare') ||
+      !Number.isSafeInteger(sharing) || sharing < 0 || sharing > 512 ||
+      has('drive-stop') !== (sharing > 0) || (sharing > 0 && !drive)) return
   const main = [
     { action: 'login', label: '登录 Tailscale', states: ['NoState', 'NeedsLogin', 'expired'] },
     { action: 'connect', label: '连接', states: ['Stopped'] },
@@ -182,7 +194,7 @@ export function controlView(data?: Report) {
       (has('exit-clear') && !c.usingExit) || (has('exit-choose') && c.advertising) ||
       (c.usingExit && switches.some(t => t.action.startsWith('advertise-'))) ||
       (switches.length && data.network.state !== 'Running' && data.network.state !== 'Stopped')) return
-  return { revision: c.revision, primary, switches, unattended: c.unattended, logout: has('logout'), usingExit: c.usingExit,
+  return { revision: c.revision, primary, switches, accounts, files, drive, sharing, unattended: c.unattended, logout: has('logout'), usingExit: c.usingExit,
     choose: has('exit-choose'), clear: has('exit-clear'), devices: has('devices'), advertising: c.advertising }
 }
 
@@ -243,7 +255,7 @@ export function monitorView(data?: Report) {
     ? new Date(m.receipt).toLocaleString('zh-CN', { hour12: false }) : ''
   const ready = approval && stopping && !detached && m.state !== 'paused' && controlView(data)?.revision === m.revision
   return { status, info, registration, receipt, approved: ready && m.state === 'running', waiting: pending && !detached, action: m.action, revision: m.revision,
-    probing: !detached && stopping && m.probing === true,
+    probing: ready && m.probing === true,
     excluded: ready && m.probeExcluded === true && !m.probing,
     canProbe: ready && m.canProbe === true && !m.probing && !m.canPassive,
     canPassive: ready && m.probing === true && m.canPassive === true && !m.canProbe,
@@ -254,6 +266,40 @@ export function monitorView(data?: Report) {
 
 const responses: Record<string, string> = {
   viewed: '设备列表已关闭。',
+  'probe-picker': '无法打开测量设备列表。请回到客户端前台并重试，原采集保持不变。',
+  'probe-skipped': '未选择设备，继续被动采集。',
+  'probe-review': '未能确认测量目标，仍在被动采集。请在本机重新选择。',
+  'tool-window': '无法打开或核实本机窗口。请回到桌面客户端重试。',
+  'profile-busy': '采集或共享尚未安全停止，未切换账号。',
+  'profile-halted': '已停止本窗口的采集和共享。账号状态发生变化，未继续切换。',
+  'profile-unavailable': '无法核对当前用户的账号列表，请确认服务与登录状态。',
+  'profile-empty': '当前 Windows 用户没有其他可切换的已登录账号。',
+  'profile-changed': '已切换账号。请核对连接并为当前账号配置监控。',
+  'profile-unknown': '未能确认切换结果。请核对当前账号和连接，暂勿重复切换。',
+  'drive-empty': '本机还没有共享目录。可选择“新建共享”。',
+  'drive-denied': '未能读取 Taildrive 配置，请核对当前账号和网络的共享权限。',
+  'drive-already': '这个目录已在当前窗口提供共享。',
+  'drive-exists': '共享名称或目录已存在，请核对共享列表。',
+  'drive-path': '该目录或名称不可用。请选择普通本地数据目录，避开系统目录和重解析点。',
+  'drive-enabled': '本机已启动目录共享。其他设备能否访问取决于网络策略和权限。',
+  'drive-configured': '未能确认共享已启动。请先查看已有共享，再按需启动。',
+  'drive-unknown': '未能确认共享状态，请先核对共享列表与当前窗口。',
+  'drive-stopped': '已停止本窗口提供的目录访问，共享配置仍保留。',
+  'drive-viewed': '已关闭共享详情。',
+  'drive-removed': '已移除共享配置，本地文件保留。',
+  'drop-denied': '无法获取 Taildrop 设备，请核对当前账号、文件传输权限和在线状态。',
+  'drop-empty': '暂时没有同账号下可接收文件的在线设备。',
+  'drop-inbox': '无法安全读取待收文件，请检查 Taildrop 权限和文件名。',
+  'drop-saved': '已保存文件并确认待收项已移除。',
+  'drop-sent': 'Taildrop 已确认传输完成。请在对端查看待收文件。',
+  'drop-unknown': '没有收到完整传输回执，请先在接收设备核对。',
+  'file-exists': '目标已有同名文件，未覆盖。请选择其他保存目录。',
+  'inbox-empty': '暂时没有待收文件。',
+  'receipt-unknown': '文件已保存，但未确认待收项移除。请先核对本地文件。',
+  'transfer-cancelled': '已请求取消传输，请在两端核对结果。',
+  'partial-file': '保存未完成，临时文件清理失败。请检查本次保存目录，待收文件仍保留。',
+  'receive-failed': '未能完成保存，请检查磁盘空间和写入权限后重试。',
+  'unsafe-path': '无法安全打开文件或目录。请选择普通本地文件或目录。',
   'stopped-check': '原采集已停止。状态有变化，请核实当前连接后重新启动采集。',
   compared: '请以接收端的实际审批结果为准。',
   monitoring: '已发起监控检查，请查看下方私网授权和收发情况。',

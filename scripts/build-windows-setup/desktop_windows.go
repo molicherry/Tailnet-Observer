@@ -40,16 +40,15 @@ func embedDesktop(ctx context.Context, work string) error {
 	}
 	var record strings.Builder
 	fmt.Fprintf(&record, "Observer Desktop for Windows Full %s\nToolchain %s\nUpstream %s %s\n", release.WindowsCoreBase, pinned.OfficialGo, pinned.WindowsModule, pinned.WindowsSum)
-	// Require a prepared production frontend, not stale assets from a
-	// pre-enrollment Desktop build.
+	// Packaging must reject a stale dist from an older desktop, even when
+	// that generation already supported enrollment and passive monitoring.
 	assets, err := filepath.Glob(filepath.Join(desktopDir, "frontend", "dist", "assets", "index-*.js"))
 	if err != nil || len(assets) != 1 {
 		return errors.New("build the Windows desktop frontend first")
 	}
 	js, err := os.ReadFile(assets[0])
-	if err != nil || !bytes.Contains(js, []byte("monitor-configure")) || !bytes.Contains(js, []byte("monitor-compare")) ||
-		!bytes.Contains(js, []byte("observer:tray")) || !bytes.Contains(js, []byte("monitor-probe")) || !bytes.Contains(js, []byte("monitor-passive")) {
-		return errors.New("desktop frontend missing native enrollment, tray or measurement actions")
+	if err != nil || !hasDesktopFeatures(js) {
+		return errors.New("rebuild the desktop frontend with enrollment, tray, local connections, measurements and file/account actions")
 	}
 	marks, err := filepath.Glob(filepath.Join(filepath.Dir(assets[0]), "observer-*.svg"))
 	if err != nil || len(marks) != 1 || !bytes.Contains(js, []byte(filepath.Base(marks[0]))) {
@@ -192,4 +191,17 @@ func checkAppIcon(module windows.Handle) error {
 		}
 	}
 	return nil
+}
+
+func hasDesktopFeatures(js []byte) bool {
+	for _, name := range []string{
+		"monitor-configure", "monitor-compare", "observer:tray", "monitor-probe", "monitor-passive",
+		"connections", "handshake", "transfers", "rttMs", "canPassive", "account-switch",
+		"file-send", "file-receive", "drive-list", "drive-share", "drive-start", "drive-stop", "drive-unshare",
+	} {
+		if !bytes.Contains(js, []byte(name)) {
+			return false
+		}
+	}
+	return true
 }

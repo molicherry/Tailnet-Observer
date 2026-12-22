@@ -78,7 +78,10 @@ func testDesktop(t *testing.T, state string, prefs ipn.Prefs) (*Desktop, *fakeLo
 			}
 			return !f.reject, nil
 		},
-		choose: func(_ context.Context, items []exitChoice) (int, error) {
+		choose: func(_ context.Context, items []exitChoice, action string) (int, error) {
+			if action != "exit-choose" && action != "monitor-probe" {
+				t.Error("unrecognized picker purpose")
+			}
 			if len(items) == 0 {
 				t.Error("empty selection")
 			}
@@ -189,7 +192,7 @@ func TestActionsRequireFreshLocalConfirmation(t *testing.T) {
 				f.atPrompt = func() { shown.at = time.Now().Add(-2 * observationLifetime) }
 			case "chooser-cancel", "chooser-range":
 				action = "exit-choose"
-				d.actions.choose = func(context.Context, []exitChoice) (int, error) {
+				d.actions.choose = func(context.Context, []exitChoice, string) (int, error) {
 					if reason == "chooser-cancel" {
 						return -1, nil
 					}

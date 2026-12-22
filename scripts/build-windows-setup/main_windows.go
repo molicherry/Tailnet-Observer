@@ -81,6 +81,12 @@ func main() {
 		fmt.Fprintln(os.Stderr, "build Windows setup:", err)
 		os.Exit(1)
 	}
+	switch {
+	case o.signed != "":
+		fmt.Println("Packed and verified the single-file customer installer. Complete the independent release checks before distribution.")
+	case !o.readOnly:
+		fmt.Println("Signing input only. Do not run or distribute this EXE. Sign the manifest independently, then use -pack-signed to build the single-file installer.")
+	}
 }
 
 func (o options) valid() bool {

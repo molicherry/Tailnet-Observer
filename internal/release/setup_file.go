@@ -21,6 +21,18 @@ const (
 	trailerLimit      = 64 << 10
 )
 
+// Both categories remain invalid releases. Never include file data or
+// underlying I/O messages in the result used by the Windows launcher.
+type setupFileError string
+
+func (e setupFileError) Error() string { return string(e) }
+func (e setupFileError) Unwrap() error { return ErrInvalid }
+
+const (
+	ErrSetupRead     setupFileError = "cannot read setup image"
+	ErrSetupMetadata setupFileError = "missing or malformed setup metadata"
+)
+
 var setupEntries = [...]struct {
 	name  string
 	limit int64
@@ -167,9 +179,12 @@ func VerifySetupFile(ctx context.Context, src io.ReaderAt, size int64, key ed255
 	}
 	tail := make([]byte, min(int64(trailerLimit), size))
 	if n, err := src.ReadAt(tail, size-int64(len(tail))); err != nil || n != len(tail) {
-		return ErrInvalid
+		return ErrSetupRead
 	}
 	m, n, err := readSetupMetadata(ctx, tail)
+	if errors.Is(err, ErrInvalid) {
+		return ErrSetupMetadata
+	}
 	if err != nil {
 		return err
 	}
@@ -186,7 +201,7 @@ func VerifySetupFile(ctx context.Context, src io.ReaderAt, size int64, key ed255
 		}
 		n, err := io.ReadFull(body, buf[:min(payload, int64(len(buf)))])
 		if err != nil || n == 0 {
-			return ErrInvalid
+			return ErrSetupRead
 		}
 		if _, err := h.Write(buf[:n]); err != nil {
 			return err

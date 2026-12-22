@@ -83,8 +83,9 @@ func verifyEchoPair(ctx context.Context, lc *local.Client, c liteCredential, pro
 }
 
 type echoTarget struct {
-	peer   string
-	permit func(context.Context) bool
+	peer    string
+	permit  func(context.Context) bool
+	samples chan<- lite.EchoSample
 }
 
 func (t echoTarget) allowed(ctx context.Context) bool {
@@ -95,7 +96,7 @@ func echoDiagnostics(root string, lc *local.Client, c liteCredential, proof stri
 	focus := target.peer
 	// No credentials are needed by the echo worker.
 	c.Token = ""
-	return &lite.EmbeddedDiagnostics{FullEcho: true, Focus: []string{focus}, Ledger: filepath.Join(root, "echo.sqlite"), DERPAfter: time.Minute,
+	return &lite.EmbeddedDiagnostics{FullEcho: true, EchoSamples: target.samples, Focus: []string{focus}, Ledger: filepath.Join(root, "echo.sqlite"), DERPAfter: time.Minute,
 		Ping: func(ctx context.Context, id string) (protocol.PathType, time.Duration, error) {
 			const path = protocol.PathTypeUnknown
 			if focus != id || !target.allowed(ctx) {

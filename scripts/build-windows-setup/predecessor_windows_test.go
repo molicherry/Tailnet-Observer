@@ -46,6 +46,8 @@ func TestPriorDesktopInventory(t *testing.T) {
 	old := windowsfull.Desktop21h()
 	if *priorVersion == "22b" {
 		old = windowsfull.Desktop22b()
+	} else if *priorVersion == "22d" {
+		old = windowsfull.Desktop22d()
 	} else if *priorVersion != "21h" {
 		t.Fatal("unknown previous desktop revision")
 	}

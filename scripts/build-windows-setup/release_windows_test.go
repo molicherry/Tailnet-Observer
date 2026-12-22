@@ -129,7 +129,25 @@ func TestSetupRelease(t *testing.T) {
 func checkDesktopDelivery(t *testing.T, o options) {
 	t.Helper()
 	ctx := t.Context()
-	work := t.TempDir()
+	// DesktopModule writes a relative module replacement. Stage it at
+	// the same depth and on the same drive as build(), even when Windows
+	// TEMP is on a different volume. Keep the mock installation separate.
+	root, err := filepath.Abs("build")
+	if err != nil || windowsfull.TrialLocation(ctx, root, true) != "present" {
+		t.Fatal("verified build directory required")
+	}
+	work, err := os.MkdirTemp(root, ".setup-review-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if filepath.Dir(work) != root {
+			t.Fatal("unexpected desktop review directory")
+		}
+		if err := os.RemoveAll(work); err != nil {
+			t.Error(err)
+		}
+	})
 	if _, err := o.materialize(ctx, work); err != nil {
 		t.Fatal(err)
 	}

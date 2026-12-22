@@ -16,26 +16,29 @@ import (
 type Desktop struct {
 	setup    bool // Show the optional enrollment step after VPN sign-in.
 	monitor  *desktopMonitor
+	sharing  atomic.Pointer[driveSession]
 	mu       sync.Mutex
 	ctx      context.Context
 	cancel   context.CancelFunc
 	busy     bool
 	actions  *localActions
-	last     *observation // accessed exclusively while busy
+	last     *observation  // accessed exclusively while busy
+	previous *linkBaseline // local counters only, never sent across the bridge
 	attached atomic.Bool
 	tray     atomic.Pointer[trayView] // no identifiers, signals or IPC on the native menu thread
 }
 
 type Overview struct {
-	Tray     bool                        `json:"tray"`
-	Setup    bool                        `json:"setup,omitempty"`
-	Versions LocalVersions               `json:"versions"`
-	Monitor  *MonitorView                `json:"monitor,omitempty"`
-	At       time.Time                   `json:"at"`
-	Platform windowsfull.Report          `json:"platform"`
-	Service  windowsfull.ServiceSnapshot `json:"service"`
-	Network  Network                     `json:"network"`
-	Controls *ControlView                `json:"controls,omitempty"`
+	Tray        bool                        `json:"tray"`
+	Setup       bool                        `json:"setup,omitempty"`
+	Versions    LocalVersions               `json:"versions"`
+	Monitor     *MonitorView                `json:"monitor,omitempty"`
+	At          time.Time                   `json:"at"`
+	Platform    windowsfull.Report          `json:"platform"`
+	Service     windowsfull.ServiceSnapshot `json:"service"`
+	Network     Network                     `json:"network"`
+	Connections *ConnectionView             `json:"connections,omitempty"`
+	Controls    *ControlView                `json:"controls,omitempty"`
 }
 
 // Paths is a partition of the active peers. Unknown means a current
@@ -44,6 +47,7 @@ type Paths struct {
 	Direct4   int `json:"direct4"`
 	Direct6   int `json:"direct6"`
 	PeerRelay int `json:"peerRelay"`
+	DERP      int `json:"derp,omitempty"`
 	Unknown   int `json:"unknown"`
 }
 
@@ -55,8 +59,8 @@ type Network struct {
 	Expired *int   `json:"expired"`
 }
 
-// Node keys, DNS names, IPs, login URLs and raw status are never passed to
-// JavaScript. nil counts mean the local service could not report this set.
+// This public summary never contains device names or identifiers. Only the
+// separately verified local view may show a short label for a recent link.
 func summarize(st *ipnstate.Status, now time.Time) Network {
 	v := Network{State: "unknown"}
 	if st == nil {
@@ -124,6 +128,7 @@ func (d *Desktop) stop(context.Context) {
 	if cancel != nil {
 		cancel()
 	}
+	d.stopSharing()
 	if d.monitor != nil {
 		select {
 		case <-d.monitor.exited():
@@ -141,7 +146,6 @@ func (d *Desktop) Inspect() (Overview, error) {
 	}
 	defer finish()
 	d.last = nil
-	d.tray.Store(nil)
 	platform, err := windowsfull.Inspect(ctx)
 	if err != nil {
 		return d.withoutService("local platform unavailable")
@@ -163,10 +167,25 @@ func (d *Desktop) Inspect() (Overview, error) {
 	if eligible(platform, service) {
 		out.Controls = d.preview(ctx, out.Network)
 	}
+	if out.Controls == nil {
+		d.stopSharing()
+	}
+	if out.Controls != nil && d.last != nil && d.last.state.links != nil {
+		out.Network = d.last.state.links.network
+		out.Connections, d.previous = linkView(d.last.state, d.previous)
+		if out.Connections != nil {
+			out.Network.Paths = &out.Connections.paths
+		}
+	} else {
+		d.previous = nil
+	}
 	if ctx.Err() != nil {
 		return d.withoutService("local check timed out")
 	}
 	out.Monitor = d.monitorView()
+	if out.Connections != nil {
+		out.Connections.Measuring = d.measuring()
+	}
 	out.Setup = d.setup
 	out.Tray = d.attached.Load()
 	out.At = time.Now().UTC()

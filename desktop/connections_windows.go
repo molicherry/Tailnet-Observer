@@ -1,0 +1,365 @@
+package main
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"io"
+	"net/http"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/molicherry/Tailnet-Observer/internal/full"
+	"github.com/molicherry/Tailnet-Observer/internal/ingest"
+	"github.com/molicherry/Tailnet-Observer/internal/statuspath"
+	"github.com/molicherry/Tailnet-Observer/pkg/protocol"
+	"tailscale.com/ipn/ipnstate"
+)
+
+// Only a verified, local Full installation can supply this view. It is a
+// transient presentation of recent communication, not an address book. The
+// short label is display-only. No command accepts it as an identifier.
+type ConnectionView struct {
+	paths     Paths
+	Measuring string          `json:"measuring,omitempty"`
+	Rows      []ConnectionRow `json:"rows"`
+	Measured  bool            `json:"measured"`
+	Seconds   float64         `json:"seconds,omitempty"`
+	More      int             `json:"more,omitempty"`
+}
+
+// The selection belongs to one active collector and must resolve to a
+// currently eligible label. Never display an ID or retain it across a stop.
+func (d *Desktop) measuring() string {
+	if d.monitor == nil || d.last == nil {
+		return ""
+	}
+	m := d.monitor
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	c := m.child
+	if c == nil || c != d.last.monitor || !c.probing || !d.last.canPassive || !sameOwner(c.owner, d.last.state) {
+		return ""
+	}
+	for _, p := range d.last.state.peers {
+		if string(p.id) == c.focus && safeShortName(p.label) {
+			return p.label
+		}
+	}
+	return ""
+}
+
+type ConnectionRow struct {
+	Slot      string            `json:"slot"`
+	Name      string            `json:"name"`
+	Online    bool              `json:"online"`
+	Active    bool              `json:"active"`
+	Exit      bool              `json:"exit,omitempty"`
+	Path      protocol.PathType `json:"path"`
+	Handshake *time.Time        `json:"handshake,omitempty"`
+	LastSend  *time.Time        `json:"lastSend,omitempty"`
+	Bytes     *LinkBytes        `json:"bytes,omitempty"`
+	Delta     *LinkBytes        `json:"delta,omitempty"`
+	Transfers []TransportBytes  `json:"transfers,omitempty"`
+	Packets   *LinkPackets      `json:"packets,omitempty"`
+	Changes   []LinkChange      `json:"changes,omitempty"`
+}
+
+type LinkChange struct {
+	At   time.Time         `json:"at"`
+	From protocol.PathType `json:"from"`
+	To   protocol.PathType `json:"to"`
+}
+type LinkPackets struct {
+	Sent     uint64 `json:"sent"`
+	Received uint64 `json:"received"`
+}
+type LinkBytes struct {
+	Sent     uint64 `json:"sent"`
+	Received uint64 `json:"received"`
+}
+type TransportBytes struct {
+	Path  protocol.PathType `json:"path"`
+	Bytes LinkBytes         `json:"bytes"`
+}
+
+type observedLink struct {
+	id  string
+	row ConnectionRow
+}
+type linkSample struct {
+	at      time.Time
+	network Network
+	links   []observedLink
+	frame   full.Frame
+}
+type linkBaseline struct {
+	slots  map[string]string
+	owner  controlState
+	at     time.Time
+	source string
+	peers  map[string]protocol.CorePeer
+}
+
+func safeShortName(s string) bool {
+	return deviceLabel.MatchString(s) && !strings.Contains(strings.ToLower(s), "tskey-") && protocol.RedactSecrets(s) == s
+}
+
+func safeDisplayName(p *ipnstate.PeerStatus) string {
+	name, _, _ := strings.Cut(p.DNSName, ".")
+	if name == "" {
+		name = p.HostName
+	}
+	if !safeShortName(name) {
+		return ""
+	}
+	return strings.ToLower(name)
+}
+
+func moment(t, now time.Time) *time.Time {
+	if t.IsZero() || t.After(now) || t.Year() < 1970 {
+		return nil
+	}
+	v := t.UTC()
+	return &v
+}
+
+func statusLinks(st *ipnstate.Status, n Network, at time.Time) *linkSample {
+	if n.State != "Running" || n.Peers == nil || n.Paths == nil || st == nil || st.Self == nil || len(st.Peer) != *n.Peers {
+		return nil
+	}
+	s := &linkSample{at: at, network: n}
+	for _, p := range st.Peer {
+		if p == nil || expired(p, at) || p.ShareeNode || p.AltSharerUserID != 0 {
+			continue
+		}
+		r := ConnectionRow{Name: safeDisplayName(p), Online: p.Online, Active: p.Active, Exit: p.ExitNode,
+			Path: protocol.PathTypeUnknown, Handshake: moment(p.LastHandshake, at), LastSend: moment(p.LastWrite, at)}
+		if r.Active {
+			r.Path = statuspath.Selected(p.CurAddr, p.PeerRelay)
+		}
+		s.links = append(s.links, observedLink{string(p.ID), r})
+	}
+	slices.SortFunc(s.links, func(a, b observedLink) int { return strings.Compare(a.id, b.id) })
+	return s
+}
+
+// The same pipe, profile, node and SID must still be active after the
+// optional counter read. A missing counter provider leaves status-only
+// evidence usable. A failed identity check invalidates the complete view.
+func (lc localCore) completeLinks(ctx context.Context, s *controlState) bool {
+	read, cancel := context.WithTimeout(ctx, 1200*time.Millisecond)
+	frame, ok := lc.linkFrame(read, string(s.node))
+	cancel()
+	current, err := lc.current(ctx)
+	if err != nil || ctx.Err() != nil || current.ID != s.profile || current.NodeID != s.node ||
+		current.LocalUserID != s.user || !official(current.ControlURL) {
+		return false
+	}
+	if ok {
+		s.links.frame = frame
+		s.links.at = time.Now()
+	}
+	return true
+}
+
+func (lc localCore) linkFrame(ctx context.Context, node string) (full.Frame, bool) {
+	const url = "http://local-tailscaled.sock/localapi/v0/observer/full"
+	var f full.Frame
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return f, false
+	}
+	res, err := lc.DoLocalRequest(req)
+	if err != nil {
+		return f, false
+	}
+	body, err := io.ReadAll(io.LimitReader(res.Body, protocol.MaxUncompressedBatchBytes+1))
+	defer clear(body)
+	if res.Body.Close() != nil || err != nil || ctx.Err() != nil || res.StatusCode != http.StatusOK || len(body) > protocol.MaxUncompressedBatchBytes {
+		return f, false
+	}
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.DisallowUnknownFields()
+	if dec.Decode(&f) != nil || dec.Decode(new(json.RawMessage)) != io.EOF || !f.ValidOn(node, "windows") {
+		return full.Frame{}, false
+	}
+	return f, true
+}
+
+// Do not round large integers through JavaScript, infer rates from totals,
+// or bridge a counter rollback on a single transport with another's gain.
+const maxLinkValue = 1<<53 - 1
+
+func traffic(current, prior protocol.CorePeer) (total, delta *LinkBytes, paths []TransportBytes) {
+	if !ingest.ValidCounter(current) {
+		return nil, nil, nil
+	}
+	total = &LinkBytes{}
+	if current.Generation == prior.Generation && ingest.ValidCounter(prior) {
+		delta = &LinkBytes{}
+	}
+	for _, path := range protocol.CorePaths() {
+		a, b := current.Paths[path], prior.Paths[path]
+		if a.TxBytes > maxLinkValue-total.Sent || a.RxBytes > maxLinkValue-total.Received {
+			return nil, nil, nil
+		}
+		total.Sent += a.TxBytes
+		total.Received += a.RxBytes
+		if a.TxBytes < b.TxBytes || a.RxBytes < b.RxBytes || a.TxPackets < b.TxPackets || a.RxPackets < b.RxPackets {
+			delta = nil
+		}
+		if delta != nil {
+			part := LinkBytes{a.TxBytes - b.TxBytes, a.RxBytes - b.RxBytes}
+			delta.Sent += part.Sent
+			delta.Received += part.Received
+			if part != (LinkBytes{}) {
+				paths = append(paths, TransportBytes{path, part})
+			}
+		}
+	}
+	if delta == nil {
+		paths = nil
+	}
+	return total, delta, paths
+}
+
+// Only expose changes that happened on this machine. The ring can be
+// incomplete. Do not synthesize a duration, initial choice or gap event.
+func recentChanges(f full.Frame, now time.Time) map[string][]LinkChange {
+	result := make(map[string][]LinkChange)
+	for _, e := range slices.Backward(f.Events) {
+		if e.Initial || !e.Previous.IsCorePath() || !e.Current.IsCorePath() || e.Previous == e.Current ||
+			e.At.After(now) || now.Sub(e.At) > 15*time.Minute || e.AgeNS > int64(15*time.Minute) || len(result[e.Peer]) >= 3 {
+			continue
+		}
+		result[e.Peer] = append(result[e.Peer], LinkChange{e.At.UTC(), e.Previous, e.Current})
+	}
+	return result
+}
+
+// Call only when traffic has already established a continuous generation.
+// No packet counter is a measurement of application delivery or loss.
+func intervalPackets(now, prev protocol.CorePeer) *LinkPackets {
+	var out LinkPackets
+	for _, path := range protocol.CorePaths() {
+		a, b := now.Paths[path], prev.Paths[path]
+		tx, rx := a.TxPackets-b.TxPackets, a.RxPackets-b.RxPackets
+		if tx > maxLinkValue-out.Sent || rx > maxLinkValue-out.Received {
+			return nil
+		}
+		out.Sent += tx
+		out.Received += rx
+	}
+	return &out
+}
+
+func adjustPath(p *Paths, t protocol.PathType, n int) {
+	switch t {
+	case protocol.PathTypeDirectIPv4:
+		p.Direct4 += n
+	case protocol.PathTypeDirectIPv6:
+		p.Direct6 += n
+	case protocol.PathTypePeerRelay:
+		p.PeerRelay += n
+	case protocol.PathTypeDERP:
+		p.DERP += n
+	default:
+		p.Unknown += n
+	}
+}
+
+func moving(row ConnectionRow) bool {
+	return row.Delta != nil && *row.Delta != (LinkBytes{})
+}
+func lastActivity(r ConnectionRow) time.Time {
+	var at time.Time
+	for _, t := range []*time.Time{r.LastSend, r.Handshake} {
+		if t != nil && t.After(at) {
+			at = *t
+		}
+	}
+	return at
+}
+
+func linkView(s controlState, prev *linkBaseline) (*ConnectionView, *linkBaseline) {
+	o := s.links
+	if o == nil || s.node == "" || s.profile == "" || s.state != "Running" || o.network.Paths == nil {
+		return nil, nil
+	}
+	v := &ConnectionView{Rows: []ConnectionRow{}, paths: *o.network.Paths}
+	var changes map[string][]LinkChange
+	next := &linkBaseline{owner: controlState{node: s.node, profile: s.profile, user: s.user, service: s.service}, at: o.at, slots: make(map[string]string)}
+	var slots map[string]string
+	if prev != nil && sameOwner(s, prev.owner) && !o.at.Before(prev.at) && o.at.Sub(prev.at) <= 75*time.Second {
+		slots = prev.slots
+	}
+	rows := make([]observedLink, 0, len(o.links))
+	var prior map[string]protocol.CorePeer
+	if o.frame.ValidOn(string(s.node), "windows") {
+		v.Measured = true
+		changes = recentChanges(o.frame, o.at)
+		next.source, next.peers = o.frame.Source, o.frame.Peers
+		if prev != nil && sameOwner(s, prev.owner) && prev.source == next.source {
+			if elapsed := next.at.Sub(prev.at); elapsed >= time.Second && elapsed <= 75*time.Second {
+				v.Seconds = elapsed.Seconds()
+				prior = prev.peers
+			}
+		}
+	}
+	for _, peer := range o.links {
+		r := peer.row
+		if p, ok := o.frame.Peers[peer.id]; ok && v.Measured {
+			r.Bytes, r.Delta, r.Transfers = traffic(p, prior[peer.id])
+			if r.Delta != nil {
+				r.Packets = intervalPackets(p, prior[peer.id])
+			}
+			r.Changes = changes[peer.id]
+			if r.Active && p.Selected.IsCorePath() {
+				adjustPath(&v.paths, r.Path, -1)
+				r.Path = p.Selected
+				adjustPath(&v.paths, r.Path, 1)
+			}
+		}
+		if !r.Active && !moving(r) && o.at.Sub(lastActivity(r)) > 15*time.Minute {
+			continue
+		}
+		rows = append(rows, observedLink{id: peer.id, row: r})
+	}
+	slices.SortStableFunc(rows, func(left, right observedLink) int {
+		a, b := left.row, right.row
+		rank := func(r ConnectionRow) int {
+			if moving(r) {
+				return 0
+			}
+			if r.Active {
+				return 1
+			}
+			return 2
+		}
+		if i := cmp.Compare(rank(a), rank(b)); i != 0 {
+			return i
+		}
+		return strings.Compare(a.Name, b.Name)
+	})
+	const limit = 128
+	if len(rows) > limit {
+		v.More = len(rows) - limit
+		rows = rows[:limit]
+	}
+	for _, peer := range rows {
+		r := peer.row
+		// Window-only Vue key. Independent of names and identity, too
+		// short to be a control revision and never accepted as an action.
+		r.Slot = slots[peer.id]
+		if r.Slot == "" {
+			r.Slot = rand.Text()[:16]
+		}
+		next.slots[peer.id] = r.Slot
+		v.Rows = append(v.Rows, r)
+	}
+	return v, next
+}

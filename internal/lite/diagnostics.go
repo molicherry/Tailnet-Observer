@@ -17,21 +17,33 @@ import (
 // interface and no matching reply arrived. A plain API deadline is insufficient.
 var ErrEchoTimeout = errors.New("sent echo timed out")
 
+// EchoSample is a local preview of an accepted Full measurement, not a
+// delivery acknowledgement. It never carries the target or the probe error.
+type EchoSample struct {
+	At      time.Time
+	Outcome string
+	RTT     time.Duration
+}
+
 // EmbeddedDiagnostics can only name a peer. It cannot specify a URL, IP,
 // probe payload, route, transport implementation or remote command.
 type EmbeddedDiagnostics struct {
-	FullEcho  bool
-	Ledger    string
-	Focus     []string
-	DERPAfter time.Duration
-	Ping      func(context.Context, string) (protocol.PathType, time.Duration, error)
+	// Optional, single-target Full only. The caller owns the bounded sink
+	// for the entire run and must not close it while sampling.
+	EchoSamples chan<- EchoSample
+	FullEcho    bool
+	Ledger      string
+	Focus       []string
+	DERPAfter   time.Duration
+	Ping        func(context.Context, string) (protocol.PathType, time.Duration, error)
 }
 
 func (p *EmbeddedDiagnostics) valid(ns protocol.NamespaceBinding, agent string) bool {
 	if p == nil {
 		return true
 	}
-	return p.FullEcho == ingest.FullCollector(agent) && (!p.FullEcho || len(p.Focus) == 1) &&
+	return (p.EchoSamples == nil || p.FullEcho) &&
+		p.FullEcho == ingest.FullCollector(agent) && (!p.FullEcho || len(p.Focus) == 1) &&
 		p.Ping != nil && p.Ledger != "" && ValidDiagnosticTargets(ns.LocalNodeID, ns.ServerNodeID, p.Focus, p.DERPAfter)
 }
 
