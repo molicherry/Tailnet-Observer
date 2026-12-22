@@ -31,7 +31,7 @@ func main() {
 	app := newDesktop()
 	app.setup = len(os.Args) == 2 && os.Args[1] == "--setup-monitor"
 	startInTray := len(os.Args) == 2 && os.Args[1] == "--tray"
-	var attached, quitting atomic.Bool
+	var quitting atomic.Bool
 	raise := make(chan struct{}, 1)
 	trayCtx, cancel := context.WithCancel(context.Background())
 	var once sync.Once
@@ -50,7 +50,7 @@ func main() {
 			},
 		},
 		OnBeforeClose: func(ctx context.Context) bool {
-			if !attached.Load() || quitting.Load() {
+			if !app.attached.Load() || quitting.Load() {
 				return false
 			}
 			runtime.WindowHide(ctx)
@@ -66,7 +66,7 @@ func main() {
 			once.Do(func() {
 				go func() {
 					defer close(trayDone)
-					desktopNotifications(ctx, trayCtx, app, raise, &attached, &quitting)
+					desktopNotifications(ctx, trayCtx, app, raise, &app.attached, &quitting)
 				}()
 			})
 		},

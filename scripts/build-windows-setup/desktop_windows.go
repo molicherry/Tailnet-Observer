@@ -8,15 +8,18 @@ import (
 	"crypto/sha256"
 	"debug/buildinfo"
 	"debug/pe"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 
+	"github.com/molicherry/Tailnet-Observer/internal/branding"
 	"github.com/molicherry/Tailnet-Observer/internal/release"
 	"github.com/molicherry/Tailnet-Observer/internal/windowsfull"
 	"github.com/molicherry/Tailnet-Observer/scripts/internal/pinned"
+	"golang.org/x/sys/windows"
 )
 
 // A complete installer can update the user interface without invalidating
@@ -31,11 +34,15 @@ func embedDesktop(ctx context.Context, work string) error {
 	if err != nil {
 		return err
 	}
+	desktopDir, err := pinned.DesktopModule(ctx, work)
+	if err != nil {
+		return err
+	}
 	var record strings.Builder
 	fmt.Fprintf(&record, "Observer Desktop for Windows Full %s\nToolchain %s\nUpstream %s %s\n", release.WindowsCoreBase, pinned.OfficialGo, pinned.WindowsModule, pinned.WindowsSum)
 	// Require a prepared production frontend, not stale assets from a
 	// pre-enrollment Desktop build.
-	assets, err := filepath.Glob(filepath.Join("desktop", "frontend", "dist", "assets", "index-*.js"))
+	assets, err := filepath.Glob(filepath.Join(desktopDir, "frontend", "dist", "assets", "index-*.js"))
 	if err != nil || len(assets) != 1 {
 		return errors.New("build the Windows desktop frontend first")
 	}
@@ -44,7 +51,16 @@ func embedDesktop(ctx context.Context, work string) error {
 		!bytes.Contains(js, []byte("observer:tray")) || !bytes.Contains(js, []byte("monitor-probe")) || !bytes.Contains(js, []byte("monitor-passive")) {
 		return errors.New("desktop frontend missing native enrollment, tray or measurement actions")
 	}
-	fmt.Fprintf(&record, "Desktop UI SHA-256 %x\n", sha256.Sum256(js))
+	marks, err := filepath.Glob(filepath.Join(filepath.Dir(assets[0]), "observer-*.svg"))
+	if err != nil || len(marks) != 1 || !bytes.Contains(js, []byte(filepath.Base(marks[0]))) {
+		return errors.New("rebuild desktop with the shared Observer mark")
+	}
+	logo, err := os.ReadFile(marks[0])
+	dashboard, sourceErr := os.ReadFile(filepath.Join("web", "public", "observer.svg"))
+	if err != nil || sourceErr != nil || len(logo) == 0 || !bytes.Equal(logo, dashboard) {
+		return errors.New("desktop and web artwork differ")
+	}
+	fmt.Fprintf(&record, "Desktop UI SHA-256 %x\nObserver SVG SHA-256 %x\nObserver ICO SHA-256 %x\n", sha256.Sum256(js), sha256.Sum256(logo), sha256.Sum256(branding.WindowsIcon()))
 	env := []string{"GOOS=windows", "GOARCH=amd64", "GOAMD64=v1", "CGO_ENABLED=0"}
 	for _, p := range []struct {
 		dir, name, tags, flags string
@@ -55,11 +71,20 @@ func embedDesktop(ctx context.Context, work string) error {
 	} {
 		dest := filepath.Join(out, p.name)
 		args := []string{"build", "-mod=readonly", "-buildvcs=false", "-trimpath", "-tags=" + p.tags, "-ldflags=" + p.flags, "-o", dest}
+		dir := p.dir
+		if dir == "desktop" {
+			dir = desktopDir
+		}
 		if p.dir == pinned.Integration {
 			args = append(args, "-modfile="+mod)
 		}
-		if err := pinned.Run(ctx, p.dir, env, nil, os.Stdout, "go", append(args, ".")...); err != nil {
+		if err := pinned.Run(ctx, dir, env, nil, os.Stdout, "go", append(args, ".")...); err != nil {
 			return err
+		}
+		if p.dir == "desktop" {
+			if err := checkDesktopIcon(dest); err != nil {
+				return fmt.Errorf("desktop icon verification: %w", err)
+			}
 		}
 		image, err := pe.Open(dest)
 		if err != nil {
@@ -91,7 +116,7 @@ func embedDesktop(ctx context.Context, work string) error {
 		}
 		src := filepath.Join(base, "Full", name)
 		if name == "Desktop-Notices.txt" {
-			src = filepath.Join("desktop", "frontend", "dist", "licenses.txt")
+			src = filepath.Join(desktopDir, "frontend", "dist", "licenses.txt")
 		}
 		data, err := os.ReadFile(src)
 		if err != nil || len(data) == 0 || len(data) > 1<<20 {
@@ -122,4 +147,49 @@ func desktopRecord(ctx context.Context, work string, notes *strings.Builder) (er
 		fmt.Fprintf(notes, "Desktop/%s SHA-256 %x\n", name, sha256.Sum256(data))
 	}
 	return ctx.Err()
+}
+
+// Read resource data only. The launcher and Wails use group 3. Its image IDs
+// are assigned by windres and may differ between the two executables.
+func checkDesktopIcon(dest string) (err error) {
+	module, err := windows.LoadLibraryEx(dest, 0, windows.LOAD_LIBRARY_AS_DATAFILE_EXCLUSIVE|windows.LOAD_LIBRARY_AS_IMAGE_RESOURCE)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, windows.FreeLibrary(module)) }()
+	return checkAppIcon(module)
+}
+
+func checkAppIcon(module windows.Handle) error {
+	read := func(id, typeID windows.ResourceID) ([]byte, error) {
+		ref, err := windows.FindResource(module, id, typeID)
+		if err != nil {
+			return nil, err
+		}
+		return windows.LoadResourceData(module, ref)
+	}
+	group, err := read(3, windows.RT_GROUP_ICON)
+	ico := branding.WindowsIcon()
+	if err != nil || len(group) < 6 || !bytes.Equal(group[:6], ico[:6]) {
+		return errors.New("Observer icon group missing or incomplete")
+	}
+	n := int(binary.LittleEndian.Uint16(ico[4:6]))
+	if len(group) != 6+n*14 {
+		return release.ErrInvalid
+	}
+	for i := 0; i < n; i++ {
+		entry := group[6+i*14:]
+		width := int(ico[6+i*16])
+		if entry[0] != byte(width) || entry[1] != byte(width) {
+			return release.ErrInvalid
+		}
+		if width == 0 {
+			width = 256
+		}
+		img, err := read(windows.ResourceID(binary.LittleEndian.Uint16(entry[12:])), windows.RT_ICON)
+		if err != nil || !bytes.Equal(img, branding.PNG(width)) {
+			return fmt.Errorf("Observer icon mismatch at %d px", width)
+		}
+	}
+	return nil
 }

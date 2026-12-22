@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ui } from './locale'
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
-import { AlertTriangle, ArrowLeft, ChevronRight, CircleHelp, LayoutDashboard, LogOut, Monitor, Network, Radio, RefreshCw, Server, ShieldCheck, Waypoints, WifiOff, X } from '@lucide/vue'
+import { AlertTriangle, ArrowLeft, ChevronRight, CircleHelp, Laptop, LayoutDashboard, LogOut, Monitor, Network, Radio, RefreshCw, Server, ShieldCheck, Waypoints, WifiOff, X } from '@lucide/vue'
 import { ApiError, request, sourceRoute, type Decision, type Session } from './api'
 import { modeName, project, sourceState, timeText, type Snapshot, type Source } from './model'
 import SignIn from './SignIn.vue'
@@ -42,14 +42,16 @@ const admin = computed(() => !readOnly.value && !session.value?.viewer)
 const settings = computed(() => !readOnly.value && hash.value === '#settings')
 const networkRoute = computed(() => readOnly.value ? null : /^#topology(?:\/(node|primary|[lfe]c-[a-f0-9]{32})\/([A-Za-z0-9][A-Za-z0-9._-]{0,127}))?$/.exec(hash.value))
 const networkNode = computed(() => networkRoute.value?.[1] === 'node' ? networkRoute.value[2] : '')
-const section = computed(() => settings.value ? 'settings' : networkRoute.value ? 'topology' : !admin.value && route.value?.[1] === 'collectors' ? 'overview' : route.value?.[1] || 'overview')
+const section = computed(() => settings.value ? 'settings' : !readOnly.value && hash.value === '#source' ? 'source' : networkRoute.value ? 'topology' : !admin.value && route.value?.[1] === 'collectors' ? 'overview' : route.value?.[1] || 'overview')
 const page = computed(() => (route.value?.[2] !== undefined && section.value !== 'overview') || networkRoute.value?.[2] ? 'detail' : section.value)
 const current = computed(() => networkRoute.value?.[2] || route.value?.[2] || '')
 const linkView = computed(() => ['links', 'matrix', 'topology'].includes(section.value))
 const networkPage = computed(() => page.value === 'topology' || !!networkNode.value)
-const updated = computed(() => networkPage.value ? graph.value?.server_time : snapshot.value?.server_time)
+const home = computed(() => !readOnly.value && page.value === 'overview')
+const updated = computed(() => networkPage.value ? graph.value?.server_time
+  : home.value ? snapshot.value?.overview?.server_time || snapshot.value?.server_time : snapshot.value?.server_time)
 const title = computed(() => page.value === 'detail' ? (linkView.value && !networkNode.value && current.value !== snapshot.value?.collector?.node_id ? ui('链路详情') : ui('节点详情'))
-  : networkPage.value ? ui('全网拓扑') : linkView.value ? ui('链路视图') : page.value === 'nodes' ? ui('节点列表') : page.value === 'collectors' ? ui('采集器')
+  : page.value === 'source' ? ui('单机概览') : networkPage.value ? ui('全网拓扑') : linkView.value ? ui('链路视图') : page.value === 'nodes' ? ui('节点列表') : page.value === 'collectors' ? ui('采集器')
     : page.value === 'diagnostics' ? ui('基础诊断') : settings.value ? ui('设置') : ui('网络概览'))
 const signedIn = computed(() => session.value?.state === 'authenticated')
 const now = ref(Date.now())
@@ -67,11 +69,15 @@ watch(title, value => { if (signedIn.value) document.title = value + ' · Tailne
 
 function routeChanged() {
   const previous = networkPage.value
+  const wasHome = home.value
   hash.value = window.location.hash
   const selector = networkNode.value ? undefined : networkRoute.value?.[1]
   const next = selector === 'primary' ? '' : selector || selected.value
+  // A private response can contain both the local view and the independent
+  // all-writer graph. Switch projections without another network read.
   if (signedIn.value && (previous !== networkPage.value || next !== selected.value)) changeSource(next)
-  else if (signedIn.value && !readOnly.value && page.value === 'overview' && snapshot.value && !snapshot.value.overview) void refresh()
+  else if (signedIn.value && home.value && !wasHome && !snapshot.value?.overview && !loading.value) void refresh()
+  if (home.value) sourceNotice.value = ''
   window.scrollTo(0, 0)
   document.title = title.value + ' · Tailnet Observer'
   document.getElementById('page-title')?.focus({ preventScroll: true })
@@ -189,7 +195,7 @@ function switchSource(source: Source, peer?: string) {
   }
   if (peer) location.hash = '#' + section.value + '/' + encodeURIComponent(peer)
   else if (page.value === 'detail') location.hash = '#' + section.value
-  else if (page.value === 'collectors') location.hash = '#overview'
+  else if (page.value === 'collectors') location.hash = '#source'
   const agent = source.primary ? '' : source.agent_id
   if (selected.value === agent) return
   changeSource(agent)
@@ -254,17 +260,27 @@ async function refresh() {
   pendingRead = read
   const start = performance.now()
   const wallStart = Date.now()
+  let needOverview = false
   try {
     if (networkPage.value) {
       const data = await request<NetworkSnapshot>('topology', undefined, undefined, read.signal)
       if (epoch !== active) return
       graph.value = data
     } else {
-      const data = await request<Snapshot>(sourceRoute(selected.value, 'snapshot'), undefined, undefined, read.signal,
-        !readOnly.value && (page.value === 'overview' || !snapshot.value))
+      // The server projects every authorized writer independently of the
+      // local snapshot selector. Keep both from exactly one response.
+      const agent = selected.value
+      const withOverview = !readOnly.value && (home.value || !snapshot.value || page.value === 'collectors')
+      const data = await request<Snapshot>(sourceRoute(agent, 'snapshot'), undefined, undefined, read.signal, withOverview)
       if (epoch !== active) return
-      if (selected.value && !data.roster?.sources.some(s => !s.primary && s.agent_id === selected.value)) throw new ApiError(404)
-      if (data.collector && data.roster && !data.roster.sources.some(s => (selected.value ? s.agent_id === selected.value : s.primary)
+      // The user can return home while a single-source poll is in flight.
+      // Don't replace a good network projection with that partial result.
+      if (home.value && !withOverview && !data.overview) {
+        needOverview = true
+        return
+      }
+      if (agent && !data.roster?.sources.some(s => !s.primary && s.agent_id === agent)) throw new ApiError(404)
+      if (data.collector && data.roster && !data.roster.sources.some(s => (agent ? s.agent_id === agent : s.primary)
         && s.node_id === data.collector?.node_id && s.agent_id === data.collector.agent_id && s.instance_id === data.collector.instance_id)) throw new ApiError(502)
       snapshot.value = data
     }
@@ -284,6 +300,15 @@ async function refresh() {
       fetchError.value = code === 409 ? ui('采集器授权有变化，请重新读取拓扑。') : ui('此服务器不支持全网拓扑。')
       return
     }
+    if (home.value && selected.value && code === 404) {
+      changeSource('')
+      return
+    }
+    if (home.value && (code === 404 || code === 409)) {
+      snapshot.value = null
+      fetchError.value = ui('缺少全网快照，请刷新或打开全网拓扑。')
+      return
+    }
     if (code === 404 && selected.value) {
       sourceNotice.value = ui('所选采集器已不可用，已切回主采集器。')
       if (page.value === 'detail') location.hash = '#' + section.value
@@ -296,6 +321,7 @@ async function refresh() {
     if (epoch === active) {
       loading.value = false
       nextCheck = Date.now() + (fetchError.value ? 30000 : display.refresh * 1000)
+      if (needOverview) void refresh()
     }
   }
 }
@@ -344,7 +370,8 @@ onUnmounted(() => {
       <nav :aria-label="ui('主导航')">
         <span class="rail-heading">{{ ui('监控') }}</span>
         <a href="#overview" :aria-current="page === 'overview' ? 'page' : undefined"><LayoutDashboard/>{{ ui('网络概览') }}</a>
-        <a href="#nodes" :aria-current="section === 'nodes' ? 'page' : undefined"><Monitor/>{{ ui('节点列表') }}<span v-if="view" class="rail-count">{{ view.nodes.length }}</span></a>
+        <a v-if="!readOnly" href="#source" :aria-current="page === 'source' ? 'page' : undefined"><Laptop/>{{ ui('单机概览') }}</a>
+        <a href="#nodes" :aria-current="section === 'nodes' ? 'page' : undefined"><Monitor/>{{ ui('节点列表') }}<span v-if="view && !home" class="rail-count">{{ view.nodes.length }}</span></a>
         <a v-if="!readOnly" href="#topology" :aria-current="networkRoute ? 'page' : undefined"><Waypoints/>{{ ui('全网拓扑') }}</a>
         <a href="#links" :aria-current="linkView && !networkRoute ? 'page' : undefined"><Network/>{{ ui('链路视图') }}</a>
         <a href="#diagnostics" :aria-current="section === 'diagnostics' ? 'page' : undefined"><Stethoscope/>{{ ui('基础诊断') }}</a>
@@ -385,9 +412,9 @@ onUnmounted(() => {
       <div v-if="sourceNotice" class="notice" role="status">{{ sourceNotice }}<button class="icon-button" :aria-label="ui('关闭提示')" @click="sourceNotice = ''"><X/></button></div>
       <Preferences v-if="settings && session" :session="session" @unauthorized="sessionRejected"/>
       <NetworkView v-else-if="networkPage && graph" :data="graph" :now="now" :detail="networkNode"/>
-      <template v-else-if="view">
-        <NetworkPreview v-if="!readOnly && page === 'overview'" :snapshot="snapshot?.overview" :now="now"/>
-        <div v-if="!networkRoute && page !== 'collectors' && sources.length > 1 && activeSource" class="source-bar">
+      <NetworkPreview v-else-if="home && snapshot" :snapshot="snapshot.overview" :now="now" :error="!!fetchError" :admin="admin"/>
+      <template v-else-if="view && !home">
+        <div v-if="!networkRoute && page !== 'overview' && page !== 'collectors' && sources.length > 1 && activeSource" class="source-bar">
           <label><Radio/>{{ ui('采集视角') }}
             <select :aria-label="ui('采集视角')" :value="activeSource.agent_id" :disabled="deciding" @change="chooseSource">
               <option v-for="s in sources" :key="s.agent_id" :value="s.agent_id">{{ modeName(s) }} · {{ s.machine_name ? s.machine_name + ' · ' : '' }}{{ s.node_id }}{{ s.primary ? ui('（主）') : '' }}</option>
@@ -399,7 +426,7 @@ onUnmounted(() => {
         <div v-if="page !== 'collectors' && view.warnings.length" class="notice" role="status"><AlertTriangle/><div><p v-for="msg in view.warnings" :key="msg">{{ msg }}</p></div></div>
         <Collectors v-if="admin && page === 'collectors'" :view="view" :busy="deciding || !!fetchError" :message="decisionMessage"
           :selected="activeSource?.agent_id" @choose="switchSource" @decide="decide"/>
-        <Overview v-if="page === 'overview'" :view="view" :error="!!fetchError"/>
+        <Overview v-if="page === 'source' || readOnly && page === 'overview'" :view="view" :error="!!fetchError"/>
         <Diagnostics v-if="page === 'diagnostics'" :view="view"/>
         <KeepAlive><Nodes v-if="page === 'nodes'" :view="view"/></KeepAlive>
         <KeepAlive><Links v-if="linkView && page !== 'detail'" :view="view" :matrix="section === 'matrix'"/></KeepAlive>
@@ -408,7 +435,7 @@ onUnmounted(() => {
       <div v-else class="empty panel" role="status">
         <RefreshCw v-if="loading || deciding" class="spin"/><WifiOff v-else/>
         {{ deciding ? ui('正在更新采集器授权…') : loading ? ui('正在读取节点和链路…') : ui('暂时无法读取快照') }}
-        <button class="text-link" v-if="!loading && selected && !networkRoute" @click="changeSource('')">{{ ui('返回主采集器') }}</button>
+        <button class="text-link" v-if="!loading && selected && !networkRoute && !home" @click="changeSource('')">{{ ui('返回主采集器') }}</button>
       </div>
       <footer v-if="!settings">Observer {{ networkPage || page === 'overview' && !readOnly ? ui('全部采集器') : modeName(activeSource) }} <ChevronRight/> {{ ui('时间按浏览器本地时区显示') }}</footer>
     </main>

@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 )
@@ -65,7 +66,7 @@ func (l *TrialLock) PinDesktop(ctx context.Context, dir string, embedded fs.FS) 
 	if embedded == nil {
 		return errTrial
 	}
-	return l.pinDesktopFiles(ctx, dir, embedded)
+	return l.pinDesktopFiles(ctx, dir, embedded, nil)
 }
 
 // Desktop21h is a closed allowlist from the signed 21h BUILD.txt. It can
@@ -85,11 +86,37 @@ func Desktop21h() map[string]string {
 	}
 }
 
-func (l *TrialLock) PinPreviousDesktop(ctx context.Context, dir string) error {
-	return l.pinDesktopFiles(ctx, dir, nil)
+// Desktop22b has the same notices as 21h. Match the entire signed set,
+// including both binaries and their build record, as a single release.
+func Desktop22b() map[string]string {
+	files := Desktop21h()
+	files[desktopName] = "44a72bc739a43bd67cb9987af37aaafb0560333c2f01395f46ad55206892fdb1"
+	files[monitorName] = "e97f404a5bcd8ef957587394624ca093bd47afd5c8c2070583013f202e565f8d"
+	files["BUILD.txt"] = "d5febe90ec0e73e54c98d84b3b5951b83fc3753a1f2b5e5eff039e8a73c00a43"
+	return files
 }
 
-func (l *TrialLock) pinDesktopFiles(ctx context.Context, dir string, embedded fs.FS) error {
+func desktopRelease(files map[string]string) (string, error) {
+	switch {
+	case maps.Equal(files, Desktop21h()):
+		return "21h", nil
+	case maps.Equal(files, Desktop22b()):
+		return "22b", nil
+	default:
+		return "", errTrial
+	}
+}
+
+// PinPreviousDesktop returns only a verified revision suitable for archival.
+func (l *TrialLock) PinPreviousDesktop(ctx context.Context, dir string) (string, error) {
+	files := make(map[string]string)
+	if err := l.pinDesktopFiles(ctx, dir, nil, files); err != nil {
+		return "", err
+	}
+	return desktopRelease(files)
+}
+
+func (l *TrialLock) pinDesktopFiles(ctx context.Context, dir string, embedded fs.FS, previous map[string]string) error {
 	names := DesktopFiles()
 	if l == nil || ctx.Err() != nil || l.pin(ctx, dir, names) != nil {
 		return errTrial
@@ -110,16 +137,16 @@ func (l *TrialLock) pinDesktopFiles(ctx context.Context, dir string, embedded fs
 			}
 		}
 	}
-	previous := Desktop21h()
 	for _, name := range names {
 		have, err := desktopDigest(ctx, actual, name)
 		if err != nil {
 			return errTrial
 		}
 		if embedded == nil {
-			if previous[name] != hex.EncodeToString(have[:]) {
+			if previous == nil {
 				return errTrial
 			}
+			previous[name] = hex.EncodeToString(have[:])
 			continue
 		}
 		want, err := desktopDigest(ctx, embedded, name)

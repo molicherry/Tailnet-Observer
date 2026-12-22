@@ -117,6 +117,10 @@ func TestWailsLocalBinding(t *testing.T) {
          await new Promise(resolve => setTimeout(resolve, 50));
        }
        if (document.querySelector('h1')?.textContent !== '本机概览') return;
+       const logo = document.querySelector('.brand img')
+       if (!logo || !logo.src || !new URL(logo.src).pathname.endsWith('.svg')) return;
+       await logo.decode();
+       if (logo.naturalWidth <= 0) return;
        step = 'binding';
        const api = window.go?.main?.Desktop;
        if (Object.keys(api).sort().join() !== 'Control,Inspect' || typeof api.Inspect !== 'function' || typeof api.Control !== 'function') return;
@@ -126,7 +130,7 @@ func TestWailsLocalBinding(t *testing.T) {
          step = 'inspect';
          const report = await api.Inspect();
          step = 'shape';
-         if (!exact(report, 'at,network,platform,service,versions') ||
+         if (!exact(report, 'at,network,platform,service,tray,versions') || report.tray !== false ||
              !exact(report.platform, 'binary_arch,native_arch,ready,vpn_backend,windows_10_11_x64_target,windows_build,windows_server_x64_target,wintun_0_14_1_sha256,wintun_signature') ||
              !exact(report.service, 'location,startup,state') ||
              !exact(report.versions, 'base,core,desktop,kind') ||

@@ -1,10 +1,14 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"image/png"
 	"testing"
 	"unsafe"
+
+	"github.com/molicherry/Tailnet-Observer/internal/branding"
 )
 
 func TestTrayEvents(t *testing.T) {
@@ -16,8 +20,13 @@ func TestTrayEvents(t *testing.T) {
 			t.Errorf("event %x", v)
 		}
 	}
-	mask, pixels := logo()
-	if mask[0]&0x80 == 0 || pixels[3] != 0 || pixels[(16*32+16)*4+3] != 255 {
+	img, err := png.Decode(bytes.NewReader(branding.PNG(32)))
+	if err != nil || img.Bounds().Dx() != 32 || img.Bounds().Dy() != 32 {
+		t.Fatal("tray icon size")
+	}
+	_, _, _, edge := img.At(0, 0).RGBA()
+	_, _, _, center := img.At(16, 16).RGBA()
+	if edge != 0 || center != 65535 {
 		t.Fatal("tray image mask")
 	}
 	if unsafe.Sizeof(uintptr(0)) == 8 && (unsafe.Sizeof(notifyData{}) != 976 || unsafe.Sizeof(windowMessage{}) != 48 || unsafe.Sizeof(windowClass{}) != 80) {

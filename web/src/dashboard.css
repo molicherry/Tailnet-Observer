@@ -12,9 +12,9 @@ a.metric:hover { border-color: #93c4b0 }
 .distribution, .collector { display: flex; flex-direction: column }
 .distribution .panel-head, .collector .panel-head { min-height: 48px }
 .chart-body { display: flex; flex: 1; align-items: center; justify-content: space-evenly; gap: 7%; padding: 18px var(--pad) }
-.ring { display: grid; width: 44%; max-width: 196px; place-items: center; aspect-ratio: 1; position: relative }
+.ring { display: grid; container-type: inline-size; min-width: 0; width: 44%; max-width: 196px; place-items: center; aspect-ratio: 1; position: relative }
 .ring .pie { position: absolute; inset: 0 }
-.ring > :last-child { text-align: center; font-size: 12px; color: var(--muted) }
+.ring > :last-child { max-width: 61%; text-align: center; font-size: 12px; color: var(--muted) }
 .ring strong { color: var(--ink); margin-bottom: 2px; font-size: 30px }
 .chart-body ul { display: flex; flex-direction: column; gap: 15px; flex: 1; max-width: 264px; font-size: 13px }
 .chart-body li { display: flex; align-items: center; gap: 9px; white-space: nowrap }
@@ -24,6 +24,7 @@ a.metric:hover { border-color: #93c4b0 }
 .direct_ipv4 { background: #159668 }
 .direct_ipv6 { background: #65bdac }
 .peer_relay { background: #8466ce }
+.chart-body li i.derp { background: #cf7d33 }
 .unknown { background: #bbc8d1 }
 .chart-note { display: flex; align-items: center; gap: 7px; color: var(--muted); font-size: 12px; margin: 0 var(--pad); padding: 14px 0 17px; border-top: 1px solid #eaf0f1 }
 .chart-note svg.lucide { width: 15px; height: 15px }
@@ -201,4 +202,16 @@ td .truncate { max-width: clamp(118px, 14vw, 244px) }
   .directions > div > span:last-child { grid-column: 3 }
   .properties > div { font-size: 12px }
   .properties .mono { font-size: 12px }
+}
+
+/* The inner opening is 73% of the chart diameter. Reserve room even for
+   a two-line label, and put the key below the ring on phone displays. */
+@container (max-width: 155px) {
+  .ring strong { font-size: clamp(14px, 14cqi, 22px) }
+  .ring > :last-child { font-size: 11px; line-height: 1.2 }
+}
+@media (max-width: 490px) {
+  .chart-body { flex-direction: column; gap: 18px }
+  .ring { width: min(168px, 76%) }
+  .chart-body ul { width: 100% }
 }

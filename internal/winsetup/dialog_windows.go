@@ -247,6 +247,22 @@ func (d *setupDialog) handle(hwnd, id uintptr) (close bool) {
 	return false
 }
 
+// Use the executable's group icon only. The shared handles belong to the
+// process. A missing image in an offline dialog test never changes setup.
+func setSetupIcon(hwnd uintptr) {
+	instance, _, _ := moduleHandle.Call(0)
+	if instance == 0 {
+		return
+	}
+	for kind, index := range []uintptr{49, 11} { // SM_CXSMICON, SM_CXICON
+		size, _, _ := ui.NewProc("GetSystemMetrics").Call(index)
+		h, _, _ := ui.NewProc("LoadImageW").Call(instance, 3, 1, size, size, 0x8000)
+		if h != 0 {
+			sendControl.Call(hwnd, 0x80, uintptr(kind), h)
+		}
+	}
+}
+
 func dialogProcedure(hwnd, msg, wparam, _ uintptr) uintptr {
 	d := activeDialog.Load()
 	if d == nil {
@@ -254,6 +270,7 @@ func dialogProcedure(hwnd, msg, wparam, _ uintptr) uintptr {
 	}
 	switch msg {
 	case 0x110: // WM_INITDIALOG
+		setSetupIcon(hwnd)
 		d.headingFont(hwnd)
 		timer, _, _ := setTimer.Call(hwnd, 1, 500, 0)
 		if timer != 0 && d.render(hwnd) {

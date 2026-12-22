@@ -14,12 +14,10 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-const previousDesktopSuffix = ".previous-21h"
-
-func previousDesktop(ctx context.Context, dir string) (err error) {
+func previousDesktop(ctx context.Context, dir string) (string, error) {
 	var lock windowsfull.TrialLock
-	defer func() { err = errors.Join(err, lock.Close()) }()
-	return lock.PinPreviousDesktop(ctx, dir)
+	revision, err := lock.PinPreviousDesktop(ctx, dir)
+	return revision, errors.Join(err, lock.Close())
 }
 
 // A running mapped image prevents an exclusive write handle. Do not stop a
@@ -44,12 +42,12 @@ func idleDesktop(dir string) error {
 // The old desktop is archived outside the ephemeral stage. If power fails
 // after the first rename, the next run verifies the archive before resuming.
 // Neither installed directory is ever recursively removed.
-func exchangeDesktop(ctx context.Context, src, live string, validate func(context.Context, string, bool) error) (err error) {
-	if filepath.Clean(live) != live || !filepath.IsAbs(live) || filepath.Base(live) != windowsfull.DesktopDirectory ||
+func exchangeDesktop(ctx context.Context, src, live, revision string, validate func(context.Context, string, bool) error) (err error) {
+	if (revision != "21h" && revision != "22b") || filepath.Clean(live) != live || !filepath.IsAbs(live) || filepath.Base(live) != windowsfull.DesktopDirectory ||
 		filepath.Dir(filepath.Dir(src)) != filepath.Dir(live) || filepath.Base(src) != "Desktop" || ctx.Err() != nil {
 		return errDesktop
 	}
-	archive := live + previousDesktopSuffix
+	archive := live + ".previous-" + revision
 	if _, e := os.Lstat(archive); !errors.Is(e, os.ErrNotExist) {
 		return errDesktop
 	}
@@ -101,7 +99,8 @@ func exchangeDesktop(ctx context.Context, src, live string, validate func(contex
 }
 
 func updateDesktop(ctx context.Context, live string, files fs.FS) error {
-	if previousDesktop(ctx, live) != nil || windowsfull.TrialLocation(ctx, live+previousDesktopSuffix, true) != "missing" ||
+	revision, err := previousDesktop(ctx, live)
+	if err != nil || windowsfull.TrialLocation(ctx, live+".previous-"+revision, true) != "missing" ||
 		windowsfull.TrialLocation(ctx, live+".unverified", true) != "missing" || idleDesktop(live) != nil {
 		return errDesktop
 	}
@@ -110,9 +109,9 @@ func updateDesktop(ctx context.Context, live string, files fs.FS) error {
 		if newDir(ctx, src, true) != nil || CopyPart(ctx, files, src) != nil {
 			return errDesktop
 		}
-		return exchangeDesktop(ctx, src, live, func(c context.Context, path string, old bool) error {
+		return exchangeDesktop(ctx, src, live, revision, func(c context.Context, path string, old bool) error {
 			if old {
-				if previousDesktop(c, path) != nil || idleDesktop(path) != nil {
+				if found, err := previousDesktop(c, path); err != nil || found != revision || idleDesktop(path) != nil {
 					return errDesktop
 				}
 				return nil

@@ -1,14 +1,11 @@
 package main
 
 import (
-	"context"
-	"fmt"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/molicherry/Tailnet-Observer/pkg/protocol"
-	"golang.org/x/sys/windows"
 	"tailscale.com/ipn/ipnstate"
 )
 
@@ -35,18 +32,21 @@ func (d *Desktop) trayItems() []menuItem {
 				items = append(items, menuItem{trayNone, status + "  ·  " + view.at.Local().Format("15:04:05")})
 			}
 			for _, item := range []menuItem{
-				{trayLogin, "登录 Tailscale…"}, {trayConnect, "连接…"}, {trayDisconnect, "断开连接…"},
+				{trayLogin, "登录网络…"}, {trayConnect, "连接…"}, {trayDisconnect, "断开连接…"},
 				{trayDevices, "网络设备和地址…"}, {trayChooseExit, "选择出口节点…"},
-				{trayClearExit, "停止使用出口节点…"}, {trayLogout, "退出账号…"},
+				{trayClearExit, "停止使用出口节点…"}, {trayLogout, "退出网络账号…"},
 			} {
 				if slices.Contains(view.control.Actions, trayDestination(item.act)) {
+					if item.act == trayLogout {
+						items = append(items, menuItem{})
+					}
 					items = append(items, item)
 				}
 			}
 		}
 	}
 	return append(items, menuItem{}, menuItem{traySettings, "VPN 设置"}, menuItem{trayMonitor, "监控与测量"},
-		menuItem{trayVersions, "诊断和版本"}, menuItem{}, menuItem{trayHide, "隐藏到托盘"}, menuItem{trayExit, "退出桌面程序"})
+		menuItem{trayVersions, "诊断和版本"}, menuItem{}, menuItem{trayHide, "隐藏到托盘"}, menuItem{trayExit, "退出桌面程序（停止本次采集）"})
 }
 
 func chosenMenuItem(items []menuItem, id uintptr) trayAction {
@@ -135,43 +135,4 @@ func deviceLines(st *ipnstate.Status, now time.Time) []deviceLine {
 		return strings.Compare(a.name, b.name)
 	})
 	return all
-}
-
-func showDevices(ctx context.Context, list []deviceLine) error {
-	const page = 8
-	if len(list) == 0 {
-		return errControl
-	}
-	for offset := 0; offset < len(list); offset += page {
-		parent, err := activeWindow(ctx)
-		if err != nil {
-			return err
-		}
-		end := min(len(list), offset+page)
-		var body strings.Builder
-		for _, d := range list[offset:end] {
-			fmt.Fprintf(&body, "%s　%s\n%s\n\n", d.state, d.name, d.addresses)
-		}
-		flags := uint32(windows.MB_OK | windows.MB_ICONINFORMATION)
-		if end < len(list) {
-			flags = windows.MB_YESNO | windows.MB_ICONINFORMATION
-			body.WriteString("查看下一页？")
-		}
-		text, err := windows.UTF16PtrFromString(body.String())
-		if err != nil {
-			return errControl
-		}
-		title, err := windows.UTF16PtrFromString(fmt.Sprintf("Tailnet Observer · 网络设备  %d–%d / %d", offset+1, end, len(list)))
-		if err != nil {
-			return errControl
-		}
-		result, err := windows.MessageBox(parent, text, title, flags)
-		if result == 0 || err != nil || ctx.Err() != nil {
-			return errControl
-		}
-		if result != 6 { // IDYES
-			return nil
-		}
-	}
-	return nil
 }

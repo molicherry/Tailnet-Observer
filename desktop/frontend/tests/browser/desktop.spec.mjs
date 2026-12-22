@@ -17,7 +17,7 @@ test.beforeEach(async ({ page }) => {
     const url = new URL(route.request().url())
     if (url.origin !== 'http://desktop.invalid') return route.abort()
     const rel = url.pathname === '/' ? 'index.html' : url.pathname.slice(1)
-    if (rel !== 'index.html' && !/^assets\/[a-zA-Z0-9_-]+\.(css|js)$/.test(rel)) return route.abort()
+    if (rel !== 'index.html' && !/^assets\/[a-zA-Z0-9_-]+\.(css|js|svg)$/.test(rel)) return route.abort()
     return route.fulfill({ path: resolve('dist', rel) })
   })
 })
@@ -50,6 +50,8 @@ test('fresh local service, responsive layout, private report and forced refresh 
   await expect(page.getByRole('heading', { name: '已连接' })).toBeVisible()
   await expect(page.locator('.metrics strong')).toHaveText(['7', '3', '1'])
   await expect(page.getByText('其他目录的服务')).toBeVisible()
+  await expect(page.locator('.tray-info')).toHaveCount(0)
+  await expect(page.locator('.network')).not.toContainText('官方托盘')
   await expect(page.locator('body')).not.toContainText('must-never-appear')
   for (const [width, height] of [[1080, 770], [730, 600]]) {
     await page.setViewportSize({ width, height })
@@ -191,6 +193,53 @@ const managed = {
     dns: true, routes: false, unattended: false, usingExit: false, advertising: false,
   },
 }
+
+test('verified local controls, tray status and shared mark are visible at normal and compact window sizes', async ({ page }) => {
+  await page.addInitScript(value => {
+    value.controls.actions.push('devices', 'shields-on')
+    value.controls.shields = false
+    value.tray = true
+    value.service.location = 'companion'
+    value.versions = { desktop: 'v0.0.0-dev', base: '1.106.6', core: '1.106.6', kind: 'reported' }
+    value.network.paths = { direct4: 2, direct6: 1, peerRelay: 0, unknown: 0 }
+    value.monitor = { state: 'running', registration: 'approved', receipt: '2026-11-30T23:59:00Z',
+      canProbe: true, action: 'monitor-stop', revision: value.controls.revision }
+    window.toggleTray = () => { value.tray = !value.tray }
+    window.actions = []
+    window.go = { main: { Desktop: {
+      Inspect: async () => structuredClone(value),
+      Control: async name => window.actions.push(name),
+    } } }
+  }, managed)
+  await page.setViewportSize({ width: 1080, height: 770 })
+  await page.goto('http://desktop.invalid')
+  await expect(page.locator('.brand img')).toHaveJSProperty('complete', true)
+  expect(await page.locator('.brand img').evaluate(e => e.naturalWidth)).toBeGreaterThan(0)
+  await expect(page.locator('.network')).toContainText('官方托盘菜单选 Exit')
+  await expect(page.locator('.tray-info')).toContainText('托盘已就绪')
+  await expect(page.locator('.monitor .tag')).toHaveClass(/good/)
+  await expect(page.locator('.paths .bar')).toBeVisible()
+  const colors = await page.locator('.paths i.p0').evaluateAll(elements => elements.map(e => getComputedStyle(e).backgroundColor))
+  expect(colors.length).toBe(2)
+  expect(colors[0]).toBe(colors[1])
+  const capture = async name => {
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize().width)
+    if (process.env.OBSERVER_DESKTOP_PREVIEW === '1') {
+      await page.screenshot({ path: resolve('../../build/desktop-preview/' + name + '.png'), animations: 'disabled' })
+    }
+  }
+  await capture('desktop')
+  await page.getByRole('button', { name: 'VPN 设置', exact: true }).click()
+  await expect(page.getByRole('switch', { name: '阻止传入连接' })).toBeVisible()
+  await capture('settings')
+  await page.getByRole('button', { name: '本机概览' }).click()
+  await page.setViewportSize({ width: 730, height: 600 })
+  await capture('desktop-compact')
+  await page.evaluate(() => window.toggleTray())
+  await page.getByRole('button', { name: '刷新', exact: true }).click()
+  await expect(page.locator('.tray-info')).toContainText('暂未检测到托盘')
+  expect(await page.evaluate(() => window.actions)).toEqual([])
+})
 
 test('tray navigation, local settings and session-only measurements use fresh views', async ({ page }, info) => {
   await page.addInitScript(value => {

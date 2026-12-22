@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 	"unsafe"
 
+	"github.com/molicherry/Tailnet-Observer/internal/branding"
 	"golang.org/x/sys/windows"
 )
 
@@ -95,7 +96,6 @@ var (
 	user32         = windows.NewLazySystemDLL("user32.dll")
 	getModule      = windows.NewLazySystemDLL("kernel32.dll").NewProc("GetModuleHandleW")
 	notify         = windows.NewLazySystemDLL("shell32.dll").NewProc("Shell_NotifyIconW")
-	newIcon        = user32.NewProc("CreateIcon")
 	freeIcon       = user32.NewProc("DestroyIcon")
 	newClass       = user32.NewProc("RegisterClassExW")
 	freeClass      = user32.NewProc("UnregisterClassW")
@@ -133,31 +133,20 @@ func notificationProc(hwnd, msg, w, l uintptr) uintptr {
 	return r
 }
 
-// 32-bit BGRA, bottom-up, with a one-bit transparency mask. CreateIcon
-// copies both arrays. No icon file, external path or shell command is used.
-func logo() ([128]byte, [4096]byte) {
-	var mask [128]byte
-	var pixels [4096]byte
-	for y := 0; y < 32; y++ {
-		for x := 0; x < 32; x++ {
-			dx, dy := x*2-31, y*2-31
-			r := dx*dx + dy*dy
-			i := y*32 + x
-			if r > 31*31 {
-				mask[i/8] |= 0x80 >> uint(i%8)
-				continue
-			}
-			color := [4]byte{93, 103, 17, 255}
-			if r >= 18*18 && r <= 23*23 {
-				color = [4]byte{210, 234, 178, 255}
-			}
-			if (dx-dy >= -4 && dx-dy <= 4 && r <= 21*21) || (dx+12)*(dx+12)+(dy+12)*(dy+12) < 36 || (dx-12)*(dx-12)+(dy-12)*(dy-12) < 36 {
-				color = [4]byte{255, 255, 255, 255}
-			}
-			copy(pixels[i*4:], color[:])
-		}
+// Pass a PNG image from the same ICO that is linked into the signed
+// installer and executable. Windows decodes the in-memory resource. No disk
+// lookup, icon association, third-party DLL or URL is consulted.
+func nativeIcon(size int) uintptr {
+	if size < 16 || size > 256 {
+		size = 32
 	}
-	return mask, pixels
+	data := branding.PNG(size)
+	if len(data) == 0 {
+		return 0
+	}
+	h, _, _ := user32.NewProc("CreateIconFromResourceEx").Call(uintptr(unsafe.Pointer(&data[0])), uintptr(len(data)), 1, 0x30000, uintptr(size), uintptr(size), 0)
+	runtime.KeepAlive(data)
+	return h
 }
 
 func popup(hwnd uintptr, items []menuItem) trayAction {
@@ -247,8 +236,8 @@ func runTray(ctx context.Context, send func(trayAction), attach func(*notifyData
 		return errTray
 	}
 	defer freeWindow.Call(hwnd)
-	mask, pixels := logo()
-	icon, _, _ := newIcon.Call(h, 32, 32, 1, 32, uintptr(unsafe.Pointer(&mask[0])), uintptr(unsafe.Pointer(&pixels[0])))
+	size, _, _ := user32.NewProc("GetSystemMetrics").Call(49) // SM_CXSMICON
+	icon := nativeIcon(int(size))
 	if icon == 0 {
 		return errTray
 	}

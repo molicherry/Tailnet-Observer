@@ -68,3 +68,4 @@
 - [0055-windows-full-enrollment.md](0055-windows-full-enrollment.md) — Windows Full 安装向导与桌面的采集器注册
 - [0056-private-settings-and-client.md](0056-private-settings-and-client.md) — 私网设置、质量统计与 Full 统一入口
 - [0057-linux-observer-client.md](0057-linux-observer-client.md) — Linux Full 统一客户端与同机保留配置
+- [0058-overview-and-local-ui.md](0058-overview-and-local-ui.md) — 全网概览与 Windows 本机交互

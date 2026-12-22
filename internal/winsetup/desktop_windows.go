@@ -140,8 +140,8 @@ func pinDesktop(ctx context.Context, dir string, files fs.FS) (err error) {
 	return lock.PinDesktop(ctx, dir, files)
 }
 
-// Reuse a matching protected sibling, or archive the single previously
-// verified release before replacing the complete directory. Never merge.
+// Reuse a matching protected sibling, or archive a verified prior
+// release before replacing the complete directory. Never merge.
 func publishDesktop(ctx context.Context, dir string, files fs.FS) error {
 	switch windowsfull.TrialLocation(ctx, dir, true) {
 	case "present":
@@ -150,14 +150,17 @@ func publishDesktop(ctx context.Context, dir string, files fs.FS) error {
 		}
 		return updateDesktop(ctx, dir, files)
 	case "missing":
-		switch windowsfull.TrialLocation(ctx, dir+previousDesktopSuffix, true) {
-		case "missing":
-		case "present":
-			if previousDesktop(ctx, dir+previousDesktopSuffix) != nil {
+		for _, revision := range []string{"21h", "22b"} {
+			archive := dir + ".previous-" + revision
+			switch windowsfull.TrialLocation(ctx, archive, true) {
+			case "missing":
+			case "present":
+				if found, err := previousDesktop(ctx, archive); err != nil || found != revision {
+					return errDesktop
+				}
+			default:
 				return errDesktop
 			}
-		default:
-			return errDesktop
 		}
 		if windowsfull.TrialLocation(ctx, dir+".unverified", true) != "missing" {
 			return errDesktop

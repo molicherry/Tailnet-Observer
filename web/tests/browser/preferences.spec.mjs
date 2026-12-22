@@ -70,8 +70,18 @@ test('overview, display preferences, report interval and read-only account', asy
   await nav('overview').click()
   await expect(page.locator('.preview-total')).toContainText('21 nodes')
   await expect(page.locator('h1')).toHaveText('Overview')
+  const ringLabelFits = async () => {
+    await expect(page.locator('.ring .pie svg')).toBeVisible()
+    expect(await page.locator('.ring').evaluate(ring => {
+      const { width, height } = ring.getBoundingClientRect()
+      const label = ring.querySelector('strong').parentElement
+      return Math.hypot(label.scrollWidth, label.scrollHeight) <= Math.min(width, height) * .73
+    })).toBe(true)
+  }
   await capture('overview-en-small', 320)
+  await ringLabelFits()
   await capture('overview-dark')
+  await ringLabelFits()
   await nav('topology').click()
   await page.locator('.net-node.collector').first().click()
   await expect(page.locator('.node-popover')).toBeVisible()

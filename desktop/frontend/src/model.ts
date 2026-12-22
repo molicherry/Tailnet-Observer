@@ -1,6 +1,7 @@
 export interface Report {
   at: string
   setup?: boolean
+  tray?: boolean
   controls?: Controls
   monitor?: { state: string; registration: string; receipt?: string; action?: MonitorAction; revision?: string; configure?: boolean; compare?: boolean; retrying?: boolean; canProbe?: boolean; probing?: boolean; canPassive?: boolean; probeExcluded?: boolean }
   platform: {
@@ -181,7 +182,7 @@ export function controlView(data?: Report) {
       (has('exit-clear') && !c.usingExit) || (has('exit-choose') && c.advertising) ||
       (c.usingExit && switches.some(t => t.action.startsWith('advertise-'))) ||
       (switches.length && data.network.state !== 'Running' && data.network.state !== 'Stopped')) return
-  return { revision: c.revision, primary, switches, logout: has('logout'), usingExit: c.usingExit,
+  return { revision: c.revision, primary, switches, unattended: c.unattended, logout: has('logout'), usingExit: c.usingExit,
     choose: has('exit-choose'), clear: has('exit-clear'), devices: has('devices'), advertising: c.advertising }
 }
 
@@ -241,7 +242,7 @@ export function monitorView(data?: Report) {
     /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z$/.test(m.receipt) && Date.parse(m.receipt) <= Date.parse(data.at)
     ? new Date(m.receipt).toLocaleString('zh-CN', { hour12: false }) : ''
   const ready = approval && stopping && !detached && m.state !== 'paused' && controlView(data)?.revision === m.revision
-  return { status, info, registration, receipt, action: m.action, revision: m.revision,
+  return { status, info, registration, receipt, approved: ready && m.state === 'running', waiting: pending && !detached, action: m.action, revision: m.revision,
     probing: !detached && stopping && m.probing === true,
     excluded: ready && m.probeExcluded === true && !m.probing,
     canProbe: ready && m.canProbe === true && !m.probing && !m.canPassive,

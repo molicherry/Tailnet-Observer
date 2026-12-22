@@ -21,6 +21,8 @@ export interface NetworkSnapshot {
   sources: (Source & { links: Reading[]; presence?: Presence })[]
 }
 export interface Vertex {
+  connection: 'online' | 'offline' | 'unknown' | 'conflict'
+  keyExpired: boolean
   status: 'online' | 'offline' | 'expired' | 'conflict' | 'unknown'
   id: string
   name: string
@@ -60,6 +62,7 @@ const byName = (a: Vertex, b: Vertex) => order.compare(a.name, b.name) || a.id.l
 export function expirations(data: NetworkSnapshot) {
   const times = new Set<number>([Date.parse(data.server_time)])
   for (const s of data.sources) {
+    if (s.reporting_until) times.add(Date.parse(s.reporting_until))
     if (s.fresh_until) times.add(Date.parse(s.fresh_until))
     if (s.presence?.key_expiry) times.add(Date.parse(s.presence.key_expiry))
     for (const l of s.links) {
@@ -80,15 +83,22 @@ export function projectNetwork(data: NetworkSnapshot, now: number): Network {
   function vertex(id: string, label: string | undefined, rank: number, p?: Presence) {
     let v = nodes.get(id)
     if (!v) {
-      v = { id, name: id, collectors: [], monitor: false, duplicate: false, status: 'unknown' }
+      v = { id, name: id, collectors: [], monitor: false, duplicate: false, status: 'unknown', connection: 'unknown', keyExpired: false }
       nodes.set(id, v)
     }
     if (label && rank > (labels.get(id) ?? -1)) {
       v.name = label
       labels.set(id, rank)
     }
+    // A device can be offline AND have an expired key. Keep the two
+    // dimensions independent, even when multiple collectors saw it.
+    if (typeof p?.online === 'boolean') {
+      const observed = p.online ? 'online' : 'offline'
+      v.connection = v.connection === 'unknown' || v.connection === observed ? observed : 'conflict'
+    }
     const status = p?.key_expired || p?.key_expiry && Date.parse(p.key_expiry) <= now
       ? 'expired' : p?.online === true ? 'online' : p?.online === false ? 'offline' : 'unknown'
+    if (status === 'expired') v.keyExpired = true
     if (status !== 'unknown') v.status = v.status === 'unknown' || v.status === status ? status : 'conflict'
     return v
   }

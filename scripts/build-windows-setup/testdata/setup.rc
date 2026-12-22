@@ -1,5 +1,6 @@
 #include <windows.h>
 1 24 "setup.manifest"
+3 ICON "observer.ico"
 
 // Numeric control IDs are shared with internal/winsetup/dialog_windows.go.
 // Labels are populated as UTF-16 at runtime, independent of the build locale.

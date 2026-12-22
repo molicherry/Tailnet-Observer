@@ -6,6 +6,15 @@
 按 [ADR-0056](adr/0056-private-settings-and-client.md) 分别核对全新安装、迁移、打开已有客户端、
 私网权限、目标与实际周期、连续流量计数和有效测量分母。保留隔离验证与真实部署的验收边界。
 
+### 全网概览与桌面外观
+
+依 [ADR-0058](adr/0058-overview-and-local-ui.md) 和 PRD T11、T18、T28、T37、T40、T67 核对以下行为。
+
+- 在 `web` 运行 `npm run build`、`npm test`，回仓库根运行 `go test -count=1 -tags=integration,observer_web -timeout=240s -run TestBrowser ./web`。使用独立浏览器与回环 SQLite 实例。检查私网首页不显示采集视角、单机选择不改变全网计数、切回首页时的并发请求、同向冲突、失联和过期。公网只读页不得取得全网数据。
+- 在 `desktop/frontend` 运行 `npm run build`、`npm test` 和 `npx --no-install playwright test`。在 `desktop` 分别运行 `go test -race -count=1 -tags=integration,observer_setup_ui,desktoplab .` 与 `go test -count=1 -tags=desktop,production,ts_omit_logtail,integration,wailslab -run TestWailsLocalBinding .`。前者使用本机合成窗口与内存复制接收器，后者只读核对本机服务与真实 WebView2 的字段边界和图标加载。
+- 若更改 `web/public/observer.svg`，先安装 `web` 的锁定依赖和测试浏览器，在根目录运行 `node web/icons.mjs`、`go test ./internal/branding`。同步提交生成的 ICO 和校验文件。图形入口打包时会核验生产前端的 SVG 及桌面和安装器两份 PE 资源中 16 至 256 像素的图标。
+- 在已验签的 21h 和 22b 成品上分别运行 `TestPriorDesktopInventory`，指定 `-previous-desktop-version`、`-delivery`、`-delivery-pub` 和 `-customer-setup`。使用构建标签 `integration,observer_setup_release,observer_previous_desktop`。验证完整清单、混装拒绝、已有备份保护和目录换入中断恢复。不得在生产安装目录制作故障。
+
 ## Phase 3A Linux Full 定向回归
 
 依 [ADR-0021](adr/0021-linux-full-telemetry.md) 和 [验证方案](PHASE3A-FULL.md)，分别执行根模块、

@@ -14,18 +14,20 @@ import (
 )
 
 type Desktop struct {
-	setup   bool // Show the optional enrollment step after VPN sign-in.
-	monitor *desktopMonitor
-	mu      sync.Mutex
-	ctx     context.Context
-	cancel  context.CancelFunc
-	busy    bool
-	actions *localActions
-	last    *observation             // accessed exclusively while busy
-	tray    atomic.Pointer[trayView] // no identifiers, signals or IPC on the native menu thread
+	setup    bool // Show the optional enrollment step after VPN sign-in.
+	monitor  *desktopMonitor
+	mu       sync.Mutex
+	ctx      context.Context
+	cancel   context.CancelFunc
+	busy     bool
+	actions  *localActions
+	last     *observation // accessed exclusively while busy
+	attached atomic.Bool
+	tray     atomic.Pointer[trayView] // no identifiers, signals or IPC on the native menu thread
 }
 
 type Overview struct {
+	Tray     bool                        `json:"tray"`
 	Setup    bool                        `json:"setup,omitempty"`
 	Versions LocalVersions               `json:"versions"`
 	Monitor  *MonitorView                `json:"monitor,omitempty"`
@@ -166,6 +168,7 @@ func (d *Desktop) Inspect() (Overview, error) {
 	}
 	out.Monitor = d.monitorView()
 	out.Setup = d.setup
+	out.Tray = d.attached.Load()
 	out.At = time.Now().UTC()
 	d.tray.Store(&trayView{out.At, out.Network.State, out.Controls})
 	return out, nil

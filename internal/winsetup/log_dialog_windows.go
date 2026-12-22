@@ -107,6 +107,7 @@ func logWindowProc(hwnd, msg, wParam, _ uintptr) uintptr {
 	ok := true
 	switch msg {
 	case 0x110: // WM_INITDIALOG
+		setSetupIcon(hwnd)
 		timer, _, _ := setTimer.Call(hwnd, 1, 120, 0)
 		ok = timer != 0 && textControl(hwnd, "Tailnet Observer · Windows Full 诊断日志") && d.start(hwnd)
 		if ok {

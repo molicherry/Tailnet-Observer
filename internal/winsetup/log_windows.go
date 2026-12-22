@@ -365,9 +365,13 @@ func (k Keys) collect(parent context.Context, payload fs.FS, trace attemptTrace)
 		r.section("桌面采集")
 		r.note("MON01", "Full 可配置监控。此处不读取个人采集配置，未验证注册、审批或上报。")
 		if windowsfull.TrialLocation(ctx, desktop.directory(), true) == "missing" {
-			r.note("MON02", "桌面组件尚未安装。选择“配置监控”后再安装，不切换 VPN。")
+			r.note("MON02", "桌面组件尚未安装。选择“打开客户端”或“配置监控”即可安装，不切换 VPN。")
+		} else if pinDesktop(ctx, desktop.directory(), files) == nil {
+			r.good("MON02", "桌面组件与本次安装包一致。")
+		} else if revision, err := previousDesktop(ctx, desktop.directory()); err == nil {
+			r.note("MON02", "已核实 "+revision+" 桌面组件。请从托盘退出旧版 Observer，再选择“打开客户端”。将另行核对备份位置和文件占用情况，VPN 保持运行。")
 		} else {
-			r.condition("MON02", pinDesktop(ctx, desktop.directory(), files) == nil, "桌面组件与本次安装包一致。", "无法核对现有桌面组件。保留原有文件，不覆盖或重复迁移。")
+			r.fail("MON02", "无法核对现有桌面组件。保留原有文件，不覆盖或重复迁移。", errLiveCheck)
 		}
 	} else if includesDesktop && isAdmin && cleanDesktopCandidate(i) {
 		r.fail("MON01", "当前服务或驱动与全新安装包的匹配状态未核实。请保留现有程序。", errDesktop)

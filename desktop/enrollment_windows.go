@@ -2,14 +2,15 @@ package main
 
 import (
 	"context"
+	"net/netip"
 	"runtime"
 	"strings"
 	"sync/atomic"
-	"unicode/utf16"
 	"unsafe"
 
 	"github.com/molicherry/Tailnet-Observer/internal/ingest"
 	"github.com/molicherry/Tailnet-Observer/internal/windowsfull"
+	"github.com/molicherry/Tailnet-Observer/pkg/protocol"
 	"golang.org/x/sys/windows"
 )
 
@@ -19,6 +20,8 @@ const (
 	enrollRenew   = 303
 	enrollHint    = 304
 	enrollPinText = 305
+	enrollLabel   = 306
+	enrollNote    = 309
 )
 
 var (
@@ -35,55 +38,125 @@ var (
 )
 
 type enrollmentDialog struct {
-	ctx       context.Context
-	renewable bool
-	result    windowsfull.MonitorTarget
+	ctx                      context.Context
+	renewable                bool
+	result                   windowsfull.MonitorTarget
+	skin                     dialogSkin
+	https, invalid, pinError bool
 }
 
-// Standard DLGTEMPLATE with a system dialog font. Keep this in the desktop
-// binary so both entry points use the exact same native controls without a
-// form URL, scripts, a second resource DLL or text supplied by the WebView.
+// The first run and the settings page share the same native form and
+// validation. HTTPS pinning and renewal use space only when applicable.
 func enrollmentTemplate(setup, renewable bool) []uint16 {
-	const (
-		button  = 0x80
-		edit    = 0x81
-		label   = 0x82
-		visible = 0x10000000
-		tab     = 0x00010000
-	)
-	title, skip := "Observer Desktop · 配置监控", "取消(&C)"
+	skip := "取消"
 	if setup {
-		title, skip = "Windows Full 安装向导 · 配置监控", "稍后配置(&C)"
+		skip = "稍后配置"
 	}
-	// WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_CENTER | DS_SETFONT | DS_MODALFRAME
-	b := []uint16{0x0840 | 0x80, 0x80c8, 0, 0, 0, 0, 0, 362, 199, 0, 0}
-	text := func(s string) { b = append(b, utf16.Encode([]rune(s))...); b = append(b, 0) }
-	text(title)
-	b = append(b, 9)
-	text("Microsoft YaHei UI")
-	add := func(kind, id, x, y, w, h uint16, style uint32, s string) {
-		if len(b)%2 != 0 {
-			b = append(b, 0)
-		}
-		style |= 0x40000000 // WS_CHILD
-		b = append(b, uint16(style), uint16(style>>16), 0, 0, x, y, w, h, id, 0xffff, kind)
-		text(s)
-		b = append(b, 0)
-		b[4]++
-	}
-	add(label, 0xffff, 14, 11, 334, 12, visible, "Observer 服务器地址(&S)")
-	add(edit, enrollAddress, 14, 26, 334, 17, visible|tab|0x00800080, "")
-	add(label, enrollHint, 14, 47, 334, 23, visible, "填入面板的 Tailnet IPv4 或完整私网地址，端口默认为 8080。\r\n使用 HTTPS 时还需填写服务器的 Tailnet IP。")
-	add(label, enrollPinText, 14, 74, 131, 14, 0, "HTTPS 的 Tailnet IP(&I)")
-	add(edit, enrollPin, 147, 71, 201, 17, tab|0x00800080, "")
-	add(label, 0xffff, 14, 96, 334, 36, visible, "提交后请在接收端的“采集器”页核对并批准。批准后自动采集节点和链路信息，按私网设置上报，默认 30 秒。隐藏到托盘可保持采集，退出会停止。")
+	b := newTemplate("Tailnet Observer · 配置监控")
+	b.heading("连接监控服务器", "在同一 Tailnet 内申请采集权限，现有 VPN 连接保持不变。")
+	b.item(nativeLabel, enrollLabel, drawLabel, "服务器地址")
+	b.item(nativeEdit, enrollAddress, textEntry, "")
+	b.item(nativeLabel, enrollHint, drawLabel, normalHint)
+	b.item(nativeLabel, enrollPinText, drawLabel&^nativeVisible, "服务器的 Tailnet IP")
+	b.item(nativeEdit, enrollPin, textEntry&^nativeVisible, "")
 	if renewable {
-		add(button, enrollRenew, 14, 135, 334, 15, visible|tab|3, "重新申请，保留原有凭据和历史队列(&R)")
+		b.item(nativeButton, enrollRenew, nativeVisible|nativeTab|3, "重新申请，保留原有凭据和历史队列")
 	}
-	add(label, 0xffff, 0, 158, 362, 1, visible|0x10, "")
-	add(button, 1, 161, 169, 98, 21, visible|tab|1, "申请并启动采集(&A)")
-	add(button, 2, 265, 169, 83, 21, visible|tab, skip)
+	b.item(nativeLabel, enrollNote, drawLabel, "在服务端「采集器」页批准后自动开始采集。按私网设置上报节点和链路，默认每 30 秒一次。")
+	b.item(nativeButton, 2, drawButton, skip)
+	b.item(nativeButton, 1, drawButton, "申请并启动采集")
 	return b
+}
+
+const normalHint = "填写面板的 Tailnet IPv4 或 HTTPS 地址，默认端口 8080。"
+
+func (d *enrollmentDialog) layout(first bool) bool {
+	s := &d.skin
+	const width = 522
+	const margin = 24
+	const inner = width - 2*margin
+	s.fields = nil
+	s.header(width)
+	s.place(enrollLabel, margin, 90, inner, 22)
+	s.edit(enrollAddress, margin, 118, inner)
+	y := 164
+	if d.https {
+		s.place(enrollPinText, margin, y+7, inner, 22)
+		s.edit(enrollPin, margin, y+35, inner)
+		y += 81
+	}
+	for _, id := range []uintptr{enrollPinText, enrollPin} {
+		mode := uintptr(0)
+		if d.https {
+			mode = 5
+		}
+		enrollShow.Call(child(s.hwnd, id), mode)
+	}
+	s.place(enrollHint, margin, y, inner, 22)
+	y += 36
+	if d.renewable {
+		s.place(enrollRenew, margin, y, inner, 24)
+		y += 38
+	}
+	s.place(enrollNote, margin, y, inner, 72)
+	y += 92
+	s.place(2, width-margin-258, y, 94, 42)
+	s.place(1, width-margin-156, y, 158, 42)
+	if !s.size(width, y+62, first) {
+		return false
+	}
+	redraw(s.hwnd)
+	return true
+}
+
+func (d *enrollmentDialog) draw(v drawItem) bool {
+	s := &d.skin
+	switch v.id {
+	case enrollLabel, enrollPinText:
+		s.line(v.dc, v.rect, s.bold, s.ink, enrollmentText(s.hwnd, uintptr(v.id)), false)
+	case enrollHint:
+		color := s.muted
+		if d.invalid {
+			color = s.alert
+		}
+		s.line(v.dc, v.rect, s.small, color, enrollmentText(s.hwnd, enrollHint), false)
+	case enrollNote:
+		s.box(v.dc, v.rect, 10, s.soft, s.soft)
+		r := v.rect.inset(s.px(14), 0)
+		r.y = s.px(11)
+		r.b = s.px(34)
+		s.line(v.dc, r, s.bold, s.ink, "在服务端「采集器」页批准后自动开始采集", false)
+		r.y = s.px(36)
+		r.b = s.px(60)
+		s.line(v.dc, r, s.small, s.muted, "上报节点和链路，默认每 30 秒一次。隐藏到托盘可继续采集。", false)
+	default:
+		return false
+	}
+	return true
+}
+
+func (d *enrollmentDialog) updateHint(hwnd uintptr, invalid bool) {
+	d.invalid = invalid
+	hint := normalHint
+	if d.https {
+		hint = "HTTPS 需要域名和对应的私网 IP。请勿填写路径或登录链接。"
+	}
+	if invalid {
+		hint = "请检查地址。仅支持私网 IPv4 或 HTTPS 域名，端口为 8080。"
+		if d.pinError {
+			hint = "请检查地址。请填写与 HTTPS 域名对应的 Tailnet IP。"
+		}
+	}
+	setCaption(hwnd, enrollHint, hint)
+	d.skin.invalid = 0
+	if invalid {
+		d.skin.invalid = enrollAddress
+		if d.pinError {
+			d.skin.invalid = enrollPin
+		}
+	}
+	redraw(child(hwnd, enrollHint))
+	redraw(hwnd)
 }
 
 func enrollmentText(hwnd, id uintptr) string {
@@ -101,10 +174,12 @@ func (d *enrollmentDialog) submit(hwnd uintptr) bool {
 	}
 	target, ok := windowsfull.ParseMonitorTarget(enrollmentText(hwnd, enrollAddress), enrollmentText(hwnd, enrollPin))
 	if !ok {
-		hint, err := windows.UTF16PtrFromString("请检查地址。仅支持 Tailnet IPv4 或 HTTPS 域名与私网 IP，端口为 8080。请勿填写登录链接、路径或凭据。")
-		if err == nil {
-			enrollSetText.Call(hwnd, enrollHint, uintptr(unsafe.Pointer(hint)))
+		d.pinError = false
+		if d.https {
+			ip, err := netip.ParseAddr(strings.TrimSpace(enrollmentText(hwnd, enrollPin)))
+			d.pinError = err != nil || !protocol.IsTailnetIP(ip) || ip.Is4In6()
 		}
+		d.updateHint(hwnd, true)
 		return false
 	}
 	if d.renewable {
@@ -115,32 +190,44 @@ func (d *enrollmentDialog) submit(hwnd uintptr) bool {
 	return true
 }
 
-func enrollmentProc(hwnd, msg, w, _ uintptr) uintptr {
+func enrollmentProc(hwnd, msg, w, l uintptr) uintptr {
 	d := activeEnrollment.Load()
 	if d == nil {
 		return 0
 	}
 	choice := uintptr(2)
 	switch msg {
-	case 0x110: // WM_INITDIALOG
-		if timer, _, _ := enrollTimer.Call(hwnd, 1, 500, 0); timer != 0 {
+	case wmInitDialog:
+		if d.skin.init(hwnd) && d.layout(true) {
+			d.skin.cue(enrollAddress, "Tailnet IPv4 或 https://…")
+			d.skin.cue(enrollPin, "仅用于连接这台服务器")
+			if d.renewable {
+				d.skin.font(enrollRenew, d.skin.regular)
+			}
 			return 1
 		}
 		choice = 0
-	case 0x111: // WM_COMMAND
+	case wmCommand:
 		id, action := w&0xffff, w>>16
-		if id == enrollAddress && action == 0x300 { // EN_CHANGE
-			mode := uintptr(0)
-			if strings.HasPrefix(strings.TrimSpace(enrollmentText(hwnd, id)), "https://") {
-				mode = 5
-			}
-			for _, control := range []uintptr{enrollPinText, enrollPin} {
-				h, _, _ := enrollGetItem.Call(hwnd, control)
-				enrollShow.Call(h, mode)
-			}
-			if mode == 0 {
-				empty := uint16(0)
-				enrollSetText.Call(hwnd, enrollPin, uintptr(unsafe.Pointer(&empty)))
+		if id == enrollAddress || id == enrollPin {
+			if action == 0x300 { // EN_CHANGE
+				https := strings.HasPrefix(strings.TrimSpace(enrollmentText(hwnd, enrollAddress)), "https://")
+				changed := https != d.https
+				if changed {
+					d.https = https
+					if !https {
+						setCaption(hwnd, enrollPin, "")
+					}
+					if !d.layout(false) {
+						enrollClose.Call(hwnd, 0)
+						return 1
+					}
+				}
+				if d.invalid || changed {
+					d.updateHint(hwnd, false)
+				}
+			} else if action == 0x100 || action == 0x200 { // EN_SETFOCUS / EN_KILLFOCUS
+				redraw(hwnd)
 			}
 			return 1
 		}
@@ -153,13 +240,13 @@ func enrollmentProc(hwnd, msg, w, _ uintptr) uintptr {
 			}
 			choice = 1
 		}
-	case 0x113: // WM_TIMER
+	case wmTimer:
 		if d.ctx.Err() == nil {
 			return 0
 		}
 	case wmClose:
 	default:
-		return 0
+		return d.skin.handle(msg, w, l, d.draw)
 	}
 	enrollClose.Call(hwnd, choice)
 	return 1
@@ -196,16 +283,6 @@ func compareEnrollment(ctx context.Context, id, node string) error {
 	if err != nil || !ingest.FullCollector(id) || !ingest.ValidID(node) {
 		return errControl
 	}
-	title, err := windows.UTF16PtrFromString("Observer Desktop · 核对 Full 采集申请")
-	if err != nil {
-		return errControl
-	}
-	text, err := windows.UTF16PtrFromString("请在接收端的“采集器”页核对以下两项。\r\n\r\n申请 ID   " + id + "\r\n节点 ID   " + node + "\r\n\r\n两项完全一致再批准。关闭窗口后仍会等待审批。")
-	if err != nil {
-		return errControl
-	}
-	if code, err := windows.MessageBox(h, text, title, windows.MB_OK|windows.MB_ICONINFORMATION); err != nil || code != 1 || ctx.Err() != nil {
-		return errControl
-	}
-	return nil
+	_, err = (&localReview{ctx: ctx, request: id, node: node}).show(h)
+	return err
 }

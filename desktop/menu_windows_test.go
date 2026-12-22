@@ -154,3 +154,26 @@ func TestMeasurementChangeRequiresLiveApprovedOwner(t *testing.T) {
 		})
 	}
 }
+
+func TestNativeDeviceAddressIsExplicitAndPrivate(t *testing.T) {
+	const v4 = "100.64.0.7"
+	const v6 = "fd7a:115c:a1e0::7"
+	for _, value := range []string{"", "—", "192.0.2.2", "127.0.0.1", "example.test", "::ffff:" + v4, v6 + "%1", "2001:db8::1"} {
+		line := deviceLine{addresses: value}
+		if deviceIP(line, false) != "" || deviceIP(line, true) != "" {
+			t.Fatal("unexpected copy candidate")
+		}
+	}
+	row := deviceLine{name: "Lab", state: "在线", addresses: v6 + "    " + v4}
+	if deviceIP(row, false) != v4 || deviceIP(row, true) != v6 || copyDeviceIP(0, v4) {
+		t.Fatal("address family or owner check failed")
+	}
+	d := &deviceDirectory{devices: []deviceLine{row, {name: "lab", state: "密钥过期", addresses: "—"}}}
+	if !slices.Equal(d.filterRows(" lAb "), []int{0, 1}) || !slices.Equal(d.filterRows("FD7A:"), []int{0}) {
+		t.Fatal("search lost distinct devices or IPv6 address")
+	}
+	d.filter = len(deviceFilters)
+	if len(d.filterRows("")) != 0 {
+		t.Fatal("invalid filter returned rows")
+	}
+}

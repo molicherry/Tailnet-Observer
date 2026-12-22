@@ -23,6 +23,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/molicherry/Tailnet-Observer/internal/branding"
 	"github.com/molicherry/Tailnet-Observer/internal/release"
 	"github.com/molicherry/Tailnet-Observer/internal/windowsfull"
 	"github.com/molicherry/Tailnet-Observer/internal/winsetup"
@@ -242,7 +243,7 @@ func createMain(ctx context.Context, work, code, level string) error {
 	mod = append(mod, []byte("\nrequire "+module+" v0.0.0\nreplace "+module+" => ../..\n")...)
 	for name, data := range map[string][]byte{
 		"go.mod": mod, "go.sum": sum, "main.go": []byte(code),
-		"setup.manifest": []byte(fmt.Sprintf(manifest, level)), "setup.rc": dialogResource,
+		"setup.manifest": []byte(fmt.Sprintf(manifest, level)), "setup.rc": dialogResource, "observer.ico": branding.WindowsIcon(),
 	} {
 		if err := os.WriteFile(filepath.Join(work, name), data, 0600); err != nil {
 			return err
@@ -272,6 +273,9 @@ func checkLauncher(path, level string) (err error) {
 		return err
 	}
 	defer func() { err = errors.Join(err, windows.FreeLibrary(module)) }()
+	if err := checkAppIcon(module); err != nil {
+		return err
+	}
 	for _, id := range []uint16{101, 102} {
 		if _, err := windows.FindResource(module, windows.ResourceID(id), windows.RT_DIALOG); err != nil {
 			return release.ErrInvalid

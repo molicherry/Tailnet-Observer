@@ -216,6 +216,13 @@ func buildWindowsMode(parent context.Context, name, arch string, desktop bool, d
 		file := filepath.Join(out, c.file)
 		ld := linkerFlags(c)
 		args := []string{"build", "-p=6", "-mod=readonly", "-buildvcs=false", "-trimpath", "-tags=" + c.tags, "-ldflags=" + ld, "-o", file}
+		if c.dir == "desktop" && runtime.GOOS == "windows" && arch == "amd64" {
+			dir, err := pinned.DesktopModule(ctx, work)
+			if err != nil {
+				return err
+			}
+			c.dir = dir
+		}
 		if c.dir == pinned.Integration {
 			args = append(args, "-modfile="+agentMod)
 		}

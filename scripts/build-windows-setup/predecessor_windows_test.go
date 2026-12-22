@@ -5,6 +5,7 @@ package main
 import (
 	"bytes"
 	"encoding/hex"
+	"flag"
 	"os"
 	"path/filepath"
 	"testing"
@@ -12,6 +13,8 @@ import (
 	"github.com/molicherry/Tailnet-Observer/internal/windowsfull"
 	"github.com/molicherry/Tailnet-Observer/scripts/internal/pinned"
 )
+
+var priorVersion = flag.String("previous-desktop-version", "21h", "signed desktop revision")
 
 // Check historical compatibility against a separately signed inventory.
 // Rebuilding a historical release with the current source is not a valid
@@ -41,6 +44,11 @@ func TestPriorDesktopInventory(t *testing.T) {
 		t.Fatal(err)
 	}
 	old := windowsfull.Desktop21h()
+	if *priorVersion == "22b" {
+		old = windowsfull.Desktop22b()
+	} else if *priorVersion != "21h" {
+		t.Fatal("unknown previous desktop revision")
+	}
 	if len(old) != len(windowsfull.DesktopFiles()) || bytes.Count(record, []byte("\nDesktop/")) != len(old) {
 		t.Fatal("desktop inventory size mismatch")
 	}

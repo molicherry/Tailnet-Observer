@@ -83,20 +83,7 @@ func confirmLocal(ctx context.Context, text string) (bool, error) {
 	if err != nil || text == "" {
 		return false, errControl
 	}
-	body, err := windows.UTF16PtrFromString(text)
-	if err != nil {
-		return false, errControl
-	}
-	title, err := windows.UTF16PtrFromString("Tailnet Observer · 本机 VPN")
-	if err != nil {
-		return false, errControl
-	}
-	code, err := windows.MessageBox(h, body, title, windows.MB_YESNO|windows.MB_DEFBUTTON2|windows.MB_ICONWARNING)
-	if code == 0 || err != nil || ctx.Err() != nil {
-		return false, errControl
-	}
-	const idYes = 6 // winuser.h IDYES
-	return code == idYes, nil
+	return (&localReview{ctx: ctx, message: text}).show(h)
 }
 
 func chooseExit(ctx context.Context, choices []exitChoice) (index int, err error) {

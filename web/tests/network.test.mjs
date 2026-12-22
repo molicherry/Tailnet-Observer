@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { expirations, filterNetwork, networkURL, projectNetwork } from '../src/network.ts'
+import { networkOverview } from '../src/networkOverview.ts'
 import { layout } from '../src/networkLayout.ts'
 
 const now = Date.UTC(2026, 4, 1)
@@ -77,4 +78,55 @@ test('diagram contains every direction and separates reciprocal paths at phone a
       }
     }
   }
+})
+
+test('overview counts each writer node and each directed business edge once', () => {
+  const projections = projectNetwork(data, now)
+  const v = networkOverview(projections, now)
+  assert.equal(v.sources.length, 4)
+  assert.equal(v.covered, 2)
+  assert.equal(v.active.length, 3)
+  assert.equal(v.business.length, 4)
+  assert.equal(v.conflicting, 1)
+  assert.equal(v.known, 2)
+  assert.deepEqual(v.groups.map(g => g.count), [2, 0, 0, 0, 1])
+  const later = networkOverview(projectNetwork(data, now + 10000), now + 10000)
+  assert.equal(later.known, 3)
+  assert.equal(later.conflicting, 0)
+  assert.equal(later.covered, 2)
+  const stale = networkOverview(projectNetwork(data, now + 50000), now + 50000)
+  assert.equal(stale.available, false)
+  assert.equal(stale.covered, 0)
+  assert.equal(stale.presence.unknown, 5)
+})
+
+test('collector loss, key expiry, device connectivity and missing snapshots stay independent', () => {
+  const snapshot = { ...data, sources: [
+    { ...source('a', [{ ...link('b'), presence: { online: false, key_expired: true } }]),
+      reporting_until: iso(75000), presence: { online: true } },
+    { ...source('c', [{ ...link('a'), presence: { online: false } }]), reporting_until: iso(80000) },
+  ] }
+  assert.ok(expirations(snapshot).includes(now + 75000))
+  const overview = at => networkOverview(projectNetwork(snapshot, at), at)
+  assert.deepEqual(overview(now).presence, { online: 0, offline: 1, expired: 1, conflict: 1, unknown: 2 })
+  assert.equal(overview(now + 74000).silent, 0)
+  const stale = overview(now + 75000)
+  assert.equal(stale.silent, 1)
+  assert.equal(stale.presence.offline, 0)
+  assert.equal(stale.presence.expired, 0)
+  assert.equal(stale.available, false)
+  const pending = networkOverview(projectNetwork({ ...data, sources: [data.sources[3]] }, now), now)
+  assert.equal(pending.available, false)
+  assert.equal(pending.seen, false)
+  assert.equal(pending.silent, 0)
+})
+
+test('absence of current business evidence is different from confirmed idle traffic', () => {
+  const summarize = links => networkOverview(projectNetwork({ ...data, sources: [source('a', links)] }, now), now)
+  assert.equal(summarize([]).available, false)
+  assert.equal(summarize([{ ...link('server'), observer_server: true }]).available, false)
+  assert.equal(summarize([{ ...link('peer'), activity: 'unknown' }]).available, false)
+  const idle = summarize([{ ...link('peer'), activity: 'idle' }])
+  assert.equal(idle.available, true)
+  assert.equal(idle.active.length, 0)
 })
