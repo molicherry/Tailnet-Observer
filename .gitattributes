@@ -4,6 +4,16 @@ go.mod text eol=lf
 go.sum text eol=lf
 # Go embeds these migration scripts byte for byte in the Full collector.
 internal/storage/*.sql text eol=lf
+# The signed desktop and embedded dashboard include Vite's exact asset
+# bytes and names. Keep Windows checkouts identical to the source blobs.
+desktop/frontend/** text=auto eol=lf
+web/index.html text eol=lf
+web/public/** text=auto eol=lf
+web/src/** text=auto eol=lf
+web/*.ts text eol=lf
+internal/branding/observer.ico binary
+internal/branding/observer.sha256 text eol=lf
+scripts/build-windows-setup/testdata/setup.rc text eol=lf
 # Unified diffs have a single space before context lines, including blank
 # lines and gofmt tabs. The Full builder checks whitespace on applied code.
 upstream/tailscale/*.patch text eol=lf whitespace=-space-before-tab,-blank-at-eol
