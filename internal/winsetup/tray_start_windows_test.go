@@ -10,10 +10,14 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+
+	"github.com/molicherry/Tailnet-Observer/test/testutil"
 )
 
 func TestClientTrayShortcutNeverExecuted(t *testing.T) {
-	dir := t.TempDir()
+	// The shell expands 8.3 aliases in TEMP when saving a local link.
+	// Use the long fixture path and keep the target comparison exact.
+	dir := testutil.TempDir(t)
 	exe := filepath.Join(dir, desktopExe)
 	dst := filepath.Join(dir, "test.lnk")
 	if err := os.WriteFile(exe, []byte("not an executable"), 0600); err != nil {
