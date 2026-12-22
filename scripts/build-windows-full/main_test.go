@@ -59,6 +59,25 @@ func TestKitComponents(t *testing.T) {
 	}
 }
 
+func TestWindowsImageChecksFollowMainPackage(t *testing.T) {
+	// The GUI is staged under an absolute path on Windows x64. Neither
+	// staging nor a coincidentally named source directory changes its role.
+	staged := filepath.Join(t.TempDir(), "desktop")
+	for _, c := range components("fixture", true) {
+		want := uint16(pe.IMAGE_SUBSYSTEM_WINDOWS_CUI)
+		if c.file == "Observer-Desktop.exe" {
+			want = pe.IMAGE_SUBSYSTEM_WINDOWS_GUI
+		}
+		localAPI := c.file == "Observer-Desktop.exe" || c.file == "observer-agent-full.exe"
+		for _, dir := range []string{c.dir, staged, "desktop", pinned.Integration} {
+			c.dir = dir
+			if c.subsystem() != want || c.needsLocalAPI() != localAPI {
+				t.Errorf("unexpected image checks for %s in %s", c.file, dir)
+			}
+		}
+	}
+}
+
 func TestDevelopmentVersionStamps(t *testing.T) {
 	if pinned.WindowsRevision != release.WindowsRevision || pinned.OfficialRevision != ingest.FullRevision || pinned.WindowsRevision == pinned.OfficialRevision {
 		t.Fatal("release pins differ")

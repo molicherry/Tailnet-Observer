@@ -43,17 +43,35 @@ func main() {
 	}
 }
 
+const (
+	agentMain   = "github.com/molicherry/Tailnet-Observer/integrations/tsnetserver"
+	desktopMain = "github.com/molicherry/Tailnet-Observer/desktop"
+)
+
 type component struct{ file, dir, pkg, tags, main string }
+
+// Windows x64 builds stage the desktop and its icon in a temporary module.
+// Classify the image by its pinned Go main package, never its build directory.
+func (c component) subsystem() uint16 {
+	if c.main == desktopMain {
+		return pe.IMAGE_SUBSYSTEM_WINDOWS_GUI
+	}
+	return pe.IMAGE_SUBSYSTEM_WINDOWS_CUI
+}
+
+func (c component) needsLocalAPI() bool {
+	return c.main == agentMain || c.main == desktopMain
+}
 
 func components(src string, desktop bool) []component {
 	list := []component{
 		{"tailscaled.exe", src, "./cmd/tailscaled", "ts_omit_logtail,observer_full", "tailscale.com/cmd/tailscaled"},
 		{"tailscale.exe", src, "./cmd/tailscale", "ts_omit_logtail", "tailscale.com/cmd/tailscale"},
-		{"observer-agent-full.exe", pinned.Integration, ".", "ts_omit_logtail,observer_windows_full", "github.com/molicherry/Tailnet-Observer/integrations/tsnetserver"},
+		{"observer-agent-full.exe", pinned.Integration, ".", "ts_omit_logtail,observer_windows_full", agentMain},
 		{"observer-doctor.exe", ".", "./cmd/observer-agent-full", "ts_omit_logtail", "github.com/molicherry/Tailnet-Observer/cmd/observer-agent-full"},
 	}
 	if desktop {
-		list = append(list, component{"Observer-Desktop.exe", "desktop", ".", "desktop,production,ts_omit_logtail", "github.com/molicherry/Tailnet-Observer/desktop"})
+		list = append(list, component{"Observer-Desktop.exe", "desktop", ".", "desktop,production,ts_omit_logtail", desktopMain})
 	}
 	return list
 }
@@ -67,7 +85,7 @@ func linkerFlags(c component) string {
 		flags += " -X tailscale.com/version.shortStamp=" + release.WindowsCoreShort +
 			" -X tailscale.com/version.longStamp=" + release.WindowsCoreLong +
 			" -X tailscale.com/version.gitCommitStamp=" + pinned.WindowsRevision
-	case "github.com/molicherry/Tailnet-Observer/desktop":
+	case desktopMain:
 		flags += " -H=windowsgui"
 	}
 	return flags
@@ -90,8 +108,11 @@ func checkImage(path, arch string, cmp component) (err error) {
 	}
 	defer func() { err = errors.Join(err, exe.Close()) }()
 	h, ok := exe.OptionalHeader.(*pe.OptionalHeader64)
-	if !ok || exe.Machine != machine(arch) || exe.Characteristics&pe.IMAGE_FILE_DLL != 0 || h.Subsystem != pe.IMAGE_SUBSYSTEM_WINDOWS_CUI && cmp.dir != "desktop" || h.Subsystem != pe.IMAGE_SUBSYSTEM_WINDOWS_GUI && cmp.dir == "desktop" {
+	if !ok || exe.Machine != machine(arch) || exe.Characteristics&pe.IMAGE_FILE_DLL != 0 {
 		return errors.New("unexpected Windows image")
+	}
+	if h.Subsystem != cmp.subsystem() {
+		return fmt.Errorf("unexpected Windows subsystem %d, want %d", h.Subsystem, cmp.subsystem())
 	}
 	meta, err := buildinfo.ReadFile(path)
 	if err != nil || meta.Path != cmp.main || meta.GoVersion != pinned.OfficialGo {
@@ -106,7 +127,7 @@ func checkImage(path, arch string, cmp component) (err error) {
 			return fmt.Errorf("unexpected build setting %s", key)
 		}
 	}
-	if cmp.dir == pinned.Integration || cmp.dir == "desktop" {
+	if cmp.needsLocalAPI() {
 		for _, dep := range meta.Deps {
 			if dep.Path == "tailscale.com" && dep.Replace == nil && dep.Path+"@"+dep.Version == pinned.WindowsModule && dep.Sum == pinned.WindowsSum {
 				return nil
@@ -216,17 +237,17 @@ func buildWindowsMode(parent context.Context, name, arch string, desktop bool, d
 		file := filepath.Join(out, c.file)
 		ld := linkerFlags(c)
 		args := []string{"build", "-p=6", "-mod=readonly", "-buildvcs=false", "-trimpath", "-tags=" + c.tags, "-ldflags=" + ld, "-o", file}
-		if c.dir == "desktop" && runtime.GOOS == "windows" && arch == "amd64" {
-			dir, err := pinned.DesktopModule(ctx, work)
+		dir := c.dir
+		if c.main == desktopMain && runtime.GOOS == "windows" && arch == "amd64" {
+			dir, err = pinned.DesktopModule(ctx, work)
 			if err != nil {
 				return err
 			}
-			c.dir = dir
 		}
-		if c.dir == pinned.Integration {
+		if c.main == agentMain {
 			args = append(args, "-modfile="+agentMod)
 		}
-		if err := pinned.Run(ctx, c.dir, env, nil, os.Stdout, "go", append(args, c.pkg)...); err != nil {
+		if err := pinned.Run(ctx, dir, env, nil, os.Stdout, "go", append(args, c.pkg)...); err != nil {
 			return err
 		}
 		if err := checkImage(file, arch, c); err != nil {
