@@ -154,12 +154,17 @@ func TestFullOfflineRecovery(t *testing.T) {
 			if result.err == nil || requests.Load() != 0 {
 				t.Fatal("unreachable route accepted")
 			}
-			cfg.Policy.TailnetDialer = loopDial(srv.Listener.Addr().String())
+			dials := &testDialStats{dialer: loopDial(srv.Listener.Addr().String())}
+			cfg.Policy.TailnetDialer = dials
 			if secure {
 				_, err := Report(ctx, cfg.Policy, cfg.Token, *head)
 				var cert x509.UnknownAuthorityError
-				if !errors.As(err, &cert) || requests.Load() != 0 {
-					t.Fatal("untrusted TLS reached registration", err)
+				if requests.Load() != 0 {
+					t.Fatalf("untrusted TLS reached the HTTP handler: requests=%d", requests.Load())
+				}
+				if !errors.As(err, &cert) {
+					t.Fatalf("TLS authority check not verified: error=%T dials=%d failed_dials=%d errno=%d",
+						err, dials.attempts.Load(), dials.failed.Load(), dials.lastErrno.Load())
 				}
 				cfg.Policy.RootCAs.AddCert(srv.Certificate())
 			}
@@ -176,7 +181,8 @@ func TestFullOfflineRecovery(t *testing.T) {
 				if i == 1 {
 					failed, err := Report(ctx, cfg.Policy, cfg.Token, *b)
 					if err == nil || failed.AckedThroughSeq != 0 || !lost.Load() || strings.Contains(err.Error(), "synthetic-private-marker") {
-						t.Fatal("post-commit failure lost")
+						t.Fatalf("lost receipt not verified: error=%T committed=%t uploads=%d failed_dials=%d errno=%d",
+							err, lost.Load(), uploads.Load(), dials.failed.Load(), dials.lastErrno.Load())
 					}
 					retryID, retryDigest = row, b.PayloadSHA256
 					if err := q.close(); err != nil {
@@ -194,7 +200,8 @@ func TestFullOfflineRecovery(t *testing.T) {
 				}
 				ack, err := Report(ctx, cfg.Policy, cfg.Token, *b)
 				if err != nil || ack.AckedThroughSeq != uint64(i+1) || (i == 1 && ack.DuplicateCount != 1) || (i > 1 && ack.AcceptedCount != 1) {
-					t.Fatalf("replay %d: %v", i, err)
+					t.Fatalf("replay %d: error=%T acked=%d accepted=%d duplicates=%d uploads=%d failed_dials=%d errno=%d",
+						i, err, ack.AckedThroughSeq, ack.AcceptedCount, ack.DuplicateCount, uploads.Load(), dials.failed.Load(), dials.lastErrno.Load())
 				}
 				if err := q.acknowledge(ctx, row); err != nil {
 					t.Fatal(err)
@@ -221,8 +228,19 @@ func TestFullOfflineRecovery(t *testing.T) {
 			if err := access.Decide(ctx, agent, "revoke", time.Now()); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := Report(ctx, cfg.Policy, cfg.Token, *head); err == nil || uploads.Load() != 6 {
-				t.Fatal("revocation ignored")
+			// This new registration starts after revocation, so authorization
+			// must fail with 401. A 403 at commit time is a different case.
+			before := requests.Load()
+			_, err = Report(ctx, cfg.Policy, cfg.Token, *head)
+			var rejected *sdk.UploadError
+			if !errors.As(err, &rejected) {
+				t.Fatalf("missing registration rejection: error=%T requests=%d uploads=%d failed_dials=%d errno=%d",
+					err, requests.Load()-before, uploads.Load(), dials.failed.Load(), dials.lastErrno.Load())
+			}
+			if rejected.Kind != sdk.FailureAuthRejected || rejected.StatusCode != http.StatusUnauthorized ||
+				requests.Load() != before+1 || uploads.Load() != 6 {
+				t.Fatalf("revocation not verified: status=%d kind=%v requests=%d uploads=%d",
+					rejected.StatusCode, rejected.Kind, requests.Load()-before, uploads.Load())
 			}
 		})
 	}

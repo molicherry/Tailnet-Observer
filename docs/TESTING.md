@@ -15,6 +15,13 @@
 - 若更改 `web/public/observer.svg`，先安装 `web` 的锁定依赖和测试浏览器，在根目录运行 `node web/icons.mjs`、`go test ./internal/branding`。同步提交生成的 ICO 和校验文件。图形入口打包时会核验生产前端的 SVG 及桌面和安装器两份 PE 资源中 16 至 256 像素的图标。
 - 在已验签的 21h 和 22b 成品上分别运行 `TestPriorDesktopInventory`，指定 `-previous-desktop-version`、`-delivery`、`-delivery-pub` 和 `-customer-setup`。使用构建标签 `integration,observer_setup_release,observer_previous_desktop`。验证完整清单、混装拒绝、已有备份保护和目录换入中断恢复。不得在生产安装目录制作故障。
 
+### Windows 上游客户端能力评估
+
+按 [ADR-0059 提议](adr/0059-windows-client-extensions.md)评估 PRD 第 7.4 节之外的候选能力时，在 `desktop` 执行
+`go test -race -count=3 -mod=readonly '-tags=integration,clientcontract' -run '^TestWindowsClientContracts$' .`。
+[接口测试](../desktop/client_extensions_windows_test.go)用内存传输替代本机服务，检查固定版本上游库的 Taildrop、共享列表、账号切换、拒绝访问和 SSH 平台限制。
+不使用真实守护进程、用户文件、凭据或网络。通过这些测试不能据此宣布客户端功能可用。
+
 ## Phase 3A Linux Full 定向回归
 
 依 [ADR-0021](adr/0021-linux-full-telemetry.md) 和 [验证方案](PHASE3A-FULL.md)，分别执行根模块、
@@ -874,6 +881,15 @@ IPv4 和 IPv6 各自区分固定监听与本轮新建监听、拨号成功后再
 
 ```powershell
 go test -race -v -count=1 -timeout=135s -mod=readonly '-tags=integration,loopbacklab,soaklab' -run '^TestListenerLifetime$' ./test/phase3
+```
+
+在 Windows x64 构建 16299 及以上，可进一步运行[单次 TCP 握手对照](../test/phase3/initial_rto_windows_test.go)。
+该独立标签使用现有的 `x/sys/windows` 读取测试进程的套接字信息，无需管理员权限。只连接测试自建的回环端口。
+三组分别使用 Go 标准库、Windows 默认参数和仅对本次套接字关闭 SYN 重传的 ConnectEx，比较建连成败及实际重传。
+日志中的 `syn_retrans=-1` 表示没有可用的读数。任一次连接失败仍会使测试失败。详见[实测记录](../test/phase3/INITIAL-RTO-2026-12-22.md)。
+
+```powershell
+go test -race -v -count=1 -timeout=135s -mod=readonly '-tags=integration,initialrtolab' -run '^TestInitialRTO$' ./test/phase3
 ```
 
 ## Phase 3 被动采集进程对照

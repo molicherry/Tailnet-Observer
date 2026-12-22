@@ -69,7 +69,7 @@ func TestFullOutboxBoundSDKAndAcknowledgement(t *testing.T) {
 	if err != nil || b == nil || len(b.Events) != 2 || b.IdempotencyKey.Sequence != 3 || b.Events[0].Event != protocol.EventPathRecovered {
 		t.Fatal("missing events", err)
 	}
-	var attempts atomic.Int32
+	var registrations, attempts atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost || r.Header.Get("Authorization") != "Bearer "+cfg.Token.Value() {
 			t.Error("writer binding")
@@ -77,6 +77,7 @@ func TestFullOutboxBoundSDKAndAcknowledgement(t *testing.T) {
 			return
 		}
 		if strings.HasSuffix(r.URL.Path, "/register") {
+			registrations.Add(1)
 			var reg protocol.Registration
 			if json.NewDecoder(r.Body).Decode(&reg) != nil || reg.AgentID != cfg.AgentID || reg.TargetNamespaceKey != cfg.Namespace.Key() {
 				t.Error("registration")
@@ -109,16 +110,24 @@ func TestFullOutboxBoundSDKAndAcknowledgement(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	cfg.Policy.TailnetDialer = loopDial(srv.Listener.Addr().String())
-	if _, err := Report(ctx, cfg.Policy, cfg.Token, *b); err == nil {
-		t.Fatal("accepted a partial ACK")
+	dials := &testDialStats{dialer: loopDial(srv.Listener.Addr().String())}
+	cfg.Policy.TailnetDialer = dials
+	// A transport error before the first receipt must not satisfy the
+	// partial-ACK assertion, even if the outbox correctly retains the row.
+	firstAck, err := Report(ctx, cfg.Policy, cfg.Token, *b)
+	if err == nil || err.Error() != "server did not confirm this collector batch" || firstAck.AckedThroughSeq != 0 ||
+		registrations.Load() != 1 || attempts.Load() != 1 {
+		t.Fatalf("partial ACK not verified: error=%T acked=%d registrations=%d uploads=%d failed_dials=%d errno=%d",
+			err, firstAck.AckedThroughSeq, registrations.Load(), attempts.Load(), dials.failed.Load(), dials.lastErrno.Load())
 	}
 	id2, retry, err := q.first(ctx, time.Now())
 	if err != nil || id2 != id || retry == nil || retry.PayloadSHA256 != b.PayloadSHA256 {
 		t.Fatal("changed retry")
 	}
-	if ack, err := Report(ctx, cfg.Policy, cfg.Token, *retry); err != nil || ack.DuplicateCount != 2 {
-		t.Fatalf("retry failed: %v", err)
+	if ack, err := Report(ctx, cfg.Policy, cfg.Token, *retry); err != nil || ack.DuplicateCount != 2 ||
+		registrations.Load() != 2 || attempts.Load() != 2 {
+		t.Fatalf("retry not verified: error=%T duplicates=%d registrations=%d uploads=%d failed_dials=%d errno=%d",
+			err, ack.DuplicateCount, registrations.Load(), attempts.Load(), dials.failed.Load(), dials.lastErrno.Load())
 	}
 	if err := q.acknowledge(ctx, id2); err != nil {
 		t.Fatal(err)
