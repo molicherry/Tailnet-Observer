@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/molicherry/Tailnet-Observer/internal/release"
 	"github.com/molicherry/Tailnet-Observer/internal/windowsfull"
 	"golang.org/x/sys/windows"
 )
@@ -19,8 +20,10 @@ import (
 type flow struct {
 	inspect func(context.Context) (windowsfull.TrialPaths, inspection, error)
 	choose  func(context.Context, Report) (route, error)
+	check   func(context.Context, windowsfull.TrialPaths, inspection) error
+	info    func(context.Context, windowsfull.TrialPaths, inspection) error
 	install func(context.Context, windowsfull.TrialPaths, route) error
-	wizard  func(context.Context, windowsfull.TrialPaths) error
+	wizard  func(context.Context, windowsfull.TrialPaths, inspection) error
 }
 
 type notAvailable struct{ report Report }
@@ -41,6 +44,19 @@ func (e notAvailable) explain() string {
 // The dedicated migration child uses exit 4 only after showing its own
 // redacted result. Preserve the failure without a second, generic dialog.
 var ErrExplained = errors.New("Windows wizard displayed the problem")
+
+var (
+	errRecheck      = errors.New("repeat setup inspection")
+	errNeedsRestart = errors.New("restart required before private configuration")
+	errChanged      = errors.New("local installation changed during review")
+	errPair         = errors.New("installed kit does not match setup")
+	errPriorVersion = errors.New("installed recovery does not support this original")
+)
+
+type preflightProblem struct{ cause error }
+
+func (e preflightProblem) Error() string { return "Windows setup preflight failed" }
+func (e preflightProblem) Unwrap() error { return e.cause }
 
 func (f flow) start(ctx context.Context, keys Keys) error {
 	if err := ctx.Err(); err != nil {
@@ -64,17 +80,37 @@ func (f flow) start(ctx context.Context, keys Keys) error {
 	if err != nil || chosen == "" {
 		return err
 	}
-	if chosen != action || ctx.Err() != nil {
+	if chosen == recheck {
+		return errRecheck
+	}
+	if chosen != action && !(chosen == details && (action == preserve || action == resume)) || ctx.Err() != nil {
 		return errPackage
 	}
 	// Do not silently change operations if the installation changed while
 	// the user was deciding. The MSI and trial also repeat their own checks.
 	next, after, err := f.inspect(ctx)
 	if err != nil || ctx.Err() != nil || p != next || i != after {
-		return errPackage
+		return errChanged
+	}
+	if chosen == details {
+		if err := f.info(ctx, p, i); err != nil {
+			return err
+		}
+		return errRecheck
 	}
 	if action == resume {
-		return f.wizard(ctx, p)
+		return f.wizard(ctx, p, i)
+	}
+	if action == preserve {
+		if err := f.check(ctx, p, i); err != nil {
+			return preflightProblem{err}
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if i.evidence == preparedOnly {
+			return f.wizard(ctx, p, i)
+		}
 	}
 	if err := f.install(ctx, p, action); err != nil {
 		return err
@@ -83,22 +119,70 @@ func (f flow) start(ctx context.Context, keys Keys) error {
 		return ctx.Err()
 	}
 	if action == preserve {
-		return f.wizard(ctx, p)
+		return f.wizard(ctx, p, i)
 	}
 	return nil
 }
 
-func (k Keys) wizard(ctx context.Context, p windowsfull.TrialPaths, payload fs.FS) (err error) {
+type generation string
+
+const (
+	currentKit  generation = ""
+	previousKit generation = "Previous"
+	stableKit   generation = "Stable"
+)
+
+func (k Keys) operator(ctx context.Context, lock *windowsfull.TrialLock, p windowsfull.TrialPaths, i inspection, payload fs.FS) (generation, error) {
+	dir := filepath.Dir(p.Recovery)
+	if samePart(ctx, payload, "Recovery", dir) {
+		if lock.VerifyWizard(ctx, dir, public(k.Migration)) != nil || !samePart(ctx, payload, "Recovery", dir) {
+			return currentKit, errPair
+		}
+		return currentKit, nil
+	}
+	if p.UsesUpdatedRecovery() || (i.evidence != preparedOnly && i.evidence != journalPresent) {
+		return currentKit, errPair
+	}
+	kind, err := k.prior(ctx, lock, dir, payload)
+	if err == nil && kind == previousKit && i.evidence == preparedOnly && !release.PreviousWindowsOriginal(i.stock.FileVersion) {
+		return kind, errPriorVersion
+	}
+	return kind, err
+}
+
+func (k Keys) prior(ctx context.Context, lock *windowsfull.TrialLock, dir string, payload fs.FS) (generation, error) {
+	for _, kind := range []generation{previousKit, stableKit} {
+		part := string(kind) + "Recovery"
+		if !samePart(ctx, payload, part, dir) {
+			continue
+		}
+		verify := lock.VerifyPreviousWizard
+		if kind == stableKit {
+			verify = lock.VerifyStableWizard
+		}
+		if verify(ctx, dir, public(k.Migration)) != nil || !samePart(ctx, payload, part, dir) {
+			return currentKit, errPair
+		}
+		return kind, nil
+	}
+	return currentKit, errPair
+}
+
+func (k Keys) wizard(ctx context.Context, p windowsfull.TrialPaths, i inspection, payload fs.FS) (err error) {
 	var lock windowsfull.TrialLock
 	defer func() { err = errors.Join(err, lock.Close()) }()
 	dir := filepath.Dir(p.Recovery)
-	if lock.VerifyWizard(ctx, dir, public(k.Migration)) != nil || !samePart(ctx, payload, "Recovery", dir) {
-		return errPackage
+	previous, err := k.operator(ctx, &lock, p, i, payload)
+	if err != nil {
+		return err
 	}
 	args := []string{"windows", "wizard"}
 	// Do not start or keep a different Full build. Missing or damaged
 	// candidate files should not disable an authentic recovery operator.
-	if _, _, e := lock.VerifyPreservedTrial(ctx, p, public(k.Migration)); e != nil || !samePart(ctx, payload, "Full", p.FullDir) {
+	if !k.matchFull(ctx, &lock, p, payload, previous) {
+		if i.evidence != journalPresent {
+			return errPair
+		}
 		args = append(args, "--restore-only")
 	}
 	// No operator decisions, credentials or identifiers on the command line.
@@ -113,7 +197,39 @@ func (k Keys) wizard(ctx context.Context, p windowsfull.TrialPaths, payload fs.F
 	return err
 }
 
-func (k Keys) clean(ctx context.Context, root string) (restart bool, err error) {
+func (k Keys) matchFull(ctx context.Context, lock *windowsfull.TrialLock, p windowsfull.TrialPaths, payload fs.FS, kind generation) bool {
+	if p.UsesUpdatedRecovery() {
+		if kind != currentKit {
+			return false
+		}
+		old, err := k.prior(ctx, lock, filepath.Dir(p.RecoverySlot(false).Recovery), payload)
+		if err != nil {
+			return false
+		}
+		kind = old
+	}
+	_, _, err := lock.VerifyPreservedTrial(ctx, p, public(k.Migration))
+	if err != nil || !samePart(ctx, payload, string(kind)+"Full", p.FullDir) {
+		return false
+	}
+	if kind == currentKit {
+		return true
+	}
+	if p.UsesUpdatedRecovery() {
+		p = p.RecoverySlot(false)
+	}
+	return windowsfull.ApprovedPreparedPair(ctx, p.FullDir, filepath.Dir(p.Recovery))
+}
+
+func installerArgs(msi string, companion bool) []string {
+	args := []string{"/i", msi, "/passive", "/norestart"}
+	if companion {
+		args = append(args, "OBSERVERDESKTOP=1")
+	}
+	return args
+}
+
+func (k Keys) clean(ctx context.Context, root string, companion bool) (restart bool, err error) {
 	sys, err := windows.GetSystemDirectory()
 	if err != nil {
 		return false, err
@@ -124,12 +240,15 @@ func (k Keys) clean(ctx context.Context, root string) (restart bool, err error) 
 	if err := lock.VerifyInstaller(ctx, dir, public(k.Installer)); err != nil {
 		return false, err
 	}
-	cmd := exec.CommandContext(ctx, filepath.Join(sys, "msiexec.exe"), "/i", filepath.Join(dir, windowsfull.InstallerName), "/passive", "/norestart")
+	cmd := exec.CommandContext(ctx, filepath.Join(sys, "msiexec.exe"), installerArgs(filepath.Join(dir, windowsfull.InstallerName), companion)...)
 	cmd.Dir = dir
 	if err := cmd.Run(); err != nil {
 		var exit *exec.ExitError
-		if !errors.As(err, &exit) || exit.ExitCode() != 3010 {
+		if !errors.As(err, &exit) {
 			return false, err
+		}
+		if exit.ExitCode() != 3010 {
+			return false, installerExit(exit.ExitCode())
 		}
 		return true, nil
 	}
@@ -145,12 +264,13 @@ func (k Keys) install(parent context.Context, p windowsfull.TrialPaths, action r
 			return err
 		}
 		next, i, err := inspect(ctx)
-		if err != nil || next != p || i.choice() != action {
-			return errPackage
+		if err != nil || next != p || i.choice() != action || i.evidence != undetermined {
+			return errChanged
 		}
 		if action == clean {
 			// Let the Windows Installer service finish its own transaction.
-			restart, err = k.clean(parent, stage)
+			_, companion := desktopPayload(payload)
+			restart, err = k.clean(parent, stage, companion)
 			return err
 		}
 		return publish(ctx, stage, p, newDir)
@@ -158,13 +278,19 @@ func (k Keys) install(parent context.Context, p windowsfull.TrialPaths, action r
 	if err != nil || action != clean {
 		return err
 	}
+	if _, ok := desktopPayload(payload); ok && !restart {
+		return nil
+	}
 	// Release installer handles and remove the staging directory before
 	// waiting for the user to dismiss the final page.
 	_, err = showSteps(parent, completedInstall(restart))
+	if err == nil && restart {
+		return errNeedsRestart
+	}
 	return err
 }
 
-// Run is called only by the requireAdministrator launcher. All signers are
+// Run executes only in the elevated setup process. All signers are
 // pinned at build time. Verify the outer release as well as the inner kits.
 func Run(ctx context.Context, payload fs.FS, keys Keys) (err error) {
 	if !keys.Valid() || !windows.GetCurrentProcessToken().IsElevated() {
@@ -176,27 +302,131 @@ func Run(ctx context.Context, payload fs.FS, keys Keys) (err error) {
 	}
 	var lock windowsfull.TrialLock
 	defer func() { err = errors.Join(err, lock.Close()) }()
-	if lock.VerifySetup(ctx, filepath.Dir(exe), public(keys.Setup)) != nil {
+	if lock.VerifySetupFile(ctx, exe, public(keys.Setup)) != nil {
 		return errPackage
+	}
+	var trace attemptTrace
+	var checks diagnosticLog
+	logNow := func(c context.Context) error {
+		return showLog(c, func(child context.Context) diagnosticView {
+			return keys.collect(child, payload, trace)
+		})
+	}
+	_, includesDesktop := desktopPayload(payload)
+	var initial desktopHost
+	if includesDesktop {
+		if host, checkErr := keys.verifiedHost(ctx, payload); checkErr == nil {
+			initial = host
+			again, e := keys.offerDesktop(ctx, payload, host, false, logNow)
+			if !again || e != nil {
+				return e
+			}
+		}
+	}
+	var completed route
+	// Returning from the installed desktop page goes straight to the
+	// unselected list. It must never invoke the recovery operator.
+	repeat := initial.migrated
+	show := func(c context.Context, r Report, unavailable string) (route, error) {
+		s := newSetupSteps(r, false, unavailable)
+		if repeat {
+			s.page = methodStep
+		}
+		choice, e := showSteps(c, s)
+		if e == nil && choice == details && (s.eligible == clean || s.eligible == blocked) {
+			// Read-only inspection is available even when no migration
+			// operator can run. Never pass it to the MSI action.
+			return recheck, logNow(c)
+		}
+		return choice, e
 	}
 	f := flow{
 		inspect: inspect,
 		choose: func(ctx context.Context, r Report) (route, error) {
-			return showSteps(ctx, newSetupSteps(r, false, ""))
+			return show(ctx, r, "")
+		},
+		check: func(c context.Context, p windowsfull.TrialPaths, i inspection) error {
+			trace.add(stepChecked)
+			return checks.checkPreserve(c, p, i)
+		},
+		info: func(c context.Context, _ windowsfull.TrialPaths, _ inspection) error {
+			return logNow(c)
 		},
 		install: func(c context.Context, p windowsfull.TrialPaths, r route) error {
-			return keys.install(c, p, r, payload)
+			if r == clean {
+				trace.add(stepClean)
+			} else {
+				trace.add(stepStage)
+			}
+			e := keys.install(c, p, r, payload)
+			if e == nil && r == clean {
+				completed = clean
+			}
+			return e
 		},
-		wizard: func(c context.Context, p windowsfull.TrialPaths) error { return keys.wizard(c, p, payload) },
+		wizard: func(c context.Context, p windowsfull.TrialPaths, i inspection) error {
+			if i.evidence == preparedOnly {
+				var e error
+				p, e = keys.prepareRecovery(c, p, i, payload, checks.revised, &trace)
+				if e != nil {
+					return e
+				}
+			}
+			trace.add(stepWizard)
+			e := keys.wizard(c, p, i, payload)
+			if e == nil && !initial.migrated {
+				completed = preserve
+			}
+			return e
+		},
 	}
-	err = f.start(ctx, keys)
-	var unavailable notAvailable
-	if errors.As(err, &unavailable) {
-		if _, e := showSteps(ctx, newSetupSteps(unavailable.report, false, unavailable.explain())); e == nil {
+	for ; ; repeat = true {
+		checks = diagnosticLog{}
+		completed = ""
+		err = f.start(ctx, keys)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err == nil && includesDesktop && completed != "" {
+			host, e := keys.verifiedHost(ctx, payload)
+			if e == nil && host.migrated == (completed == preserve) {
+				_, e = keys.offerDesktop(ctx, payload, host, true, logNow)
+				return e
+			}
+			// A canceled migration may leave the original running. It is
+			// never an implicit request to install or to register anything.
+			if completed == clean {
+				return desktopProblem()
+			}
+		}
+		var unavailable notAvailable
+		switch {
+		case errors.Is(err, errNeedsRestart):
+			return nil
+		case errors.Is(err, errRecheck):
+			continue
+		case errors.As(err, &unavailable):
+			choice, e := show(ctx, unavailable.report, unavailable.explain())
+			if e != nil {
+				return errors.Join(err, e)
+			}
+			if choice == recheck {
+				continue
+			}
 			return ErrExplained
-		} else {
-			return errors.Join(err, e)
+		default:
+			if err == nil || errors.Is(err, errDialog) {
+				return err
+			}
+			// Never retry a failed command from the log. Return to a
+			// fresh inspection even if a previous operator only provided
+			// a redacted failure category.
+			trace.failure(err, checks)
+			if e := logNow(ctx); e != nil {
+				return errors.Join(err, e)
+			}
+			// Require an entirely new selection after inspection.
+			continue
 		}
 	}
-	return err
 }

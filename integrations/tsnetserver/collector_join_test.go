@@ -178,9 +178,22 @@ func TestCollectorLegacyIdentityRequiresServerProof(t *testing.T) {
 	}
 }
 
-func TestCollectorJoinAndPinnedReadback(t *testing.T) {
+// The HTTP handler, grants, server storage and reader are the real private
+// implementations. Only the Tailnet transport and address lookup are local
+// fixtures. Keep the same identity and proof checks in desktop tests.
+type collectorTestServer struct {
+	ctx           context.Context
+	cfg           server.PrivateConfig
+	reader        liteCredential
+	base          sdk.DialPolicyConfig
+	lies, offline atomic.Bool
+	auth, proof   atomic.Int32
+}
+
+func newCollectorTestServer(t *testing.T) *collectorTestServer {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
-	defer cancel()
+	t.Cleanup(cancel)
 	_, s := fixture()
 	ns := s.Namespace
 	reader := liteCredential{Namespace: ns, AgentID: s.AgentID, Token: rand.Text(), Role: "reader"}
@@ -218,9 +231,7 @@ func TestCollectorJoinAndPinnedReadback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var lies atomic.Bool
-	var offline atomic.Bool
-	var auth, proof atomic.Int32
+	lab := &collectorTestServer{ctx: ctx, cfg: cfg, reader: reader}
 	mem := new(inMemoryDialer)
 	listener := memnet.Listen("100.64.0.1:8080")
 	mem.current.Store(listener)
@@ -232,18 +243,18 @@ func TestCollectorJoinAndPinnedReadback(t *testing.T) {
 				r.RemoteAddr = "100.64.0.2:3333"
 			}
 			if r.Header.Get("Authorization") != "" {
-				auth.Add(1)
+				lab.auth.Add(1)
 			}
 			if strings.HasSuffix(r.URL.Path, "/verify") {
-				proof.Add(1)
+				lab.proof.Add(1)
 				if r.Header.Get("Authorization") != "" {
 					t.Error("credential in proof")
 				}
-				if offline.Load() {
+				if lab.offline.Load() {
 					w.WriteHeader(http.StatusServiceUnavailable)
 					return
 				}
-				if lies.Load() {
+				if lab.lies.Load() {
 					w.Header().Set("Content-Type", "application/json")
 					if _, err := w.Write([]byte(`{"proof":"wrong"}`)); err != nil {
 						t.Error(err)
@@ -254,14 +265,21 @@ func TestCollectorJoinAndPinnedReadback(t *testing.T) {
 			h.ServeHTTP(w, r)
 		}))
 	}()
-	defer func() {
+	t.Cleanup(func() {
 		cancel()
 		if err := <-done; err != nil {
 			t.Error(err)
 		}
-	}()
-	base := sdk.DialPolicyConfig{ServerBaseURL: ns.ServerURL, ExpectedServerNodeID: ns.ServerNodeID, TransportMode: ns.Channel, ServerTailnetIP: "100.64.0.1", AllowTailnetHTTP: true, TailnetDialer: mem,
+	})
+	lab.base = sdk.DialPolicyConfig{ServerBaseURL: ns.ServerURL, ExpectedServerNodeID: ns.ServerNodeID, TransportMode: ns.Channel, ServerTailnetIP: "100.64.0.1", AllowTailnetHTTP: true, TailnetDialer: mem,
 		VerifyTailnetPeer: func(context.Context, netip.Addr, string) error { return nil }}
+	return lab
+}
+
+func TestCollectorJoinAndPinnedReadback(t *testing.T) {
+	lab := newCollectorTestServer(t)
+	ctx, cfg, ns, reader, base := lab.ctx, lab.cfg, lab.reader.Namespace, lab.reader, lab.base
+	lies, offline, auth, proof := &lab.lies, &lab.offline, &lab.auth, &lab.proof
 	c := testWriter(t)
 	policy := withProof(base, c)
 	lies.Store(true)

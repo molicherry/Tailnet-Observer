@@ -18,9 +18,26 @@ import (
 // Installation is internal evidence for one service instance. Never pass
 // process identifiers, file names or local account information to the UI.
 type Installation struct {
-	image   string
-	pid     uint32
-	created windows.Filetime
+	image          string
+	pid            uint32
+	created        windows.Filetime
+	systemMetadata bool // confined to the installed desktop and its monitor
+}
+
+// DesktopDirectory is a fixed sibling of the original signed kit. Keeping
+// both products separate preserves the exact Full inventory used for recovery.
+const DesktopDirectory = "Tailnet Observer Desktop"
+
+func companion(root, exe string) bool {
+	return filepath.IsAbs(root) && (strings.EqualFold(exe, filepath.Join(root, DesktopDirectory, desktopName)) ||
+		strings.EqualFold(exe, filepath.Join(root, DesktopDirectory, monitorName)))
+}
+
+func coreDirectory(exe string) string {
+	if root, err := windows.KnownFolderPath(windows.FOLDERID_ProgramFilesX64, 0); err == nil && companion(root, exe) {
+		return filepath.Join(root, "Tailnet Observer Full")
+	}
+	return filepath.Dir(exe)
 }
 
 // LocalInstallation permits control only of the installed Full core. The
@@ -36,7 +53,8 @@ func LocalInstallation(ctx context.Context) (Installation, bool) {
 func configuredImage(cfg mgr.Config, root, exe string) string {
 	dir := filepath.Join(root, "Tailnet Observer Full")
 	path := filepath.Join(dir, "tailscaled.exe")
-	if !filepath.IsAbs(root) || !strings.EqualFold(exe, filepath.Join(dir, "Observer-Desktop.exe")) ||
+	if !filepath.IsAbs(root) || !(strings.EqualFold(exe, filepath.Join(dir, desktopName)) ||
+		strings.EqualFold(exe, filepath.Join(root, DesktopDirectory, desktopName))) ||
 		cfg.DisplayName != "Tailnet Observer Full (development)" || cfg.ServiceType != windows.SERVICE_WIN32_OWN_PROCESS ||
 		!strings.EqualFold(cfg.ServiceStartName, "LocalSystem") ||
 		!strings.EqualFold(cfg.BinaryPathName, "\""+path+"\"") {
@@ -98,10 +116,17 @@ func installed(ctx context.Context, cfg mgr.Config, pid uint32, desktop string) 
 		return Installation{}
 	}
 	owner, err := readProcess(pid, path)
+	if errors.Is(err, windows.ERROR_ACCESS_DENIED) && companion(root, desktop) && !windows.GetCurrentProcessToken().IsElevated() {
+		pair, ok := serviceImagePair(ctx, path, pid, pid)
+		target := Installation{image: path, pid: pid, created: pair.owner.started, systemMetadata: true}
+		if ok && target.sameService(ctx) {
+			return target
+		}
+	}
 	if err != nil {
 		return Installation{}
 	}
-	return Installation{path, pid, owner.started}
+	return Installation{image: path, pid: pid, created: owner.started}
 }
 
 type processIdentity struct {
@@ -152,16 +177,26 @@ func (i Installation) matches(pid uint32, owner, peer processIdentity) bool {
 	if i.pid == 0 || pid == 0 || i.image == "" || (i.created == windows.Filetime{}) || owner.started != i.created {
 		return false
 	}
-	if pid == i.pid {
+	return isProcessPair(i.pid, pid, owner, peer)
+}
+
+func isProcessPair(supervisor, pid uint32, owner, peer processIdentity) bool {
+	if pid == supervisor {
 		return peer == owner
 	}
-	return peer.parent == uintptr(i.pid) && peer.started.Nanoseconds() >= owner.started.Nanoseconds()
+	return peer.parent == uintptr(supervisor) && peer.started.Nanoseconds() >= owner.started.Nanoseconds()
 }
 
 func (i Installation) OwnsPipe(ctx context.Context, pipe windows.Handle) bool {
 	var pid uint32
 	if ctx.Err() != nil || i.pid == 0 || windows.GetNamedPipeServerProcessId(pipe, &pid) != nil || pid == 0 {
 		return false
+	}
+	if i.systemMetadata {
+		pair, ok := serviceImagePair(ctx, i.image, i.pid, pid)
+		var after uint32
+		return ok && i.matches(pid, pair.owner, pair.peer) && i.sameService(ctx) &&
+			windows.GetNamedPipeServerProcessId(pipe, &after) == nil && after == pid && ctx.Err() == nil
 	}
 	peer, err := readProcess(pid, i.image)
 	if err != nil {

@@ -51,23 +51,27 @@ func collectBound(ctx context.Context, client *local.Client, c liteCredential, p
 }
 
 func streamLite(ctx context.Context, root string, client *local.Client, c liteCredential, policy sdk.DialPolicyConfig, proofTailnet, fallback string) error {
-	return streamWriter(ctx, root, client, c, policy, proofTailnet, fallback, false, nil)
+	return streamWriter(ctx, root, client, c, policy, proofTailnet, fallback, false, nil, echoTarget{})
 }
 
-func streamWriter(ctx context.Context, root string, client *local.Client, c liteCredential, policy sdk.DialPolicyConfig, proofTailnet, fallback string, match bool, notify func(string)) error {
+func streamWriter(ctx context.Context, root string, client *local.Client, c liteCredential, policy sdk.DialPolicyConfig, proofTailnet, fallback string, match bool, notify func(string), target echoTarget) error {
+	focus := target.peer
+	if focus != "" && (!ingest.FullCollector(c.AgentID) || !ingest.ValidID(focus) || focus == c.Namespace.ServerNodeID || focus == c.Namespace.LocalNodeID || match || fallback != "") {
+		return errProfile
+	}
 	if ingest.FullCollector(c.AgentID) || match {
 		if fallback != "" {
 			return errProfile
 		}
 		if match {
-			fmt.Println("Lite started. Matching the local core every 30 seconds. Only the paired Tailnet route is enabled.")
+			fmt.Println("Lite started. Matching the local core at the private reporting interval (default 30s).")
 		} else if notify == nil {
-			fmt.Println("Full started. Sampling the local core every 30 seconds. Only the paired Tailnet route is enabled.")
+			fmt.Println("Full started. Sampling at the private reporting interval (default 30s).")
 		}
 	} else if fallback == "" {
-		fmt.Println("Lite started. Sampling every 30 seconds. Only the paired Tailnet route is enabled.")
+		fmt.Println("Lite started. Sampling at the private reporting interval (default 30s).")
 	} else {
-		fmt.Println("Lite started. Sampling every 30 seconds. Public HTTPS fallback requires separate private authorization.")
+		fmt.Println("Lite started. Sampling at the private reporting interval (default 30s). Public HTTPS fallback requires separate private authorization.")
 	}
 	if notify == nil {
 		notify = func(message string) { fmt.Println(message) }
@@ -83,6 +87,9 @@ func streamWriter(ctx context.Context, root string, client *local.Client, c lite
 		Notify: notify,
 	}
 	c.Token = ""
+	if focus != "" {
+		cfg.Diagnostics = echoDiagnostics(root, client, c, proofTailnet, target)
+	}
 	if ingest.FullCollector(c.AgentID) || match {
 		cfg.ReadCore = func(ctx context.Context) (full.Frame, error) {
 			return readFullCore(ctx, client, c.Namespace.LocalNodeID)

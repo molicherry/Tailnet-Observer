@@ -14,7 +14,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
-	"strings"
 	"time"
 
 	"github.com/molicherry/Tailnet-Observer/internal/release"
@@ -118,37 +117,6 @@ func checkImage(path, arch string, cmp component) (err error) {
 	return nil
 }
 
-// The shared integration still builds Linux, Lite and Server with their own
-// pinned module. Derive an isolated, read-only build list for the Windows agent.
-func agentModule(work string) (string, error) {
-	mod, err := os.ReadFile(filepath.Join(pinned.Integration, "go.mod"))
-	if err != nil {
-		return "", err
-	}
-	sum, err := os.ReadFile(filepath.Join(pinned.Integration, "go.sum"))
-	if err != nil {
-		return "", err
-	}
-	src := strings.ReplaceAll(string(mod), "\r\n", "\n")
-	old := strings.Replace(pinned.OfficialModule, "@", " ", 1)
-	next := strings.Replace(pinned.WindowsModule, "@", " ", 1)
-	if strings.Count(src, "\t"+old+"\n") != 1 {
-		return "", errors.New("unexpected shared LocalAPI dependency")
-	}
-	path, err := filepath.Abs(filepath.Join(work, "windows-agent"))
-	if err != nil {
-		return "", err
-	}
-	if err := os.WriteFile(path+".mod", []byte(strings.Replace(src, "\t"+old+"\n", "\t"+next+"\n", 1)), 0600); err != nil {
-		return "", err
-	}
-	sums := fmt.Appendf(sum, "\n%s %s\n%s/go.mod %s\n", next, pinned.WindowsSum, next, pinned.WindowsModSum)
-	if err := os.WriteFile(path+".sum", sums, 0600); err != nil {
-		return "", err
-	}
-	return path + ".mod", nil
-}
-
 func target(name, arch string) (string, error) {
 	if !regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$").MatchString(name) || !filepath.IsLocal(name) || machine(arch) == 0 {
 		return "", errors.New("invalid output name or architecture")
@@ -223,7 +191,7 @@ func buildWindowsMode(parent context.Context, name, arch string, desktop bool, d
 	env := []string{"GOOS=windows", "GOARCH=" + arch, "GOAMD64=v1", "GOARM64=v8.0", "CGO_ENABLED=0"}
 	root := out
 	programs := components(src, desktop)
-	agentMod, err := agentModule(work)
+	agentMod, err := pinned.WindowsAgentModule(work)
 	if err != nil {
 		return err
 	}

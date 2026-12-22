@@ -94,6 +94,7 @@ func TestCompletedInstallNextSteps(t *testing.T) {
 		s := completedInstall(restart)
 		p := s.text()
 		if s.page != completeStep || strings.Contains(p.body, "重启") != restart ||
+			restart && !strings.Contains(p.body, "打开客户端") ||
 			!strings.Contains(p.body, "Observer-Desktop.exe") || !strings.Contains(p.body, "添加采集器") {
 			t.Fatal("missing installation result or incorrect restart instruction")
 		}

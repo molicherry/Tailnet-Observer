@@ -9,7 +9,19 @@ Format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Full clients and private dashboard
+
+- New and migrated systems use the same Observer client per platform. Windows gains tray actions and a reversible sign-in shortcut. Linux adds a local CLI, GTK 3 controls and a same-device handoff trial for compatible 1.106.4 installations.
+- Added a clickable network preview, node cards that retain the filter, Chinese and English display preferences, themes, refresh options, private reporting intervals and viewer accounts. Back up the private Web database before upgrading from v1 to v2. The public origin keeps its separate v1 database.
+- Added encrypted traffic deltas by direction, optional local Full echo measurements, and server-side timeout ratios, RTT percentiles and jitter. Missing or ineligible measurements do not count as losses. See [ADR-0056](docs/adr/0056-private-settings-and-client.md) and [ADR-0057](docs/adr/0057-linux-observer-client.md).
+
 ### Fixed
+
+- [Network topology](docs/adr/0050-private-network-topology.md) now opens node details on click or Enter. Each visible collector has its own observations and history links. Shift-click or Space filters the graph by node. Dragging the graph no longer opens a node.
+- [Windows Full setup](docs/adr/0051-windows-setup-steps.md) now waits for a choice on the installation method page, including after returning from diagnostics. Merely moving focus to a radio button could select a method and enable Next.
+- [Windows Full setup and recovery](docs/adr/0054-windows-stock-revision.md) now recognize the verified x64 Tailscale service reporting `1.106.6-1`. If setup previously prepared a supported kit without starting a trial, it can update the idle recovery service with separate consent. This step keeps Tailscale running and preserves both sets of files.
+- [Windows Full setup](deploy/full/WINDOWS-MIGRATION.md#只读诊断窗口) combines installation and diagnostics in one executable. The wizard distinguishes a service revision such as `1.106.6-1` from an identity failure and lets users copy redacted findings from all three pages. The installer includes its signed manifest, build record and licenses. Existing recovery programs keep their original compatibility limits.
+- [Windows Full setup](deploy/full/WINDOWS-MIGRATION.md#上次检查失败或连接中断) distinguishes a prepared installation from a recorded trial, checks unattended mode before staging and explains why an option is unavailable. The new recovery build covers [14 original versions](docs/adr/0052-windows-prepared-retry.md) in isolated state and rollback tests. Existing recovery programs keep their original limits.
 
 - [Mihomo and FlClash profile reloads](docs/adr/0043-ephemeral-outbound-reload.md) no longer sign out a matching ephemeral Tailscale outbound when the old profile is released, even without inbound rules. In a [Scheme A Android field test](test/phase3b/ANDROID-SUBSCRIPTION-2026-12-17.md#0009-常规-apk-方案-a-实网复测), retries after two HTTP 503 responses preserved all three samples without duplicates.
 - [Embedded probes and link history](docs/adr/0040-embedded-sample-clock.md) now use a common sampling time when ordering probes and path changes. This prevents valid probes from disappearing during collection. The server and dashboard also preserve sub-millisecond query boundaries so sample counts and traffic totals agree.
@@ -24,6 +36,9 @@ Format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - [Mihomo and FlClash profile reloads](docs/adr/0035-inbound-profile-handoff.md) can keep a ready, direct Tailscale outbound and its unchanged TCP listeners when the identity, network settings and trust roots match. Changing the rules closes prior forwards. A full restart still requires a fresh connection.
 
 ### Added
+
+- [Windows Full](docs/adr/0055-windows-full-enrollment.md) now offers monitoring setup after installation or confirmed migration. Existing installations can add the desktop client from the same installer without switching VPN services. Enter the private server address, match both IDs on the dashboard and approve the request. Collection starts automatically after approval and continues in the tray until the user exits.
+- The [Linux Full kit](deploy/full/README.md) now includes a read-only check and an explicit `setup.sh prepare` step for new x86_64 systemd hosts. It installs the files and service units, leaving network activation and collector enrollment to the operator.
 
 - The [private network map](docs/adr/0050-private-network-topology.md) shows the directions reported by all authorized collectors together. Each observation retains its own freshness, path and history. Unobserved reverse directions remain unknown.
 - The [Windows Full x64 setup wizard](docs/adr/0051-windows-setup-steps.md) lets first-time users install directly. Eligible existing clients can choose a same-device migration or reopen a recovery record. The read-only preview cannot start installation.

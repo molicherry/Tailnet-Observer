@@ -9,6 +9,8 @@ import (
 	"io/fs"
 	"os"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
@@ -27,11 +29,34 @@ func main() {
 		os.Exit(1)
 	}
 	app := newDesktop()
+	app.setup = len(os.Args) == 2 && os.Args[1] == "--setup-monitor"
+	startInTray := len(os.Args) == 2 && os.Args[1] == "--tray"
+	var attached, quitting atomic.Bool
+	raise := make(chan struct{}, 1)
 	trayCtx, cancel := context.WithCancel(context.Background())
 	var once sync.Once
 	trayDone := make(chan struct{})
 	err = wails.Run(&options.App{
-		Title: "Observer Desktop", Width: 1080, Height: 770, MinWidth: 730, MinHeight: 600,
+		StartHidden: startInTray,
+		SingleInstanceLock: &options.SingleInstanceLock{
+			UniqueId: "e1457ec8-20d3-48ab-8d31-ba85bad7037c",
+			OnSecondInstanceLaunch: func(options.SecondInstanceData) {
+				// A second instance may only bring the current one forward.
+				// Never process command lines from another window.
+				select {
+				case raise <- struct{}{}:
+				default:
+				}
+			},
+		},
+		OnBeforeClose: func(ctx context.Context) bool {
+			if !attached.Load() || quitting.Load() {
+				return false
+			}
+			runtime.WindowHide(ctx)
+			return true
+		},
+		Title: "Tailnet Observer", Width: 1080, Height: 770, MinWidth: 730, MinHeight: 600,
 		BackgroundColour: options.NewRGB(246, 248, 250),
 		AssetServer:      &assetserver.Options{Assets: root},
 		DragAndDrop:      &options.DragAndDrop{DisableWebViewDrop: true},
@@ -41,7 +66,7 @@ func main() {
 			once.Do(func() {
 				go func() {
 					defer close(trayDone)
-					desktopNotifications(ctx, trayCtx)
+					desktopNotifications(ctx, trayCtx, app, raise, &attached, &quitting)
 				}()
 			})
 		},
@@ -57,7 +82,7 @@ func main() {
 	}
 }
 
-func desktopNotifications(app, ctx context.Context) {
+func desktopNotifications(app, ctx context.Context, owner *Desktop, raise <-chan struct{}, attached, quitting *atomic.Bool) {
 	events := make(chan trayAction, 4)
 	done := make(chan error, 1)
 	go func() {
@@ -66,18 +91,29 @@ func desktopNotifications(app, ctx context.Context) {
 			case events <- a:
 			case <-ctx.Done():
 			}
-		}, (*notifyData).add, func(n *notifyData) { n.apply(2) })
+		}, func(n *notifyData) bool {
+			ok := n.add()
+			attached.Store(ok)
+			return ok
+		}, func(n *notifyData) { attached.Store(false); n.apply(2) }, owner)
 	}()
-	hidden := false
-	show := func() { runtime.WindowShow(app); runtime.WindowUnminimise(app); hidden = false }
+	show := func() { runtime.WindowShow(app); runtime.WindowUnminimise(app) }
+	cache, stop := context.WithCancel(ctx)
+	defer stop()
+	go owner.keepMenu(cache)
 	for {
 		select {
 		case <-done:
 			// Leave the window usable if the notification area disappeared.
-			if hidden && ctx.Err() == nil {
+			attached.Store(false)
+			if ctx.Err() == nil && !quitting.Load() {
 				show()
 			}
 			return
+		case <-raise:
+			if ctx.Err() == nil {
+				show()
+			}
 		case a := <-events:
 			if ctx.Err() != nil {
 				continue
@@ -85,12 +121,41 @@ func desktopNotifications(app, ctx context.Context) {
 			switch a {
 			case trayShow:
 				show()
+				runtime.EventsEmit(app, "observer:tray", "overview")
 			case trayHide:
 				runtime.WindowHide(app)
-				hidden = true
 			case trayExit:
+				quitting.Store(true)
 				runtime.Quit(app)
+			default:
+				if route := trayDestination(a); route != "" {
+					show()
+					runtime.EventsEmit(app, "observer:tray", route)
+				}
 			}
+		}
+	}
+}
+
+func (d *Desktop) keepMenu(ctx context.Context) {
+	tick := time.NewTicker(30 * time.Second)
+	defer tick.Stop()
+	for ctx.Err() == nil {
+		view := d.tray.Load()
+		if (view == nil || time.Since(view.at) >= 30*time.Second) && d.actions != nil {
+			read, cancel := context.WithTimeout(ctx, 7*time.Second)
+			s, _, err := d.actions.read(read)
+			if err == nil && read.Err() == nil {
+				d.tray.CompareAndSwap(view, &trayView{time.Now(), s.state, s.view()})
+			} else {
+				d.tray.CompareAndSwap(view, nil)
+			}
+			cancel()
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
 		}
 	}
 }

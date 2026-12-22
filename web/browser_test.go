@@ -30,6 +30,15 @@ import (
 // reserved .test name to loopback so this really is a non-secure HTTP origin.
 // The only test substitute at the HTTP boundary is the tsnet WhoIs callback.
 func TestBrowser(t *testing.T) {
+	runBrowser(t, false)
+}
+
+func TestBrowserPreferences(t *testing.T) {
+	runBrowser(t, true)
+}
+
+func runBrowser(t *testing.T, preferences bool) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
 	dir := t.TempDir()
@@ -104,7 +113,11 @@ func TestBrowser(t *testing.T) {
 	start := time.Now().UTC().Truncate(time.Second).Add(-24 * time.Hour)
 	seedBrowser(t, db, cfg, start, 0)
 	fingerprint := filepath.Join(dir, "browser.fingerprint")
-	cmd := exec.CommandContext(ctx, "node", "node_modules/@playwright/test/cli.js", "test", "--workers=1", "--reporter=line")
+	pattern, results := "(dashboard|origin)\\.spec\\.mjs$", "test-results/dashboard"
+	if preferences {
+		pattern, results = "preferences\\.spec\\.mjs$", "test-results/preferences"
+	}
+	cmd := exec.CommandContext(ctx, "node", "node_modules/@playwright/test/cli.js", "test", "--workers=1", "--reporter=line", "--output="+results, pattern)
 	cmd.Env = append(os.Environ(), "OBSERVER_TEST_ORIGIN="+origin, "OBSERVER_TEST_FINGERPRINT="+fingerprint)
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	if err := cmd.Start(); err != nil {
@@ -127,6 +140,18 @@ func TestBrowser(t *testing.T) {
 	for {
 		select {
 		case err := <-done:
+			if preferences {
+				if err != nil || !approved {
+					t.Fatalf("settings browser check incomplete: %v", err)
+				}
+				if v, err := accounts.ReportSeconds(ctx); err != nil || v != 10 {
+					t.Fatal("changed interval was not saved")
+				}
+				if names, err := accounts.Readers(ctx); err != nil || len(names) != 1 || names[0] != "auditor" {
+					t.Fatal("reader was not saved")
+				}
+				return
+			}
 			if err != nil || !approved || !reported || !fullReported || !embeddedReported || !resumed {
 				t.Fatalf("browser check incomplete: %v", err)
 			}

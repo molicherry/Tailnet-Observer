@@ -14,6 +14,7 @@ import (
 // The Web projection is an allowlist. In particular, new protocol fields,
 // diagnostic bodies and machine bindings are never serialized implicitly.
 type dashboardView struct {
+	Overview    *networkTopology    `json:"overview,omitempty"`
 	ServerTime  time.Time           `json:"server_time"`
 	Collector   *dashboardCollector `json:"collector"`
 	Links       []dashboardLink     `json:"links"`
@@ -37,6 +38,8 @@ type dashboardCollector struct {
 	dashboardPresence
 	Underlay       *dialSummary                `json:"underlay,omitempty"`
 	Mode           protocol.AgentMode          `json:"mode"`
+	ProbeMode      protocol.ProbeMode          `json:"probe_mode,omitempty"`
+	SampleSeconds  int                         `json:"sample_seconds,omitempty"`
 	AgentID        string                      `json:"agent_id"`
 	InstanceID     string                      `json:"instance_id"`
 	NodeID         string                      `json:"node_id"`
@@ -126,6 +129,7 @@ func projectSnapshot(nodes []storage.Node, cfg PrivateConfig, now time.Time) (da
 		if s.AgentMode != c.Mode || ingest.CoreCollector(n.AgentID) != (s.Core != nil) || s.Binding.TailnetID != ns.TailnetID || s.Binding.NodeID != n.NodeID {
 			return dashboardView{}, errors.New("unexpected dashboard source")
 		}
+		c.ProbeMode = s.ProbeMode
 		c.Hostname, c.OS, c.ReceivedAt, c.CanReadPath = s.Hostname, s.OS, n.ReceivedAt, s.Capabilities.CanReadPathKind
 		for _, ip := range []string{s.Binding.TailnetIPv4, s.Binding.TailnetIPv6} {
 			if ip != "" {
@@ -139,7 +143,10 @@ func projectSnapshot(nodes []storage.Node, cfg PrivateConfig, now time.Time) (da
 		if d != nil && d.NodeID == n.NodeID && d.TransportMode == ns.Channel && !d.CapturedAt.IsZero() {
 			c.SampledAt, c.Cache = &d.CapturedAt, d.OfflineCacheStatus
 			// A future timestamp must never extend the observation window.
-			until := windowEnd(d.CapturedAt, *n.ReceivedAt)
+			if !cfg.liteOnly && s.AgentMode != protocol.AgentModeEmbedded {
+				c.SampleSeconds = cfg.periods.applied(n.AgentID, n.InstanceID, d, *n.ReceivedAt)
+			}
+			until := sampleEnd(d.CapturedAt, *n.ReceivedAt, c.SampleSeconds)
 			c.FreshUntil = &until
 			if now.Before(until) {
 				c.Lifecycle = s.Lifecycle
@@ -164,7 +171,7 @@ func projectSnapshot(nodes []storage.Node, cfg PrivateConfig, now time.Time) (da
 					PathType: p.PathType, ObservedAt: p.LastSeenAt, Freshness: protocol.FreshnessFresh,
 					ValidWindow: p.Observed && p.Activity == protocol.ActivityActive, Confidence: p.Confidence, Comparable: true}
 				if diagnostics.CurrentPath(sample) {
-					end := windowEnd(p.LastSeenAt, *n.ReceivedAt)
+					end := sampleEnd(p.LastSeenAt, *n.ReceivedAt, c.SampleSeconds)
 					if c.FreshUntil.Before(end) {
 						end = *c.FreshUntil
 					}

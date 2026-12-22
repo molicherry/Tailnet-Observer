@@ -16,9 +16,13 @@ func TestLauncherInputs(t *testing.T) {
 	clean, trial := k, k
 	clean.Migration = ""
 	trial.Installer = ""
+	outer := winsetup.Keys{Setup: k.Setup}
 	for _, good := range []options{
+		{name: "release", signed: "signed-launcher", keys: outer},
 		{name: "test", readOnly: true},
 		{name: "dual", keys: k, installer: "clean", migration: "trial"},
+		{name: "prior", keys: k, installer: "clean", migration: "trial", previous: "previous"},
+		{name: "both", keys: k, installer: "clean", migration: "trial", previous: "previous", stable: "stable"},
 		{name: "existing-1", keys: trial, migration: "trial"},
 		{name: "new_2", keys: clean, installer: "clean"},
 	} {
@@ -27,8 +31,20 @@ func TestLauncherInputs(t *testing.T) {
 		}
 	}
 	for _, bad := range []options{
+		{name: "test", signed: "dir", keys: k},
+		{name: "test", signed: "dir", keys: outer, installer: "stage"},
+		{name: "test", signed: "dir", keys: outer, migration: "existing"},
+		{name: "test", signed: "dir", keys: outer, previous: "old"},
+		{name: "test", signed: "dir", keys: outer, stable: "old"},
+		{name: "test", readOnly: true, stable: "old"},
+		{name: "test", keys: clean, installer: "clean", stable: "old"},
+		{name: "test", signed: "dir", keys: outer, readOnly: true},
+		{name: "test", signed: "dir", keys: winsetup.Keys{Setup: strings.Repeat("0", 64)}},
+		{name: "test", signed: "dir"},
 		{}, {name: "..", readOnly: true}, {name: "con", readOnly: true}, {name: "../escape", readOnly: true},
 		{name: "test", readOnly: true, keys: k}, {name: "test", readOnly: true, migration: "trial"},
+		{name: "test", readOnly: true, previous: "previous"},
+		{name: "test", keys: clean, installer: "clean", previous: "previous"},
 		{name: "test", keys: k, installer: "clean"}, {name: "test", keys: k, migration: "trial"},
 		{name: "test", keys: trial, migration: "trial", installer: "clean"}, {name: "test", keys: clean},
 	} {
@@ -64,5 +80,12 @@ func TestUnsignedKitCannotBeEmbedded(t *testing.T) {
 	}
 	if src, err := o.materialize(t.Context(), t.TempDir()); err == nil || src != "" {
 		t.Fatal("unsigned input reached compiler")
+	}
+	pack := options{name: "release", signed: dir, keys: winsetup.Keys{Setup: o.keys.Setup}}
+	if !pack.valid() || pack.pack(t.Context(), filepath.Join(t.TempDir(), "out")) == nil {
+		t.Fatal("unsigned setup repackaged")
+	}
+	if src, err := pack.materialize(t.Context(), t.TempDir()); err == nil || src != "" {
+		t.Fatal("pack mode should never call the compiler")
 	}
 }

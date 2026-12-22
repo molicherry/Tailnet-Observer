@@ -33,9 +33,24 @@ func TestSetupDialogResource(t *testing.T) {
 	create := ui.NewProc("CreateDialogParamW")
 	destroy := ui.NewProc("DestroyWindow")
 	proc := windows.NewCallback(func(_, _, _, _ uintptr) uintptr { return 0 })
-	for _, r := range []route{clean, preserve, resume, blocked} {
+	for _, tc := range []struct {
+		action   route
+		prepared bool
+	}{
+		{clean, false}, {preserve, false}, {preserve, true}, {resume, false}, {blocked, false},
+	} {
+		r := tc.action
+		observations := observed(r)
+		if tc.prepared {
+			observations.stock.Workstation, observations.stock.ServerX64 = true, false
+			observations.private, observations.recovery, observations.stock.Destination = "present", "present", "present"
+			observations.noGuard, observations.evidence = false, preparedOnly
+		}
 		for _, preview := range []bool{false, true} {
 			name := string(r)
+			if tc.prepared {
+				name = "prepared"
+			}
 			if preview {
 				name += "-preview"
 			}
@@ -46,7 +61,7 @@ func TestSetupDialogResource(t *testing.T) {
 				if hwnd == 0 {
 					t.Fatal(err)
 				}
-				d := setupDialog{ctx: t.Context(), steps: newSetupSteps(report(observed(r), nil), preview, "")}
+				d := setupDialog{ctx: t.Context(), steps: newSetupSteps(report(observations, nil), preview, "")}
 				defer func() {
 					if ok, _, err := destroy.Call(hwnd); ok == 0 {
 						t.Error(err)
@@ -78,24 +93,108 @@ func TestSetupDialogResource(t *testing.T) {
 						t.Fatal("unexpected transition", id, d.steps.page, d.err)
 					}
 				}
+				if !preview && r == clean {
+					for _, s := range []setupSteps{
+						{page: desktopStep, eligible: configure, installed: true},
+						{page: desktopStep, eligible: configure},
+						{page: desktopStep, eligible: configure, migrated: true},
+					} {
+						d.steps = s
+						if !d.render(hwnd) {
+							t.Fatal("desktop")
+						}
+						check(headingID, true, true, "Windows Full 已在运行")
+						check(nextID, true, true, "配置监控(&M)")
+						check(cancelID, true, true, "跳过(&S)")
+						check(detailsID, true, true, "诊断日志(&D)")
+						check(backID, s.migrated, s.migrated, "迁移与恢复(&R)")
+						def, _, _ := sendControl.Call(hwnd, 0x400, 0, 0) // DM_GETDEFID
+						if def&0xffff != cancelID {
+							t.Fatal("default action must skip")
+						}
+						check(recheckID, true, true, "打开客户端(&O)")
+						click(recheckID, true)
+						if d.selected != desktopOnly {
+							t.Fatal("open client must not request enrollment")
+						}
+						d.selected = ""
+						click(preserveID, false)
+						click(cancelID, true)
+						if d.selected != "" {
+							t.Fatal("skip started setup")
+						}
+						click(backID, s.migrated)
+						if s.migrated != (d.selected == resume) {
+							t.Fatal("recovery entry")
+						}
+						d.selected = ""
+						click(detailsID, true)
+						if d.selected != details {
+							t.Fatal("diagnostics")
+						}
+						d.selected = ""
+						click(nextID, true)
+						if d.selected != configure {
+							t.Fatal("configuration")
+						}
+						d.selected = ""
+					}
+					d.steps = newSetupSteps(report(observations, nil), preview, "")
+					if !d.render(hwnd) {
+						t.Fatal("return")
+					}
+				}
 				check(backID, true, false, "< 上一步(&B)")
 				check(headingID, true, true, "欢迎使用 Windows Full 安装向导")
+				checkLog := func() {
+					t.Helper()
+					check(detailsID, !preview, !preview, "诊断日志(&D)")
+					click(detailsID, !preview)
+					if !preview && d.selected != details || preview && d.selected != "" {
+						t.Fatal("log button enabled an installation action")
+					}
+					d.selected = ""
+				}
+				checkLog()
 				style, _, _ := ui.NewProc("GetWindowLongW").Call(control(hwnd, nextID), ^uintptr(15))
 				if style&0x4000 == 0 { // BS_NOTIFY
 					t.Fatal("double clicks on Next must be distinct from confirmation")
 				}
 				click(nextID, false)
 				check(bodyID, false, true, "")
+				click(recheckID, true)
+				if d.selected != recheck {
+					t.Fatal("recheck did not return a fresh inspection")
+				}
+				d.selected = ""
+				check(recheckID, true, true, "重新检查(&T)")
+				checkLog()
 				check(footerID, true, true, d.steps.text().footer)
 				check(nextID, true, r == blocked, d.steps.text().next)
+				if tc.prepared {
+					check(preserveID, true, true, "继续迁移现有 Tailscale(&M)　·　可用")
+					check(resumeID, true, true, "继续或恢复已有迁移(&R)　·　查看条件")
+					for _, other := range []uintptr{resumeID, cleanID} {
+						click(preserveID, false)
+						check(nextID, true, true, "下一步(&N) >")
+						click(other, false)
+						check(nextID, true, false, "下一步(&N) >")
+						click(nextID, false)
+						if d.steps.page != methodStep || d.selected != "" || d.steps.chosen != "" {
+							t.Fatal("viewing another method preserved migration consent")
+						}
+					}
+				}
 				for _, m := range methods {
-					check(m.id, true, r == m.action, m.label)
+					check(m.id, true, true, m.caption(d.steps))
 					check(m.id+10, true, true, m.note)
 					if m.action != r {
 						click(m.id, false)
-						if d.steps.chosen != "" {
-							t.Fatal("disabled method selected")
+						if d.steps.chosen != "" || d.steps.viewing != m.action {
+							t.Fatal("ineligible method became executable or uninspectable")
 						}
+						check(nextID, true, r == blocked, d.steps.text().next)
+						check(footerID, true, true, d.steps.text().footer)
 					}
 				}
 				if r == blocked {
@@ -115,8 +214,17 @@ func TestSetupDialogResource(t *testing.T) {
 				}
 				check(nextID, true, true, "下一步(&N) >")
 				click(nextID, false)
+				checkLog()
+				click(recheckID, false)
+				if d.selected != "" || d.steps.page != reviewStep {
+					t.Fatal("a hidden method control changed approval")
+				}
 				check(bodyID, true, true, d.steps.text().body)
 				check(nextID, true, true, d.steps.text().next)
+				if tc.prepared && !preview {
+					check(headingID, true, true, "继续准备迁移")
+					check(nextID, true, true, "检查并继续(&M)")
+				}
 				if !preview {
 					def, _, _ := sendControl.Call(hwnd, 0x400, 0, 0) // DM_GETDEFID
 					if def&0xffff != cancelID {
@@ -138,6 +246,7 @@ func TestSetupDialogResource(t *testing.T) {
 		}
 	}
 	t.Run("modal", func(t *testing.T) { testHiddenModal(t, module) })
+	t.Run("focus", func(t *testing.T) { testFreshMethodFocus(t, module) })
 }
 
 // Drive the actual window procedure while Windows is initializing the
@@ -197,5 +306,86 @@ func testHiddenModal(t *testing.T, module windows.Handle) {
 				t.Fatal("modal decision", n, d.err, reviewed, d.selected)
 			}
 		})
+	}
+}
+
+// Run the actual modal procedure through WM_INITDIALOG. With a no-op
+// procedure, SetFocus on an automatic radio button can send BN_CLICKED
+// without exercising our handler. No install or service actions are wired.
+func testFreshMethodFocus(t *testing.T, module windows.Handle) {
+	for _, tc := range []struct {
+		name     string
+		action   route
+		prepared bool
+	}{
+		{"clean", clean, false}, {"migrate", preserve, false}, {"prepared", preserve, true}, {"recovery", resume, false},
+	} {
+		for _, returning := range []bool{false, true} {
+			name := tc.name + "-welcome"
+			if returning {
+				name = tc.name + "-recheck"
+			}
+			t.Run(name, func(t *testing.T) {
+				runtime.LockOSThread()
+				defer runtime.UnlockOSThread()
+				s := newSetupSteps(Report{Action: tc.action, Prepared: tc.prepared}, false, "")
+				if returning {
+					s.page = methodStep
+				}
+				d := setupDialog{ctx: t.Context(), steps: s}
+				if !activeDialog.CompareAndSwap(nil, &d) {
+					t.Fatal("dialog already active")
+				}
+				defer activeDialog.Store(nil)
+				fresh, chosen := false, false
+				proc := windows.NewCallback(func(h, msg, wp, lp uintptr) uintptr {
+					v := dialogProcedure(h, msg, wp, lp)
+					if msg != 0x110 || d.err != nil {
+						return v
+					}
+					defer sendControl.Call(h, 0x111, cancelID, control(h, cancelID))
+					click := func(id uintptr) { sendControl.Call(h, 0x111, id, control(h, id)) }
+					if !returning {
+						click(nextID)
+					}
+					enabled := func() bool { on, _, _ := ui.NewProc("IsWindowEnabled").Call(control(h, nextID)); return on != 0 }
+					fresh = d.steps.page == methodStep && d.steps.viewing == "" && d.steps.chosen == "" && !enabled()
+					for _, m := range methods {
+						checked, _, _ := ui.NewProc("IsDlgButtonChecked").Call(h, m.id)
+						if checked != 0 {
+							fresh = false
+						}
+					}
+					if !fresh {
+						return v
+					}
+					click(nextID)
+					if d.steps.page != methodStep {
+						fresh = false
+						return v
+					}
+					for _, m := range methods {
+						if m.action != tc.action {
+							continue
+						}
+						click(m.id)
+						checked, _, _ := ui.NewProc("IsDlgButtonChecked").Call(h, m.id)
+						chosen = checked == 1 && d.steps.chosen == tc.action && enabled()
+						click(nextID)
+						chosen = chosen && d.steps.page == reviewStep && d.selected == ""
+					}
+					return v
+				})
+				result, _, _ := dialogBox.Call(uintptr(module), setupDialogID, 0, proc, 0)
+				if d.font != 0 {
+					if ok, _, err := deleteObject.Call(d.font); ok == 0 {
+						t.Error(err)
+					}
+				}
+				if result != 1 || d.err != nil || !fresh || !chosen || d.selected != "" {
+					t.Fatal("unexpected method activation", fresh, chosen, d.err)
+				}
+			})
+		}
 	}
 }

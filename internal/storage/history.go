@@ -19,7 +19,7 @@ import (
 
 const (
 	frameRetention = 7 * 24 * time.Hour
-	frameLimit     = 50 * history.MaxWeekSamples
+	frameLimit     = 50 * 24576 // Preserve the existing global retention budget, even at a faster cadence.
 	frameBytes     = 32 << 10
 )
 
@@ -186,7 +186,7 @@ func (s *Store) HistoryRange(parent context.Context, ns protocol.NamespaceBindin
 			if readErr == nil && ingest.CoreCollector(agent) {
 				events, readErr = loadCoreEvents(ctx, tx, ns.Key(), agent, peer, start, end)
 			}
-			if readErr == nil && ingest.EmbeddedCollector(agent) {
+			if readErr == nil && ingest.CoreCollector(agent) {
 				probes, probesLimited, readErr = loadProbes(ctx, tx, ns.Key(), agent, peer, start, end)
 			}
 		}
@@ -203,6 +203,7 @@ func (s *Store) HistoryRange(parent context.Context, ns protocol.NamespaceBindin
 	}
 	report, err = history.BuildWindow(ctx, samples, start, end, limited, false)
 	report.Probes, report.ProbesLimited = probes, probesLimited
+	report.ProbeStats = history.SummarizeProbes(probes, probesLimited)
 	if err == nil && ingest.CoreCollector(agent) {
 		report.Traffic, err = history.CoreTraffic(ctx, samples, events, start, end, limited)
 	}

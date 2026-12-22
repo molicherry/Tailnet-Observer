@@ -2,13 +2,19 @@
 
 # Tailnet Observer（简体中文简介）
 
+[私网概览与设置](../PRIVATE-RUNTIME.md#网络概览与设置)提供全网预览与近期通信量。点节点筛选相关链路并弹出连接卡片，点「查看详情」再跳转。管理员可管理只读用户和兼容的上报周期。刷新、语言和主题按浏览器设置。探测丢包率统计有效请求中的超时，没有样本时不作推断。
+
+每个平台新装和迁移后使用同一套 Observer 客户端。参见 [Windows 桌面](../../desktop/README.md#新装与迁移后的客户端)与 [Linux 桌面和命令行](../../deploy/full/README.md#打开客户端)。新设备需登录官方账号，兼容的本机迁移经明确核验后可保留原身份和设置。本轮改动仍需独立发布验证。
+
 > **Phase 3 开发版。** [Embedded](../PHASE3B-EMBEDDED.md) 支持私网申请、限额探测和独立的探测历史。
 >
-> Windows Full 开发版已升级到 Tailscale 1.106.6。先用[只读预检](../../deploy/full/WINDOWS-MIGRATION.md#图形安装与恢复)核对设备，升级采集器前先更新接收端。x64 安装入口会识别已有客户端，保留原版程序，支持限时试用和恢复。实际安装前须独立验签。一台 [Server 2025 实机](../../test/phase3c/SETUP-2026-12-21.md#server-2025-正式确认)从原版 1.104.7 迁移后保留了原节点和地址。请使用 21b 修复版恢复工具，首批 1.106.6 曾误拒自身快照并回退。
+> 可在单文件安装向导或 Tailnet Observer Desktop 中[配置 Windows Full 监控](../../desktop/README.md#在向导或客户端配置监控)。已有 Full 经核实后可直接补齐桌面客户端，无需重新迁移。填写私网接收端地址，请管理员核对申请 ID、节点 ID 并批准，客户端会自动开始采集。在[全网拓扑](../PRIVATE-RUNTIME.md#全网拓扑)中点击节点，可查看各采集器对它的观测并分别打开历史。
+>
+> Windows Full 开发版已升级到 Tailscale 1.106.6。先独立验签并核对 [21h 安装包](../../test/phase3c/ENROLLMENT-2026-12-22.md#安装包)，再用[只读预检](../../deploy/full/WINDOWS-MIGRATION.md#图形安装与恢复)核对设备。升级采集器前先更新接收端。x64 安装入口会识别已有客户端，保留原版程序，支持限时试用和恢复。一台 [Server 2025 实机](../../test/phase3c/SETUP-2026-12-21.md#server-2025-正式确认)从原版 1.104.7 迁移后保留了原节点和地址。已有迁移沿用经核验的原配恢复组件。首批 1.106.6 曾误拒自身快照并回退。
 >
 > [Windows Full](../../desktop/README.md) 可识别 Windows 10/11 和 Windows Server 2022/2025 x64 桌面体验版。排除 Server Core 和域控制器。已有 Tailscale 安装时会阻止全新安装。一台 Server 2025 独立服务器已分别完成[重新登录](../../test/phase3c/SERVER-2026-12-20.md#真实切换与显式回退)和[同机保留身份](../../test/phase3c/PRESERVE-SERVER-2026-12-20.md)试用，均已恢复原版。后一次试用保留了节点 ID 与双栈地址，回退后首次 RDP 端口检查双栈超时，后续五轮均成功。各平台仍待完整验收。
 >
-> [Linux amd64 Full 开发包](../PHASE3A-FULL.md)包含带补丁的系统级 VPN、配套命令行、可单独停用的采集器和适用于标准 systemd 主机的[本机迁移工具](../../deploy/full/MIGRATION.md)。迁移需要重新登录，核验失败或确认超时将触发回退。私网面板可查看选路、切换和按方向分类的加密字节数与包数。[本地验证](../../test/phase3a/LOCAL-2026-12-14.md)使用合成遥测并核对了打包内容。[隔离 Docker 实测](../../test/phase3a/DOCKER-2026-12-14.md)已验证私网上报、业务与监控链路独立历史、IPv4 直连和 DERP 流量计数。部分探测超时。IPv6 直连、Peer Relay、独立 Linux 主机、迁移回滚与性能仍待实测。
+> [Linux amd64 Full 开发包](../PHASE3A-FULL.md)包含带补丁的系统级 VPN、配套命令行、可单独停用的采集器和适用于标准 systemd 主机的[本机迁移工具](../../deploy/full/MIGRATION.md)。同版 1.106.4 标准文件存储可试用同机保留身份，重新登录为独立选择。核验失败或确认超时将触发回退。私网面板可查看选路、切换和按方向分类的加密字节数与包数。[本地验证](../../test/phase3a/LOCAL-2026-12-14.md)使用合成遥测并核对了打包内容。[隔离 Docker 实测](../../test/phase3a/DOCKER-2026-12-14.md)已验证私网上报、业务与监控链路独立历史、IPv4 直连和 DERP 流量计数。部分探测超时。IPv6 直连、Peer Relay、独立 Linux 主机、迁移回滚与性能仍待实测。
 >
 > [常驻试用包](../PRIVATE-RUNTIME.md)支持一个 Windows Lite 采集端与 [Linux systemd 服务](../SYSTEMD.md)配对。默认方案 A 仅通过已验证的 Tailnet 通道使用 HTTP。可选方案 C 使用自有域名和公共 CA 证书启用 HTTPS。[手动配对与服务重启](../../test/phase2/PRIVATE-RUNTIME-2026-12-13.md)已通过实测。方案 A 还支持使用 Talus Connect 0.5.0 完成首次配对。[临时方案 C 节点](../../test/phase2/SCHEME-C-2026-12-14.md)已使用 Talus Connect 0.6.0 通过 IPv4 和 IPv6 实测。常驻节点首次自动配对和长稳验证待完成。
 >
@@ -80,7 +86,7 @@ Tailnet Observer 是一个面向公众发布的开源、自托管、Tailnet 原�
 ├── pkg/                      # 公共协议与非阻塞 Observer SDK
 ├── internal/                 # 严格隔离的内部业务域
 ├── web/                      # 内嵌私网监控面板（Vue 3、TypeScript、Vite、ECharts）
-├── desktop/                  # Windows 完整客户端占位（Wails + 上游签名 wintun.dll）
+├── desktop/                  # Windows Full 桌面客户端（Wails 和 Vue）
 ├── upstream/                 # 四条独立上游补丁链与固定 commit 管理
 ├── deploy/                   # Docker Compose 示例与 systemd 部署说明
 ├── docs/                     # 工程规范、ADR 与中文关键文档（docs/zh-CN/）

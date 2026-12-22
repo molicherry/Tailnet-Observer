@@ -18,6 +18,7 @@ func TestHostOnlyMigrationTemplates(t *testing.T) {
 		"systemd/observer-tailscaled.service": {
 			"ConditionPathExists=!/run/tailscale", "ConditionPathExists=!/sys/class/net/tailscale0",
 			"RuntimeDirectory=tailscale", "RuntimeDirectoryPreserve=no", "ExecStartPre=/opt/observer-full/preflight.sh start",
+			"ConditionFileIsExecutable=/opt/observer-full/bin/tailscaled", "ExecStartPre=/opt/observer-full/bin/observer-migrate guard-start",
 			"ExecStart=/opt/observer-full/bin/tailscaled --tun=tailscale0 --statedir=/var/lib/observer-tailscaled --socket=/run/tailscale/tailscaled.sock --port=0",
 		},
 		".dockerignore": {"bin/observer-migrate"},

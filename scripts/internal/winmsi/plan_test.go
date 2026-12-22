@@ -120,6 +120,12 @@ func TestIsolatedInstallation(t *testing.T) {
 	for _, r := range plan["InstallExecuteSequence"].Rows {
 		seq[r[0]], _ = strconv.Atoi(r[2])
 		cond[r[0]] = r[1]
+		if strings.Contains(r[1], "OBSERVERDESKTOP") && r[0] != "CreateShortcuts" {
+			t.Fatal("desktop option changed service or guard behavior", r[0])
+		}
+	}
+	if cond["CreateShortcuts"] != `NOT (OBSERVERDESKTOP = "1")` || cond["RemoveShortcuts"] != "" {
+		t.Fatal("standalone and unified desktop links must not collide")
 	}
 	prev := 0
 	for _, k := range []string{"CostFinalize", "GuardInputs", "AppSearch", "Quoted", "Expanded", "Unquoted", "Raw", "LaunchConditions", "InstallValidate", "GuardMaintenance", "InstallInitialize", "StopServices", "DeleteServices", "RemoveFiles", "InstallFiles", "InstallServices", "StartServices", "InstallFinalize"} {

@@ -76,6 +76,33 @@ func TestCoreHistoryUsesReportedWindow(t *testing.T) {
 				}
 			})
 			last := start.Add(30 * time.Second)
+			t.Run("snapshot-quality", func(t *testing.T) {
+				q, err := s.RecentQuality(t.Context(), ns, id, last, last.Add(time.Second))
+				if err != nil {
+					t.Fatal(err)
+				}
+				current := q[peer]
+				if len(q) != 1 || current.Traffic == nil || current.Traffic.TxBytes != 100 || current.Traffic.TxPackets != 1 || current.Traffic.RxBytes != 0 || current.Traffic.CoveredMS != 30000 {
+					t.Fatalf("missing exact interval %+v", current)
+				}
+				if mode == protocol.AgentModeEmbedded {
+					if current.Probes == nil || current.Probes.Sent != 1 || current.Probes.LossPercent == nil || *current.Probes.LossPercent != 100 {
+						t.Fatalf("missing probe %+v", current)
+					}
+				} else if current.Probes != nil {
+					t.Fatal("invented measurements")
+				}
+				other := ns
+				other.InstanceID = "other"
+				q, err = s.RecentQuality(t.Context(), other, id, last, last.Add(time.Second))
+				if err != nil || len(q) != 0 {
+					t.Fatal("namespace leaked", err)
+				}
+				q, err = s.RecentQuality(t.Context(), ns, id, last.Add(time.Millisecond), last.Add(time.Hour+time.Second))
+				if err != nil || len(q) != 0 {
+					t.Fatal("mismatched interval or expired diagnostics", err)
+				}
+			})
 			for _, tc := range []struct {
 				name                            string
 				end                             time.Time

@@ -12,7 +12,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/molicherry/Tailnet-Observer/internal/ingest"
 	"github.com/molicherry/Tailnet-Observer/internal/windowsfull"
+	"github.com/molicherry/Tailnet-Observer/pkg/protocol"
 	"golang.org/x/sys/windows"
 	"tailscale.com/client/local"
 	"tailscale.com/ipn"
@@ -25,7 +27,7 @@ import (
 var errControl = errors.New("verified local control unavailable")
 
 func eligible(p windowsfull.Report, s windowsfull.ServiceSnapshot) bool {
-	return p.SupportsFull() && p.WintunDigest == "match" && p.Signature == "verified_cached" && s.State == "running" && s.Location == "adjacent"
+	return p.SupportsFull() && p.WintunDigest == "match" && p.Signature == "verified_cached" && s.State == "running" && (s.Location == "adjacent" || s.Location == "companion")
 }
 
 // Never fall back to the per-user developer pipe. Use the upstream
@@ -165,6 +167,8 @@ func (lc localCore) snapshot(ctx context.Context, sid string, now time.Time) (co
 	s = controlState{profile: ref.ID, node: ref.NodeID, state: n.State, prefs: settings(prefs)}
 	if n.State == "Running" && n.Peers != nil {
 		s.exits = exitOptions(st, now)
+		s.peers = nativeOptions(st, now, false)
+		s.devices = deviceLines(st, now)
 	}
 	return s, nil
 }
@@ -174,14 +178,32 @@ func (lc localCore) snapshot(ctx context.Context, sid string, now time.Time) (co
 var deviceLabel = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$`)
 
 func exitOptions(st *ipnstate.Status, now time.Time) []exitChoice {
+	return nativeOptions(st, now, true)
+}
+
+func nativeOptions(st *ipnstate.Status, now time.Time, exits bool) []exitChoice {
 	if st == nil || st.Self == nil {
 		return nil
 	}
 	var list []exitChoice
 	labels := map[string]int{}
 	for _, p := range st.Peer {
-		if p == nil || p.ID == "" || p.ID == st.Self.ID || !p.Online || !p.ExitNodeOption || expired(p, now) {
+		if p == nil || p.ID == "" || p.ID == st.Self.ID || !p.Online || expired(p, now) {
 			continue
+		}
+		if exits && !p.ExitNodeOption {
+			continue
+		}
+		if !exits {
+			v4 := 0
+			for _, ip := range p.TailscaleIPs {
+				if ip.Is4() && protocol.IsTailnetIP(ip) {
+					v4++
+				}
+			}
+			if v4 != 1 || !ingest.ValidID(string(p.ID)) {
+				continue
+			}
 		}
 		name, _, _ := strings.Cut(p.DNSName, ".")
 		if name == "" {

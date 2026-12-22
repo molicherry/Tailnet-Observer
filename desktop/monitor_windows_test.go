@@ -16,12 +16,23 @@ import (
 	"tailscale.com/ipn"
 )
 
+func TestExcludedPeerKeepsApprovedWriter(t *testing.T) {
+	c := &monitorChild{probing: true}
+	m := &desktopMonitor{child: c, status: MonitorView{State: "starting", Registration: "unknown"}}
+	if !m.event(c, windowsfull.MonitorProbeExcluded) || c.probing || !m.status.ProbeExcluded || m.event(c, windowsfull.MonitorProbeExcluded) {
+		t.Fatal("unbound or duplicate exclusion")
+	}
+	if !m.event(c, windowsfull.MonitorApproved) || !m.event(c, windowsfull.MonitorAcknowledged) || m.status.State != "running" || m.status.Receipt == nil || !m.status.ProbeExcluded || c.probing {
+		t.Fatal("passive monitoring did not resume")
+	}
+}
+
 func TestMonitorStartsOnlyAfterFreshConfirmation(t *testing.T) {
 	for _, reason := range []string{"cancel", "different-node", "other-profile", "stopped", "expired", "disabled", "not-offered", "read-denied", "stale", "not-running", "closed"} {
 		t.Run(reason, func(t *testing.T) {
 			d, api, revision := testDesktop(t, "Running", ipn.Prefs{WantRunning: true})
 			started := make(chan struct{}, 1)
-			d.monitor = &desktopMonitor{start: func(ctx context.Context, owner controlState, report func(byte) bool) error {
+			d.monitor = &desktopMonitor{start: func(ctx context.Context, owner controlState, target windowsfull.MonitorTarget, report func(byte) bool) error {
 				started <- struct{}{}
 				return nil
 			}}
@@ -69,7 +80,7 @@ func TestMonitorStartsOnlyAfterFreshConfirmation(t *testing.T) {
 func TestMonitorCanStopWithUnavailableVPN(t *testing.T) {
 	d, api, v := testDesktop(t, "Running", ipn.Prefs{WantRunning: true})
 	events := make(chan func(byte) bool, 1)
-	d.monitor = &desktopMonitor{start: func(ctx context.Context, owner controlState, report func(byte) bool) error {
+	d.monitor = &desktopMonitor{start: func(ctx context.Context, owner controlState, target windowsfull.MonitorTarget, report func(byte) bool) error {
 		events <- report
 		<-ctx.Done()
 		return ctx.Err()
@@ -145,7 +156,7 @@ func TestMonitorCanStopWithUnavailableVPN(t *testing.T) {
 	if r := d.monitorView(); r.State != "stopped" || r.Registration != "unknown" || r.Receipt != nil || r.Action != "monitor-start" {
 		t.Fatal("stale status")
 	}
-	if !d.monitor.launch(d.ctx, api.state) || d.monitor.halt(first) {
+	if !d.monitor.launch(d.ctx, api.state, windowsfull.MonitorTarget{}) || d.monitor.halt(first) {
 		t.Fatal("old stop can terminate newer collector")
 	}
 	d.stop(t.Context())
@@ -154,7 +165,7 @@ func TestMonitorCanStopWithUnavailableVPN(t *testing.T) {
 func TestMonitorConcurrentStatusAndShutdown(t *testing.T) {
 	d, api, _ := testDesktop(t, "Running", ipn.Prefs{WantRunning: true})
 	ready := make(chan struct{})
-	d.monitor = &desktopMonitor{start: func(ctx context.Context, owner controlState, report func(byte) bool) error {
+	d.monitor = &desktopMonitor{start: func(ctx context.Context, owner controlState, target windowsfull.MonitorTarget, report func(byte) bool) error {
 		if !report(windowsfull.MonitorBuffering) {
 			return errMonitor
 		}
@@ -172,7 +183,7 @@ func TestMonitorConcurrentStatusAndShutdown(t *testing.T) {
 		<-ctx.Done()
 		return ctx.Err()
 	}}
-	if !d.monitor.launch(d.ctx, api.state) {
+	if !d.monitor.launch(d.ctx, api.state, windowsfull.MonitorTarget{}) {
 		t.Fatal("not started")
 	}
 	select {
@@ -181,7 +192,7 @@ func TestMonitorConcurrentStatusAndShutdown(t *testing.T) {
 		t.Fatal("collector failed to enter buffering")
 	}
 	for range 25 {
-		if d.monitor.launch(d.ctx, api.state) {
+		if d.monitor.launch(d.ctx, api.state, windowsfull.MonitorTarget{}) {
 			t.Fatal("second launch")
 		}
 		v := d.monitorView()
@@ -213,13 +224,13 @@ func TestMonitorTerminalStateAndNewOwner(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			d, api, _ := testDesktop(t, "Running", ipn.Prefs{WantRunning: true})
 			defer d.stop(t.Context())
-			d.monitor = &desktopMonitor{start: func(ctx context.Context, owner controlState, report func(byte) bool) error {
+			d.monitor = &desktopMonitor{start: func(ctx context.Context, owner controlState, target windowsfull.MonitorTarget, report func(byte) bool) error {
 				if !report(tc.event) {
 					return errMonitor
 				}
 				return tc.result
 			}}
-			if !d.monitor.launch(d.ctx, api.state) {
+			if !d.monitor.launch(d.ctx, api.state, windowsfull.MonitorTarget{}) {
 				t.Fatal("launch")
 			}
 			select {
@@ -243,7 +254,7 @@ func TestMonitorStopRacingWorkerReturn(t *testing.T) {
 	d, api, _ := testDesktop(t, "Running", ipn.Prefs{WantRunning: true})
 	defer d.stop(t.Context())
 	leave := make(chan struct{})
-	d.monitor = &desktopMonitor{start: func(ctx context.Context, owner controlState, report func(byte) bool) error {
+	d.monitor = &desktopMonitor{start: func(ctx context.Context, owner controlState, target windowsfull.MonitorTarget, report func(byte) bool) error {
 		select {
 		case <-leave:
 			return nil
@@ -251,7 +262,7 @@ func TestMonitorStopRacingWorkerReturn(t *testing.T) {
 			return ctx.Err()
 		}
 	}}
-	if !d.monitor.launch(d.ctx, api.state) {
+	if !d.monitor.launch(d.ctx, api.state, windowsfull.MonitorTarget{}) {
 		t.Fatal("launch")
 	}
 	// Let the child return while halt is inside the cancellation call.
@@ -308,7 +319,7 @@ func TestMonitorOwnProcessShutdown(t *testing.T) {
 		}
 		return true
 	}, cancel: cancel}
-	if err := followMonitor(cmd, windowsfull.MonitorHello{'T', 'O', 'F', '1', 7}, output); err != nil || string(events) != "AK" || cmd.ProcessState == nil || !cmd.ProcessState.Success() {
+	if err := followMonitor(cmd, windowsfull.MonitorHello{'T', 'O', 'F', '1', 7}, windowsfull.MonitorTarget{}, output); err != nil || string(events) != "AK" || cmd.ProcessState == nil || !cmd.ProcessState.Success() {
 		t.Fatal("graceful stop lost receipt or abandoned worker", err)
 	}
 }

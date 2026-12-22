@@ -68,6 +68,9 @@ func localTrial(ctx context.Context, guard bool) (nativeWindows, error) {
 		return nativeWindows{}, errTrialDenied
 	}
 	exe, err := os.Executable()
+	if err == nil && strings.EqualFold(exe, p.RecoverySlot(true).Recovery) {
+		p = p.RecoverySlot(true)
+	}
 	if err != nil || !strings.EqualFold(exe, p.Recovery) || windowsfull.TrialLocation(ctx, exe, false) != "present" {
 		return nativeWindows{}, errTrialDenied
 	}
@@ -94,6 +97,13 @@ func localTrial(ctx context.Context, guard bool) (nativeWindows, error) {
 	// The recovery release and candidate have distinct signed target versions.
 	if kitrelease.Verify(ctx, filepath.Dir(exe), kitrelease.Target{Version: kitrelease.WindowsRecovery, Arch: "amd64"}, key) != nil {
 		return nativeWindows{}, errTrialDenied
+	}
+	if p.UsesUpdatedRecovery() {
+		var pins windowsfull.TrialLock
+		verify := pins.VerifyWizard(ctx, filepath.Dir(exe), key)
+		if errors.Join(verify, pins.Close()) != nil || !windowsfull.TrialDirectory(ctx, access.principal, filepath.Dir(exe), false) {
+			return nativeWindows{}, errTrialDenied
+		}
 	}
 	return nativeWindows{paths: p, vault: winVault{p.Private, access}, key: key}, nil
 }

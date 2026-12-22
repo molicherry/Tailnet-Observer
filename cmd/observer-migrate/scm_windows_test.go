@@ -94,6 +94,55 @@ type fixtureAPI func(*http.Request) (*http.Response, error)
 
 func (f fixtureAPI) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
+func TestMeasuredOriginalBuild(t *testing.T) {
+	const file, sum, stamp = "1.106.6", kitrelease.WindowsStock1066Service, kitrelease.WindowsStock1066Stamp
+	for _, c := range []struct {
+		name, pe, sha, first, last string
+		trial, ok                  bool
+	}{
+		{"official", file, sum, stamp, stamp, false, true},
+		{"unmeasured", "", "", stamp, stamp, false, false},
+		{"wrong PE", "1.106.4", sum, stamp, stamp, false, false},
+		{"other service", file, strings.Repeat("f", 64), stamp, stamp, false, false},
+		{"other stamp", file, sum, stamp + "1", stamp + "1", false, false},
+		{"plain stamp on revision", file, sum, file, file, false, false},
+		{"changed after first read", file, sum, stamp, file, false, false},
+		{"candidate must match Full", file, sum, stamp, stamp, true, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var states, prefs int
+			rt := fixtureAPI(func(r *http.Request) (*http.Response, error) {
+				var data string
+				switch r.URL.RequestURI() {
+				case "/localapi/v0/status?peers=false":
+					v := c.first
+					if states > 0 {
+						v = c.last
+					}
+					states++
+					data = strings.Replace(strings.Replace(testStatus, "1.106.4", v, 1), `"ID":"client-a"`, `"ID":"client-a","HostName":"synthetic"`, 1)
+				case "/localapi/v0/prefs":
+					prefs++
+					data = `{"WantRunning":true,"ForceDaemon":true,"NetfilterMode":2}`
+				default:
+					t.Fatal("unexpected request")
+				}
+				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(data))}, nil
+			})
+			id, v, err := observeMeasuredWindows(t.Context(), rt, c.trial, func() ([]netip.Addr, error) {
+				return []netip.Addr{netip.MustParseAddr("100.64.0.10")}, nil
+			}, c.pe, c.sha)
+			if c.ok {
+				if err != nil || states != 2 || prefs != 2 || v != file || !id.Policy.Unattended || id.Node != hash([]byte("client-a")) {
+					t.Fatal("expected verified original", err)
+				}
+			} else if err == nil || v != "" || id != (identity{}) {
+				t.Fatal("accepted uncertain version")
+			}
+		})
+	}
+}
+
 func TestWinObservation(t *testing.T) {
 	for _, test := range []string{"original", "candidate", "pending", "starting", "wrong build", "wrong frame", "previous frame revision", "unknown frame revision", "stale", "name changed", "owner changed", "tag changed", "address changed", "user changed", "tunnel gone", "missing prefs", "redirect", "custom"} {
 		t.Run(test, func(t *testing.T) {

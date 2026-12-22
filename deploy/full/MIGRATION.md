@@ -1,10 +1,10 @@
 # 从原版 Linux 客户端迁移到 Full
 
-开发验证版。对应 PRD v1.4 U02、T18–T22、T26、T30、T40、T42、T66、AT01、AT12、AT24 和 ADR-0022。
+开发验证版。对应 PRD v1.4 U02、T18–T22、T26、T30、T40、T42、T66、AT01、AT12、AT24 和 ADR-0022、ADR-0057。
 工具需要本机管理员权限，只适合有独立救援控制台的测试机。**不要通过即将被切换的唯一 VPN 连接操作。**
-真实宿主机迁移、断电恢复和业务验收仍待实测。首次使用先看[开发包校验方法](README.md#验证来源)。
+新的保留身份路径还需已登录原版的实网迁移、断电恢复和业务验收。首次使用先看[开发包校验方法](README.md#验证来源)。
 
-Windows 使用[独立预检、离线演练及限时试用流程](WINDOWS-MIGRATION.md)，不使用本文服务单元。
+Windows 使用独立的 Windows Full 安装向导。本文只适用于 Linux 的系统服务。
 
 ## 适用范围
 
@@ -13,7 +13,7 @@ Windows 使用[独立预检、离线演练及限时试用流程](WINDOWS-MIGRATI
 | 目标 | Linux amd64 系统级 Full、systemd、内核 TUN、iproute2、procps、CA 根证书、sha256sum、适用的防火墙工具。原版与 Full 使用各自的私有状态目录 |
 | 原版 | 已联网、稳定版 1.x 且不高于 1.106.4。必须能提供稳定节点 ID、稳定 Tailnet ID 和可核对的内核地址。仅支持与固定上游 v1.106.4 模板相同的发行包服务、标准程序路径和默认参数。原版原先可启用或不启用自启 |
 | 状态 | 默认的 `/var/lib/tailscale/tailscaled.state`，已注册的普通文件后端，root 所有、目录 0700、文件 0600、单链接、最多 16 MiB。TPM 封存、未知格式、定制后端、定制单元、额外启动参数或目录链接会中止操作 |
-| 身份 | **需要重新登录**。原身份只用于恢复原版，不能导入 Full。需要保留原节点 ID、IP 或原访问策略原封不动时请继续使用原版。不得将旧采集器的授权或队列复制到新节点 |
+| 身份 | 同版 1.106.4、受支持的默认文件存储可选同机保留身份。其他兼容版本仅可显式选择重新登录。不得将旧采集器的授权或队列复制到新节点 |
 | 业务 | 面向普通终端。工具会核对接受 DNS、路由、Tailscale SSH、屏蔽入站连接和网络的 MagicDNS 开关。接受路由和发布子网是两件事。退出节点、发布路由、标签、委托 operator、自定义防火墙模式、Peer Relay 服务等超出本流程。自定义主机名、Serve、证书、Taildrop、Tailnet Lock 和其他依赖旧身份的功能须另行评估 |
 | 排他 | 不接受其他活动核心、自动启动的套接字或冲突采集服务。维护期间冻结软件包更新和手工服务修改。Docker 继续使用[隔离方案](README.md#隔离-docker-验证)，不接入宿主 systemd 或宿主状态 |
 
@@ -26,69 +26,71 @@ Windows 使用[独立预检、离线演练及限时试用流程](WINDOWS-MIGRATI
 在独立控制台确认原服务在线、稳定身份、版本、自启策略与可用的非 VPN 救援通路。用另一台设备记录
 SSH、RDP 或其他常用应用的双向连接、DNS 与路由的实际结果。若任一项无法确认，保留原样。
 先通过可信渠道核验完整 ZIP 的 SHA-256。以下操作由 root 逐段运行，只允许在没有既有 Full 部署时执行。
-在新解压的可信目录中先运行 `sha256sum -c SHA256SUMS` 和 `./bin/observer-migrate check-original`。
-这一步只检查原版，显示版本、启动策略与布尔选项，不要求安装 Full 或启用定时器。
-`BUILD.txt` 列出当前支持的原版服务模板 SHA-256。即使版本符合，也必须通过其余本机条件检查。
+在新解压的可信目录中运行 `sha256sum -c SHA256SUMS` 和 `sh ./setup.sh check`。
+安装脚本会优先检查同机保留条件。不满足时仅检查可否重新登录，不自动改用新身份或停服。
+`BUILD.txt` 列出原版服务模板摘要。版本符合仍需检查实际服务、身份、策略、文件权限和启动状态。
+
+根据预检，在解压目录**只执行一种准备命令**。执行 `sh ./setup.sh prepare-migration` 准备保留身份，
+或在明确接受新身份时执行 `sh ./setup.sh prepare-relogin`。这两项都安装同一个客户端和恢复工具，
+准备采集账号、私有目录和 systemd 单元。此时原版仍在运行，尚未启用新服务。
+
+在独立控制台启用恢复定时器，再核对最近一次和下一次执行时间。
 
 ```sh
-set -eu
-test ! -e /opt/observer-full && test ! -L /opt/observer-full || exit 1
-for d in /var/lib/observer-tailscaled /var/lib/observer-migrate /var/lib/observer-agent-full; do
-  test ! -e "$d" && test ! -L "$d" || exit 1
-done
-for u in observer-tailscaled.service observer-agent-full.service observer-migrate-recover.service observer-migrate-recover.timer; do
-  test "$(systemctl show "$u" -p LoadState --value)" = not-found
-  test ! -e "/etc/systemd/system/$u" && test ! -L "/etc/systemd/system/$u" || exit 1
-done
-install -d -o root -g root -m 0755 /opt/observer-full
-install -d -o root -g root -m 0700 /var/lib/observer-tailscaled /var/lib/observer-migrate
-```
-
-将**同一个已核验的 ZIP** 以 root 身份解压到新建的 `/opt/observer-full`，所有路径仅管理员可写。
-只安装单元并启用独立恢复定时器。不要启动 Full，不要运行全新主机的 `preflight.sh start`。
-
-```sh
-set -eu
 cd /opt/observer-full
-sha256sum -c SHA256SUMS
-install -m 0644 systemd/observer-tailscaled.service systemd/observer-agent-full.service \
-  systemd/observer-migrate-recover.service systemd/observer-migrate-recover.timer /etc/systemd/system/
-systemctl daemon-reload
 systemctl enable --now observer-migrate-recover.timer
 systemctl start observer-migrate-recover.service
-./bin/observer-migrate plan
-```
-
-`plan` 只读。若被拒绝，检查本机条件，禁止为通过检查而关闭 TPM、放宽权限、删除状态或修改原服务。
-使用 `status` 查看当前事务。下文所有 `observer-migrate` 命令均使用 `/opt/observer-full/bin/observer-migrate`。
-
-## 2. 经授权的切换窗口
-
-只有在已经验证独立控制台、原业务并接受新身份时执行。**从此处开始可能断开现有 VPN 连接。**
-
-```sh
-cd /opt/observer-full
-./bin/observer-migrate begin --recovery-console --baseline-verified --relogin
+systemctl list-timers --all observer-migrate-recover.timer
 ./bin/observer-migrate status
 ```
 
-1. 记录输出的 `RUN_ID`。工具先备份并复读比对原版的状态文件、`/etc/default/tailscaled` 和原服务单元，
-   再复核原身份、程序和配置。写入恢复记录后才停止并屏蔽原服务。第二份备份来自已停稳的原版。
-   两份均留在 `/var/lib/observer-migrate/RUN_ID/` 下的 `before/` 和 `stopped/`，文件名分别为
-   `tailscaled.state`、`defaults`、`tailscaled.service`。数据库、证书、传入文件和业务数据不在此备份中。
-2. 工具核对原服务已释放 `/run/tailscale` 和 `tailscale0`，使用空的 `/var/lib/observer-tailscaled`
-   启动 Full。systemd 管理本次运行目录，服务停止时回收临时套接字。仍处在
-   `awaiting-login` 时，及时在私密控制台执行输出的 `tailscale up` 命令，确认其布尔选项与旧基线相符。
-   在官方页面选择原 Tailnet 并批准**新节点**。前台登录命令最长等待 10 分钟，独立恢复时限保持不变。
-   不要保存或分享授权链接。若已超时或已回滚，禁止执行过期的登录命令。
-3. 在有权限的管理端独立核对新节点的稳定 ID。下列大写参数需要替换。不要使用设备名称、IP 或网络名称。
+若已存在事务，先按原记录处理。不得重复准备或手工改动记录。未确认计时和恢复服务可用时不要切换。
+
+## 2. 经授权的切换窗口
+
+`plan` 只读检查最终条件。确认独立控制台和业务基线后才可执行对应的 `begin`，会中断正在使用的 VPN。
+准备命令只是按预期方式检查，最终采用哪种模式由 `begin` 明确决定。两条路线只选一条，不能交叉执行。
+下文 `RUN_ID` 替换为本次工具返回的值。先用 `./bin/observer-migrate status` 复核当前阶段和截止时间。
+
+### 同机保留身份
+
+```sh
+./bin/observer-migrate plan --preserve
+./bin/observer-migrate begin --recovery-console --baseline-verified --preserve
+```
+
+工具备份并核对原状态、服务单元与默认配置。写入恢复记录后停止并屏蔽原服务。停稳后再备份一次，
+核实原版和备份、释放套接字与网卡。在新建的 root 私有目录内独占创建一次同机初始状态，不覆盖原文件。
+Full 必须通过稳定节点、网络、账号、名称、地址、标签和关键策略核对。处于 `awaiting-identity` 时，
+在原网络中核对该节点和地址，然后执行以下验证。
+
+```sh
+./bin/observer-migrate verify RUN_ID --same-node
+```
+
+此模式**不要执行登录或退出登录**。若要求重新登录、身份变化或核验失败，检查自动回退情况，
+按第 3 节恢复。重新登录可能生成新节点，退出登录可能撤销原身份。不得将两份状态放在不同机器上运行。
+
+### 明确选择重新登录
+
+```sh
+./bin/observer-migrate plan
+./bin/observer-migrate begin --recovery-console --baseline-verified --relogin
+```
+
+工具执行两次备份和相同的排他切换，Full 从空状态启动。仅在 `awaiting-login` 且仍处于试用窗口时，
+在私密控制台按当次输出执行包含 `--socket` 和原布尔选项的登录命令。在官方页面选择原网络并批准新节点。
+该命令最长等待 10 分钟，不延长恢复时限。不要复制或分享登录链接。独立核对新节点的稳定 ID 后验证，
+不能用名称或 IP 替代。
 
 ```sh
 ./bin/observer-migrate verify RUN_ID EXPECTED_NEW_NODE_ID
 ```
 
+### 两种路线都要检查业务并确认
+
 `verify` 核对正在运行的 Full 服务实例、套接字进程、官方控制面、本机内核接口、Full 观测接口、
-原网络、预期新身份和独立私有状态文件。文件存在并不保证重启后仍可登录。首次登录尚未完成时仍在计时。
+原网络、预期身份和独立私有状态文件。文件存在并不保证重启后仍可登录。首次登录尚未完成时仍在计时。
 身份错误会触发恢复。进入
 `awaiting-business-check` 后，复测基线业务、节点可访问范围、双向通信、路由、名称解析与权限。
 新身份可能需要重新批准或调整业务依赖。只有全部通过才执行确认。
@@ -100,12 +102,12 @@ cd /opt/observer-full
 
 确认前再次检查原版、两份备份和当前 Full 身份。`committed` 表示已复核身份并沿用原自启策略，原服务仍被屏蔽。
 原版未启用自启时，重启后 Full 也不会自启。
-在独立控制台执行后续重启与业务验收。确需监控时再按[全新主机说明](README.md#新测试机使用-systemd)
-单独创建 `observer-full` 账号和采集目录，使用新身份发起独立申请。不要重复安装核心或执行旧的登录命令。
+在独立控制台完成后续重启和业务检查。确认后可从应用菜单或 `tailnet-observer desktop` 进入同一客户端。
+准备阶段已建立独立账号和目录。按[注册采集器](README.md#注册采集器)申请新授权，不用重复准备，不继承旧队列。
 
 ## 3. 自动回退与人工撤回
 
-从首次备份复核完成、准备停旧服务开始，**15 分钟内**必须完成登录、身份验证和业务确认。
+从首次备份复核完成、准备停旧服务开始，**15 分钟内**必须完成身份验证、业务确认和必要的登录。
 独立定时器的首次触发时间设为开机后 15 秒。若启动依赖尚未就绪，首次检查会延后，
 例如系统仍在等待网络上线。后续检查从上一次结束起再等约 15 秒。
 请保留独立控制台，使用 `systemctl list-timers --all observer-migrate-recover.timer`

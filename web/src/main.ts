@@ -8,5 +8,7 @@ import './links.css'
 import './network.css'
 import './access.css'
 import './collectors.css'
+import './preferences.css'
+import './theme.css'
 
 createApp(App).mount('#app')

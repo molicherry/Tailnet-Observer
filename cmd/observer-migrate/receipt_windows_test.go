@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	kitrelease "github.com/molicherry/Tailnet-Observer/internal/release"
+	"github.com/molicherry/Tailnet-Observer/internal/windowsfull"
 	"golang.org/x/sys/windows"
 )
 
@@ -46,7 +48,7 @@ func (h *mockWindows) writeSlot(t *testing.T, tx transaction, slot int, data str
 }
 
 func TestWinPreserveLifecycle(t *testing.T) {
-	for _, version := range []string{"1.104.7", "1.106.4", "1.106.6"} {
+	for _, version := range kitrelease.WindowsOriginals() {
 		t.Run(version, func(t *testing.T) {
 			h := syntheticWindows(t, true)
 			h.sameDevice()
@@ -95,8 +97,9 @@ func TestWinPreserveLifecycle(t *testing.T) {
 
 func TestWinPreserveRefusesBeforeStop(t *testing.T) {
 	for name, change := range map[string]func(*mockWindows){
-		"earlier":        func(h *mockWindows) { h.base.Version = "1.104.6" },
-		"later":          func(h *mockWindows) { h.base.Version = "1.106.5" },
+		"earlier":        func(h *mockWindows) { h.base.Version = "1.102.5" },
+		"missing patch":  func(h *mockWindows) { h.base.Version = "1.104.3" },
+		"later":          func(h *mockWindows) { h.base.Version = "1.106.7" },
 		"interactive":    func(h *mockWindows) { h.base.Identity.Policy.Unattended = false },
 		"no addresses":   func(h *mockWindows) { h.base.Identity.Addresses = "" },
 		"parent":         func(h *mockWindows) { h.untrustedParent = true },
@@ -283,6 +286,7 @@ func TestWinPreserveSchemaAndAddressSets(t *testing.T) {
 			t.Fatal("ambiguous address")
 		}
 	}
+	matchesPolicy := windowsfull.MatchesStatePolicy
 	if !matchesPolicy("file", false) || !matchesPolicy("tpm", true) || matchesPolicy("file", true) || matchesPolicy("tpm", false) || matchesPolicy("", false) {
 		t.Fatal("implicit format conversion")
 	}

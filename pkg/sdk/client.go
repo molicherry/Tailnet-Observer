@@ -59,23 +59,27 @@ func (e *UploadError) Error() string {
 
 // HTTPUploaderConfig configures HTTPUploader.
 type HTTPUploaderConfig struct {
-	Client          *VerifiedHTTPClient
-	EndpointPath    string
-	Credentials     protocol.CredentialInput
-	ResolveTokenRef func(ctx context.Context, ref string) (protocol.SecretString, error)
-	UseGzip         bool
-	Clock           protocol.Clock
-	ClockEstimator  *protocol.ClockEstimator
+	// PrivateSampleSeconds describes this live snapshot's client timer.
+	// Zero omits it. It is never part of the durable batch or public fallback.
+	PrivateSampleSeconds int
+	Client               *VerifiedHTTPClient
+	EndpointPath         string
+	Credentials          protocol.CredentialInput
+	ResolveTokenRef      func(ctx context.Context, ref string) (protocol.SecretString, error)
+	UseGzip              bool
+	Clock                protocol.Clock
+	ClockEstimator       *protocol.ClockEstimator
 }
 
 // HTTPUploader sends gzip-optional TelemetryBatch payloads via a VerifiedHTTPClient
 // and updates T77 two-way clock estimation from server BatchAck timestamps.
 type HTTPUploader struct {
-	client      *VerifiedHTTPClient
-	endpointURL string
-	useGzip     bool
-	clock       protocol.Clock
-	estimator   *protocol.ClockEstimator
+	sampleSeconds int
+	client        *VerifiedHTTPClient
+	endpointURL   string
+	useGzip       bool
+	clock         protocol.Clock
+	estimator     *protocol.ClockEstimator
 
 	mu              sync.Mutex
 	scrubbed        bool
@@ -113,6 +117,9 @@ func NewHTTPUploader(cfg HTTPUploaderConfig) (*HTTPUploader, error) {
 	if cfg.Client == nil || cfg.Client.BaseURL == nil || cfg.Client.HTTPClient == nil {
 		return nil, fmt.Errorf("%w: VerifiedHTTPClient is required", ErrInvalidDialPolicy)
 	}
+	if n := cfg.PrivateSampleSeconds; n != 0 && (cfg.Client.Channel != ChannelVerifiedTailnet || (n != 10 && n != 15 && n != 30)) {
+		return nil, fmt.Errorf("%w: unsupported sampling interval or channel", ErrInvalidDialPolicy)
+	}
 	if err := cfg.Credentials.Validate(true); err != nil {
 		return nil, err
 	}
@@ -140,6 +147,7 @@ func NewHTTPUploader(cfg HTTPUploaderConfig) (*HTTPUploader, error) {
 	}
 
 	return &HTTPUploader{
+		sampleSeconds:   cfg.PrivateSampleSeconds,
 		client:          cfg.Client,
 		endpointURL:     targetURL.String(),
 		creds:           cfg.Credentials,
@@ -206,6 +214,10 @@ func (u *HTTPUploader) SendBatch(ctx context.Context, batch protocol.TelemetryBa
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", "tailnet-observer-sdk/1")
+	if u.sampleSeconds != 0 && u.client.Channel == ChannelVerifiedTailnet &&
+		(batch.Node.AgentMode == protocol.AgentModeLite || batch.Node.AgentMode == protocol.AgentModeFull) {
+		req.Header.Set("X-Observer-Sample-Seconds", strconv.Itoa(u.sampleSeconds))
+	}
 	if contentEncoding != "" {
 		req.Header.Set("Content-Encoding", contentEncoding)
 	}

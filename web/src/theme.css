@@ -1,0 +1,85 @@
+:root {
+  --surface: #fff;
+  --plot: #f5faf8;
+  --grid: #d8e6df;
+  --warn: #994709;
+  --danger: #ae3841;
+}
+.pref-row select { width: auto }
+.account-edit input:focus-visible { outline: 2px solid var(--green); outline-offset: 2px }
+.account-edit label, .account-edit form, .account-edit input { min-width: 0 }
+.account-edit input { width: 100% }
+:root[data-theme=dark] {
+  color-scheme: dark;
+  --ink: #e2eeef;
+  --green: #73dfb5;
+  --faint: #183b34;
+  --muted: #a2b7bc;
+  --line: #2b4249;
+  --deep: #0c2124;
+  --soft: #102328;
+  --surface: #162c32;
+  --plot: #10262a;
+  --grid: #284247;
+  --warn: #ffc287;
+  --danger: #ff9f9e;
+  background: #0b191e;
+  color: var(--ink);
+
+  .access, .panel, .source-bar, .outline, .input-shell, .select, .net-controls, .link-target, dialog, option {
+    background: var(--surface);
+    border-color: var(--line);
+  }
+  .rail { background: #09181b; border-right: 1px solid var(--line) }
+  .primary:not(.remove) { color: var(--deep); background: var(--green); border-color: transparent }
+  .primary:not(:disabled,.remove):hover { background: #9bf3cd }
+  .outline:not(:disabled):hover, .source:hover, tbody tr:hover, .matrix-row:hover, .related a:hover,
+  .presence-filters button:not(:disabled):hover { background: #1e3a40; border-color: #527b7a }
+  .input-shell:focus-within, .select:focus-within, a.metric:hover, .link-target:hover { border-color: var(--green) }
+  .input-shell input::placeholder { color: #90a4ab }
+  td, .chart-note, .properties > div + div, .directions > div + div, table tr, .preview .table-foot,
+  .pager, .request-row, .access-notice, .history-endpoints { border-color: var(--line) }
+  dialog p, th, .monitor-row, .tabs button, .metric > div, .connection, .presence-filters button, .source-identity code,
+  .link-recent, .history-totals dt, .history-legend dt, .trend-range button, .actions .toggle,
+  .matrix-head, .access-notice { color: var(--muted) }
+  .link-source .node-status .connection, .decision-message, .command, #join-guide .command { color: var(--ink) }
+  .tabs, .link-switch, th, .trend-range, .source, .history-totals, .link-empty, .link-scopes button span,
+  .node-name .icon-tile, .badge.gray { background: var(--soft) }
+  .tabs [aria-pressed=true], .link-switch a[aria-current], .net-toolbar .link-switch [aria-pressed=true],
+  .platform button[aria-pressed=true], .trend-range [aria-pressed=true] { background: #25464a; color: var(--green) }
+  .icon-tile, .source .icon-tile, .net-selection, .badge.green, .presence-filters [aria-pressed=true],
+  .fingerprint, .link-scopes [aria-pressed=true] span { background: var(--faint); color: var(--green) }
+  .node-status .connection[data-state=online], .fingerprint code { color: var(--green) }
+  .badge.gray, .node-name .icon-tile { color: #c0ccd0 }
+  .badge.purple, .icon-tile.violet { color: #d2bdff; background: #373451 }
+  .icon-tile.blue { color: #9bc6ff; background: #253f58 }
+  .notice, .revoke-confirm, .icon-tile.amber, .badge.amber, .presence-filters .expiry-filter[aria-pressed=true] {
+    color: var(--warn); background: #423125; border-color: #72553a;
+  }
+  .key-warning, .metric .expiry-summary, .history-message, .history-options [role=alert], .presence-filters .expiry-filter,
+  .source-last .late, .request-row .request-time { color: var(--warn) }
+  .revoke, .access-card .error { color: var(--danger) }
+  .link-map, .net-stage { border-color: var(--line); background: radial-gradient(var(--grid) .9px, transparent 1px) 0 0 / 18px 18px, var(--plot) }
+  .net-direct_ipv4, .net-node.collector { color: #49c995 }
+  .net-direct_ipv6 { color: #66d6dd }
+  .net-peer_relay { color: #b096ff }
+  .net-derp { color: #ffa459 }
+  .net-unknown, .net-node { color: #9ab2bc }
+  .net-monitor, .net-node.observer { color: #8ebaff }
+  .net-different { color: #ff989e }
+  .net-node .net-halo { fill: var(--plot) }
+  .net-node.collector .net-halo { fill: #1e463b }
+  .net-node.lit .net-halo, .net-node:focus-visible .net-halo { fill: #294e42; stroke: #aaee90 }
+  .net-node.lit, .net-node:focus-visible { color: #aeed77 }
+  .net-node text { stroke: var(--plot); fill: #c1d0d4 }
+  .net-disc { fill: var(--plot) }
+  .net-node.collector text, .net-node.lit text { fill: var(--ink) }
+}
+@media(max-width:680px) {
+  .rail nav:has(a[href="#settings"]) { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px }
+  .rail nav:has(a[href="#settings"]) a { text-align: center; white-space: normal; padding: 7px 1px; min-width: 0; font-size: 12px; line-height: 1.25 }
+  .rail nav:has(a[href="#settings"]) a svg, .rail nav .rail-count { display: none }
+  :lang(en) .rail nav a { overflow-wrap: anywhere }
+  :lang(en) .topbar h1 { padding-right: 110px; font-size: 20px }
+  :lang(en) .subtitle { padding-top: 16px; flex-wrap: wrap }
+}

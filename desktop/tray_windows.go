@@ -20,6 +20,16 @@ const (
 	trayHide
 	trayExit
 	trayMenu
+	trayLogin
+	trayConnect
+	trayDisconnect
+	trayDevices
+	traySettings
+	trayMonitor
+	trayVersions
+	trayChooseExit
+	trayClearExit
+	trayLogout
 )
 
 const (
@@ -150,21 +160,25 @@ func logo() ([128]byte, [4096]byte) {
 	return mask, pixels
 }
 
-func popup(hwnd uintptr) trayAction {
+func popup(hwnd uintptr, items []menuItem) trayAction {
 	menu, _, _ := createMenu.Call()
 	if menu == 0 {
 		return trayNone
 	}
 	defer destroyMenu.Call(menu)
-	for _, item := range []struct {
-		act   trayAction
-		label string
-	}{{trayShow, "显示本机概览"}, {trayHide, "隐藏到托盘"}, {trayExit, "退出桌面程序"}} {
+	for _, item := range items {
 		title, err := windows.UTF16PtrFromString(item.label)
 		if err != nil {
 			return trayNone
 		}
-		ok, _, _ := appendMenu.Call(menu, 0, uintptr(item.act), uintptr(unsafe.Pointer(title)))
+		var flags uintptr
+		if item.act == trayNone {
+			flags = 1 // MF_GRAYED
+			if item.label == "" {
+				flags = 0x800 // MF_SEPARATOR
+			}
+		}
+		ok, _, _ := appendMenu.Call(menu, flags, uintptr(item.act), uintptr(unsafe.Pointer(title)))
 		if ok == 0 {
 			return trayNone
 		}
@@ -176,13 +190,9 @@ func popup(hwnd uintptr) trayAction {
 	if ok, _, _ := activate.Call(hwnd); ok == 0 {
 		return trayNone
 	}
-	id, _, _ := trackMenu.Call(menu, 0x102, uintptr(p.X), uintptr(p.Y), 0, hwnd, 0)
+	id, _, _ := trackMenu.Call(menu, 0x182, uintptr(p.X), uintptr(p.Y), 0, hwnd, 0)
 	post.Call(hwnd, 0, 0, 0)
-	switch id {
-	case uintptr(trayShow), uintptr(trayHide), uintptr(trayExit):
-		return trayAction(id)
-	}
-	return trayNone
+	return chosenMenuItem(items, id)
 }
 
 func (n *notifyData) apply(which uintptr) bool {
@@ -205,7 +215,7 @@ var errTray = errors.New("notification area unavailable")
 
 // Pump only on the creating thread. This top-level, never shown window also
 // receives the shell's TaskbarCreated broadcast after an Explorer restart.
-func runTray(ctx context.Context, send func(trayAction), attach func(*notifyData) bool, detach func(*notifyData)) error {
+func runTray(ctx context.Context, send func(trayAction), attach func(*notifyData) bool, detach func(*notifyData), owner ...*Desktop) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -245,7 +255,7 @@ func runTray(ctx context.Context, send func(trayAction), attach func(*notifyData
 	defer freeIcon.Call(icon)
 	data := notifyData{Hwnd: hwnd, ID: trayID, Flags: 0x87, Message: notifyMessage, Icon: icon}
 	data.Size = uint32(unsafe.Sizeof(data))
-	label, err := windows.UTF16FromString("Observer Desktop · 本机概览")
+	label, err := windows.UTF16FromString("Tailnet Observer · 右键打开本机菜单")
 	if err != nil {
 		return errTray
 	}
@@ -283,7 +293,11 @@ func runTray(ctx context.Context, send func(trayAction), attach func(*notifyData
 			case trayEvent:
 				a := selection(m.L)
 				if a == trayMenu {
-					a = popup(hwnd)
+					var d *Desktop
+					if len(owner) == 1 {
+						d = owner[0]
+					}
+					a = popup(hwnd, d.trayItems())
 					if a == trayNone {
 						data.apply(3)
 					}

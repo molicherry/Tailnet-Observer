@@ -11,7 +11,7 @@ export interface Point {
 // Place the collectors and their busiest shared endpoints in the middle.
 // Outer labels face away from the lines. No force simulation, pairwise
 // distance matrix or network requests are needed when filtering a fleet.
-export function layout(nodes: Vertex[], edges: Edge[], narrow = false) {
+export function layout(nodes: Vertex[], edges: Edge[], narrow = false, preview = false) {
   const points = new Map<Vertex, Point>()
   const degree = new Map<Vertex, number>()
   for (const e of edges) {
@@ -31,11 +31,12 @@ export function layout(nodes: Vertex[], edges: Edge[], narrow = false) {
   const perColumn = Math.ceil(rows / columns)
   const spacing = outer.some(v => v.collectors.length) ? 44 : narrow ? 38 : 30
   const spread = Math.max(count > 3 ? 222 : 178, (perColumn - 1) * spacing / 2)
-  const width = (narrow ? 420 : !rows ? (count < 3 ? 580 : 670) : 1040) + (columns - 1) * 184
+  const stretch = preview && !narrow && !dense ? (rows ? 1.5 : 1.3) : 1
+  const width = ((narrow ? 420 : !rows ? (count < 3 ? 580 : 670) : 1040) + (columns - 1) * 184) * stretch
   const height = !rows ? (count < 3 ? 270 : count === 3 ? 360 : 444) : spread * 2 + 86
   function place(node: Vertex, x: number, y: number, side: Point['side']) {
     const radius = node.collectors.length ? 16 : node.monitor || degree.has(node) ? 12 : 7
-    points.set(node, { node, x: Math.round(x), y: Math.round(y), side, radius })
+    points.set(node, { node, x: Math.round(x * stretch), y: Math.round(y), side, radius })
   }
   middle.forEach((node, i) => {
     if (narrow && rows) {

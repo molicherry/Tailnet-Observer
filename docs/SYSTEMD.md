@@ -101,7 +101,7 @@ systemctl show observer-server.service -p User -p Group -p MainPID -p NRestarts 
   `collectors.sqlite` 版本 3，保存新增采集器的授权绑定、凭据摘要、决定和撤销时刻，
   以及 [Embedded 一次性邀请](adr/0036-embedded-enrollment.md)的摘要、期限和使用结果。
   该库必须由服务账号私有，目录 0700，数据库 0600。它与 `private.sqlite` 版本 4、
-  `web.sqlite` 版本 1 分开保存，恢复时一起核对。升级本身不授权任何新设备。
+  私网 `web.sqlite` 版本 2 分开保存，恢复时一起核对。升级本身不授权任何新设备。
   [只写 Lite 单元](PRIVATE-RUNTIME.md#linux-追加采集器常驻)是独立选项，不随服务自动安装。
 - 备份和恢复期间暂停本机授权命令。恢复旧授权库可能重新启用已撤销的凭据。
   隔离监听并核对所有授权，先补齐撤销记录，再开放服务。回退到只支持单来源的版本前，
@@ -109,8 +109,11 @@ systemctl show observer-server.service -p User -p Group -p MainPID -p NRestarts 
   无法按新增授权过滤多来源数据，不能直接用它读取已接入新采集器的库。
 
 - 本分支支持 [Linux Full 只写采集器](PHASE3A-FULL.md)。监控库为 v4，采集授权库为 v3，
-  账户库仍为 v1。先更新 Linux Server，核对[原有节点和状态](PRIVATE-RUNTIME.md#节点名称和状态)
+  私网账户库从 v1 事务升级到 v2，独立公网库维持 v1。先更新 Linux Server，核对[原有节点和状态](PRIVATE-RUNTIME.md#节点名称和状态)
   与旧 Lite 上报后再升级 Lite。单独部署 Full 需要系统级联网验证，升级 Server 不会替换 VPN。
+- [私网设置](PRIVATE-RUNTIME.md#网络概览与设置)使用账户库保存管理员、只读账号和上报周期。升级前保留 v1 停服一致备份。
+  旧版不能直接打开 v2。必须回退时先停止新版并备份当前状态，离线恢复匹配的程序和对应时点的整套数据。
+  提前评估回退期间的监控缺口、密码及授权变化，避免恢复已撤销的权限。核实后再开放访问。
 - 历史功能兼容原有配对和服务单元。先更新 Linux 程序，再按
   [私网监控面板](PRIVATE-RUNTIME.md#私网监控面板)验证。不要重新配对或运行首装脚本。
   服务会创建独立的 `web.sqlite`，仅限专用账号访问。它保存目标绑定、建号授权、

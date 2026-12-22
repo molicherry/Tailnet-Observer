@@ -1246,6 +1246,7 @@ func DecodeBatchJSON(r io.Reader) (*TelemetryBatch, error) {
 
 // BatchAck represents Server persistence confirmation returned on HTTP 200/202 (PROTOCOL.md §6.2).
 type BatchAck struct {
+	ReportSeconds    int                `json:"report_seconds,omitempty"`
 	SchemaVersion    int                `json:"schema_version"`
 	BatchID          string             `json:"batch_id"`
 	IdempotencyKey   IdempotencyKey     `json:"idempotency_key"`

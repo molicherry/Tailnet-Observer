@@ -5,15 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"net/netip"
-	"regexp"
 	"runtime"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/molicherry/Tailnet-Observer/internal/ingest"
-	"github.com/molicherry/Tailnet-Observer/pkg/protocol"
+	"github.com/molicherry/Tailnet-Observer/internal/migrationcheck"
 )
 
 const fullVersion = "1.106.4-observer-full"
@@ -26,7 +23,7 @@ func stockUnit(data []byte) bool {
 
 func decodeJournal(raw []byte) (transaction, error) {
 	var t transaction
-	if len(raw) > 8192 || json.Unmarshal(raw, &t) != nil || t.Schema != schema || !t.valid() {
+	if len(raw) > 8192 || json.Unmarshal(raw, &t) != nil || (t.Schema != schema && t.Schema != linuxPreserveSchema) || !t.valid() {
 		return transaction{}, errInvalid
 	}
 	// Require the exact canonical encoding. Unknown, duplicate, missing
@@ -39,7 +36,6 @@ func decodeJournal(raw []byte) (transaction, error) {
 }
 
 var (
-	release    = regexp.MustCompile(`^1\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})(-t[0-9a-f]{7,40}(-g[0-9a-f]{7,40})?)?$`)
 	errVersion = errors.New("unsupported version, refusing an unknown build or a downgrade")
 	errFormat  = errors.New("expected a registered, unsealed local file store, cannot migrate this format")
 	errCustom  = errors.New("custom daemon settings, network roles or a nonstandard client require a separate migration plan")
@@ -52,16 +48,7 @@ func nativeVersion(v string) bool {
 }
 
 func nativeVersionFor(platform, v string) bool {
-	m := release.FindStringSubmatch(v)
-	if m == nil {
-		return false
-	}
-	minor, e1 := strconv.Atoi(m[1])
-	patch, e2 := strconv.Atoi(m[2])
-	// The Linux pin is unchanged. Admit the separately tested Windows
-	// release without also accepting intermediate, unreviewed versions.
-	return e1 == nil && e2 == nil && minor%2 == 0 &&
-		(minor < 106 || minor == 106 && (patch <= 4 || platform == "windows" && patch == 6))
+	return migrationcheck.NativeVersionFor(platform, v)
 }
 
 // The pinned upstream file store uses an outer map of opaque JSON strings.
@@ -88,61 +75,20 @@ func fileStore(data []byte) bool {
 	return machine && !key && !nonce && !sealed
 }
 
-type localStatus struct {
-	Version, BackendState string
-	TUN                   bool
-	TailscaleIPs          []netip.Addr
-	Self                  *struct {
-		ID                    string
-		HostName, DNSName     string
-		UserID                uint64
-		Tags                  []string
-		InNetworkMap, Expired bool
-		KeyExpiry             *time.Time
-	}
-	CurrentTailnet *struct {
-		StableID        string
-		MagicDNSEnabled bool
-	}
-}
-
-type preferences struct {
-	ControlURL, ExitNodeID, AutoExitNode, ExitNodeIP, OperatorUser string
-	WantRunning, LoggedOut, CorpDNS, RouteAll, RunSSH, ShieldsUp   bool
-	ForceDaemon                                                    bool
-	RunWebClient, RemoteConfig, NoSNAT, ExitNodeAllowLANAccess     bool
-	NetfilterMode                                                  int
-	AdvertiseTags, AdvertiseRoutes, AdvertiseServices, DriveShares []opaqueEntry
-	AppConnector                                                   struct{ Advertise bool }
-	RelayServerPort                                                *uint16
-}
-
-// Unsupported values are counted, never retained.
-type opaqueEntry struct{}
-
-func (*opaqueEntry) UnmarshalJSON([]byte) error { return nil }
+type localStatus = migrationcheck.Status
+type preferences = migrationcheck.Preferences
+type opaqueEntry = migrationcheck.OpaqueEntry
 
 func identify(st localStatus, p preferences, kernel []netip.Addr, now time.Time) (identity, error) {
-	if st.BackendState != "Running" || !st.TUN || !p.WantRunning || p.LoggedOut ||
-		st.Self == nil || !st.Self.InNetworkMap || st.Self.Expired ||
-		st.Self.KeyExpiry != nil && !now.Before(*st.Self.KeyExpiry) ||
-		st.CurrentTailnet == nil || !ingest.ValidID(st.Self.ID) || !ingest.ValidID(st.CurrentTailnet.StableID) ||
-		(p.ControlURL != "" && p.ControlURL != "https://controlplane.tailscale.com" && p.ControlURL != "https://login.tailscale.com") {
+	issues := migrationcheck.CheckStatus(st, now) | migrationcheck.CheckPreferences(p)
+	if issues&migrationcheck.SessionIssues != 0 {
 		return identity{}, errIdentity
 	}
-	if p.ExitNodeID != "" || p.ExitNodeIP != "" || p.AutoExitNode != "" ||
-		p.OperatorUser != "" || p.RunWebClient || p.RemoteConfig || p.ExitNodeAllowLANAccess ||
-		p.NetfilterMode != 2 || p.NoSNAT || p.AppConnector.Advertise || p.RelayServerPort != nil ||
-		len(p.AdvertiseTags)+len(p.AdvertiseRoutes)+len(p.AdvertiseServices)+len(p.DriveShares) != 0 {
+	if issues&migrationcheck.RoleIssues != 0 {
 		return identity{}, errCustom
 	}
-	if len(st.TailscaleIPs) == 0 {
+	if migrationcheck.CheckAddresses(st.TailscaleIPs, kernel) != 0 {
 		return identity{}, errIdentity
-	}
-	for _, ip := range st.TailscaleIPs {
-		if !protocol.IsTailnetIP(ip) || !slices.Contains(kernel, ip) {
-			return identity{}, errIdentity
-		}
 	}
 	return identity{
 		Node: hash([]byte(st.Self.ID)), Network: hash([]byte(st.CurrentTailnet.StableID)),

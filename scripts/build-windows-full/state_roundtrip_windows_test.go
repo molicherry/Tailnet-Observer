@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/molicherry/Tailnet-Observer/internal/release"
@@ -17,13 +18,30 @@ import (
 )
 
 var (
-	stockZip     = flag.String("stock-zip", "", "absolute path to the cached tailscale.com v1.104.7 module archive")
-	previousZip  = flag.String("previous-zip", "", "absolute path to the cached tailscale.com v1.106.4 module archive")
-	fullZip      = flag.String("full-zip", "", "absolute path to the cached tailscale.com v1.106.6 module archive")
-	providerRace = flag.Bool("provider-race", false, "also run patched state and atomic write tests with the native Windows race detector")
+	stockZip       = flag.String("stock-zip", "", "absolute path to the cached tailscale.com v1.104.7 module archive")
+	previousZip    = flag.String("previous-zip", "", "absolute path to the cached tailscale.com v1.106.4 module archive")
+	fullZip        = flag.String("full-zip", "", "absolute path to the cached tailscale.com v1.106.6 module archive")
+	providerRace   = flag.Bool("provider-race", false, "also run patched state and atomic write tests with the native Windows race detector")
+	referenceCache = flag.String("reference-cache", "", "absolute module cache containing the additional verified Windows originals")
 	//go:embed testdata/roundtrip_test.go
 	roundTripFixture []byte
 )
+
+// Content pins for the test-only reference modules. Neither the product's
+// module selection nor the native candidate is rebuilt against these.
+var additionalStock = []struct{ version, sum string }{
+	{"1.104.0", "h1:7LgglawekeutAexqXUzSxP/Kqo3HHwF/SkcbX5HpiU4="},
+	{"1.104.1", "h1:9GNOm9Izqll9RH5jA5NWcLiCzXi/WtqY4EHQY2Dy2zk="},
+	{"1.104.2", "h1:zBbSW0tI4Xi2PhrZEl9yt6oWay3l8A+M8scsTnZpyAk="},
+	{"1.104.4", "h1:3UXjZjDdD3o3FTYcdFARD1ZLyHOHdhQYqdYOjvbHSpk="},
+	{"1.104.5", "h1:TLemRww20+bcQ0FEVTTZ7yMtVDZ4pOpSCL86Oo9g3mA="},
+	{"1.104.6", "h1:VjIuSsyFQ2Bp+HOtgbZCCJ7ZFTL+fULop5gmUF2bBIA="},
+	{"1.106.0", "h1:I84MMIsyAufdibuP8hLYU0ZuZI6Zu5ujg6ANR54hDP0="},
+	{"1.106.1", "h1:MEOYydLTNoxRsrI3X7v6fdtFZO+ZZjBkZc23cYPjvhc="},
+	{"1.106.2", "h1:oFUrDbwB+U+oWuX7j6MvNvG8KW+Q5ZeGBsYtFP8ALPA="},
+	{"1.106.3", "h1:Ydzx8TPZvA/par1YoVDXDYYvmjb+zHCwDgYcX4Dt0M8="},
+	{"1.106.5", "h1:gdgv24eEpaeoQ2ci/7XSUnz8lOBNN0Up/dxq5C3yo0s="},
+}
 
 func runFixture(t *testing.T, work string, env []string, exe, name string) {
 	t.Helper()
@@ -35,11 +53,11 @@ func runFixture(t *testing.T, work string, env []string, exe, name string) {
 	t.Log("verified", name)
 }
 
-// Compile the same synthetic file-store exercise against three independent,
+// Compile the same synthetic file-store exercise against independent,
 // hash-verified upstream trees. Nothing runs against the installed client.
 func TestWindowsStateRoundTrip(t *testing.T) {
-	if runtime.Version() != pinned.OfficialGo || !filepath.IsAbs(*stockZip) || !filepath.IsAbs(*previousZip) || !filepath.IsAbs(*fullZip) {
-		t.Fatal("use the pinned compiler and all three absolute archive paths")
+	if runtime.Version() != pinned.OfficialGo || !filepath.IsAbs(*stockZip) || !filepath.IsAbs(*previousZip) || !filepath.IsAbs(*fullZip) || !filepath.IsAbs(*referenceCache) {
+		t.Fatal("use the pinned compiler, absolute archive paths and a reference module cache")
 	}
 	ctx, dir := t.Context(), t.TempDir()
 	src, err := format.Source(roundTripFixture)
@@ -47,11 +65,24 @@ func TestWindowsStateRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	env := []string{"CGO_ENABLED=0", "GOAMD64=v1"}
-	for _, version := range []struct{ name, module, sum, zip string }{
+	type reference struct{ name, module, sum, zip string }
+	archives := []reference{
 		{"stock", "tailscale.com@v1.104.7", "h1:YqImcXyNIe25x7Qwei8PgbtkjFd3pKed9cFY0Flkitc=", *stockZip},
 		{"previous", pinned.OfficialModule, pinned.OfficialSum, *previousZip},
 		{"full", pinned.WindowsModule, pinned.WindowsSum, *fullZip},
-	} {
+	}
+	for _, extra := range additionalStock {
+		archives = append(archives, reference{"stock-" + extra.version, "tailscale.com@v" + extra.version, extra.sum,
+			filepath.Join(*referenceCache, "cache", "download", "tailscale.com", "@v", "v"+extra.version+".zip")})
+	}
+	seen := make(map[string]bool)
+	for _, version := range archives {
+		v := strings.TrimPrefix(version.module, "tailscale.com@v")
+		if !release.CanPreserveWindows(v) || seen[v] {
+			t.Fatal("unexpected or duplicate original", v)
+		}
+		seen[v] = true
+		t.Log("compiling stock file-store reference", v)
 		tree := filepath.Join(dir, version.name)
 		if err := pinned.Extract(ctx, version.zip, tree, version.module, version.sum); err != nil {
 			t.Fatal(err)
@@ -67,11 +98,16 @@ func TestWindowsStateRoundTrip(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, baseline := range []string{"stock", "previous", "full"} {
-		t.Run(baseline, func(t *testing.T) {
+	for _, v := range release.WindowsOriginals() {
+		if !seen[v] {
+			t.Fatal("missing reference for supported original", v)
+		}
+	}
+	for _, baseline := range archives {
+		t.Run(strings.TrimPrefix(baseline.module, "tailscale.com@v"), func(t *testing.T) {
 			shared := t.TempDir()
 			for _, step := range []struct{ binary, test string }{
-				{baseline, "Seed"}, {"full", "Candidate"}, {baseline, "Restore"}, {"full", "ReadBack"},
+				{baseline.name, "Seed"}, {"full", "Candidate"}, {baseline.name, "Restore"}, {"full", "ReadBack"},
 			} {
 				runFixture(t, shared, env, filepath.Join(dir, step.binary+".test.exe"), step.test)
 			}
@@ -114,8 +150,9 @@ func TestWindowsStateRoundTrip(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		for _, baseline := range []struct{ binary, version string }{{"stock", "1.104.7"}, {"previous", "1.106.4"}, {"full", "1.106.6"}} {
-			t.Run(baseline.version, func(t *testing.T) {
+		for _, baseline := range archives {
+			version := strings.TrimPrefix(baseline.module, "tailscale.com@v")
+			t.Run(version, func(t *testing.T) {
 				stage := filepath.Join(t.TempDir(), "observer-synthetic")
 				if err := os.Mkdir(stage, 0700); err != nil {
 					t.Fatal(err)
@@ -123,14 +160,14 @@ func TestWindowsStateRoundTrip(t *testing.T) {
 				shared := filepath.Join(stage, "isolated")
 				for _, step := range []struct{ cwd, binary, test, action string }{
 					{stage, "guard", "WindowsStateBridge", "prepare"},
-					{shared, baseline.binary, "Seed", ""},
+					{shared, baseline.name, "Seed", ""},
 					{stage, "guard", "WindowsStateBridge", "begin"},
 					{shared, "provider", "ObserverStateBridge", "update"},
 					{stage, "guard", "WindowsStateBridge", "rollback"},
-					{shared, baseline.binary, "Restore", ""},
+					{shared, baseline.name, "Restore", ""},
 					{shared, "full", "ReadBack", ""},
 				} {
-					settings := append(env, "OBSERVER_STATE_FIXTURE="+step.action, "OBSERVER_SYNTHETIC_VERSION="+baseline.version)
+					settings := append(env, "OBSERVER_STATE_FIXTURE="+step.action, "OBSERVER_SYNTHETIC_VERSION="+version)
 					runFixture(t, step.cwd, settings, filepath.Join(dir, step.binary+".test.exe"), step.test)
 				}
 			})

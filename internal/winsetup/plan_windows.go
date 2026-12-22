@@ -6,6 +6,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -19,16 +21,31 @@ import (
 type route string
 
 const (
-	blocked  route = "blocked"
-	clean    route = "clean"
-	preserve route = "preserve"
-	resume   route = "resume"
+	blocked     route = "blocked"
+	clean       route = "clean"
+	preserve    route = "preserve"
+	resume      route = "resume"
+	recheck     route = "recheck"
+	details     route = "details"
+	configure   route = "configure"
+	desktopOnly route = "open-client"
+)
+
+type recoveryEvidence uint8
+
+const (
+	undetermined recoveryEvidence = iota
+	preparedOnly
+	journalPresent
+	incomplete
 )
 
 type inspection struct {
 	stock                                      windowsfull.OriginalEvidence
 	programs, data, profile, recovery, private string
+	supplement                                 string
 	noGuard                                    bool
+	evidence                                   recoveryEvidence
 }
 
 func (i inspection) choice() route {
@@ -39,18 +56,21 @@ func (i inspection) choice() route {
 // Keep diagnostics finite. No paths, service arguments or raw errors leave
 // the process. Unknown permissions must not be treated as missing files.
 var reasons = map[string]string{
-	"inspection":     "当前无法核对本机环境，请检查平台和权限。",
-	"platform":       "需要受支持的 Windows x64 系统。",
-	"recovery":       "恢复目录或恢复服务未通过检查，请核对是否已有配套的恢复程序。",
-	"destination":    "目标目录已存在或无法核对。请先确认原有安装及备份。",
-	"residual":       "未找到服务，但无法确认原版程序和状态均不存在。",
-	"service":        "无法确认原版服务的运行状态、安装位置或启动方式。",
-	"process_access": "当前权限无法核对原版服务进程。",
-	"process":        "未能确认原版服务进程与安装文件一致。",
-	"signature":      "未能通过本机缓存验证原版文件签名。",
-	"version":        "未核实原版版本，或该版本尚未通过保留身份测试。",
-	"state_access":   "当前权限无法核对原版状态文件属性。",
-	"state":          "未能确认原版状态文件存在且位置符合要求。",
+	"inspection":      "当前无法核对本机环境，请检查平台和权限。",
+	"platform":        "需要受支持的 Windows x64 系统。",
+	"recovery":        "恢复目录或恢复服务未通过检查，请核对是否已有配套的恢复程序。",
+	"recovery_access": "未能读取恢复记录。请以管理员身份重新检查。如仍失败，请保留原版和恢复目录，不要改权限或删除文件。",
+	"incomplete":      "恢复材料不完整或存在未知文件。请保留备份，在独立控制台核对原版和配套恢复程序。不要重新安装或删除文件。",
+	"prepared":        "已准备迁移组件，但无法核对完整的原版服务和配套目录。请保留现有文件并检查原版安装。",
+	"destination":     "目标目录已存在或无法核对。请先确认原有安装及备份。",
+	"residual":        "未找到服务，但无法确认原版程序和状态均不存在。",
+	"service":         "无法确认原版服务的运行状态、安装位置或启动方式。",
+	"process_access":  "当前权限无法核对原版服务进程。",
+	"process":         "未能确认原版服务进程与安装文件一致。",
+	"signature":       "未能通过本机缓存验证原版文件签名。",
+	"version":         "未核实原版版本，或该版本尚未通过保留身份测试。",
+	"state_access":    "当前权限无法核对原版状态文件属性。",
+	"state":           "未能确认原版状态文件存在且位置符合要求。",
 }
 
 func (i inspection) decision() (route, []string) {
@@ -58,16 +78,37 @@ func (i inspection) decision() (route, []string) {
 	if e.Workstation == e.ServerX64 {
 		return blocked, []string{"platform"}
 	}
-	// Recovery can still be necessary when the trial service or core went
-	// missing. Reopen only an authenticated recovery kit, never repair here.
-	if i.recovery == "present" && i.private == "present" {
-		return resume, nil
-	}
-	if i.recovery != "missing" || i.private != "missing" || !i.noGuard {
+	if i.evidence != journalPresent && i.supplement != "" && i.supplement != "missing" &&
+		(i.supplement != "present" || i.evidence != preparedOnly) {
 		return blocked, []string{"recovery"}
 	}
-	if e.Destination != "missing" || i.profile != "missing" {
-		return blocked, []string{"destination"}
+	// Recovery can still be necessary when the trial service or core went
+	// missing. Reopen only an authenticated recovery kit, never repair here.
+	if i.recovery == "access_denied" || i.private == "access_denied" {
+		return blocked, []string{"recovery_access"}
+	}
+	if i.recovery == "present" && i.private == "present" {
+		switch i.evidence {
+		case preparedOnly:
+			if e.Destination != "present" || i.profile != "missing" || e.Service == "missing" {
+				return blocked, []string{"prepared"}
+			}
+			// Reuse still requires the original and both signed directories.
+			// It must never go through publish() a second time.
+		case incomplete:
+			return blocked, []string{"incomplete"}
+		case journalPresent:
+			return resume, nil
+		default:
+			return blocked, []string{"recovery_access"}
+		}
+	} else {
+		if i.recovery != "missing" || i.private != "missing" || !i.noGuard || i.evidence != undetermined {
+			return blocked, []string{"recovery"}
+		}
+		if e.Destination != "missing" || i.profile != "missing" {
+			return blocked, []string{"destination"}
+		}
 	}
 	if e.Service == "missing" {
 		if e.StateFile == "missing" && i.data == "missing" && i.programs == "missing" {
@@ -99,6 +140,49 @@ func (i inspection) decision() (route, []string) {
 		return blocked, why
 	}
 	return preserve, nil
+}
+
+// Only classify fixed names and attributes. Never read an identity, backup
+// or journal in Preview. The matching recovery operator owns the record.
+func recoveryFiles(ctx context.Context, dir string) (result recoveryEvidence) {
+	if ctx.Err() != nil {
+		return undetermined
+	}
+	f, err := os.Open(dir)
+	if err != nil {
+		return undetermined
+	}
+	defer func() {
+		if f.Close() != nil {
+			result = undetermined
+		}
+	}()
+	result = preparedOnly
+	for {
+		if ctx.Err() != nil {
+			return undetermined
+		}
+		files, err := f.ReadDir(32)
+		for _, file := range files {
+			if file.Name() == "trial.record" && file.Type().IsRegular() {
+				return journalPresent
+			}
+			switch file.Name() {
+			case "writer.lock", "wizard.lock", "recovery.pulse":
+				if !file.Type().IsRegular() {
+					result = incomplete
+				}
+			default:
+				result = incomplete
+			}
+		}
+		if errors.Is(err, io.EOF) {
+			return result
+		}
+		if err != nil {
+			return undetermined
+		}
+	}
 }
 
 func guardMissing() (missing bool) {
@@ -139,6 +223,24 @@ func inspect(parent context.Context) (windowsfull.TrialPaths, inspection, error)
 	dir := func(p string) string { return windowsfull.TrialLocation(ctx, p, true) }
 	i := inspection{stock: e, programs: dir(filepath.Dir(paths.Original)), data: dir(filepath.Dir(paths.OriginalState)),
 		profile: dir(paths.ProfileRoot), recovery: dir(filepath.Dir(paths.Recovery)), private: dir(paths.Private), noGuard: guardMissing()}
+	i.supplement = dir(filepath.Dir(paths.RecoverySlot(true).Recovery))
+	if i.private == "present" && (i.recovery == "present" || i.supplement == "present") {
+		i.evidence = recoveryFiles(ctx, paths.Private)
+	}
+	// A staged directory is not evidence of activation. Only the configured
+	// service can select it for an existing transaction.
+	if i.supplement == "present" && !i.noGuard {
+		updated, err := configuredSlot(ctx, paths)
+		if err != nil {
+			return paths, i, err
+		}
+		if updated {
+			paths = paths.RecoverySlot(true)
+			if i.evidence == journalPresent {
+				i.recovery = i.supplement
+			}
+		}
+	}
 	return paths, i, ctx.Err()
 }
 
@@ -147,6 +249,7 @@ type Report struct {
 	Version  string   `json:"full_version"`
 	Original string   `json:"original_version,omitempty"`
 	Action   route    `json:"action"`
+	Prepared bool     `json:"prepared,omitempty"`
 	Reasons  []string `json:"reasons,omitempty"`
 	ReadOnly bool     `json:"read_only"`
 }
@@ -168,6 +271,7 @@ func report(i inspection, err error) Report {
 		r.Original = i.stock.FileVersion
 	}
 	r.Action, r.Reasons = i.decision()
+	r.Prepared = r.Action == preserve && i.evidence == preparedOnly
 	return r
 }
 
@@ -192,9 +296,13 @@ func (r Report) explanation() string {
 	case clean:
 		msg = "检测到干净环境。正式安装仍须通过 Windows Installer 的安装条件检查。"
 	case preserve:
-		msg = "原版符合初步版本和服务条件。正式试用还要核验无人值守、签名、备份、控制台和恢复服务。"
+		if r.Prepared {
+			msg = "已准备迁移组件，未发现迁移记录。使用同版安装包重新核对并继续迁移，不会重复部署。"
+		} else {
+			msg = "原版符合初步版本和服务条件。正式试用还要核验无人值守、签名、备份、控制台和恢复服务。"
+		}
 	case resume:
-		msg = "检测到恢复目录，请使用与已安装版本相符的签名安装程序检查事务。"
+		msg = "发现迁移记录。请使用配套的签名安装程序查看当前阶段，保留原版和备份。"
 	}
 	return msg
 }

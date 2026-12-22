@@ -38,7 +38,7 @@ func buildRecovery(ctx context.Context, root, key string, env []string) error {
 	if err != nil {
 		return err
 	}
-	meta := fmt.Sprintf("Tailnet Observer Windows Recovery %s\nPrivate development build. Unsigned. %s\nWindows migration journal versions 1,2.\n%s\n%s\n", release.WindowsRecovery, status, release.WindowsWizard, info)
+	meta := fmt.Sprintf("Tailnet Observer Windows Recovery %s\nPrivate development build. Unsigned. %s\nWindows migration journal versions 1,2.\n%s\n%s\n%s\n%s\n%s\n", release.WindowsRecovery, status, release.WindowsWizard, release.WindowsOriginalRecord(), release.WindowsRevisionRecord, release.WindowsPreparedRecord, info)
 	if err := os.WriteFile(filepath.Join(dir, "BUILD.txt"), []byte(meta), 0644); err != nil {
 		return err
 	}

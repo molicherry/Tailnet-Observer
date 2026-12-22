@@ -23,6 +23,8 @@ import (
 // PrivateConfig is supplied by the trusted listener, never decoded from a request.
 // A grant is valid for exactly one agent instance and one server target.
 type PrivateConfig struct {
+	periods                   *samplePeriods
+	reportSeconds             func(context.Context) (int, error)
 	liteOnly                  bool // public read projection cannot select private Full sources
 	WhoIs                     func(context.Context, string) (nodeID string, err error)
 	Namespace                 protocol.NamespaceBinding
@@ -205,6 +207,8 @@ func (a *privateAPI) ingest(w http.ResponseWriter, r *http.Request) {
 	if a.cfg.Fallback != nil {
 		limit = &a.cfg.Fallback.uploads
 	}
+	writer.reportSeconds = a.cfg.reportSeconds
+	writer.periods = a.cfg.periods
 	submitSnapshot(w, r, a.db, limit, writer, func(b protocol.TailnetBinding) bool { return writer.matches(b, r.RemoteAddr) }, nil)
 }
 
@@ -271,6 +275,19 @@ func submitSnapshot(w http.ResponseWriter, r *http.Request, db *storage.Store, l
 	if err != nil {
 		writeError(w, err)
 		return
+	}
+	// A separate Web settings failure must not turn a durable ACK into
+	// a failed upload. Only the private listener supplies this callback.
+	if writer.reportSeconds != nil && authorized == nil && !ingest.EmbeddedCollector(writer.agent) {
+		if ack.ClockExchange != nil && ack.DuplicateCount == 0 && ack.QuarantinedCount == 0 {
+			writer.periods.remember(writer.agent, ns.InstanceID, b.Node.LatestDiagnostic, r.Header, ack.ClockExchange.T2)
+		}
+		seconds, readErr := writer.reportSeconds(r.Context())
+		if readErr == nil {
+			ack.ReportSeconds = seconds
+		} else if r.Context().Err() == nil {
+			slog.Warn("private report interval unavailable")
+		}
 	}
 	respond(w, ack)
 }

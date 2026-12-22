@@ -14,6 +14,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -42,15 +43,17 @@ func TestBuiltFullKit(t *testing.T) {
 	expected := map[string]fs.FileMode{
 		"bin/tailscaled": 0755, "bin/tailscale": 0755, "bin/observer-agent-full": 0755,
 		"bin/observer-migrate": 0755, "MIGRATION.md": 0644,
+		"bin/tailnet-observer": 0755, "client.py": 0644, "tailnet-observer.desktop": 0644,
 		"BUILD.txt": 0644, "SHA256SUMS": 0644, "licenses/Go-LICENSE": 0644, "licenses/Tailscale-LICENSE": 0644,
 		"licenses/Tailscale-PATENTS": 0644, "licenses/tailscale.md": 0644,
-		"README.md": 0644, "preflight.sh": 0755, "check-full.sh": 0755,
+		"README.md": 0644, "preflight.sh": 0755, "check-full.sh": 0755, "setup.sh": 0755,
 		"systemd/observer-tailscaled.service": 0644, "systemd/observer-agent-full.service": 0644,
 		"systemd/observer-migrate-recover.service": 0644, "systemd/observer-migrate-recover.timer": 0644,
 		"Dockerfile": 0644, "compose.yaml": 0644, ".dockerignore": 0644,
 	}
 	var checks strings.Builder
 	var manifest string
+	var kitFiles, preparedFiles []string
 	for _, f := range z.File {
 		mode, ok := expected[f.Name]
 		if !ok || f.Mode() != mode || f.UncompressedSize64 == 0 || f.UncompressedSize64 > 128<<20 {
@@ -69,6 +72,7 @@ func TestBuiltFullKit(t *testing.T) {
 			manifest = string(data)
 			continue
 		}
+		kitFiles = append(kitFiles, f.Name)
 		fmt.Fprintf(&checks, "%x  %s\n", sha256.Sum256(data), f.Name)
 		switch {
 		case strings.HasPrefix(f.Name, "bin/"):
@@ -99,6 +103,16 @@ func TestBuiltFullKit(t *testing.T) {
 			if err != nil || !bytes.Equal(data, raw) || bytes.Contains(data, []byte{'\r'}) {
 				t.Fatalf("%s has changed or contains CR", f.Name)
 			}
+			if f.Name == "setup.sh" {
+				// The installer copies a fixed list, never the contents of a
+				// download directory or arbitrary names from SHA256SUMS.
+				_, body, ok := strings.Cut(string(data), "\nfiles='")
+				list, _, end := strings.Cut(body, "'\n")
+				if !ok || !end {
+					t.Fatal("missing fixed install inventory")
+				}
+				preparedFiles = strings.Fields(list)
+			}
 			if f.Name == "compose.yaml" {
 				for _, bad := range []string{"ports:", "privileged:", "network_mode: host", "docker.sock"} {
 					if bytes.Contains(raw, []byte(bad)) {
@@ -115,6 +129,9 @@ func TestBuiltFullKit(t *testing.T) {
 	}
 	if len(expected) > 0 || manifest != checks.String() {
 		t.Fatalf("missing members or mismatched checksums: %v", expected)
+	}
+	if !slices.Equal(preparedFiles, kitFiles) {
+		t.Fatal("systemd preparation and archive inventories differ")
 	}
 }
 
@@ -202,6 +219,7 @@ func checkBinary(t *testing.T, name string, data []byte) {
 		"bin/tailscale":           "tailscale.com/cmd/tailscale",
 		"bin/observer-agent-full": "github.com/molicherry/Tailnet-Observer/integrations/tsnetserver",
 		"bin/observer-migrate":    "github.com/molicherry/Tailnet-Observer/cmd/observer-migrate",
+		"bin/tailnet-observer":    "github.com/molicherry/Tailnet-Observer/integrations/tsnetserver/cmd/tailnet-observer",
 	}
 	if info.Path != paths[name] || info.GoVersion != toolchain {
 		t.Fatalf("wrong main or toolchain for %s", name)

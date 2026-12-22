@@ -60,6 +60,43 @@ func TestLinuxLockContention(t *testing.T) {
 	}
 }
 
+func TestLinuxSameDeviceInitialState(t *testing.T) {
+	dir := labDir(t)
+	b := snapshot{state: []byte("{\"_machinekey\":\"placeholder\"}"), defaults: []byte("default"), unit: []byte("unit")}
+	if err := materializeInitialState(t.Context(), dir, b, hash(nil)); !errors.Is(err, errChanged) {
+		t.Fatal("unverified snapshot accepted")
+	}
+	c, cancel := context.WithCancel(t.Context())
+	cancel()
+	if materializeInitialState(c, dir, b, b.sum()) == nil {
+		t.Fatal("canceled snapshot written")
+	}
+	if err := materializeInitialState(t.Context(), dir, b, b.sum()); err != nil {
+		t.Fatal(err)
+	}
+	if err := privateFullState(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := materializeInitialState(t.Context(), dir, b, b.sum()); err == nil {
+		t.Fatal("overwrote existing state")
+	}
+	other := labDir(t)
+	if err := os.Symlink(filepath.Join(dir, "tailscaled.state"), filepath.Join(other, "tailscaled.state")); err != nil {
+		t.Fatal(err)
+	}
+	if err := materializeInitialState(t.Context(), other, b, b.sum()); err == nil {
+		t.Fatal("followed link")
+	}
+	got, err := os.ReadFile(filepath.Join(dir, "tailscaled.state"))
+	if err != nil || !bytes.Equal(got, b.state) {
+		t.Fatal("state contents changed")
+	}
+	sealed := snapshot{state: []byte("{\"data\":\"test\"}")}
+	if err := materializeInitialState(t.Context(), labDir(t), sealed, sealed.sum()); err == nil {
+		t.Fatal("sealed state accepted")
+	}
+}
+
 func TestLinuxNewIdentityNeedsPrivateState(t *testing.T) {
 	dir := labDir(t)
 	if persistentDir(dir) == nil {

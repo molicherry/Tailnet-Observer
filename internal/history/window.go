@@ -24,14 +24,15 @@ const (
 	ActiveUnknown Kind = "active_unknown"
 	Gap           Kind = "gap" // no usable pair of observations
 
-	Window          = 24 * time.Hour
-	Lifetime        = time.Minute
-	MaxLead         = 30 * time.Second
-	MaxSamples      = 4096
+	Window   = 24 * time.Hour
+	Lifetime = time.Minute
+	MaxLead  = 30 * time.Second
+	// Include both boundaries even at the shortest supported 10 s cadence.
+	MaxSamples      = 9216
 	Week            = 7 * Window
 	Retention       = 365 * Window
 	MinuteRetention = 90 * Window
-	MaxWeekSamples  = 24576
+	MaxWeekSamples  = 64512
 	MaxChanges      = 100
 	maxChanges      = MaxChanges
 )
@@ -85,6 +86,7 @@ type Report struct {
 	Changes       []Change             `json:"changes"`
 	Traffic       *TrafficReport       `json:"traffic,omitempty"`
 	Probes        []ingest.ProbeFields `json:"probes,omitempty"`
+	ProbeStats    *ProbeStats          `json:"probe_stats,omitempty"`
 	ProbesLimited bool                 `json:"probes_limited,omitempty"`
 }
 

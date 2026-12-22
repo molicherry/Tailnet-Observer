@@ -89,6 +89,7 @@ func (a *dashboardAPI) authenticate(w http.ResponseWriter, r *http.Request, now 
 		writeError(w, err)
 		return
 	}
+	var viewer bool
 	if r.URL.Path == webPrefix+"setup" {
 		if a.public || !a.now().Before(deadline) || user.Username != "" {
 			http.Error(w, "setup unavailable", http.StatusForbidden)
@@ -116,6 +117,13 @@ func (a *dashboardAPI) authenticate(w http.ResponseWriter, r *http.Request, now 
 			http.Error(w, "login failed", http.StatusUnauthorized)
 			return
 		}
+		if !a.public {
+			user, viewer, err = a.accounts.LoginRecord(ctx, user, form.Username)
+			if err != nil {
+				writeError(w, err)
+				return
+			}
+		}
 		actual := passwordHash(form.Password, user.Salt)
 		match := subtle.ConstantTimeCompare(actual, user.Hash) & subtle.ConstantTimeCompare([]byte(form.Username), []byte(user.Username))
 		clear(actual)
@@ -128,11 +136,11 @@ func (a *dashboardAPI) authenticate(w http.ResponseWriter, r *http.Request, now 
 		return
 	}
 	now = a.now()
-	next, ok := a.sessions.issue(s.id, user.Username, now)
+	next, ok := a.sessions.issueFor(s.id, user.Username, now, viewer)
 	if !ok {
 		http.Error(w, "session expired", http.StatusUnauthorized)
 		return
 	}
 	a.setCookie(w, next, now)
-	respond(w, sessionView{State: "authenticated", ReadOnly: a.public, Username: next.username, CSRF: next.csrf, ExpiresIn: int(loginLifetime / time.Second)})
+	respond(w, sessionView{State: "authenticated", ReadOnly: a.public, Viewer: viewer, Username: next.username, CSRF: next.csrf, ExpiresIn: int(loginLifetime / time.Second)})
 }

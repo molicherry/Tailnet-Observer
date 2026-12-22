@@ -146,7 +146,8 @@ func writerDirectory(root string) (exists bool, err error) {
 			if runtime.GOOS != "windows" {
 				return false, errProfile
 			}
-		case "pending.sqlite", "pending.sqlite-wal", "pending.sqlite-shm", "pending.sqlite-journal":
+		case "pending.sqlite", "pending.sqlite-wal", "pending.sqlite-shm", "pending.sqlite-journal",
+			"echo.sqlite", "echo.sqlite-wal", "echo.sqlite-shm", "echo.sqlite-journal":
 			other = true
 		default:
 			return false, errProfile

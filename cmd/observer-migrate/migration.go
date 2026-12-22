@@ -14,9 +14,10 @@ import (
 )
 
 const (
-	schema         = 1
-	preserveSchema = 2
-	window         = 15 * time.Minute
+	schema              = 1
+	preserveSchema      = 2
+	linuxPreserveSchema = 3
+	window              = 15 * time.Minute
 
 	switching        = "switching"
 	waiting          = "awaiting-login"
@@ -34,7 +35,7 @@ var (
 	errInvalid  = errors.New("invalid migration journal, use the independent recovery console")
 	errExpired  = errors.New("trial deadline, clock change or reboot detected")
 	errIdentity = errors.New("client identity, network or original settings could not be verified")
-	errPreserve = errors.New("preserving identity requires a supported Windows original, unattended mode, verified addresses and a dedicated signed kit")
+	errPreserve = errors.New("same-device migration requires a supported original, verified addresses, policy and a matching kit")
 	errPending  = errors.New("official login and machine approval are still pending")
 	errState    = errors.New("command does not match the current transaction or phase")
 	errRestore  = errors.New("automatic recovery incomplete, check the independent console")
@@ -97,11 +98,16 @@ func hash(data []byte) string {
 	return hex.EncodeToString(h[:])
 }
 
-func (t transaction) preserves() bool { return t.Schema == preserveSchema }
+func (t transaction) preserves() bool {
+	return t.Schema == preserveSchema || t.Schema == linuxPreserveSchema
+}
 
 func (b baseline) validMode(preserve bool) bool {
 	if !preserve {
 		return b.Identity.Addresses == "" && b.Identity.Device == "" && b.Daemon == ""
+	}
+	if runtime.GOOS == "linux" && runtime.GOARCH == "amd64" {
+		return b.canPreserveLinux()
 	}
 	return runtime.GOOS == "windows" && runtime.GOARCH == "amd64" &&
 		kitrelease.CanPreserveWindows(b.Version) && b.Identity.Policy.Unattended &&
@@ -110,6 +116,9 @@ func (b baseline) validMode(preserve bool) bool {
 
 func (t transaction) valid() bool {
 	b := t.Original
+	if t.Schema == preserveSchema && runtime.GOOS != "windows" || t.Schema == linuxPreserveSchema && runtime.GOOS != "linux" {
+		return false
+	}
 	if t.Schema != schema && !t.preserves() || !b.validMode(t.preserves()) || !runID.MatchString(t.ID) || !t.Start.valid() ||
 		!nativeVersion(b.Version) || !digest.MatchString(b.Identity.Node) || !digest.MatchString(b.Identity.Network) ||
 		!runID.MatchString(b.Invocation) || !digest.MatchString(b.Installation) || !digest.MatchString(t.Before) ||
@@ -191,7 +200,8 @@ func execute(ctx context.Context, m machine, t *transaction, cmd command) error 
 		t.Attempts = 0
 		return revert(m, t, nil)
 	}
-	if cmd.action == "verify" && t.Phase != waiting && t.Phase != awaitingIdentity || cmd.action == "confirm" && t.Phase != verified {
+	if cmd.action == "verify" && (t.Phase != waiting && t.Phase != awaitingIdentity ||
+		cmd.sameNode && t.Schema != linuxPreserveSchema) || cmd.action == "confirm" && t.Phase != verified {
 		return errState
 	}
 	if err := checkTrial(ctx, m, *t); err != nil {
@@ -219,7 +229,7 @@ func execute(ctx context.Context, m machine, t *transaction, cmd command) error 
 	if !digest.MatchString(fresh.Node) || fresh.Network != old.Network || (fresh.Node == old.Node) != t.preserves() ||
 		fresh.Addresses != old.Addresses || fresh.Device != old.Device || fresh.Policy != old.Policy ||
 		t.Candidate != "" && fresh.Node != t.Candidate ||
-		cmd.action == "verify" && fresh.Node != hash([]byte(cmd.expected)) {
+		cmd.action == "verify" && !cmd.sameNode && fresh.Node != hash([]byte(cmd.expected)) {
 		return revert(m, t, errIdentity)
 	}
 	if cmd.action == "watch" && t.Candidate != "" {
@@ -292,6 +302,9 @@ func begin(ctx context.Context, m machine, t *transaction, old baseline) error {
 	next := transaction{Schema: schema, ID: hex.EncodeToString(id[:]), Original: old, Phase: switching}
 	if old.Daemon != "" {
 		next.Schema = preserveSchema
+		if runtime.GOOS == "linux" {
+			next.Schema = linuxPreserveSchema
+		}
 	}
 	var err error
 	next.Before, err = m.backup(ctx, next, false)

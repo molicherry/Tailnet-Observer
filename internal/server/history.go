@@ -143,10 +143,20 @@ func (a *dashboardAPI) read(w http.ResponseWriter, r *http.Request, now time.Tim
 		}
 		defer a.topologyRead.Unlock()
 		data, err = a.topology(r.Context())
-	} else if agent != "" {
-		data, err = sourceSnapshot(r.Context(), a.db, a.cfg, agent, a.now, !a.public)
 	} else {
-		data, err = a.snapshot(r.Context())
+		var v dashboardView
+		v, err = sourceSnapshot(r.Context(), a.db, a.cfg, agent, a.now, !a.public && !session.viewer)
+		// Include a private overview in the same request budget as its
+		// snapshot. A busy topology read must never hide the local view.
+		if err == nil && !a.public && singleHeader(r, "X-Observer-Overview", "1") && a.topologyRead.TryLock() {
+			defer a.topologyRead.Unlock()
+			var graph networkTopology
+			graph, err = a.topology(r.Context())
+			if err == nil {
+				v.Overview = &graph
+			}
+		}
+		data = v
 	}
 	if !a.sessions.valid(session, a.now()) {
 		http.Error(w, "login required", http.StatusUnauthorized)

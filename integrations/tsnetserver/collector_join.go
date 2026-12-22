@@ -205,7 +205,7 @@ func joinWriter(parent context.Context, root string, args []string, full bool) (
 	}
 	ctx, cancel := context.WithTimeout(parent, 45*time.Second)
 	defer cancel()
-	lc := new(local.Client)
+	lc := installedCollector(full)
 	src, err := boundInstalledNode(ctx, lc, target.ip.Is6(), proofTailnet(target.ns.TailnetID))
 	if err != nil {
 		return err
@@ -215,35 +215,9 @@ func joinWriter(parent context.Context, root string, args []string, full bool) (
 			return err
 		}
 	}
-	var c liteCredential
-	if exists {
-		c, err = loadWriter(ctx, root)
-		if err != nil {
-			return err
-		}
-		expected, err := target.writer(src, c.Token)
-		if err != nil || expected != c {
-			return errTargetChanged
-		}
-	} else {
-		c, err = newWriter(target, src)
-		if err != nil {
-			return err
-		}
-	}
-	policy, err := collectorPolicy(lc, c)
+	c, policy, err := prepareWriter(ctx, root, lc, target, src, exists)
 	if err != nil {
 		return err
-	}
-	if !exists {
-		// A typo or wrong server must not claim this directory. Commit the
-		// credential only after proof, but before any enrollment side effect.
-		if err := policy.VerifyTailnetPeer(ctx, c.ServerIP, c.Namespace.ServerNodeID); err != nil {
-			return errIdentity
-		}
-		if err := saveWriter(ctx, root, c); err != nil {
-			return err
-		}
 	}
 	state, err := requestCollector(ctx, policy, c)
 	if err != nil {
@@ -261,11 +235,52 @@ func joinWriter(parent context.Context, root string, args []string, full bool) (
 	return nil
 }
 
+// Both the CLI and desktop hold the profile lock while binding the writer.
+// Never persist a new credential before the anonymous private proof.
+func prepareWriter(ctx context.Context, root string, lc *local.Client, target joinTarget, src liveNode, exists bool) (liteCredential, sdk.DialPolicyConfig, error) {
+	var c liteCredential
+	var err error
+	if exists {
+		c, err = loadWriter(ctx, root)
+		if err != nil {
+			return liteCredential{}, sdk.DialPolicyConfig{}, err
+		}
+		expected, err := target.writer(src, c.Token)
+		if err != nil || expected != c {
+			return liteCredential{}, sdk.DialPolicyConfig{}, errTargetChanged
+		}
+	} else {
+		c, err = newWriter(target, src)
+		if err != nil {
+			return liteCredential{}, sdk.DialPolicyConfig{}, err
+		}
+	}
+	policy, err := collectorPolicy(lc, c)
+	if err != nil {
+		return liteCredential{}, sdk.DialPolicyConfig{}, err
+	}
+	if !exists {
+		// A typo or wrong server must not claim this directory. Commit the
+		// credential only after proof, but before any enrollment side effect.
+		if err := policy.VerifyTailnetPeer(ctx, c.ServerIP, c.Namespace.ServerNodeID); err != nil {
+			return liteCredential{}, sdk.DialPolicyConfig{}, errors.Join(errIdentity, err)
+		}
+		if err := saveWriter(ctx, root, c); err != nil {
+			return liteCredential{}, sdk.DialPolicyConfig{}, err
+		}
+	}
+	return c, policy, nil
+}
+
 func additionalLite(ctx context.Context, root, command string, browserDNS bool) (handled bool, err error) {
 	return additionalLiteWithFallback(ctx, root, command, browserDNS, "")
 }
 
 func additionalLiteWithFallback(ctx context.Context, root, command string, browserDNS bool, fallback string) (handled bool, err error) {
+	return startAdditional(ctx, root, command, browserDNS, fallback, "")
+}
+
+func startAdditional(ctx context.Context, root, command string, browserDNS bool, fallback, focus string) (handled bool, err error) {
 	if err := checkLiteDir(root, false); err != nil {
 		return true, err
 	}
@@ -300,12 +315,16 @@ func additionalLiteWithFallback(ctx context.Context, root, command string, brows
 	if command != "lite-run" && command != "full-run" && command != "lite-core-run" {
 		return true, errProfile
 	}
-	return true, runWriter(ctx, root, new(local.Client), c, fallback, command == "lite-core-run", nil)
+	return true, runWriter(ctx, root, installedCollector(command == "full-run"), c, fallback, command == "lite-core-run", nil, echoTarget{peer: focus})
 }
 
 // The desktop child uses the very same lock, private proof and approval
 // loop as the console. Its output is restricted to status events.
-func runWriter(ctx context.Context, root string, lc *local.Client, c liteCredential, fallback string, match bool, notify func(string)) (err error) {
+func runWriter(ctx context.Context, root string, lc *local.Client, c liteCredential, fallback string, match bool, notify func(string), target echoTarget) (err error) {
+	focus := target.peer
+	if focus != "" && (!ingest.FullCollector(c.AgentID) || !ingest.ValidID(focus) || focus == c.Namespace.ServerNodeID || focus == c.Namespace.LocalNodeID || match || fallback != "") {
+		return errProfile
+	}
 	if notify != nil && (!windowsFullBuild || !ingest.FullCollector(c.AgentID) || fallback != "" || match) {
 		return errProfile
 	}
@@ -331,14 +350,23 @@ func runWriter(ctx context.Context, root string, lc *local.Client, c liteCredent
 	if err := awaitWriter(ctx, policy, c, statErr == nil, notify); err != nil {
 		return err
 	}
-	return streamWriter(ctx, root, lc, c, policy, proofTailnet(c.Namespace.TailnetID), fallback, match, notify)
+	return streamWriter(ctx, root, lc, c, policy, proofTailnet(c.Namespace.TailnetID), fallback, match, notify, target)
 }
 
 func awaitWriter(parent context.Context, policy sdk.DialPolicyConfig, c liteCredential, resuming bool, notify func(string)) error {
+	return waitForWriter(parent, func(ctx context.Context) (string, error) {
+		return requestCollector(ctx, policy, c)
+	}, c.AgentID, resuming, notify, 15*time.Second)
+}
+
+func waitForWriter(parent context.Context, request func(context.Context) (string, error), agent string, resuming bool, notify func(string), interval time.Duration) error {
 	ctx, cancel := context.WithTimeout(parent, 10*time.Minute)
 	defer cancel()
 	for {
-		state, err := requestCollector(ctx, policy, c)
+		state, err := request(ctx)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		if err != nil {
 			if resuming && errors.Is(err, errJoin) && ctx.Err() == nil {
 				if notify != nil {
@@ -356,15 +384,21 @@ func awaitWriter(parent context.Context, policy sdk.DialPolicyConfig, c liteCred
 			}
 			return nil
 		}
+		if state != "pending" {
+			return errJoin
+		}
+		// A live pending decision overrides any earlier offline resume
+		// permission. Never sample during a subsequent lost poll.
+		resuming = false
 		if notify != nil {
 			notify("pending")
 		} else {
-			fmt.Println("Waiting for approval of collector", c.AgentID)
+			fmt.Println("Waiting for approval of collector", agent)
 		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-time.After(15 * time.Second):
+		case <-time.After(interval):
 		}
 	}
 }

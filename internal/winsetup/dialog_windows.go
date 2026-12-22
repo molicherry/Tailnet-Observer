@@ -26,6 +26,8 @@ const (
 	cleanID       = 211
 	preserveID    = 212
 	resumeID      = 213
+	recheckID     = 214
+	detailsID     = 215
 )
 
 var (
@@ -68,6 +70,16 @@ var methods = [...]methodControl{
 	{cleanID, clean, "全新安装(&I)", "首次使用，安装 Windows Full 后登录。无需先安装原版。"},
 	{preserveID, preserve, "迁移现有 Tailscale(&M)", "保留原节点及配置，准备备份和独立恢复程序。"},
 	{resumeID, resume, "继续或恢复已有迁移(&R)", "检查之前的迁移记录，按原有时限继续或回退。"},
+}
+
+func (m methodControl) caption(s setupSteps) string {
+	if m.action == s.eligible {
+		if m.action == preserve && s.prepared {
+			return "继续迁移现有 Tailscale(&M)　·　可用"
+		}
+		return m.label + "　·　可用"
+	}
+	return m.label + "　·　查看条件"
 }
 
 func textControl(hwnd uintptr, text string) bool {
@@ -127,32 +139,49 @@ func (d *setupDialog) render(hwnd uintptr) bool {
 	p := s.text()
 	pick := s.page == methodStep
 	done := s.page == completeStep
+	back, cancel := "< 上一步(&B)", "取消"
+	showBack := !done
+	if s.page == desktopStep {
+		back, cancel, showBack = "迁移与恢复(&R)", "跳过(&S)", s.migrated
+	}
 	ready := !pick || s.eligible == blocked || s.chosen == s.eligible
+	alternate := "重新检查(&T)"
+	openClient := s.page == desktopStep && s.eligible == configure && !s.preview
+	if openClient {
+		alternate = "打开客户端(&O)"
+	}
 	if !textControl(hwnd, p.title) ||
 		!setControl(hwnd, headingID, p.heading, true, true) ||
 		!setControl(hwnd, stepID, p.step, !done, true) ||
 		!setControl(hwnd, descriptionID, p.description, true, true) ||
 		!setControl(hwnd, bodyID, p.body, !pick, true) ||
 		!setControl(hwnd, footerID, p.footer, true, true) ||
-		!setControl(hwnd, backID, "< 上一步(&B)", !done, s.page != welcomeStep && !done) ||
+		!setControl(hwnd, recheckID, alternate, pick || openClient, pick || openClient) ||
+		!setControl(hwnd, detailsID, "诊断日志(&D)", s.canCheck(), s.canCheck()) ||
+		!setControl(hwnd, backID, back, showBack, s.page != welcomeStep && showBack) ||
 		!setControl(hwnd, nextID, p.next, true, ready) ||
-		!setControl(hwnd, cancelID, "取消", !done, !done) {
+		!setControl(hwnd, cancelID, cancel, !done, !done) {
 		return false
 	}
 	focus := uintptr(nextID)
+	if pick {
+		// Focusing an unchecked BS_AUTORADIOBUTTON can synchronously
+		// deliver BN_CLICKED. Keep focus off every method until the user
+		// makes a choice, including after a fresh diagnostic inspection.
+		focus = recheckID
+	}
 	for _, m := range methods {
-		allowed := s.eligible == m.action
-		if !setControl(hwnd, m.id, m.label, pick, pick && allowed) ||
+		if !setControl(hwnd, m.id, m.caption(s), pick, pick) ||
 			!setControl(hwnd, m.id+10, m.note, pick, true) {
 			return false
 		}
-		if pick && allowed {
+		if pick && s.viewing == m.action {
 			focus = m.id
 		}
 	}
 	// Enter after Next must never double as permission to install.
 	defaultID := uintptr(nextID)
-	if s.page == reviewStep && !s.preview {
+	if (s.page == reviewStep || s.page == desktopStep) && !s.preview {
 		focus = cancelID
 		defaultID = cancelID
 	}
@@ -165,7 +194,30 @@ func (d *setupDialog) handle(hwnd, id uintptr) (close bool) {
 	switch id {
 	case cancelID:
 		return true
+	case recheckID:
+		if d.steps.page == desktopStep && d.steps.eligible == configure && !d.steps.preview {
+			d.selected = desktopOnly
+			return true
+		}
+		if d.steps.page != methodStep {
+			return false
+		}
+		d.selected = recheck
+		return true
+	case detailsID:
+		if !d.steps.canCheck() {
+			return false
+		}
+		d.selected = details
+		return true
 	case backID:
+		if d.steps.page == desktopStep {
+			if d.steps.migrated && !d.steps.preview {
+				d.selected = resume
+				return true
+			}
+			return false
+		}
 		d.steps.back()
 	case nextID:
 		d.selected, close = d.steps.next()
@@ -174,13 +226,16 @@ func (d *setupDialog) handle(hwnd, id uintptr) (close bool) {
 		}
 	default:
 		for _, m := range methods {
-			if id == m.id && d.steps.choose(m.action) {
+			if id == m.id && d.steps.page == methodStep {
+				d.steps.choose(m.action)
 				ok, _, _ := checkRadio.Call(hwnd, cleanID, resumeID, id)
-				if ok == 0 {
+				page := d.steps.text()
+				if ok == 0 || !setControl(hwnd, footerID, page.footer, true, true) ||
+					!setControl(hwnd, nextID, page.next, true, d.steps.eligible == blocked || d.steps.chosen != "") {
 					d.err = errDialog
 					return true
 				}
-				enableControl.Call(control(hwnd, nextID), 1)
+				return false
 			}
 		}
 		return false
@@ -258,6 +313,14 @@ func showSteps(ctx context.Context, steps setupSteps) (route, error) {
 // ShowPreview has no payload, installation callback or ability to launch
 // recovery. The same three pages display only a read-only plan.
 func ShowPreview(ctx context.Context) error {
-	_, err := showSteps(ctx, newSetupSteps(Preview(ctx), true, ""))
-	return err
+	for repeat := false; ; repeat = true {
+		steps := newSetupSteps(Preview(ctx), true, "")
+		if repeat {
+			steps.page = methodStep
+		}
+		choice, err := showSteps(ctx, steps)
+		if err != nil || choice != recheck {
+			return err
+		}
+	}
 }

@@ -35,16 +35,72 @@ const (
 	WindowsCoreShort    = WindowsCoreBase + "-dev"
 	WindowsCoreLong     = WindowsCoreShort + "-observer-full"
 	WindowsWizard       = "Windows setup wizard v1 for " + WindowsCoreBase + "."
+
+	// One measured Tailscale Inc. amd64 service image from the stock MSI.
+	// Keep the complete runtime string. A PE version or a numeric revision
+	// on its own cannot identify an approved service.
+	WindowsStock1066Stamp   = "1.106.6-1-t30c547a20-g232ccd588"
+	WindowsStock1066Service = "f3fd064ea705f36b073a54dee231f1ac16f265e3b01baaa9552bc17dc75f1bc5"
+	WindowsRevisionRecord   = "Stock x64 revision: 1.106.6 " + WindowsStock1066Stamp + " sha256 " + WindowsStock1066Service + "."
 )
 
-// CanPreserveWindows is deliberately narrower than the relogin version
-// check. Each entry requires a stock -> Full -> stock -> Full store test.
-func CanPreserveWindows(version string) bool {
+// These are manifest hashes, not account- or machine-specific data. A
+// side-by-side recovery generation may reuse only a complete, independently
+// signed release, never individual files from the two preceding releases.
+const (
+	previousFull          = "00d53891f53e7d427930b254be56ea5e253557cd36705555f337feed30159d05"
+	previousRecovery      = "a1a7bc0654e0ff21bda72f2b9c1e1bab010f246daac4eb5124f20953daea4ea0"
+	stableFull            = "0316265622e711d66643f1373b1f4bd1da76b69c8f2a6ff77ee330c78c1e9742"
+	stableRecovery        = "7ad562a9ef0bf0ca25b82aba3e135e373d4fbae43ef76b23cff8bbb2be6df2a6"
+	WindowsPreparedRecord = "Prepared x64 manifest pairs: " + previousFull + "/" + previousRecovery + "," + stableFull + "/" + stableRecovery + "."
+)
+
+func ApprovedWindowsPair(full, recovery string) bool {
+	return full == previousFull && recovery == previousRecovery ||
+		full == stableFull && recovery == stableRecovery
+}
+
+// WindowsRevisionMatch is only for a pinned, authenticated stock image
+// and a response from its verified Windows LocalAPI server. It does not
+// change the portable parser or allow an arbitrary suffix on a release.
+func WindowsRevisionMatch(file, digest, runtime string) bool {
+	return file == "1.106.6" && CanPreserveWindows(file) &&
+		digest == WindowsStock1066Service && runtime == WindowsStock1066Stamp
+}
+
+// PreviousWindowsOriginal is the fixed compatibility set of the previous
+// recovery operator. Reopening a prepared kit never upgrades that operator.
+func PreviousWindowsOriginal(version string) bool {
 	switch version {
 	case "1.104.7", "1.106.4", "1.106.6":
 		return true
 	}
 	return false
+}
+
+// WindowsOriginals returns a fresh copy of the precise stable-version list.
+// Each entry needs both the stock and the patched store round trip. Never
+// infer compatibility from an adjacent release or an open version range.
+func WindowsOriginals() []string {
+	return []string{
+		"1.104.0", "1.104.1", "1.104.2", "1.104.4", "1.104.5", "1.104.6", "1.104.7",
+		"1.106.0", "1.106.1", "1.106.2", "1.106.3", "1.106.4", "1.106.5", "1.106.6",
+	}
+}
+
+func CanPreserveWindows(version string) bool {
+	for _, allowed := range WindowsOriginals() {
+		if version == allowed {
+			return true
+		}
+	}
+	return false
+}
+
+// WindowsOriginalRecord binds the set to the independently signed recovery
+// program. A newer launcher cannot extend the coverage of an old operator.
+func WindowsOriginalRecord() string {
+	return "Same-device originals: " + strings.Join(WindowsOriginals(), ",") + "."
 }
 
 // Read only the build record bound to the already verified release.

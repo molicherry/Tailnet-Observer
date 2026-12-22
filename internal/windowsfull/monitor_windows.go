@@ -34,16 +34,17 @@ func (i Installation) MonitorBinding(node string) (MonitorHello, bool) {
 // The monitor's only output on the two inherited pipes is a fixed event.
 // An acknowledgement may refer to a queued batch, not the newest sample.
 const (
-	MonitorPending      byte = 'P'
-	MonitorApproved     byte = 'A'
-	MonitorBuffering    byte = 'B'
-	MonitorGap          byte = 'G'
-	MonitorDelayed      byte = 'D'
-	MonitorAcknowledged byte = 'K'
-	MonitorPaused       byte = 'H'
-	MonitorDenied       byte = 'X'
-	MonitorNoProfile    byte = 'N'
-	MonitorUnavailable  byte = 'U'
+	MonitorPending       byte = 'P'
+	MonitorApproved      byte = 'A'
+	MonitorBuffering     byte = 'B'
+	MonitorProbeExcluded byte = 'E'
+	MonitorGap           byte = 'G'
+	MonitorDelayed       byte = 'D'
+	MonitorAcknowledged  byte = 'K'
+	MonitorPaused        byte = 'H'
+	MonitorDenied        byte = 'X'
+	MonitorNoProfile     byte = 'N'
+	MonitorUnavailable   byte = 'U'
 )
 
 const (
@@ -66,7 +67,15 @@ func (i Installation) MonitorExecutable() (string, bool) {
 	if i.pid == 0 || !filepath.IsAbs(i.image) || !strings.EqualFold(filepath.Base(i.image), "tailscaled.exe") {
 		return "", false
 	}
-	path := filepath.Join(filepath.Dir(i.image), monitorName)
+	dir := filepath.Dir(i.image)
+	exe, err := os.Executable()
+	if err != nil {
+		return "", false
+	}
+	if companion(filepath.Dir(dir), exe) && strings.EqualFold(coreDirectory(exe), dir) {
+		dir = filepath.Dir(exe)
+	}
+	path := filepath.Join(dir, monitorName)
 	if !kitFile(path, "github.com/molicherry/Tailnet-Observer/integrations/tsnetserver", "ts_omit_logtail,observer_windows_full") {
 		return "", false
 	}

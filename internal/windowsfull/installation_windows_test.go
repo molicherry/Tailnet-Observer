@@ -23,6 +23,13 @@ func TestConfiguredImageRequiresInstalledService(t *testing.T) {
 	if configuredImage(good, root, exe) != daemon {
 		t.Fatal("installer contract")
 	}
+	updated := filepath.Join(root, DesktopDirectory, desktopName)
+	agent := filepath.Join(root, DesktopDirectory, monitorName)
+	if configuredImage(good, root, updated) != daemon || !companion(root, updated) || !companion(root, agent) ||
+		companion(root, exe) || companion(root, filepath.Join(root, "other", desktopName)) ||
+		configuredImage(good, root, agent) != "" || configuredImage(good, root, updated+".bak") != "" {
+		t.Fatal("unexpected companion location")
+	}
 	for _, edit := range []func(*mgr.Config){
 		func(c *mgr.Config) { c.BinaryPathName += " --socket=other" },
 		func(c *mgr.Config) { c.BinaryPathName = daemon },
@@ -35,7 +42,7 @@ func TestConfiguredImageRequiresInstalledService(t *testing.T) {
 	} {
 		candidate := good
 		edit(&candidate)
-		if configuredImage(candidate, root, exe) != "" {
+		if configuredImage(candidate, root, exe) != "" || configuredImage(candidate, root, updated) != "" {
 			t.Fatal("accepted another configuration")
 		}
 	}

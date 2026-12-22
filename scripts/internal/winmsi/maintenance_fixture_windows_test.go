@@ -100,6 +100,28 @@ func maintenanceValues(ctx context.Context, db, session handle) (string, error) 
 // Exercise the package's conditions under native Windows Installer semantics.
 // Installed and REMOVE here are test inputs. Only a disposable supported host
 // can establish the actual state and sequencing of a real installation.
+func TestMSIClientShortcut(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	path := nativeSearchPackage(t, ctx, "none")
+	if err := runAppSearch(ctx, path, func(_, session handle) error {
+		for _, v := range []string{"", "1", "0", "other"} {
+			if e := setFixtureProperty(session, "OBSERVERDESKTOP", v); e != nil {
+				return e
+			}
+			if e := evalHostCondition(ctx, session, standaloneLink, v != "1", "standalone desktop"); e != nil {
+				return e
+			}
+			if e := evalHostCondition(ctx, session, cleanHost, true, "unchanged installation decision"); e != nil {
+				return e
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestMSINativeMaintenance(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()

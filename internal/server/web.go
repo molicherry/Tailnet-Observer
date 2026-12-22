@@ -48,6 +48,10 @@ func WebScope(cfg PrivateConfig) string {
 // NewPrivateDashboard composes disjoint browser and machine routes only for
 // the persistent tsnet listener. Field checks keep the machine-only handler.
 func NewPrivateDashboard(db *storage.Store, cfg PrivateConfig, accounts *storage.WebAuth, assets fs.FS) (http.Handler, error) {
+	if accounts != nil {
+		cfg.reportSeconds = accounts.ReportSeconds
+		cfg.periods = &samplePeriods{}
+	}
 	machine, err := NewPrivateHandler(db, cfg)
 	if err != nil {
 		return nil, err
@@ -131,6 +135,8 @@ func (a *dashboardAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch r.Method + " " + r.URL.Path {
+	case "GET " + webPrefix + "settings", "POST " + webPrefix + "settings", "POST " + webPrefix + "accounts":
+		a.settings(w, r, now)
 	case "GET " + webPrefix + "session":
 		a.session(w, r, now)
 	case "POST " + webPrefix + "setup", "POST " + webPrefix + "login", "POST " + webPrefix + "logout":

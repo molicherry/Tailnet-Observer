@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-// WebAuth is a separate, single-account credential store (ADR-0012).
+// WebAuth is a separate credential store (ADR-0012, ADR-0056).
 // A machine token or a telemetry backup must never serve as a Web login.
 type WebAuth struct {
 	db    *sql.DB
@@ -66,9 +66,12 @@ func OpenWebAuth(ctx context.Context, path, scope string) (*WebAuth, error) {
 				return err
 			}
 			_, err := tx.ExecContext(ctx, "INSERT INTO web_account(id,scope) VALUES(1,?)", scope)
-			return err
+			if err != nil {
+				return err
+			}
+			return upgradePrivateWeb(ctx, tx, scope, 1)
 		}
-		if app != 0x544F5741 || version != 1 {
+		if app != 0x544F5741 || version != 1 && version != 2 {
 			return ErrInvalid
 		}
 		var stored string
@@ -78,7 +81,7 @@ func OpenWebAuth(ctx context.Context, path, scope string) (*WebAuth, error) {
 		if scope != stored {
 			return ErrConflict
 		}
-		return nil
+		return upgradePrivateWeb(ctx, tx, scope, version)
 	})
 	if err != nil {
 		return nil, errors.Join(fmt.Errorf("open web account: %w", err), db.Close())

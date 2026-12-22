@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { ui } from './locale'
 import { computed } from 'vue'
 import { ArrowDownLeft, ArrowRight, ArrowUpRight, Route } from '@lucide/vue'
 import { changes, countText, duration, type Traffic } from './history'
@@ -9,31 +10,31 @@ const recent = computed(() => [...props.traffic.events].reverse())
 </script>
 
 <template>
-  <section class="core-traffic" aria-label="分路径加密流量">
+  <section class="core-traffic" :aria-label="ui('分路径加密流量')">
     <header>
-      <h3><Route/>分路径加密流量</h3>
-      <span class="caption">{{ mode }} · {{ monitor ? '含监控流量' : '本机视角' }}</span>
+      <h3><Route/>{{ ui('分路径加密流量') }}</h3>
+      <span class="caption">{{ mode }} · {{ monitor ? ui('含监控流量') : ui('本机视角') }}</span>
     </header>
-    <p class="hint" v-if="traffic.intervals">连续计数覆盖 {{ duration(traffic.covered_ms) }}，共 {{ traffic.intervals }} 个区间。收发方向以采集端为准。</p>
-    <div v-if="traffic.intervals" class="traffic-rows" role="table" aria-label="收发字节数与数据包数">
+    <p class="hint" v-if="traffic.intervals">{{ ui('连续计数覆盖') }} {{ duration(traffic.covered_ms) }}{{ ui('，共') }} {{ traffic.intervals }} {{ ui('个区间。收发方向以采集端为准。') }}</p>
+    <div v-if="traffic.intervals" class="traffic-rows" role="table" :aria-label="ui('收发字节数与数据包数')">
       <div class="traffic-head" role="row">
-        <span role="columnheader">实际路径</span>
-        <span role="columnheader"><ArrowUpRight/>发送</span>
-        <span role="columnheader"><ArrowDownLeft/>接收</span>
+        <span role="columnheader">{{ ui('实际路径') }}</span>
+        <span role="columnheader"><ArrowUpRight/>{{ ui('发送') }}</span>
+        <span role="columnheader"><ArrowDownLeft/>{{ ui('接收') }}</span>
       </div>
       <div class="traffic-row" role="row" v-for="p in traffic.paths" :key="p.path">
         <span role="rowheader"><span :class="['badge', paths[p.path].tone]">{{ paths[p.path].label }}</span></span>
-        <span role="cell"><small>发送</small>{{ countText(p.tx_bytes) }} B<em>{{ countText(p.tx_packets) }} 包</em></span>
-        <span role="cell"><small>接收</small>{{ countText(p.rx_bytes) }} B<em>{{ countText(p.rx_packets) }} 包</em></span>
+        <span role="cell"><small>{{ ui('发送') }}</small>{{ countText(p.tx_bytes) }} B<em>{{ countText(p.tx_packets) }} {{ ui('包') }}</em></span>
+        <span role="cell"><small>{{ ui('接收') }}</small>{{ countText(p.rx_bytes) }} B<em>{{ countText(p.rx_packets) }} {{ ui('包') }}</em></span>
       </div>
     </div>
-    <p v-else class="no-core">流量未知。需要同一核心的两个连续计数样本。</p>
-    <p v-if="traffic.breaks" class="core-warning">{{ traffic.breaks }} 个区间缺少连续计数，已排除。其中 {{ traffic.resets }} 个区间出现计数回退或溢出。</p>
-    <p class="hint">按加密数据包分别累计，可能包含控制流量和多路径重复发送。首个累计值不计入窗口。</p>
+    <p v-else class="no-core">{{ ui('流量未知。需要同一核心的两个连续计数样本。') }}</p>
+    <p v-if="traffic.breaks" class="core-warning">{{ traffic.breaks }} {{ ui('个区间缺少连续计数，已排除。其中') }} {{ traffic.resets }} {{ ui('个区间出现计数回退或溢出。') }}</p>
+    <p class="hint">{{ ui('按加密数据包分别累计，可能包含控制流量和多路径重复发送。首个累计值不计入窗口。') }}</p>
     <details class="core-events">
-      <summary>核心选路事件 · {{ recent.length }} 条{{ traffic.events_limited ? '（仅列最近记录）' : '' }}</summary>
-      <p class="hint">记录核心选路变化的时间。切换原因未知，事件数与采样间的变化次数可能不同。</p>
-      <p v-if="!recent.length" class="hint">本窗口没有可见的选路事件。</p>
+      <summary>{{ ui('核心选路事件 ·') }} {{ recent.length }} {{ ui('条') }}{{ traffic.events_limited ? ui('（仅列最近记录）') : '' }}</summary>
+      <p class="hint">{{ ui('记录核心选路变化的时间。切换原因未知，事件数与采样间的变化次数可能不同。') }}</p>
+      <p v-if="!recent.length" class="hint">{{ ui('本窗口没有可见的选路事件。') }}</p>
       <ol v-else>
         <li v-for="(item, i) in recent" :key="i">
           <time :datetime="item.at">{{ timeText(item.at, true) }}</time>
@@ -42,7 +43,7 @@ const recent = computed(() => [...props.traffic.events].reverse())
         </li>
       </ol>
     </details>
-    <p v-if="traffic.event_gaps" class="core-warning">有 {{ traffic.event_gaps }} 帧标记事件缺口，部分选路变化可能缺失。</p>
+    <p v-if="traffic.event_gaps" class="core-warning">{{ ui('有') }} {{ traffic.event_gaps }} {{ ui('帧标记事件缺口，部分选路变化可能缺失。') }}</p>
   </section>
 </template>
 

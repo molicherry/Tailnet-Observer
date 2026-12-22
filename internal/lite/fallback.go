@@ -28,6 +28,7 @@ var errBackupDelivery = errors.New("public upload unavailable, private delivery 
 // One delivery loop owns this state. Only a private, acknowledged batch can
 // trigger authorization. A restored outbox never inherits public eligibility.
 type deliveryState struct {
+	sampleSeconds               int
 	session, scope, host, agent string
 	token                       protocol.SecretString
 	controller                  *sdk.FallbackController
@@ -35,9 +36,10 @@ type deliveryState struct {
 	now                         func() time.Time
 }
 type deliveryResult struct {
-	private bool
-	err     error
-	notice  string
+	reportSeconds int
+	private       bool
+	err           error
+	notice        string
 }
 
 func newDelivery(session string) *deliveryState {
@@ -164,16 +166,26 @@ func (s *deliveryState) onPrivate(ctx context.Context, c *ContinuousConfig) deli
 type batchSubmitter func(context.Context, *sdk.VerifiedHTTPClient, protocol.SecretString, protocol.TelemetryBatch) (protocol.BatchAck, error)
 
 func (s *deliveryState) deliver(ctx context.Context, c *ContinuousConfig, b protocol.TelemetryBatch, send batchSubmitter) deliveryResult {
+	// A single-use hint. Do not retain it across outbox replays or attach it
+	// to the independently authorized public fallback.
+	period := s.sampleSeconds
+	s.sampleSeconds = 0
 	if s.controller != nil && (!s.matches(c) || !s.now().Before(s.expires)) {
 		s.scrub()
 	}
-	_, err := Report(ctx, c.Policy, c.Token, b)
+	ack, err := reportInterval(ctx, c.Policy, c.Token, b, period)
+	var seconds int
+	if err == nil && b.IdempotencyKey.SessionID == s.session && !ingest.EmbeddedCollector(c.AgentID) {
+		seconds = ack.ReportSeconds
+	}
 	if !eligibleMode(c, b) {
 		s.scrub()
-		return deliveryResult{err: err, private: err == nil}
+		return deliveryResult{err: err, private: err == nil, reportSeconds: seconds}
 	}
 	if err == nil {
-		return s.onPrivate(ctx, c)
+		result := s.onPrivate(ctx, c)
+		result.reportSeconds = seconds
+		return result
 	}
 	d := s.afterFailure(ctx, c, b, err)
 	if d.Channel != sdk.ChannelAuthorizedPublicFallback {

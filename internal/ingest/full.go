@@ -67,6 +67,15 @@ func FullRevisionFor(platform, revision string) bool {
 
 func validCoreSnapshot(n protocol.NodeSnapshot) bool {
 	c := n.Core
+	// Adaptive measurements require both a core writer and an explicit
+	// capability. Validate every other passive field without modification.
+	if n.ProbeMode == protocol.ProbeModeAdaptive {
+		if !n.Capabilities.CanRunActiveRTTProbe {
+			return false
+		}
+		n.Capabilities.CanRunActiveRTTProbe = false
+		n.ProbeMode = protocol.ProbeModePassive
+	}
 	switch n.AgentMode {
 	case protocol.AgentModeFull:
 		linux := n.OS == "linux" && n.AgentVersion == FullVersion
@@ -75,15 +84,6 @@ func validCoreSnapshot(n protocol.NodeSnapshot) bool {
 			return false
 		}
 	case protocol.AgentModeEmbedded:
-		// Only an explicitly marked Embedded snapshot can carry the
-		// narrowly defined local diagnostic capability.
-		if n.ProbeMode == protocol.ProbeModeAdaptive {
-			if !n.Capabilities.CanRunActiveRTTProbe {
-				return false
-			}
-			n.Capabilities.CanRunActiveRTTProbe = false
-			n.ProbeMode = protocol.ProbeModePassive
-		}
 		if (n.OS != "linux" && n.OS != "android" && n.OS != "windows") || n.UpstreamCommit != EmbeddedRevision ||
 			n.AgentVersion != EmbeddedVersion || n.Capabilities != EmbeddedCapabilities() || n.Underlay == nil ||
 			n.Underlay.Records != nil || n.Underlay.SampledAt.IsZero() || n.Underlay.FailedDials > n.Underlay.TotalDials {
@@ -152,7 +152,9 @@ func validFullBatch(b *protocol.TelemetryBatch, n protocol.NodeSnapshot) bool {
 		last, mono = e.ObservedAt, e.MonotonicOffsetNS
 		if e.Event == protocol.EventProbeCompleted {
 			probes++
-			if _, ok := ProbeResult(e); !ok || probes > ProbeHourlyLimit*ProbeAttempts || n.AgentMode != protocol.AgentModeEmbedded ||
+			if p, ok := ProbeResult(e); !ok || probes > ProbeHourlyLimit*ProbeAttempts ||
+				(n.AgentMode == protocol.AgentModeFull && (p.Method != "icmp" || probes > 1)) ||
+				(n.AgentMode == protocol.AgentModeEmbedded && p.Method != "disco") ||
 				n.ProbeMode != protocol.ProbeModeAdaptive || !n.Capabilities.CanRunActiveRTTProbe {
 				return false
 			}

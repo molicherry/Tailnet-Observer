@@ -18,6 +18,10 @@ import (
 // BatchID, sequence and snapshot). Only the SDK refreshes transport timestamps.
 // The host must supply an instance-bound dialer and an independent peer check.
 func Report(ctx context.Context, policy sdk.DialPolicyConfig, token protocol.SecretString, batch protocol.TelemetryBatch) (protocol.BatchAck, error) {
+	return reportInterval(ctx, policy, token, batch, 0)
+}
+
+func reportInterval(ctx context.Context, policy sdk.DialPolicyConfig, token protocol.SecretString, batch protocol.TelemetryBatch, seconds int) (protocol.BatchAck, error) {
 	var empty protocol.BatchAck
 	ns := protocol.NamespaceBinding{
 		ServerNodeID: policy.ExpectedServerNodeID, TailnetID: batch.Node.Binding.TailnetID,
@@ -70,13 +74,18 @@ func Report(ctx context.Context, policy sdk.DialPolicyConfig, token protocol.Sec
 		}
 		return empty, rejected
 	}
-	return uploadSnapshot(ctx, client, token, batch)
+	return uploadInterval(ctx, client, token, batch, seconds)
 }
 
 func uploadSnapshot(ctx context.Context, client *sdk.VerifiedHTTPClient, token protocol.SecretString, batch protocol.TelemetryBatch) (protocol.BatchAck, error) {
+	return uploadInterval(ctx, client, token, batch, 0)
+}
+
+func uploadInterval(ctx context.Context, client *sdk.VerifiedHTTPClient, token protocol.SecretString, batch protocol.TelemetryBatch, seconds int) (protocol.BatchAck, error) {
 	var empty protocol.BatchAck
 	up, err := sdk.NewHTTPUploader(sdk.HTTPUploaderConfig{
-		Client: client, Credentials: protocol.CredentialInput{Token: token}, UseGzip: true,
+		PrivateSampleSeconds: seconds,
+		Client:               client, Credentials: protocol.CredentialInput{Token: token}, UseGzip: true,
 	})
 	if err != nil {
 		return empty, err

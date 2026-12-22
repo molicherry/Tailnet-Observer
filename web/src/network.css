@@ -32,6 +32,22 @@
 .net-monitor { color: #487bc7 }
 .net-different { color: #bf4957 }
 .net-node, .net-edge { cursor: pointer }
+.net-node .status-pin { stroke:var(--surface,white); stroke-width:1.6; fill:#89979d }
+.net-node .status-pin.online { fill:#38b878 }
+.net-node .status-pin.expired,.net-node .status-pin.conflict { fill:#ee983c }
+.net-readings { min-width:0 }
+.net-node { text-decoration: none }
+.net-node:hover text { text-decoration: underline }
+.net-detail header, .net-local { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; padding: 17px var(--pad) }
+.net-detail header > div, .net-local > div { min-width: 0; overflow-wrap: anywhere }
+.net-detail header h2 { font-size: 21px; margin: 0 0 4px }
+.net-detail .mono, .net-peer-note { color: var(--muted); font-size: 13px }
+.net-detail .net-summary { background: var(--soft); border-top: 1px solid var(--line); padding-block: 12px }
+.net-local + .net-local { border-top: 1px solid var(--line) }
+.net-local .hint { margin-top: 4px }
+.net-peer-note { padding: 18px var(--pad); line-height: 1.6 }
+.net-other { display: flex; align-items: center; gap: 9px; max-width: 100%; color: var(--green); font-weight: 600 }
+.net-other:hover { text-decoration: underline }
 .net-edge { fill: none; outline: none }
 .net-ink { stroke: currentColor; stroke-width: 2.2 }
 .net-hit { stroke: transparent; stroke-width: 12 }

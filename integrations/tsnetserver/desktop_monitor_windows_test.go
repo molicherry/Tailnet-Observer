@@ -91,9 +91,9 @@ func TestDesktopMonitorPipeLifecycle(t *testing.T) {
 				output = blockedMonitorOutput{gate}
 			}
 			go func() {
-				respond <- monitorSession(ctx, reader, output, func(live context.Context, v windowsfull.MonitorHello, notify func(string)) error {
+				respond <- monitorSession(ctx, reader, output, func(live context.Context, v windowsfull.MonitorHello, target windowsfull.MonitorTarget, notify func(string)) error {
 					close(started)
-					if v != hello {
+					if v != hello || target != (windowsfull.MonitorTarget{}) {
 						return errors.New("wrong hello")
 					}
 					switch name {

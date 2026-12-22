@@ -83,13 +83,21 @@ func TestWindowsBuildRecordBoundToDigest(t *testing.T) {
 }
 
 func TestPreserveVersionSet(t *testing.T) {
-	for _, version := range []string{"1.104.7", "1.106.4", "1.106.6"} {
-		if !CanPreserveWindows(version) {
+	want := []string{"1.104.0", "1.104.1", "1.104.2", "1.104.4", "1.104.5", "1.104.6", "1.104.7", "1.106.0", "1.106.1", "1.106.2", "1.106.3", "1.106.4", "1.106.5", "1.106.6"}
+	got := WindowsOriginals()
+	if len(got) != len(want) {
+		t.Fatal("unexpected original version count")
+	}
+	for n, version := range want {
+		if got[n] != version || !CanPreserveWindows(version) {
 			t.Fatalf("missing %s", version)
 		}
+		if PreviousWindowsOriginal(version) != (version == "1.104.7" || version == "1.106.4" || version == "1.106.6") {
+			t.Fatal("previous operator version set changed", version)
+		}
 	}
-	for _, version := range []string{"1.104.6", "1.106.5", "1.106.6-dev", "1.106.7", "v1.106.6", "1.106.6 ", "1.106.06", ""} {
-		if CanPreserveWindows(version) {
+	for _, version := range []string{"1.102.5", "1.104.3", "1.104.8", "1.105.0", "1.106.6-dev", "1.106.7", "v1.106.6", "1.106.6 ", "1.106.06", ""} {
+		if CanPreserveWindows(version) || PreviousWindowsOriginal(version) {
 			t.Fatalf("untested %s", version)
 		}
 	}

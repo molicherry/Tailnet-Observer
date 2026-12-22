@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
 import { Activity, ArrowDownToLine, Check, ChevronRight, CircleAlert, CircleHelp, Cpu, FileCheck2,
   Fingerprint, KeyRound, LoaderCircle, Monitor, Network, RefreshCw, Server, ShieldCheck, SlidersHorizontal, Unplug } from '@lucide/vue'
 import { controlView, monitorView, responseText, summarize, type LocalAction, type MonitorAction, type Report } from './model'
@@ -17,8 +17,46 @@ const checked = computed(() => data.value ? new Date(data.value.at).toLocaleTime
 let refresh: number | undefined
 let followUp: number | undefined
 let quickChecks = 0
+let offeredSetup = false
 let current = true
 let generation = 0
+let offTray: (() => void) | undefined
+let requested = ''
+const settings = ref<HTMLDetailsElement>()
+const diagnostics = ref<HTMLElement>()
+const collection = ref<HTMLElement>()
+function navigate(page: string) {
+  const node = page === 'settings' ? settings.value : page === 'diagnostics' ? diagnostics.value : page === 'monitor' ? collection.value : undefined
+  if (node) {
+    if (node instanceof HTMLDetailsElement) node.open = true
+    node.scrollIntoView({ block: 'center' })
+    node.focus({ preventScroll: true })
+  } else {
+    window.scrollTo(0, 0)
+    if (page === 'settings' || page === 'monitor') message.value = '请先核对本机 Full 服务、驱动与登录状态。'
+  }
+}
+function trayRequest(action: unknown) {
+  if (!current || typeof action !== 'string' || pending.value ||
+      !['overview', 'settings', 'monitor', 'diagnostics', 'devices', 'connect', 'disconnect', 'login', 'logout', 'exit-choose', 'exit-clear'].includes(action)) return
+  requested = action
+  if (!document.hidden && !loading.value) void inspect()
+}
+async function dispatchTray() {
+  const action = requested
+  requested = ''
+  await nextTick()
+  if (document.hidden || !current || busy.value) return
+  if (['overview', 'settings', 'monitor', 'diagnostics'].includes(action)) return navigate(action)
+  // A command must still be available on the new view. Never turn a stale
+  // "connect" into "disconnect", even if the connection changed meanwhile.
+  if (!document.hasFocus() || !controls.value || !data.value?.controls?.actions.includes(action)) {
+    message.value = '当前状态已变化或窗口未激活，请在窗口中复核后再操作。'
+    return
+  }
+  if (action.startsWith('exit-') || action === 'logout') navigate('settings')
+  await control(action as LocalAction)
+}
 async function inspect(feedback = '') {
   if (!current || document.hidden || busy.value) return
   clearTimeout(followUp)
@@ -41,6 +79,13 @@ async function inspect(feedback = '') {
     loading.value = false
     if (current && !document.hidden) {
       if (started !== generation) void inspect()
+      else if (requested) void dispatchTray()
+      else if (!error.value && data.value?.setup === true && monitor.value?.configure && !offeredSetup) {
+        // Only the native window can submit a server address. Opening it
+        // once cannot enroll the machine or approve a collector.
+        offeredSetup = true
+        void control('monitor-configure')
+      }
       else if (monitor.value && ['starting', 'stopping'].includes(data.value?.monitor?.state ?? '')) {
         // A brief, bounded follow-up for slow process creation/teardown.
         // Never repeat a command or overlap a manual inspection.
@@ -48,12 +93,15 @@ async function inspect(feedback = '') {
           quickChecks++
           followUp = window.setTimeout(() => void inspect(), 2000)
         }
+      } else if ((data.value?.setup && !monitor.value) || data.value?.monitor?.state === 'waiting') {
+        quickChecks = 0
+        followUp = window.setTimeout(() => void inspect(), 5000)
       } else quickChecks = 0
     }
   }
 }
 async function control(action: LocalAction | MonitorAction) {
-  const c = action === 'monitor-start' || action === 'monitor-stop' ? monitor.value : controls.value
+  const c = action.startsWith('monitor-') ? monitor.value : controls.value
   const api = window.go?.main?.Desktop
   if (!current || document.hidden || busy.value || !c?.revision || !api) return
   const started = generation
@@ -86,12 +134,14 @@ function wake() {
   }
 }
 onMounted(() => {
+  offTray = window.runtime?.EventsOn?.('observer:tray', trayRequest)
   void inspect()
   refresh = window.setInterval(() => { if (!document.hidden) void inspect() }, 30000)
   document.addEventListener('visibilitychange', wake)
 })
 onBeforeUnmount(() => {
   current = false
+  offTray?.()
   clearTimeout(followUp)
   clearInterval(refresh)
   document.removeEventListener('visibilitychange', wake)
@@ -134,8 +184,14 @@ function exportReport() {
         <path d="M11 25 25 11" stroke="white" stroke-width="2.4"/>
         <circle cx="11" cy="25" r="3.5" fill="white"/><circle cx="25" cy="11" r="3.5" fill="white"/>
       </svg>
-      <b>Observer <span>Desktop</span></b>
+      <b>Tailnet <span>Observer</span></b>
     </div>
+    <nav class="quick-nav" aria-label="本机功能">
+      <button v-if="controls?.devices" :disabled="busy" @click="control('devices')"><Network/>网络设备</button>
+      <button v-if="controls?.switches.length" @click="navigate('settings')"><SlidersHorizontal/>设置</button>
+      <button v-if="monitor" @click="navigate('monitor')"><Activity/>监控</button>
+      <button @click="navigate('diagnostics')"><ShieldCheck/>诊断</button>
+    </nav>
     <span class="target"><Monitor/>本机 · {{ view.native }}</span>
   </header>
   <main>
@@ -185,7 +241,27 @@ function exportReport() {
     <p v-if="pending || message" class="notice" role="status" aria-live="polite">
       {{ pending ? '请在 Windows 本机确认操作。' : message }}
     </p>
-    <details v-if="controls && (controls.logout || controls.switches.length)" class="preferences">
+    <p v-if="data?.setup && !monitor" class="notice" role="status">安装向导 · 配置监控<br>
+      {{ view.connected ? '等待核实 Full 服务和当前登录用户。' : '请先登录并连接 Tailscale。连接成功后将打开服务器地址窗口。' }}
+    </p>
+    <section v-if="monitor" ref="collection" tabindex="-1" class="monitor" aria-label="本窗口监控采集">
+      <div aria-live="polite">
+        <h3><Activity/>监控采集<span>{{ monitor.status }}</span></h3>
+        <p>{{ monitor.info }}</p>
+        <p>最近批次回执　{{ monitor.receipt || '未确认' }}</p>
+        <p v-if="monitor.excluded">不能测量本机或监控接收端。仍在被动采集，请选择其他在线设备。</p>
+        <p v-else-if="monitor.canProbe">当前为被动采集。可选一个在线设备测量延迟和探测丢包率。</p>
+        <p v-if="monitor.probing">本轮已选择低频 ICMP 测量。回显结果可在服务端链路详情查看。</p>
+      </div>
+      <div class="inline-actions">
+        <button v-if="monitor.configure" class="enroll" :disabled="busy" @click="control('monitor-configure')"><Server/>配置监控</button>
+        <button v-if="monitor.compare" class="enroll" :disabled="busy" @click="control('monitor-compare')"><Fingerprint/>核对申请</button>
+        <button v-if="monitor.canProbe" class="enroll" :disabled="busy" @click="control('monitor-probe')"><Activity/>选择测量对端</button>
+        <button v-if="monitor.canPassive" :disabled="busy" @click="control('monitor-passive')">恢复被动采集</button>
+        <button v-if="monitor.action && monitor.label" :disabled="busy" @click="control(monitor.action)">{{ monitor.label }}</button>
+      </div>
+    </section>
+    <details v-if="controls && (controls.logout || controls.switches.length)" ref="settings" tabindex="-1" class="preferences">
       <summary><ChevronRight/><SlidersHorizontal/>本机 VPN 设置<span>需在 Windows 确认</span></summary>
       <div v-for="item in controls.switches" :key="item.label" class="preference">
         <div><b>{{ item.label }}</b><p>{{ item.info }}</p></div>
@@ -207,15 +283,7 @@ function exportReport() {
         <button class="logout" :disabled="busy" @click="control('logout')">退出账号</button>
       </div>
     </details>
-    <section v-if="monitor" class="monitor" aria-label="本窗口监控采集">
-      <div>
-        <h3><Activity/>监控采集<span>{{ monitor.status }}</span></h3>
-        <p>{{ monitor.info }}</p>
-        <p>最近批次回执　{{ monitor.receipt || '未确认' }}</p>
-      </div>
-      <button v-if="monitor.action && monitor.label" :disabled="busy" @click="control(monitor.action)">{{ monitor.label }}</button>
-    </section>
-    <div class="panels">
+    <div ref="diagnostics" class="panels" tabindex="-1">
       <section aria-labelledby="platform">
         <h3 id="platform"><Cpu/>运行环境</h3>
         <dl>
@@ -248,10 +316,10 @@ function exportReport() {
       <p>只校验程序目录中的驱动文件。缓存签名检查不代表驱动已加载。上报权限和实际到达时间请在私网 Observer 看板确认。</p>
       <p v-if="!controls">未确认本机安装归属、驱动、登录状态或当前用户权限时，桌面保持只读。不会接管其他客户端。</p>
       <p v-if="monitor">监控采集只跟踪本窗口启动的任务。隐藏到托盘后继续采集，退出程序时结束本轮采集。上报授权显示本轮最后一次核实的状态，回执时间按本机收到确认的时间显示。</p>
-      <p>右键点击 Windows 托盘中的 Observer 图标可显示或隐藏窗口。退出桌面程序不会停止系统服务。</p>
+      <p>托盘可用时关闭窗口会隐藏到托盘，采集继续运行。右键点击 Tailnet Observer 图标可检查连接、配置监控或退出桌面程序。退出将停止本窗口的采集，系统 VPN 继续运行。</p>
     </details>
     <footer>
-      <span><Server/>{{ controls ? '本机控制' : '只读检查' }} · 每 30 秒刷新</span>
+      <span><Server/>{{ controls ? '本机控制' : '只读检查' }} · 每 30 秒刷新 · 托盘可用时关闭窗口仍运行</span>
       <button @click="exportReport" :disabled="!data || busy" title="不包含设备名称、IP、凭据或原始日志"><ArrowDownToLine/>导出脱敏摘要</button>
     </footer>
   </main>

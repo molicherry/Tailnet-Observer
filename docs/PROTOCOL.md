@@ -201,21 +201,29 @@ WhoIs 不等于读取节点的请求。静态资源同样检查私网身份。We
 | `POST /api/web/v1/logout` | 立即撤销当前会话并清除 Cookie |
 | `GET /api/web/v1/snapshot` | 仅登录后读取绑定实例的最新视图，返回服务端时间、采集端和单向链路白名单字段 |
 | `GET /api/web/v1/links/{id}/history` | 登录后读取该实例到当前可见对端的单向历史，返回前再次检查会话 |
+| `GET /api/web/v1/settings` | 私网管理员读取 `report_seconds`、只读账号名列表 `readers` 和本管理员会话数 `sessions` |
+| `POST /api/web/v1/settings` | 管理员提交 `previous_seconds` 和 `report_seconds`。10、15、30 秒可选，旧值不匹配时返回 409 |
+| `POST /api/web/v1/accounts` | `action` 为 `owner`、`create`、`reset`、`delete`、`signout`。始终要求 `current_password`。除退出其他管理员会话外传 `username`，修改管理员、创建和重置另需 `new_password` |
+
+[ADR-0056](adr/0056-private-settings-and-client.md) 仅在私网设置接口接受不超过 4 KiB 的 JSON。
+登录响应 `viewer: true` 表示私网只读会话，可查看已授权的监控范围，不得审批、查看注册材料或访问管理员设置。
+与公网 `read_only` 相互独立。管理员改密或改名使其全部会话失效。重置或删除只读用户撤销该用户的会话。
+私网快照请求可附 `X-Observer-Overview: 1` 在同一次授权检查中请求 `overview`。全网投影不可用时仍能显示单来源快照。
 
 浏览器 API 要求 `X-Observer-Web: 1`，禁用跨源读取。POST 校验精确 Origin 和
 `X-CSRF-Token`。建号与登录只接受至多 2 KiB 的未压缩 JSON，字段为 `username`、`password`。
 当前单个读取节点的 Web API 每分钟至多 60 次，建号和登录共用每分钟 5 次的预算，超限返回
-429。每次只执行一次 Argon2id 计算，采用 16 字节随机盐、32 MiB、3 轮、并行度 1 和
+429。口令操作共用并发限制。登录验证执行一次 Argon2id 计算，更新口令还要为新密码生成新盐与派生值，采用 16 字节随机盐、32 MiB、3 轮、并行度 1 和
 32 字节派生值。服务端不保存明文密码。认证库绑定命名空间和读取节点。
 
 引导凭据和登录会话分别最多保留 32 个，各自绝对有效期 15 与 30 分钟。引导授权最长 10 分钟。
 服务端内存保存会话。Cookie 为 Host-only、HttpOnly、SameSite=Strict，路径为 `/`。方案 A 使用
 `observer_private_a`，方案 C 使用带 Secure 的 `__Host-observer_private_c`。不自动续期。
-前端不将令牌或节点数据写入 Web Storage。登录后的管理员可按 8.5 节决定本服务的采集器申请。
+前端只保存主题、语言和刷新周期，不将令牌或节点数据写入 Web Storage。登录后的管理员可按 8.5 节决定本服务的采集器申请。
 注册仍由已批准的机器独立完成。Web 登录不授权 Manager、Runner 或控制面操作。
 
 视图使用 `sampled_at`、`received_at`、`observed_at` 分别标注采样、首次入库和路径证据时刻。
-`fresh_until` 取采样和接收时间的较早者加 60 秒，路径还受独立 `path_until` 限制。
+`fresh_until` 取采样和接收时间的较早者，加两次已确认的采样周期（缺少确认时为 60 秒），路径还受独立 `path_until` 限制。
 `reporting_until` 为接收时刻加 90 秒。缺少采样时间或超过有效期时不返回现行路径结论。
 无注册时 `collector` 为 null，`links` 为空数组。面板不显示未绑定采集器的记录、
 原始诊断、机器凭据、原始端点或控制面数据。
@@ -259,8 +267,8 @@ Embedded 在同进程内按同一采样时刻计算事件的单调偏移，保�
 
 依据 [ADR-0018](adr/0018-history-rollups.md)，上述机器和 Web 历史接口可追加 `/7d` 或
 `/range/{start}/{end}`。后者使用规范十进制 Unix 秒，按 UTC 整点对齐，最多 365 天，
-不允许未来窗口。来源选择、角色和限速对所有时段一致。原始查询至多读取最近 4,096 帧，
-超过一天时至多 24,576 帧，包含窗口前至多 60 秒内的相邻证据。读取超时 8 秒。
+不允许未来窗口。来源选择、角色和限速对所有时段一致。原始查询至多读取最近 9,216 帧，
+超过一天时至多 64,512 帧，包含窗口前至多 60 秒内的相邻证据。读取超时 8 秒。
 自监控库版本 3 起，保留最多 7 天、全局最多 1,228,800 帧。状态及路径时间合计超过 32 KiB 的帧
 仅保留缺口。重复回执不会增加样本。完整 UTC 小时结束后再等待一份样本有效期进行汇总，
 修订号变化将使旧任务失效。每来源每小时至多 512 帧、512 个可见对端、4 MiB 输入与
@@ -285,7 +293,7 @@ R15 只接受有效期内的过期标记。R02 只计有连续证据的直连转
 
 | 字段 | 含义 |
 |---|---|
-| `server_time`、`sampled_at`、`fresh_until` | 服务端 UTC 时间、可空采样时间和截止时间，使用 8.2 节的 60 秒窗口 |
+| `server_time`、`sampled_at`、`fresh_until` | 服务端 UTC 时间、可空采样时间和截止时间，使用 8.2 节的观测窗口 |
 | `source` | 唯一采集源的稳定节点 ID。尚未注册时为空字符串，此时 `links` 为空数组且不提供 `nodes` |
 | `links[]` | 每个目标一条出向记录。`target` 为稳定 ID，`observer_server` 标识监控链路。`activity` 可为 `active`、`idle` 或 `unknown` |
 | `path`、`evidence`、`confidence` | 活跃且有有效证据时返回 `direct_ipv4`、`direct_ipv6` 或 `peer_relay`，证据为 `observed`，置信度为 `medium`。其余情况均为 `unknown` |
@@ -434,3 +442,21 @@ Adaptive Embedded 核心批次上送。目标须属于当前观测，不得指�
 没有核心帧时不能用普通客户端状态补齐。原版 Lite、Embedded 及旧服务端不会自动转为该模式。
 本机用户私有目录内的写入凭据使用 DPAPI 并绑定目录。桌面摘要不包含原始状态、节点清单和密钥。
 CLI 与开发包边界见[桌面说明](../desktop/README.md)。
+
+## 私网上报调度和质量指标
+
+依据 PRD T11、T37、T40、T67、[ADR-0056](adr/0056-private-settings-and-client.md)。私网批次回执的可选整数
+`report_seconds` 只对兼容 Lite 或 Full 的当前实时批次生效。只接受 10、15、30，初始 30。缺失、无效、补传、公网
+或 Embedded 回执不会改变计时器，也不能更改探测、VPN、目标或凭据。批次封装版本不变。
+兼容采集器只在当前实时私网批次附加可选 HTTP 头 `X-Observer-Sample-Seconds`。仅接受单一 10、15 或 30。
+私网面板返回可选 `sample_seconds`，匹配已提交快照的写入者、实例、采样时间、诊断标识和服务端接收时间 T2。
+重复回执不能修改之前的周期。该短期记录不属于批次、业务事件或凭据，也不向公网备用通道传送。
+最新快照与路径的有效期为两次已确认采样周期，缺少确认时沿用 60 秒。失联阈值独立保持 90 秒。
+有向原始查询限制为单日 9,216 帧或一周 64,512 帧，较短周期可能提前达到原有全局留存上限。
+
+拓扑按来源和方向给出可选 `quality.traffic` 与 `quality.probes`。前者只使用同一核心最后一对连续有效快照，
+以十进制字符串传输加密收发字节、包数。后者取最近一小时，详情在所选时段独立计算 `probe_stats`。
+同一来源和方法最多取最近 256 条并标记 `limited`。按 `timed_out / sent × 100` 计算 `loss_percent`，
+`sent = received + timed_out`。未发送、不可用、取消计入 `excluded`。分母为零时比例为 null，完全没有样本时不返回统计。
+成功回显按实测路径使用最近秩法计算 P50/P95/P99 毫秒，Full ICMP 的路径始终为未知。不得用未配对的字节差替代业务丢包。
+每组 `jitter_ms` 按观测时间计算相邻有效 RTT 的平均绝对差，少于两次回应为 `null`，相邻值相等可实测为零。旧响应可无此字段。

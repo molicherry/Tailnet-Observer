@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/molicherry/Tailnet-Observer/internal/ingest"
+	"github.com/molicherry/Tailnet-Observer/internal/windowsfull"
 	"golang.org/x/sys/windows"
 )
 
@@ -178,7 +179,16 @@ func wizardResult(t transaction, err error) string {
 	case errors.Is(err, errPrivate):
 		return "恢复目录或文件权限不符合要求。请使用配套安装程序并保留现有权限和恢复记录。"
 	case errors.Is(err, errStore) || errors.Is(err, errBackup):
-		return "无法确认原版状态格式、保护策略或备份。请检查恢复状态，不要复制或强制转换原版状态。"
+		stage := "请先核对独立恢复程序中的迁移记录。"
+		if t.ID == "" {
+			stage = "本次操作未进入停服阶段。"
+		} else if t.Phase == restored {
+			stage = "现有记录显示已恢复原版。请核对业务后再决定是否重试。"
+		}
+		if errors.Is(err, errBackup) {
+			return stage + "\n\n未能写入或验证受保护的备份。请检查磁盘空间和恢复目录，保留文件及原有权限。"
+		}
+		return stage + "\n\n" + windowsfull.StateGuidance(err)
 	case errors.Is(err, errExpired):
 		return "试用已到期，或检测到重启或时间变化。请在独立控制台核对恢复记录和原版连接。"
 	case errors.Is(err, errIdentity):

@@ -11,6 +11,7 @@ import (
 	"debug/buildinfo"
 	"debug/pe"
 	_ "embed"
+	"encoding/hex"
 	"errors"
 	"flag"
 	"fmt"
@@ -40,6 +41,8 @@ var (
 
 type options struct {
 	name, installer, migration string
+	previous, stable           string
+	signed                     string
 	keys                       winsetup.Keys
 	readOnly                   bool
 }
@@ -48,9 +51,12 @@ func main() {
 	var o options
 	var outer, clean, trial string
 	flag.StringVar(&o.name, "out", "", "new output directory under build")
+	flag.StringVar(&o.signed, "pack-signed", "", "produce a single installer from an independently signed setup directory")
 	flag.BoolVar(&o.readOnly, "preview", false, "build only the non-elevated read-only compatibility viewer")
 	flag.StringVar(&o.installer, "msi", "", "verified clean MSI directory")
 	flag.StringVar(&o.migration, "migration", "", "independently signed preserve and recovery pair")
+	flag.StringVar(&o.previous, "previous-migration", "", "optional prior signed pair with the identical daemon, for on-device reuse only")
+	flag.StringVar(&o.stable, "stable-migration", "", "optional signed 14-release pair predating measured revisions, for on-device reuse only")
 	flag.StringVar(&outer, "setup-pub", "", "separate setup signing public PEM")
 	flag.StringVar(&clean, "msi-pub", "", "clean MSI public PEM")
 	flag.StringVar(&trial, "migration-pub", "", "same-device migration public PEM")
@@ -80,6 +86,15 @@ func (o options) valid() bool {
 	if !regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$").MatchString(o.name) || !filepath.IsLocal(o.name) {
 		return false
 	}
+	if o.signed != "" {
+		key, err := hex.DecodeString(o.keys.Setup)
+		return !o.readOnly && o.installer == "" && o.migration == "" && o.previous == "" && o.stable == "" &&
+			o.keys.Installer == "" && o.keys.Migration == "" && err == nil && len(key) == 32 &&
+			hex.EncodeToString(key) == o.keys.Setup && strings.Trim(o.keys.Setup, "0") != ""
+	}
+	if (o.previous != "" || o.stable != "") && o.migration == "" {
+		return false
+	}
 	if o.readOnly {
 		return o.keys == (winsetup.Keys{}) && o.migration == "" && o.installer == ""
 	}
@@ -87,6 +102,9 @@ func (o options) valid() bool {
 }
 
 func (o options) materialize(ctx context.Context, work string) (string, error) {
+	if o.signed != "" {
+		return "", release.ErrInvalid
+	}
 	if o.readOnly {
 		return preview, nil
 	}
@@ -115,7 +133,79 @@ func (o options) materialize(ctx context.Context, work string) (string, error) {
 	if err := winsetup.CheckPayload(ctx, base, o.keys); err != nil {
 		return "", err
 	}
+	if o.installer != "" && o.migration != "" {
+		if err := embedDesktop(ctx, work); err != nil {
+			return "", err
+		}
+	}
+	for _, v := range []struct{ path, prefix string }{{o.previous, "Previous"}, {o.stable, "Stable"}} {
+		if v.path != "" {
+			if err := o.pinPrevious(ctx, base, v.path, v.prefix); err != nil {
+				return "", err
+			}
+		}
+	}
 	return strings.NewReplacer("SETUP_KEY", o.keys.Setup, "INSTALLER_KEY", o.keys.Installer, "MIGRATION_KEY", o.keys.Migration).Replace(launcher), nil
+}
+
+// Embed only the prior paired manifests and signatures. Do not distribute
+// the old executables or install one in place of the current build.
+func (o options) pinPrevious(ctx context.Context, base, source, prefix string) (err error) {
+	path, err := filepath.Abs(source)
+	if err != nil || windowsfull.TrialLocation(ctx, path, true) != "present" {
+		return release.ErrInvalid
+	}
+	key, err := hex.DecodeString(o.keys.Migration)
+	if err != nil {
+		return release.ErrInvalid
+	}
+	var lock windowsfull.TrialLock
+	defer func() { err = errors.Join(err, lock.Close()) }()
+	p := windowsfull.TrialPaths{FullDir: filepath.Join(path, "Full")}
+	recovery := filepath.Join(path, "Recovery")
+	verify := lock.VerifyPreviousWizard
+	if prefix == "Stable" {
+		verify = lock.VerifyStableWizard
+	} else if prefix != "Previous" {
+		return release.ErrInvalid
+	}
+	if err := verify(ctx, recovery, key); err != nil {
+		return release.ErrInvalid
+	}
+	_, priorDaemon, err := lock.VerifyPreservedTrial(ctx, p, key)
+	if err != nil {
+		return release.ErrInvalid
+	}
+	var current windowsfull.TrialLock
+	defer func() { err = errors.Join(err, current.Close()) }()
+	_, daemon, err := current.VerifyPreservedTrial(ctx, windowsfull.TrialPaths{FullDir: filepath.Join(base, "Full")}, key)
+	if err != nil || priorDaemon == "" || priorDaemon != daemon || !windowsfull.ApprovedPreparedPair(ctx, p.FullDir, recovery) {
+		return release.ErrInvalid
+	}
+	if err := pinManifest(ctx, p.FullDir, filepath.Join(base, prefix+"Full")); err != nil {
+		return err
+	}
+	return pinManifest(ctx, recovery, filepath.Join(base, prefix+"Recovery"))
+}
+
+// Source files are held open by the corresponding verified TrialLock.
+func pinManifest(ctx context.Context, source, dest string) error {
+	if err := os.Mkdir(dest, 0700); err != nil {
+		return err
+	}
+	for _, name := range []string{release.Manifest, release.Signature} {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		b, err := os.ReadFile(filepath.Join(source, name))
+		if err != nil || len(b) > 4096 {
+			return release.ErrInvalid
+		}
+		if err := os.WriteFile(filepath.Join(dest, name), b, 0600); err != nil {
+			return err
+		}
+	}
+	return ctx.Err()
 }
 
 const manifest = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -182,8 +272,10 @@ func checkLauncher(path, level string) (err error) {
 		return err
 	}
 	defer func() { err = errors.Join(err, windows.FreeLibrary(module)) }()
-	if _, err := windows.FindResource(module, windows.ResourceID(101), windows.RT_DIALOG); err != nil {
-		return release.ErrInvalid
+	for _, id := range []uint16{101, 102} {
+		if _, err := windows.FindResource(module, windows.ResourceID(id), windows.RT_DIALOG); err != nil {
+			return release.ErrInvalid
+		}
 	}
 	return nil
 }
@@ -210,11 +302,21 @@ func build(parent context.Context, o options) (err error) {
 	defer func() { err = errors.Join(err, os.RemoveAll(work)) }()
 	ctx, cancel := context.WithTimeout(parent, 15*time.Minute)
 	defer cancel()
+	if o.signed != "" {
+		stage := filepath.Join(work, "packed")
+		if err := o.pack(ctx, stage); err != nil {
+			return err
+		}
+		if _, err := os.Lstat(out); !errors.Is(err, os.ErrNotExist) {
+			return release.ErrInvalid
+		}
+		return os.Rename(stage, out)
+	}
 	src, err := o.materialize(ctx, work)
 	if err != nil {
 		return err
 	}
-	name, level, target := windowsfull.SetupName, "requireAdministrator", release.WindowsSetup
+	name, level, target := windowsfull.SetupName, "asInvoker", release.WindowsSetup
 	if o.readOnly {
 		name, level, target = "Observer-Preview-x64.exe", "asInvoker", release.WindowsPreview
 	}
@@ -240,12 +342,22 @@ func build(parent context.Context, o options) (err error) {
 	var notes strings.Builder
 	fmt.Fprintf(&notes, "Tailnet Observer %s %s\nWindows Full %s\nSource %s\nExecution %s\n", name, target, release.WindowsCoreBase, release.WindowsRevision, level)
 	if !o.readOnly {
+		notes.WriteString(release.SingleSetupRecord + "\n")
 		// Recheck the sources staged for embedding after the compiler exits.
 		base := filepath.Join(work, "payload")
 		if err := winsetup.CheckPayload(ctx, base, o.keys); err != nil {
 			return err
 		}
-		for _, part := range []string{"Clean", "Full", "Recovery"} {
+		notes.WriteString("Elevation: pinned setup via runas. Enrollment: interactive desktop user only.\n")
+		if o.installer != "" && o.migration != "" {
+			if err := desktopRecord(ctx, work, &notes); err != nil {
+				return err
+			}
+		}
+		for _, part := range []string{"Clean", "Full", "Recovery", "PreviousFull", "PreviousRecovery", "StableFull", "StableRecovery"} {
+			if strings.HasPrefix(part, "Previous") && o.previous == "" || strings.HasPrefix(part, "Stable") && o.stable == "" {
+				continue
+			}
 			if part == "Clean" && o.installer == "" || part != "Clean" && o.migration == "" {
 				continue
 			}
@@ -260,8 +372,11 @@ func build(parent context.Context, o options) (err error) {
 	if err := os.WriteFile(filepath.Join(stage, "BUILD.txt"), []byte(notes.String()), 0600); err != nil {
 		return err
 	}
-	var sys bytes.Buffer
+	var sys, winio bytes.Buffer
 	if err := pinned.Run(ctx, ".", nil, nil, &sys, "go", "list", "-mod=readonly", "-m", "-f", "{{.Dir}}", "golang.org/x/sys"); err != nil {
+		return err
+	}
+	if err := pinned.Run(ctx, ".", nil, nil, &winio, "go", "list", "-mod=readonly", "-m", "-f", "{{.Dir}}", "github.com/tailscale/go-winio"); err != nil {
 		return err
 	}
 	for dest, path := range map[string]string{"Go-LICENSE.txt": runtime.GOROOT(), "Sys-LICENSE.txt": strings.TrimSpace(sys.String())} {
@@ -271,6 +386,18 @@ func build(parent context.Context, o options) (err error) {
 		data, err := os.ReadFile(filepath.Join(path, "LICENSE"))
 		if err != nil || len(data) == 0 {
 			return release.ErrInvalid
+		}
+		if dest == "Sys-LICENSE.txt" {
+			dir := strings.TrimSpace(winio.String())
+			if !filepath.IsAbs(dir) {
+				return release.ErrInvalid
+			}
+			notice, err := os.ReadFile(filepath.Join(dir, "LICENSE"))
+			if err != nil || len(notice) == 0 {
+				return release.ErrInvalid
+			}
+			data = append(data, "\n\ngithub.com/tailscale/go-winio\n"...)
+			data = append(data, notice...)
 		}
 		if err := os.WriteFile(filepath.Join(stage, dest), data, 0600); err != nil {
 			return err

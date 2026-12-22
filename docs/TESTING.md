@@ -1,5 +1,11 @@
 # TESTING.md — 测试策略、性能基准与发布准入规范
 
+## 统一客户端、私网设置和拓扑
+
+参阅[统一客户端与通信质量回归](../test/phase3/UNIFIED-2026-12-22.md)。
+按 [ADR-0056](adr/0056-private-settings-and-client.md) 分别核对全新安装、迁移、打开已有客户端、
+私网权限、目标与实际周期、连续流量计数和有效测量分母。保留隔离验证与真实部署的验收边界。
+
 ## Phase 3A Linux Full 定向回归
 
 依 [ADR-0021](adr/0021-linux-full-telemetry.md) 和 [验证方案](PHASE3A-FULL.md)，分别执行根模块、
@@ -8,6 +14,19 @@
 使用[慢链路分包传输](PHASE3A-FULL.md#慢链路分包传输)时，构建命令增加 `-transfer-dir NAME`，
 集成测试命令末尾增加 `-args -full-transfer-dir NAME`。它会验证同一目录中整包的内容、每卷的
 长度和原始字节区间、摘要清单及多余文件。省略参数只检查默认整包。
+该测试同时核对 [首次安装脚本](../deploy/full/setup.sh) 与归档条目、权限和清单顺序。按 T18、T19、
+T22、T30、T42、AT12 验证安装时，只在可丢弃的全新 Linux amd64 客机运行 `prepare`。
+先证明默认检查不写入。分别测试已有原版状态、覆盖目录、校验不符、路径链接与参数错误。
+全新准备应仅复制清单内文件，保持两个服务未运行、未设自启。独立启动核心后再次尝试准备，
+必须保留已有进程和状态。未登录测试仅证明能到达登录前状态，真实入网、迁移和入库需要分别验收。
+本次[首次安装记录](../test/phase3a/SETUP-2026-12-21.md)保留了非特权对照启动失败的原因、
+修正后的进程权限检查、空配置保护和两轮核心启停结果。
+
+按 [ADR-0057](adr/0057-linux-observer-client.md) 在带 GTK 3、PyGObject 的隔离 Linux 显示会话中，
+用普通用户执行 `python3 -I -B test/phase3a/gtk_client_test.py`。该测试以临时用户目录验证托盘启动开关、
+同名文件冲突、设备列表、测量选择、权限和取消行为。它使用合成数据替换动作派发，不请求提权或访问真实 VPN。
+从安装目录另测普通用户 `tailnet-observer status` 与实际核心的对接。窗口、系统托盘和无桌面入口分别验收。
+
 在 `integrations/tsnetserver` 下运行
 `go test -race -mod=readonly -tags=ts_omit_logtail -run '^TestCollectorJoinAndPinnedReadback$' .`，
 用内存网络和临时 SQLite 检查首次授权、过期基线、业务与监控分账、重传和撤销后读取。
@@ -314,9 +333,12 @@ if ($LASTEXITCODE) { throw 'Windows same-device clock verification failed.' }
 
 对应 T22、T28、T40、T42、G04、AT11、AT12。按 [ADR-0048](adr/0048-windows-preserve-identity.md)、
 [ADR-0049](adr/0049-windows-full-1066-setup.md)和[本轮记录](../test/phase3c/SETUP-2026-12-21.md)，
-在 Windows x64 上使用 Go 1.27.4 和可运行竞态检查的本机编译器。归档来自固定版本的
+按 [ADR-0052](adr/0052-windows-prepared-retry.md) 扩展参考版本。在 Windows x64 上使用 Go 1.27.4 和可运行竞态检查的本机编译器。归档来自固定版本的
 `go mod download -json` 返回值 `Zip`。使用临时模块缓存取得参考版，不将参考版新增到产品依赖。
 将 `$stockZip`、`$previousZip`、`$fullZip` 分别设为 1.104.7、1.106.4 和 1.106.6 的归档绝对路径。
+将 `$referenceCache` 设为测试模块缓存的绝对路径。在独立临时模块中将 `GOMODCACHE` 指向此目录，使用启用
+校验库的 `go mod download -json tailscale.com@v版本号` 获取
+[测试列表](../scripts/build-windows-full/state_roundtrip_windows_test.go)中的另外 11 份归档，再恢复产品的模块缓存。
 
 先运行 `go test -count=1 -run '^TestWinObservation$' ./cmd/observer-migrate`。
 候选的版本字符串和 `observer/full` 快照必须同时对应本次 Windows 构建。正例需在读取快照前后
@@ -324,11 +346,11 @@ if ($LASTEXITCODE) { throw 'Windows same-device clock verification failed.' }
 接收端兼容旧批次的测试不能替代这个检查。参见[实测记录](../test/phase3c/SETUP-2026-12-21.md#同机试用的快照版本检查)。
 
 ```powershell
-go test -mod=readonly -count=1 -timeout=23m '-tags=integration,observer_state_roundtrip' -run '^TestWindowsStateRoundTrip$' -v ./scripts/build-windows-full -args "-stock-zip=$stockZip" "-previous-zip=$previousZip" "-full-zip=$fullZip" -provider-race
+go test -mod=readonly -count=1 -timeout=28m '-tags=integration,observer_state_roundtrip' -run '^TestWindowsStateRoundTrip$' -v ./scripts/build-windows-full -args "-stock-zip=$stockZip" "-previous-zip=$previousZip" "-full-zip=$fullZip" "-reference-cache=$referenceCache" -provider-race
 if ($LASTEXITCODE) { throw 'Cross-version state checks failed.' }
 ```
 
-该用例校验三份归档的实际内容，分别以 1.104.7、1.106.4、1.106.6 为原版，先对照上游存储，再用独立进程执行
+该用例校验 14 份归档的实际内容。缺少版本、重复或未通过内容核对均失败。先对照上游存储，再用独立进程执行
 原版写入、恢复程序建立交接记录、补丁版存储更新、恢复程序核对并退回原版、原版读写和新版复读。
 运行时不需要实际 VPN 或登录凭据。`-provider-race` 另测原子替换、并发写入、写入者互斥及中断。
 不得把真实状态放入测试目录。`observer_state_bridge` 只用于该命令临时编译的测试进程。
@@ -350,7 +372,7 @@ if ($LASTEXITCODE) { throw 'Cross-version state checks failed.' }
 `$trialRoot` 为无签名同机候选根目录绝对路径，候选不能使用重新登录模式。所有输入均保持不变。
 
 ```powershell
-go test -race -count=1 -mod=readonly ./internal/winsetup ./internal/windowsfull ./internal/release ./scripts/build-windows-setup
+go test -race -count=1 -mod=readonly ./internal/winsetup ./internal/windowsfull/... ./internal/release ./scripts/build-windows-setup
 if ($LASTEXITCODE) { throw 'Launcher checks failed.' }
 go test -race -count=1 -timeout=4m -mod=readonly '-tags=observer_migration,integration,migrationlab' ./cmd/observer-migrate
 if ($LASTEXITCODE) { throw 'Migration and recovery failed.' }
@@ -362,7 +384,8 @@ if ($LASTEXITCODE) { throw 'Offline x64 assembly failed.' }
 
 单元测试用合成状态、替身文件和临时目录核对权限不足、目标冲突、移交中断、旧弹窗、恢复中再次打开及拒绝确认。
 `TestSetupOffline` 只在临时副本签署内层，创建外层公钥后立即清除对应私钥。核对三种内层的验签、
-图形入口的管理员权限声明、外层缺签以及逐个改动文件均被拒绝。用例不会启动安装程序或更改系统服务。
+图形入口的 `asInvoker` 声明、外层缺签以及逐个改动文件均被拒绝。正式安装阶段由已验签入口请求 UAC，
+配对由原登录用户完成。用例不会启动安装程序或更改系统服务。
 只读预检用 `asInvoker`，执行 `--check` 时只输出版本和判定信息。禁止将隔离验签结果作为真实部署凭证。
 数据兼容性测试核对新旧批次逐条出队、跨版本采样缺口以及 Linux 对 Windows 新提交的拒绝。
 `TestWindowsUpgradePrivateHistory` 在两种私网配置下分别提交两份旧版和两份新版样本，再重发旧版最后一批。
@@ -379,19 +402,124 @@ go test -race -count=1 -mod=readonly '-tags=integration,observer_setup_ui' -run 
 if ($LASTEXITCODE) { throw 'Windows setup dialog check failed.' }
 ```
 
-对包含两种安装方式的私有交付包，再用独立来源的公钥和已签名组件复核。`$delivery` 是完整解压目录，
-`$clean` 是已签名的 MSI 目录，`$pair` 是含签名 Full、Recovery 的目录。三个 `*Pub` 为各自的公钥
-PEM 文件。六个路径均为绝对路径。保持原输入只读，使用同一版源码、Go 1.27.4 和资源编译器。
+按 [ADR-0052](adr/0052-windows-prepared-retry.md)，额外检查只有锁与心跳时的复用、缺少记录而有备份时的拒绝、
+来源不明或权限不足、无人值守关闭或查询失败及没有明确操作许可时零部署、零停服。
+在实际对话框模板中，选中不适用的方式应清除原有可执行选择。预览不能调用原版偏好和恢复程序。
+
+### 复核 Windows Full 桌面接入
+
+按 [ADR-0055](adr/0055-windows-full-enrollment.md) 复核 T22、T28、T40、T56、T67 和 AT24。
+在 Windows x64 上先按[桌面构建说明](../desktop/README.md#从固定源码构建)准备前端，再从根目录运行以下命令。
+分模块使用各自要求的 Go 版本。验证正式安装包时还需使用发行构建固定的 Windows 模块版本。
 
 ```powershell
-go test -race -v -mod=readonly -count=1 -timeout=10m '-tags=integration,observer_setup_release' -run '^TestSetupRelease$' ./scripts/build-windows-setup -args "-delivery=$delivery" "-delivery-pub=$setupPub" "-signed-msi=$clean" "-signed-msi-pub=$cleanPub" "-signed-pair=$pair" "-signed-pair-pub=$pairPub"
+go test -race -count=1 ./internal/windowsfull ./internal/winsetup
+if ($LASTEXITCODE) { throw 'Windows installation checks failed.' }
+go -C desktop test -race -count=1 -mod=readonly '-tags=desktop,production,ts_omit_logtail,integration,observer_setup_ui' .
+if ($LASTEXITCODE) { throw 'Desktop checks failed.' }
+go -C integrations/tsnetserver test -race -count=1 -mod=readonly '-tags=ts_omit_logtail,observer_windows_full' -run '^TestDesktop|^TestCollectorJoinAndPinnedReadback$' .
+if ($LASTEXITCODE) { throw 'Enrollment checks failed.' }
+```
+
+1. 用已核对的安装程序资源覆盖全新安装、已确认迁移和已运行的 Full。「配置监控」与「迁移与恢复」
+   应为不同操作，默认跳过监控。临时目录验证快捷方式和签名文件冲突。未确认试用不能暴露采集入口。
+2. 用隐藏原生窗口和桌面浏览器测试检查地址、HTTPS 私网绑定、取消、托盘、申请核对与退出。
+   不把服务器地址、完整标识、凭据或原始错误传给 WebView 或诊断导出。
+3. [首报测试](../integrations/tsnetserver/desktop_chain_windows_test.go)使用内存网络、真实私网 HTTP 处理器、
+   当前用户临时配置和临时数据库。首次申请待审批后中断一次匿名验证，确认不发送令牌、不创建采集队列。
+   服务端独立批准后核对自动启动一次、首批回执、读取端可见实际方向及撤销后的拒绝。节点和核心读数为合成输入。
+4. 另在真实安装环境核对 UAC 前后账号、真实服务、本机接口、批准后最近上报和停止后的连接。
+   仅运行成品诊断、模拟恢复或通过合成注册不能计作这项实测。
+5. 按 [ADR-0050](adr/0050-private-network-topology.md) 在私网面板检查全网节点详情、仅对端、同名多来源、
+   返回后保留视图、键盘筛选、拖动与过期链接。核对 Windows Full 的地址文件、可选文本和命令行切换。
+
+### 复核 Windows 诊断窗口
+
+依据 [ADR-0053](adr/0053-windows-setup-diagnostics.md) 和 [PRD](../PRD.md) T28、T40、T56。
+在 Windows x64 使用同一个安装程序。以下操作仅用于构建和发行复核，无须向客户提供测试程序或脚本。
+将 `$customerExe` 设为单文件安装包的绝对路径。只加载已核对来源的本机资源，禁止在日常测试机上实际迁移。
+
+```powershell
+go test -race -count=1 -mod=readonly ./internal/migrationcheck ./internal/release ./cmd/observer-verify ./internal/windowsfull ./internal/winsetup ./scripts/build-windows-setup
+if ($LASTEXITCODE) { throw 'Windows setup checks failed.' }
+go test -race -count=3 -mod=readonly '-tags=integration,observer_setup_ui' -run '^Test(SetupDialogResource|DiagnosticResource)$' ./internal/winsetup -args "-setup-resource=$customerExe"
+if ($LASTEXITCODE) { throw 'Integrated diagnostics check failed.' }
+```
+
+用模拟本机接口检查两次身份、偏好及网卡读数，分别覆盖缺失、变更和多个项目同时失败。
+用额外修订号 `1.106.6-1` 核对文件与运行版本分离。仅对 [ADR-0054](adr/0054-windows-stock-revision.md)
+规定的精确样本放行。针对已核实来源和签名、从 x64 MSI 提取的原版服务，用其绝对路径 `$stockService` 复核。
+测试只读取临时副本和模拟接口，不能执行该服务。需覆盖错误文件摘要、不同版本段、两次读数不一致和没有文件证据。
+
+```powershell
+go test -race -mod=readonly -count=1 '-tags=integration,observer_stock_revision' -run '^TestOfficialStockImage$' ./internal/winsetup -args "-stock-image=$stockService"
+if ($LASTEXITCODE) { throw 'Stock image check failed.' }
+```
+
+失败记录不能因重查成功而消失。核对三页按钮、预览隔离、重新检查、连续点击、取消和关闭中的读取。
+安装方式页必须再经原生模态窗口过程验证，保留初始化期间的嵌套控件通知。覆盖从欢迎页进入和从诊断返回，
+分别使用全新安装、迁移、仅有准备组件及已有记录四种环境。选择前不得有已选单选框，直接触发「下一步」
+不能离开选择页。明确选择后才能进入核对页，取消不能执行任何安装或恢复动作。
+测试在自身隐藏窗口中拦截复制消息，检查选区精确覆盖当前脱敏文本，禁止读取或写入用户剪贴板。
+确认单个 EXE 可以在没有配套目录的情况下独立验证。截断、改动任一文件、额外条目、错误架构及错误公钥均应拒绝。
+脚本参见[发布方封装步骤](../deploy/full/WINDOWS-MIGRATION.md#构建和核对安装入口)。
+
+对包含两种安装方式的私有交付包，再用独立来源的公钥和已签名组件复核。`$delivery` 是发布方保留的七文件目录，
+`$clean` 是已签名的 MSI 目录，`$pair` 是含签名 Full、Recovery 的目录。三个 `*Pub` 为各自的公钥
+PEM 文件。所有输入均为绝对路径。保持原输入只读，使用同一版源码、Go 1.27.4 和资源编译器。
+发行时使用了 `-previous-migration` 的安装包须在下一条命令的 `-args` 后同步追加
+`"-previous-migration=$prior"`，其中 `$prior` 是原先已签名配套目录的绝对路径。
+使用了 `-stable-migration` 时还应追加 `"-stable-migration=$stable"`，指向后续 14 版本已签名配套目录。
+
+```powershell
+go test -race -v -mod=readonly -count=1 -timeout=10m '-tags=integration,observer_setup_release' -run '^TestSetupRelease$' ./scripts/build-windows-setup -args "-delivery=$delivery" "-customer-setup=$customerExe" "-delivery-pub=$setupPub" "-signed-msi=$clean" "-signed-msi-pub=$cleanPub" "-signed-pair=$pair" "-signed-pair-pub=$pairPub"
 if ($LASTEXITCODE) { throw 'Signed installation package did not match its inputs.' }
 ```
 
 [交付复核](../scripts/build-windows-setup/release_windows_test.go)用运行时检查锁定并验证实际入口，
-核对 x64 图形子系统及管理员权限声明。再从内层重新构建无外层签名的副本，比对完整文件摘要清单与发布清单，
-完成后移除本次重建结果。另在临时副本逐一改动七个文件，使用包外 `observer-verify` 检查每次均被拒绝。
+核对 x64 图形子系统和 `asInvoker` 声明。从独立验签目录重新封装，比对客户文件完整摘要及单文件自检结果。
+再从内层重新构建无外层签名的副本，比对完整文件摘要清单与发布清单，
+完成后移除本次重建结果。逐项核对签名入口中内嵌的桌面文件，在临时目录使用向导的复制与校验逻辑，
+确认重复复制失败、原件不变，采集程序单字节变化后拒绝复用。普通测试另检查已有残缺目录不会被合并。
+另在临时副本逐一改动七个文件，使用包外 `observer-verify` 检查每次均被拒绝。
 使用错误架构、错误目标、其他角色的公钥、额外文件或缺少签名时也必须失败。不得执行安装程序。
+
+携带两批旧清单时另做三套配对复核。使用独立取得的迁移公钥十六进制 `$authority` 和三批签名目录
+`$prior`、`$stable`、`$pair`，分别对应首批、扩充到 14 个基础版本的后续批次和本批。
+测试应拒绝旧恢复程序开始新部署、旧程序使用仅新版支持的原版以及更改签名。Full 清单不同时，
+交叉组合不能通过原配验证。已有事务仍须使用已核验的原配恢复程序。
+
+```powershell
+go test -race -count=1 -mod=readonly '-tags=integration,observer_setup_pairs' -run '^Test(PriorOperator|SignedPairs|DiagnosticSignedPairs|PreparedGenerationCompatibility)$' ./internal/winsetup -args "-previous-pair=$prior" "-stable-pair=$stable" "-current-pair=$pair" "-migration-public=$authority"
+if ($LASTEXITCODE) { throw 'Recovery pairing check failed.' }
+```
+
+### Windows Server 已确认迁移后的安装包复核
+
+[隔离复核](../internal/winsetup/server_review_integration_windows_test.go)依据 [ADR-0054](adr/0054-windows-stock-revision.md)
+和 [PRD](../PRD.md) T28、T40、T56、AT12。仅限获准复核的 x64 主机。客户仅领取单个安装包。
+不要把测试程序放入客户交付目录，也不要用已确认的事务测试真实切换。
+
+- 使用固定工具链及标签 `integration,observer_setup_serverlab,observer_setup_ui,observer_stock_revision`，
+  通过 `go test -c` 构建 `./internal/winsetup` 的测试程序。分别用 `-ldflags` 的 `-X` 为该包的
+  `labSetupKey`、`labMigrationKey`、`labImageDigest`、`labManifestDigest`、`labArchiveDigest`
+  指定独立取得的入口公钥、迁移公钥、最终 EXE 摘要、安装入口发行清单摘要和完整 ZIP 摘要，均为小写十六进制。
+- 在独立目录准备 ZIP。仅含 `Client/Observer-Setup-x64.exe`、`Sample/Service` 原版样本、完整签名的
+  `Recovery` 以及 `Full`、`PreviousFull`、`PreviousRecovery` 下的发行清单与签名。核对 16 项清单后按
+  8 MiB 顺序分卷，整包上限仍为 160 MiB。设置 `$sha` 为完整 ZIP 的 SHA-256，`$prefix` 为 `observer-check-<批次>-<安装入口发行清单摘要前十位>`。
+  分卷后缀从 `.part00` 递增。测试程序名为 `$prefix.test.exe`，放在分卷旁。只传公开样本和验签材料，禁止传输真实状态、账号或密钥。
+- 使用下列命令在构建机预演。离线模式从已签名目录复制旧组件，不启动安装程序。正式复核前逐件核对传输文件的类型、大小和摘要。
+
+```powershell
+& $program '-test.timeout=80s' '-test.v' '-test.run=^TestServerSetupReview$' '-host-lab' $prefix '-archive-sha256' $sha '-offline-source' $prior
+if ($LASTEXITCODE) { throw 'Windows fixture review failed.' }
+```
+
+仅当服务器已确认保留首批 Full、恢复服务运行且有管理员权限时，可在其专用临时环境省略最后两个参数
+`'-offline-source' $prior`。服务查询只申请读取权限。实际安装器只打开诊断，核对 `FULL`、`REC03` 和
+`KIT01`、`KIT02` 后退出，不复制日志、不点安装或恢复。另在临时目录核对原版签名、模拟两次接口读取、
+重放仅有准备组件的分支、核验新恢复目录和拒绝重复写入。新旧路径切换用模拟服务，锁使用真实 Windows 文件句柄。
+核对原 Full 主进程、子进程、恢复进程及事务分流不变，确认工作目录已清理。按批准范围单独移除传输副本。
 
 ### Windows 回退结果的复核
 

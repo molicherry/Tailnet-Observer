@@ -1,5 +1,5 @@
 // Command observer-migrate switches a supported Linux host from the original
-// system service to an independently enrolled Full core. Standard Windows
+// system service to a Full core in an isolated state directory. Standard Windows
 // builds only inventory the source. The dedicated trial build registers an
 // explicit local entry point. No SDK, collector or server can invoke it.
 package main
@@ -27,20 +27,21 @@ var errWizardExplained = errors.New("migration outcome displayed by the local op
 var windowsTrialEntry func([]string, io.Writer) error
 
 const usage = `observer-migrate (Linux amd64, local administrator only)
-  check-original  (read-only, before staging)
-  plan
-  begin --recovery-console --baseline-verified --relogin
+  check-original [--preserve]  (read-only, before staging)
+  plan [--preserve]
+  begin --recovery-console --baseline-verified (--preserve | --relogin)
   status
-  verify RUN_ID EXPECTED_NEW_NODE_ID
+  verify RUN_ID (--same-node | EXPECTED_NEW_NODE_ID)
   confirm RUN_ID --business-verified
   rollback RUN_ID --recovery-console
   watch  (systemd timer)
-The original identity is retained only for rollback. Use a separate console.
+Use a separate console. With --preserve, never initiate a fresh login.
 Never pass login URLs, keys or tokens. See MIGRATION.md before beginning.`
 
 type command struct {
 	action, id, expected string
 	preserve             bool
+	sameNode             bool
 	// Only the interactive operator binds a choice to its displayed record.
 	// The independent service may have already changed it during a prompt.
 	prior *transaction
@@ -54,10 +55,14 @@ func parse(args []string) (command, bool) {
 	}
 	cmd := command{action: args[0]}
 	switch cmd.action {
-	case "check-original", "plan", "status", "watch":
+	case "check-original", "plan":
+		cmd.preserve = len(args) == 2 && args[1] == "--preserve"
+		return cmd, len(args) == 1 || cmd.preserve
+	case "status", "watch":
 		return cmd, len(args) == 1
 	case "begin":
-		return cmd, len(args) == 4 && args[1] == "--recovery-console" && args[2] == "--baseline-verified" && args[3] == "--relogin"
+		cmd.preserve = len(args) == 4 && args[3] == "--preserve"
+		return cmd, len(args) == 4 && args[1] == "--recovery-console" && args[2] == "--baseline-verified" && (cmd.preserve || args[3] == "--relogin")
 	case "verify", "confirm", "rollback":
 		if len(args) != 3 || !runID.MatchString(args[1]) {
 			return command{}, false
@@ -65,6 +70,10 @@ func parse(args []string) (command, bool) {
 		cmd.id = args[1]
 		switch cmd.action {
 		case "verify":
+			if args[2] == "--same-node" {
+				cmd.sameNode = true
+				return cmd, true
+			}
 			cmd.expected = args[2]
 			return cmd, ingest.ValidID(cmd.expected)
 		case "confirm":
@@ -77,6 +86,9 @@ func parse(args []string) (command, bool) {
 }
 
 func platformCommand(goos string, args []string) (command, bool) {
+	if goos == "linux" && len(args) == 1 && args[0] == "guard-start" {
+		return command{action: "guard-start"}, true
+	}
 	if goos == "windows" && (len(args) != 1 || args[0] != "check-original") {
 		return command{}, false
 	}
@@ -128,6 +140,10 @@ func report(w io.Writer, cmd command, t transaction, cause error) error {
 		return cause
 	}
 	if cmd.action == "plan" && cause == nil {
+		if cmd.preserve {
+			_, err := fmt.Fprintln(w, "Same-device preflight passed. No changes. Check the independent console and original applications before begin.")
+			return err
+		}
 		_, err := fmt.Fprintln(w, "Preflight passed. No changes. Separate login required. Confirm console access and baseline before begin.")
 		return err
 	}
@@ -143,16 +159,18 @@ func report(w io.Writer, cmd command, t transaction, cause error) error {
 		return errors.Join(cause, err)
 	}
 	switch t.Phase {
-	case waiting, verified:
+	case waiting, awaitingIdentity, verified:
 		_, err = fmt.Fprintf(w, "Automatic rollback deadline %s (also enforced by boot clock).\n", t.Start.deadline().Format(time.RFC3339))
 		if cause != nil && !errors.Is(cause, errPending) {
 			return errors.Join(cause, err)
 		}
 		if err == nil && t.Phase == waiting && cmd.action == "begin" {
 			p := t.Original.Identity.Policy
-			_, err = fmt.Fprintf(w, "Use the private console for official login, then verify the new node.\n/opt/observer-full/bin/tailscale up --accept-dns=%t --accept-routes=%t --ssh=%t --shields-up=%t --timeout=10m\n", p.DNS, p.Routes, p.SSH, p.Shields)
+			_, err = fmt.Fprintf(w, "Use the private console for official login, then verify the new node.\n/opt/observer-full/bin/tailscale --socket=/run/tailscale/tailscaled.sock up --accept-dns=%t --accept-routes=%t --ssh=%t --shields-up=%t --timeout=10m\n", p.DNS, p.Routes, p.SSH, p.Shields)
 		}
-		if err == nil && t.Phase == waiting {
+		if err == nil && t.Phase == awaitingIdentity {
+			_, err = fmt.Fprintf(w, "Do not log in. Recheck the original node and address before running\n/opt/observer-full/bin/observer-migrate verify %s --same-node\n", t.ID)
+		} else if err == nil && t.Phase == waiting {
 			_, err = fmt.Fprintf(w, "/opt/observer-full/bin/observer-migrate verify %s EXPECTED_NEW_NODE_ID\n", t.ID)
 		} else if err == nil {
 			_, err = fmt.Fprintf(w, "Check original applications, access, routes and DNS before running\n/opt/observer-full/bin/observer-migrate confirm %s --business-verified\n", t.ID)

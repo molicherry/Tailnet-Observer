@@ -1,0 +1,287 @@
+//go:build windows && amd64
+
+package winsetup
+
+import (
+	"context"
+	"errors"
+	"io"
+	"strings"
+	"time"
+
+	"github.com/molicherry/Tailnet-Observer/internal/windowsfull"
+	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/svc"
+	"golang.org/x/sys/windows/svc/mgr"
+)
+
+var (
+	errGuardConfig   = errors.New("recovery service configuration or process changed")
+	errGuardBusy     = errors.New("recovery store unavailable or not idle")
+	errGuardRestart  = errors.New("recovery service restart not verified")
+	errGuardReverted = errors.New("prior recovery service restored")
+	errGuardUnknown  = errors.New("recovery service needs inspection")
+)
+
+// A configured slot is not necessarily the running slot. The two can
+// legitimately differ between ChangeServiceConfig and the next start.
+type guardState struct {
+	configured, active bool   // false = original recovery, true = updated
+	instance           string // empty only for a confirmed Stopped service
+}
+
+func (s guardState) running() bool { return s.instance != "" }
+func (s guardState) ready(slot bool) bool {
+	return s.running() && s.configured == slot && s.active == slot
+}
+
+// Stop/start only the fixed recovery service. The VPN service is never
+// opened for writing by setup. Callers must already pin both signed kits.
+type guardControl struct {
+	idle  func(context.Context) (io.Closer, error)
+	read  func(context.Context) (guardState, error)
+	point func(context.Context, bool) error
+	stop  func(context.Context, guardState) error
+	start func(context.Context, bool) (guardState, error)
+}
+
+// Exclude a concurrent begin while changing the pointer. The old operator
+// requires its own configured path AND live process, so it cannot approve
+// a trial after this change. Release writer.lock before SCM Stop: the old
+// service must acquire that lock for its final sweep. wizard.lock is held
+// across the whole operation, but never while the user is deciding.
+func (g guardControl) configure(ctx context.Context, expected guardState, slot bool, touched *bool) (out guardState, err error) {
+	lock, err := g.idle(ctx)
+	if err != nil {
+		return guardState{}, err
+	}
+	defer func() { err = errors.Join(err, lock.Close()) }()
+	have, err := g.read(ctx)
+	if err != nil || have != expected || ctx.Err() != nil {
+		return guardState{}, errGuardConfig
+	}
+	if have.configured != slot {
+		*touched = true
+		if err := g.point(ctx, slot); err != nil {
+			return guardState{}, err
+		}
+		have.configured = slot
+	}
+	if after, err := g.read(ctx); err != nil || after != have || ctx.Err() != nil {
+		return guardState{}, errGuardConfig
+	}
+	return have, nil
+}
+
+func (g guardControl) switchTo(ctx context.Context, s guardState, slot bool, touched *bool) error {
+	next, err := g.configure(ctx, s, slot, touched)
+	if err != nil {
+		return err
+	}
+	if next.ready(slot) {
+		return nil
+	}
+	if next.running() {
+		*touched = true
+		if err := g.stop(ctx, next); err != nil {
+			return err
+		}
+	}
+	// Revalidate the vault after the old guard's final sweep and keep
+	// it locked until the new loop starts. Its first watch tolerates a
+	// busy writer, the subsequent wizard requires a live fresh pulse.
+	return g.startIdle(ctx, slot, touched)
+}
+
+func (g guardControl) startIdle(ctx context.Context, slot bool, touched *bool) (err error) {
+	lock, err := g.idle(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, lock.Close()) }()
+	s, err := g.read(ctx)
+	if err != nil || s.configured != slot || s.running() || ctx.Err() != nil {
+		return errGuardConfig
+	}
+	*touched = true
+	first, err := g.start(ctx, slot)
+	if err != nil || !first.ready(slot) {
+		return errGuardRestart
+	}
+	if second, err := g.read(ctx); err != nil || second != first || ctx.Err() != nil {
+		return errGuardRestart
+	}
+	return nil
+}
+
+func (g guardControl) activate(ctx context.Context, before guardState) error {
+	var touched bool
+	err := g.switchTo(ctx, before, true, &touched)
+	if err == nil || !touched {
+		return err
+	}
+	// A failed or timed out call may already have taken effect. Do not
+	// undo a successful new start, a new transaction or another process.
+	repair, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	now, e := g.read(repair)
+	if e != nil || now.running() && (now.instance != before.instance || now.active != before.active) {
+		return errors.Join(errGuardUnknown, err)
+	}
+	if e := g.switchTo(repair, now, false, &touched); e != nil {
+		return errors.Join(errGuardUnknown, err, e)
+	}
+	return errors.Join(errGuardReverted, err)
+}
+
+func withGuard(ctx context.Context, change bool, use func(*mgr.Service) error) (err error) {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	m, err := windows.OpenSCManager(nil, nil, windows.SC_MANAGER_CONNECT)
+	if err != nil {
+		return errGuardConfig
+	}
+	defer func() { err = errors.Join(err, windows.CloseServiceHandle(m)) }()
+	n, err := windows.UTF16PtrFromString(windowsfull.RecoveryService)
+	if err != nil {
+		return errGuardConfig
+	}
+	rights := uint32(windows.SERVICE_QUERY_STATUS | windows.SERVICE_QUERY_CONFIG)
+	if change {
+		rights |= windows.SERVICE_CHANGE_CONFIG | windows.SERVICE_START | windows.SERVICE_STOP
+	}
+	h, err := windows.OpenService(m, n, rights)
+	if err != nil {
+		return errGuardConfig
+	}
+	s := mgr.Service{Name: windowsfull.RecoveryService, Handle: h}
+	defer func() { err = errors.Join(err, s.Close()) }()
+	return use(&s)
+}
+
+func slotFor(p windowsfull.TrialPaths, path string) (bool, error) {
+	for _, updated := range []bool{false, true} {
+		if strings.EqualFold(path, windowsfull.RecoveryCommand(p.RecoverySlot(updated).Recovery)) {
+			return updated, nil
+		}
+	}
+	return false, errGuardConfig
+}
+
+func configuredSlot(ctx context.Context, p windowsfull.TrialPaths) (bool, error) {
+	var updated bool
+	err := withGuard(ctx, false, func(s *mgr.Service) error {
+		c, e := s.Config()
+		if e != nil || ctx.Err() != nil {
+			return errGuardConfig
+		}
+		updated, e = slotFor(p, c.BinaryPathName)
+		return e
+	})
+	return updated, err
+}
+
+type nativeGuard struct {
+	p       windowsfull.TrialPaths
+	service *mgr.Service
+}
+
+func (g nativeGuard) snapshot(ctx context.Context) (guardState, error) {
+	s := g.service
+	c, e1 := s.Config()
+	a, e2 := s.RecoveryActions()
+	restart, e3 := s.RecoveryActionsOnNonCrashFailures()
+	st, e4 := s.Query()
+	target, e5 := slotFor(g.p, c.BinaryPathName)
+	if e1 != nil || e2 != nil || e3 != nil || e4 != nil || e5 != nil || !restart || ctx.Err() != nil ||
+		!windowsfull.ReliableRecovery(c, a, g.p.RecoverySlot(target).Recovery) {
+		return guardState{}, errGuardConfig
+	}
+	out := guardState{configured: target}
+	switch st.State {
+	case svc.Stopped:
+		if st.ProcessId != 0 {
+			return guardState{}, errGuardConfig
+		}
+	case svc.Running:
+		if st.ProcessId == 0 || st.Accepts&svc.AcceptStop == 0 {
+			return guardState{}, errGuardConfig
+		}
+		for _, slot := range []bool{target, !target} {
+			if id, e := g.p.RecoverySlot(slot).RecoveryInstance(ctx, st.ProcessId); e == nil && id != "" {
+				out.active, out.instance = slot, id
+				break
+			}
+		}
+		if !out.running() {
+			return guardState{}, errGuardConfig
+		}
+	default:
+		return guardState{}, errGuardConfig
+	}
+	last, err := s.Query()
+	check, e := s.Config()
+	if err != nil || e != nil || last.State != st.State || last.ProcessId != st.ProcessId || check.BinaryPathName != c.BinaryPathName || ctx.Err() != nil {
+		return guardState{}, errGuardConfig
+	}
+	return out, nil
+}
+
+func (g nativeGuard) point(ctx context.Context, slot bool) error {
+	path, err := windows.UTF16PtrFromString(windowsfull.RecoveryCommand(g.p.RecoverySlot(slot).Recovery))
+	if err != nil || ctx.Err() != nil {
+		return errGuardConfig
+	}
+	// Only BinaryPathName changes. Keep start policy, account, failure
+	// actions, security descriptor and all other configuration intact.
+	const same = windows.SERVICE_NO_CHANGE
+	if windows.ChangeServiceConfig(g.service.Handle, same, same, same, path, nil, nil, nil, nil, nil, nil) != nil {
+		return errGuardConfig
+	}
+	return nil
+}
+
+func (g nativeGuard) wait(parent context.Context, state, pending svc.State) error {
+	ctx, cancel := context.WithTimeout(parent, 20*time.Second)
+	defer cancel()
+	tick := time.NewTicker(150 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		st, e := g.service.Query()
+		if e != nil || ctx.Err() != nil {
+			return errGuardRestart
+		}
+		if st.State == state {
+			return nil
+		}
+		if st.State != pending {
+			return errGuardRestart
+		}
+		select {
+		case <-ctx.Done():
+			return errGuardRestart
+		case <-tick.C:
+		}
+	}
+}
+
+func (g nativeGuard) stop(ctx context.Context, expected guardState) error {
+	if s, e := g.snapshot(ctx); e != nil || !s.running() || s != expected || ctx.Err() != nil {
+		return errGuardConfig
+	}
+	if _, err := g.service.Control(svc.Stop); err != nil {
+		return errGuardRestart
+	}
+	return g.wait(ctx, svc.Stopped, svc.StopPending)
+}
+
+func (g nativeGuard) start(ctx context.Context, slot bool) (guardState, error) {
+	if s, e := g.snapshot(ctx); e != nil || s.running() || s.configured != slot || ctx.Err() != nil {
+		return guardState{}, errGuardConfig
+	}
+	if g.service.Start() != nil || g.wait(ctx, svc.Running, svc.StartPending) != nil {
+		return guardState{}, errGuardRestart
+	}
+	return g.snapshot(ctx)
+}

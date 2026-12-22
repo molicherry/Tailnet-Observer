@@ -35,7 +35,7 @@ func TestWindowsOriginalCannotAuthorizeMigration(t *testing.T) {
 		{"process_unverified", func(e *windowsfull.OriginalEvidence) { e.RunningImage = "unknown" }},
 		{"process_unverified", func(e *windowsfull.OriginalEvidence) { e.RunningImage = "access_denied" }},
 		{"original_store_unverified", func(e *windowsfull.OriginalEvidence) { e.StateFile = "access_denied" }},
-		{"unsupported_or_unknown_version", func(e *windowsfull.OriginalEvidence) { e.FileVersion = "1.106.5" }},
+		{"unsupported_or_unknown_version", func(e *windowsfull.OriginalEvidence) { e.FileVersion = "1.106.7" }},
 		{"unsupported_or_unknown_version", func(e *windowsfull.OriginalEvidence) { e.FileVersion = "1.105.3" }},
 		{"unsupported_or_unknown_version", func(e *windowsfull.OriginalEvidence) { e.FileVersion = "" }},
 		{"file_signature_unverified", func(e *windowsfull.OriginalEvidence) { e.Signature = "revocation_unknown" }},

@@ -11,13 +11,13 @@ import (
 )
 
 func TestOriginalVersionByPlatform(t *testing.T) {
-	for _, version := range []string{"1.106.6", "1.106.6-tbd219a182-g123456789"} {
+	for _, version := range []string{"1.106.5", "1.106.6", "1.106.6-tbd219a182-g123456789"} {
 		if nativeVersionFor("linux", version) || !nativeVersionFor("windows", version) {
 			t.Errorf("wrong platform for %s", version)
 		}
 	}
 	for _, platform := range []string{"linux", "windows"} {
-		for _, version := range []string{"1.106.5", "1.106.06", "1.106.6-dev", "1.106.6-unknown", "1.106.7", "1.107.0"} {
+		for _, version := range []string{"1.106.5-dev", "1.106.06", "1.106.6-dev", "1.106.6-unknown", "1.106.7", "1.107.0"} {
 			if nativeVersionFor(platform, version) {
 				t.Errorf("unreviewed original %s on %s", version, platform)
 			}
@@ -31,7 +31,7 @@ func TestStorageAndVersionCompatibility(t *testing.T) {
 			t.Fatalf("unrecognized stable track %s", v)
 		}
 	}
-	for _, v := range []string{"", "1.106.5", "1.108.0", "1.105.0", "2.0.0", "01.1.1", "1.102.1-other", "1.102.1\n", fullVersion} {
+	for _, v := range []string{"", "1.106.7", "1.108.0", "1.105.0", "2.0.0", "01.1.1", "1.102.1-other", "1.102.1\n", fullVersion} {
 		if nativeVersion(v) {
 			t.Fatalf("unsafe version %s", v)
 		}

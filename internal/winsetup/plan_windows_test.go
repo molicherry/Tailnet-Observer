@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/molicherry/Tailnet-Observer/internal/release"
 	"github.com/molicherry/Tailnet-Observer/internal/windowsfull"
 )
 
@@ -22,6 +23,7 @@ func observed(action route) inspection {
 		i.stock = windowsfull.OriginalEvidence{ServerX64: true, Service: "running", Startup: "automatic", Layout: "standard", RunningImage: "path_matched", FileVersion: "1.106.6", Signature: "verified_cached", StateFile: "present", Destination: "missing"}
 	case resume:
 		i.private, i.recovery, i.noGuard = "present", "present", false
+		i.evidence = journalPresent
 		i.stock.Destination = "present"
 	case blocked:
 		i.stock.Service = "unknown"
@@ -40,7 +42,7 @@ func TestDecision(t *testing.T) {
 			}
 		}
 	}
-	for _, name := range []string{"1.104.7", "1.106.4", "1.106.6"} {
+	for _, name := range release.WindowsOriginals() {
 		i := observed(preserve)
 		i.stock.FileVersion = name
 		i.stock.Startup = "manual"
@@ -57,7 +59,10 @@ func TestDecision(t *testing.T) {
 		{resume, "platform", func(i *inspection) { i.stock.Workstation = false }},
 		{clean, "recovery", func(i *inspection) { i.noGuard = false }},
 		{preserve, "recovery", func(i *inspection) { i.private = "present" }},
-		{preserve, "recovery", func(i *inspection) { i.recovery = "access_denied" }},
+		{preserve, "recovery_access", func(i *inspection) { i.recovery = "access_denied" }},
+		{resume, "recovery_access", func(i *inspection) { i.evidence = undetermined }},
+		{resume, "incomplete", func(i *inspection) { i.evidence = incomplete }},
+		{resume, "prepared", func(i *inspection) { i.evidence = preparedOnly }},
 		{clean, "residual", func(i *inspection) { i.programs = "present" }},
 		{clean, "residual", func(i *inspection) { i.stock.StateFile = "access_denied" }},
 		{clean, "residual", func(i *inspection) { i.data = "present" }},
@@ -110,7 +115,7 @@ func TestSetupDecisionAndRepeat(t *testing.T) {
 		fail  bool
 	}{
 		{"clean", clean, "read ask read clean ", false},
-		{"preserve", preserve, "read ask read preserve wizard ", false},
+		{"preserve", preserve, "read ask read check preserve wizard ", false},
 		{"reopen", resume, "read ask read wizard ", false},
 		{"reject recovery", resume, "read ask ", false},
 		{"swapped recovery", resume, "read ask read ", true},
@@ -125,8 +130,16 @@ func TestSetupDecisionAndRepeat(t *testing.T) {
 		{"changed version", preserve, "read ask read ", true},
 		{"relocated", clean, "read ask read ", true},
 		{"cancel before", preserve, "", true},
-		{"cancel after", preserve, "read ask read preserve ", true},
-		{"stage failed", preserve, "read ask read preserve ", true},
+		{"cancel after", preserve, "read ask read check preserve ", true},
+		{"stage failed", preserve, "read ask read check preserve ", true},
+		{"prepared retry", preserve, "read ask read check wizard ", false},
+		{"unattended off", preserve, "read ask read check ", true},
+		{"prepared blocked", preserve, "read ask read check ", true},
+		{"inspect current", preserve, "read ask read info ", true},
+		{"inspect recovery", resume, "read ask read info ", true},
+		{"refresh", preserve, "read ask ", true},
+		{"changed record", preserve, "read ask read ", true},
+		{"not an operator", clean, "read ask ", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
@@ -142,6 +155,10 @@ func TestSetupDecisionAndRepeat(t *testing.T) {
 			}
 			var trace string
 			i := observed(tc.first)
+			if strings.HasPrefix(tc.name, "prepared") || tc.name == "changed record" {
+				i.private, i.recovery, i.stock.Destination = "present", "present", "present"
+				i.evidence = preparedOnly
+			}
 			p := windowsfull.TrialPaths{FullDir: "initial"}
 			f := flow{
 				inspect: func(context.Context) (windowsfull.TrialPaths, inspection, error) { trace += "read "; return p, i, nil },
@@ -151,6 +168,12 @@ func TestSetupDecisionAndRepeat(t *testing.T) {
 						t.Fatal("wrong warning")
 					}
 					switch tc.name {
+					case "refresh":
+						return recheck, nil
+					case "inspect current", "inspect recovery", "not an operator":
+						return details, nil
+					case "changed record":
+						i.evidence = journalPresent
 					case "decline", "reject recovery":
 						return "", nil
 					case "wrong choice":
@@ -166,6 +189,17 @@ func TestSetupDecisionAndRepeat(t *testing.T) {
 					}
 					return r.Action, nil
 				},
+				info: func(context.Context, windowsfull.TrialPaths, inspection) error {
+					trace += "info "
+					return nil
+				},
+				check: func(context.Context, windowsfull.TrialPaths, inspection) error {
+					trace += "check "
+					if tc.name == "unattended off" || tc.name == "prepared blocked" {
+						return windowsfull.ErrUnattendedOff
+					}
+					return nil
+				},
 				install: func(_ context.Context, _ windowsfull.TrialPaths, r route) error {
 					trace += string(r) + " "
 					switch tc.name {
@@ -176,7 +210,7 @@ func TestSetupDecisionAndRepeat(t *testing.T) {
 					}
 					return nil
 				},
-				wizard: func(context.Context, windowsfull.TrialPaths) error { trace += "wizard "; return nil },
+				wizard: func(context.Context, windowsfull.TrialPaths, inspection) error { trace += "wizard "; return nil },
 			}
 			if err := f.start(ctx, keys); (err != nil) != tc.fail || trace != tc.trace {
 				t.Fatalf("trace %q error %v", trace, err)

@@ -44,7 +44,7 @@ func (cfg *ContinuousConfig) valid() bool {
 	ns, p := cfg.Namespace, cfg.Policy
 	isFull := ingest.CoreCollector(cfg.AgentID)
 	embedded := ingest.EmbeddedCollector(cfg.AgentID)
-	if cfg.Diagnostics != nil && (!embedded || !cfg.Diagnostics.valid(ns) || cfg.Diagnostics.Ledger == cfg.QueuePath) {
+	if cfg.Diagnostics != nil && (!isFull || !cfg.Diagnostics.valid(ns, cfg.AgentID) || cfg.Diagnostics.Ledger == cfg.QueuePath) {
 		return false
 	}
 	if (isFull || cfg.MatchCore) != (cfg.ReadCore != nil) || (cfg.ReadCore != nil && !embedded && cfg.FallbackHost != "") ||
@@ -78,6 +78,24 @@ type sampler struct {
 	start         time.Time
 	boot, session string
 	seq           uint64
+	lastBatch     string
+	lastSample    time.Time
+}
+
+// Pending writes in the current process share a session with new samples.
+// A delayed ACK still commits its queue entry, but it cannot arm new probes
+// or change the live schedule after a gap or a more recent sample.
+func (s *sampler) liveSample(batch string, at time.Time, interval time.Duration) bool {
+	age := at.Sub(s.lastSample)
+	return batch != "" && batch == s.lastBatch && age >= 0 && age < interval
+}
+
+func (s *sampler) liveReceipt(batch string, at time.Time, interval time.Duration, d deliveryResult) deliveryResult {
+	if !s.liveSample(batch, at, interval) {
+		d.private = false
+		d.reportSeconds = 0
+	}
+	return d
 }
 
 func newSampler() *sampler {
@@ -100,6 +118,7 @@ func (s *sampler) batch(q *outbox, node protocol.NodeSnapshot, now time.Time) *p
 }
 
 func (s *sampler) sample(ctx context.Context, q *outbox, cfg *ContinuousConfig) error {
+	s.lastBatch = ""
 	attempt, stop := context.WithTimeout(ctx, 20*time.Second)
 	// Bracket status with a stable daemon identity. An intervening restart
 	// must not associate paths or traffic with another running core.
@@ -150,6 +169,8 @@ func (s *sampler) sample(ctx context.Context, q *outbox, cfg *ContinuousConfig) 
 		cfg.Notify("Lite sampling gap: local status or identity unavailable")
 	} else if gap {
 		cfg.Notify("Lite sampling gap: missed, expired or evicted snapshots")
+	} else {
+		s.lastBatch, s.lastSample = b.BatchID, now
 	}
 	if s.probes != nil {
 		if valid && !gap {
@@ -183,16 +204,32 @@ func retryDelay(err error, failures int) (time.Duration, string) {
 	return max(minimum, base+random.N(base)), "Lite delivery delayed: pending snapshots retained"
 }
 
-// RunContinuous samples immediately and every 30 seconds. Only one
+// RunContinuous samples immediately, defaulting to 30 seconds. Only one
 // upload runs at a time. The sampling loop owns all SQLite I/O and does not
 // hold a transaction while waiting on the network (ADR-0010).
 func RunContinuous(ctx context.Context, cfg ContinuousConfig) error {
 	ticker := time.NewTicker(sampleInterval)
 	defer ticker.Stop()
-	return runContinuous(ctx, cfg, ticker.C)
+	return scheduled(ctx, cfg, ticker.C, ticker.Reset)
 }
 
 func runContinuous(parent context.Context, cfg ContinuousConfig, ticks <-chan time.Time) (err error) {
+	return scheduled(parent, cfg, ticks, nil)
+}
+
+// Never restart an unchanged ticker on every receipt. Fast outbox replays
+// would otherwise keep pushing the next live sample into the future.
+func nextInterval(current time.Duration, d deliveryResult) time.Duration {
+	if d.private && d.err == nil {
+		switch d.reportSeconds {
+		case 10, 15, 30:
+			return time.Duration(d.reportSeconds) * time.Second
+		}
+	}
+	return current
+}
+
+func scheduled(parent context.Context, cfg ContinuousConfig, ticks <-chan time.Time, reset func(time.Duration)) (err error) {
 	defer cfg.Token.Clear()
 	if !cfg.valid() {
 		return errors.New("invalid continuous Lite configuration")
@@ -227,7 +264,7 @@ func runContinuous(parent context.Context, cfg ContinuousConfig, ticks <-chan ti
 	if cfg.Diagnostics != nil {
 		d, openErr := newDiagnostics(ctx, &cfg, protocol.RealClock{})
 		if openErr != nil {
-			cfg.Notify("Embedded diagnostics disabled. Cannot open private budget")
+			cfg.Notify("Lite diagnostics disabled. Cannot open private budget")
 		} else {
 			s.probes = d
 		}
@@ -250,8 +287,10 @@ func runContinuous(parent context.Context, cfg ContinuousConfig, ticks <-chan ti
 	defer timer.Stop()
 	ready := timer.C
 	var pendingID int64
+	var pendingBatch string
 	var failures int
 	var paused bool
+	interval := sampleInterval
 	for {
 		select {
 		case <-ctx.Done():
@@ -274,6 +313,10 @@ func runContinuous(parent context.Context, cfg ContinuousConfig, ticks <-chan ti
 				continue
 			}
 			pendingID = id
+			pendingBatch = b.BatchID
+			if reset != nil && !ingest.EmbeddedCollector(cfg.AgentID) && s.liveSample(pendingBatch, time.Now(), interval) {
+				sender.sampleSeconds = int(interval / time.Second)
+			}
 			done := make(chan deliveryResult, 1)
 			result = done
 			go func() {
@@ -283,6 +326,7 @@ func runContinuous(parent context.Context, cfg ContinuousConfig, ticks <-chan ti
 			}()
 		case delivery := <-result:
 			result = nil
+			delivery = s.liveReceipt(pendingBatch, time.Now(), interval, delivery)
 			if s.probes != nil {
 				s.probes.delivered(delivery)
 			}
@@ -296,6 +340,10 @@ func runContinuous(parent context.Context, cfg ContinuousConfig, ticks <-chan ti
 			if delivery.err == nil {
 				if err := q.acknowledge(ctx, pendingID); err != nil {
 					return err
+				}
+				if next := nextInterval(interval, delivery); reset != nil && next != interval {
+					interval = next
+					reset(next)
 				}
 				failures = 0
 				cfg.Notify("Lite snapshot acknowledged")

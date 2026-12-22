@@ -96,6 +96,11 @@ func (t table) text() ([]byte, error) {
 // The expected paths are private properties, set by type 51 actions only.
 const supplied = "SERVICEIMAGE OR SERVICETYPE OR CLIENTSTATE OR NATIVEARCH OR WINMAJOR OR WINBUILD OR WININSTALL OR KITROOT OR ORIGINALDIR"
 const cleanHost = "NOT Installed AND NOT SERVICEIMAGE AND NOT SERVICETYPE AND NOT CLIENTSTATE AND NOT KITROOT AND NOT ORIGINALDIR"
+
+// Only the standalone MSI publishes its own menu item. The universal
+// installer publishes the same companion shortcut on both supported paths.
+// This public property never participates in service or identity decisions.
+const standaloneLink = `NOT (OBSERVERDESKTOP = "1")`
 const ownedService = "Installed AND ((NOT SERVICEIMAGE AND NOT SERVICETYPE) OR SERVICEIMAGE ~= ExpectedService OR SERVICEIMAGE ~= ExpectedExpandable OR SERVICEIMAGE ~= ExpectedUnquoted OR SERVICEIMAGE ~= ExpectedRaw)"
 
 // Use CurrentBuildNumber from the native registry. The Installer's
@@ -188,7 +193,7 @@ func tables(files []file) []table {
 			{"LaunchConditions", "", "1100"}, {"InstallValidate", "", "1400"}, {"GuardMaintenance", "Installed AND NOT (REMOVE~=\"ALL\")", "1450"}, {"InstallInitialize", "", "1500"},
 			{"ProcessComponents", "", "1600"}, {"UnpublishFeatures", "", "1800"},
 			{"StopServices", "REMOVE~=\"ALL\"", "1900"}, {"DeleteServices", "REMOVE~=\"ALL\"", "2000"}, {"RemoveShortcuts", "", "3200"},
-			{"RemoveFiles", "", "3500"}, {"InstallFiles", "", "4000"}, {"CreateShortcuts", "", "4500"},
+			{"RemoveFiles", "", "3500"}, {"InstallFiles", "", "4000"}, {"CreateShortcuts", standaloneLink, "4500"},
 			{"InstallServices", "NOT Installed", "5800"}, {"StartServices", "NOT Installed", "5900"},
 			{"RegisterUser", "", "6000"}, {"RegisterProduct", "", "6100"}, {"PublishFeatures", "", "6300"},
 			{"PublishProduct", "", "6400"}, {"InstallFinalize", "", "6600"},

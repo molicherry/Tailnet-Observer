@@ -27,10 +27,11 @@ T77、T78、G01、[ADR-0021](adr/0021-linux-full-telemetry.md) 和 [ADR-0022](ad
 
 | 组件 | 职责 | 约束 |
 |---|---|---|
-| `bin/tailscaled` 与 `bin/tailscale` | 固定官方上游 v1.106.4 加两份独立补丁，提供系统级核心和匹配的 CLI | Linux amd64，内核 TUN。部署时不得与既有客户端争用接口、套接字或节点状态 |
+| `bin/tailscaled` 与 `bin/tailscale` | 固定官方上游 v1.106.4 加固定补丁链，提供系统级核心和匹配的 CLI | Linux amd64，内核 TUN。部署时不得与既有客户端争用接口、套接字或节点状态 |
 | `bin/observer-agent-full` | 读取本机 LocalAPI，将筛选后的被动快照、选路事件和累计计数写入独立队列 | 专用非 root 身份，无控制平面写权限。停止采集时保留核心 |
-| `bin/observer-migrate` | [原版迁移和自动回退](../deploy/full/MIGRATION.md)，检查、备份、切换、限时确认和人工撤回 | 仅 Linux amd64 systemd 本机管理员。保留原状态，独立目录重登，不复用采集授权。容器镜像不包含此工具 |
-| 新版 `observer-server` | 私网方案 A 或 C 的独立审批、持久化、方向历史与 Web | 监控库 v4，授权库 v3，Web 账户库 v1。先做[完整备份](SYSTEMD.md#更新停止和恢复) |
+| `bin/tailnet-observer` | [统一入口](../deploy/full/README.md#打开客户端)，本机 CLI、GTK 3 窗口与托盘、审批后采集和可撤回的回显选择 | 有界的本机设置。无图形界面的服务器可用 CLI，GUI 以普通用户运行 |
+| `bin/observer-migrate` | [原版迁移和自动回退](../deploy/full/MIGRATION.md)，检查、备份、切换、限时确认和人工撤回 | 仅 Linux amd64 systemd 本机管理员。保留原状态，同版可试用保留身份，显式重登另选，不复用采集授权。容器镜像不包含此工具 |
+| 新版 `observer-server` | 私网方案 A 或 C 的独立审批、持久化、方向历史与 Web | 监控库 v4，授权库 v3，私网 Web 账户库 v2。先做[完整备份](SYSTEMD.md#更新停止和恢复) |
 | 新版 `observer-lite.exe` 和私网 Web | 原读取节点查看已批准来源，按方向比较并查询历史 | 旧 Lite 可以继续上报。Full 只写，不继承原读取权限 |
 
 Linux Full 采集程序来自 [独立模块](../integrations/tsnetserver/README.md)，
@@ -49,15 +50,25 @@ go test -mod=readonly -count=1 -tags=integration ./scripts/build-linux-full
 pwsh -NoProfile -File scripts/build-private-runtime.ps1
 ```
 
-1. `build/observer-full-linux-amd64.zip` 只包含开发核心、CLI、私网写入端、迁移工具、部署模板、说明及许可。
+1. `build/observer-full-linux-amd64.zip` 包含开发核心、Observer 命令行和 GTK 桌面、上游 CLI、私网写入端、安装脚本、迁移工具、部署模板、说明及许可。
    构建器从下载的 Go 模块 ZIP 重算 `h1`，按顺序检查并应用 [0001 至 0003](UPSTREAM.md)，
    执行补丁测试，用 `-trimpath`、`-buildvcs=false` 和 `CGO_ENABLED=0` 构建目标。
    `-race` 验证的是构建机原生测试。目标二进制不含竞态运行时。
 2. `build/observer-private-runtime.zip` 包含配套私网 Server、Web 和 Windows Lite。用项目脚本验证
    内容和平台。在测试网络部署这份 Server，旧版 Server 不提供 Full 申请入口。
 3. 通过可信渠道独立核对 ZIP 的整体 SHA-256。分别解压至全新目录，Linux 端执行
-   `sha256sum -c SHA256SUMS`。包内的 `BUILD.txt` 可核对固定 commit、两个补丁摘要和组件版本。
+   `sha256sum -c SHA256SUMS`。包内的 `BUILD.txt` 可核对固定 commit、补丁链摘要和组件版本。
    ZIP 未签名，正式发行需要完成 [T55/T56 审核](UPSTREAM.md)。
+
+对全新的 x86_64 systemd 主机，使用[包内的首次安装入口](../deploy/full/README.md#新测试机使用-systemd)。
+`sh ./setup.sh` 默认为只读检查。明确执行 `sh ./setup.sh prepare` 才会安装到固定目录、
+创建专用采集账号和两个私有状态目录，并加载两个未启动且未设自启的单元。该步骤不登录、不安排定时任务，
+也不批准上报。已有原版、恢复记录、目录、账号或单元冲突时停止。用户确认维护条件后才单独启动 VPN。
+检测到已有原版时，`check` 分别说明是否可以保留身份或重新登录。按 [ADR-0057](adr/0057-linux-observer-client.md)
+显式选择 [迁移准备方式](../deploy/full/MIGRATION.md)，新的窗口和 CLI 与新装相同。准备阶段不会自动停服。
+Linux 保留固定核心，不能把 Windows 的原版版本范围和保留身份策略用于 Linux。
+完整 ZIP 的复现方法、只读检查、重复准备保护、采集权限及两轮启停结果见
+[首次安装与隔离核验记录](../test/phase3a/SETUP-2026-12-21.md)。
 
 ### 慢链路分包传输
 
@@ -99,9 +110,10 @@ test -x bin/observer-migrate
 
 只在有独立控制台、已获准中断 VPN 的测试机按[包内指南](../deploy/full/MIGRATION.md)操作。
 `plan` 只读。`begin` 先备份并记录原启动策略，停稳后再次备份，随后启动独立的 Full。
-在官方页面重登后用 `verify` 核对新身份，复测原有应用后再 `confirm`。定时器独立于前台命令，
+按 [ADR-0057](adr/0057-linux-observer-client.md)，保留身份的 `--preserve` 路线使用 `verify RUN_ID --same-node`，
+禁止重新登录。只有选择 `--relogin` 才在官方页面登录并核对新身份。两种路线都要复测原应用后再 `confirm`。定时器独立于前台命令，
 超时、未确认重启、身份错误或切换失败会触发回退。`status` 可恢复查看事务号和阶段。
-已确认的切换仍可按条件用 `rollback` 撤回。没有身份保留承诺，保留身份为硬要求时继续使用原版。
+已确认的切换仍可按条件用 `rollback` 撤回。保留身份的实网业务恢复和密钥轮换仍需在授权环境独立验收。
 
 ## 接入和读取
 

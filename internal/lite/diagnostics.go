@@ -13,20 +13,26 @@ import (
 	"github.com/molicherry/Tailnet-Observer/pkg/sdk"
 )
 
+// ErrEchoTimeout means a locally authorized Echo was sent on the verified
+// interface and no matching reply arrived. A plain API deadline is insufficient.
+var ErrEchoTimeout = errors.New("sent echo timed out")
+
 // EmbeddedDiagnostics can only name a peer. It cannot specify a URL, IP,
 // probe payload, route, transport implementation or remote command.
 type EmbeddedDiagnostics struct {
+	FullEcho  bool
 	Ledger    string
 	Focus     []string
 	DERPAfter time.Duration
 	Ping      func(context.Context, string) (protocol.PathType, time.Duration, error)
 }
 
-func (p *EmbeddedDiagnostics) valid(ns protocol.NamespaceBinding) bool {
+func (p *EmbeddedDiagnostics) valid(ns protocol.NamespaceBinding, agent string) bool {
 	if p == nil {
 		return true
 	}
-	return p.Ping != nil && p.Ledger != "" && ValidDiagnosticTargets(ns.LocalNodeID, ns.ServerNodeID, p.Focus, p.DERPAfter)
+	return p.FullEcho == ingest.FullCollector(agent) && (!p.FullEcho || len(p.Focus) == 1) &&
+		p.Ping != nil && p.Ledger != "" && ValidDiagnosticTargets(ns.LocalNodeID, ns.ServerNodeID, p.Focus, p.DERPAfter)
 }
 
 // ValidDiagnosticTargets also runs before an invitation can be consumed.
@@ -75,7 +81,7 @@ type diagnostics struct {
 }
 
 func newDiagnostics(ctx context.Context, c *ContinuousConfig, clk protocol.Clock) (*diagnostics, error) {
-	if !ingest.EmbeddedCollector(c.AgentID) || c.Diagnostics == nil || !c.Diagnostics.valid(c.Namespace) || clk == nil {
+	if !ingest.CoreCollector(c.AgentID) || c.Diagnostics == nil || !c.Diagnostics.valid(c.Namespace, c.AgentID) || clk == nil {
 		return nil, errTarget
 	}
 	scope := ProbeScope(c.Namespace)
@@ -141,6 +147,10 @@ func (d *diagnostics) start(ctx, reservation context.Context, item probeTarget) 
 			switch {
 			case errors.Is(callErr, context.Canceled) || errors.Is(err, context.Canceled):
 				ans.outcome = ingest.ProbeCanceled
+			case d.config.FullEcho && errors.Is(err, ErrEchoTimeout) && callErr == nil:
+				ans.outcome = ingest.ProbeTimeout
+			case d.config.FullEcho && (err != nil || callErr != nil || path != protocol.PathTypeUnknown):
+				ans.outcome = ingest.ProbeUnavailable
 			case errors.Is(callErr, context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded):
 				ans.outcome = ingest.ProbeTimeout
 			case err != nil || rtt <= 0 || rtt > probeTimeout || !path.IsCorePath() && path != protocol.PathTypeUnknown:
@@ -249,6 +259,13 @@ func (d *diagnostics) observe(ctx context.Context, b *protocol.TelemetryBatch, n
 		}
 		item := probeTarget{id: id, source: cur.source, generation: cur.generation}
 		switch {
+		case d.config.FullEcho:
+			// A Full focus grant never authorizes anomaly probes, other
+			// peers, retries, or a path assertion based on previous data.
+			if id == d.config.Focus[0] && peer.Presence.Online != nil && *peer.Presence.Online {
+				item.reason = ingest.ProbeReasonFocus
+				focus = append(focus, item)
+			}
 		case !cur.derpSince.IsZero() && now.Sub(cur.derpSince) >= d.config.DERPAfter:
 			item.reason = ingest.ProbeReasonDERP
 			urgent = append(urgent, item)
@@ -279,7 +296,7 @@ func (d *diagnostics) observe(ctx context.Context, b *protocol.TelemetryBatch, n
 		}
 		started, err := d.start(ctx, reservation, item)
 		if err != nil {
-			d.notify("Embedded diagnostic budget unavailable. Probes skipped")
+			d.notify("Lite diagnostic budget unavailable. Probes skipped")
 			break
 		}
 		if started {

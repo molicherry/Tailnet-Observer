@@ -15,12 +15,14 @@ import (
 	"strings"
 	"time"
 
+	"github.com/molicherry/Tailnet-Observer/internal/linuxpaths"
 	"golang.org/x/sys/unix"
 )
 
 type linuxHost struct {
 	services
 	journal
+	preserve bool
 }
 
 var (
@@ -35,13 +37,17 @@ func runLocal(ctx context.Context, cmd command, w io.Writer) (err error) {
 		safeDir("/run/systemd/system", false) != nil {
 		return errHost
 	}
-	m := linuxHost{services{run: systemctl}, journal{dir: migrationDir}}
+	m := linuxHost{services: services{run: systemctl}, journal: journal{dir: migrationDir}, preserve: cmd.preserve}
 	if cmd.action == "check-original" {
 		old, err := m.checkOriginal(ctx)
 		if err != nil {
 			return err
 		}
-		_, err = fmt.Fprintf(w, "Original client eligible for a separate login. Version=%s  enabled=%t  DNS=%t  routes=%t  SSH=%t  shields=%t  MagicDNS=%t\nNo changes. Stage the verified kit and run plan before switching.\n", old.Version, old.Enabled, old.Identity.Policy.DNS, old.Identity.Policy.Routes, old.Identity.Policy.SSH, old.Identity.Policy.Shields, old.Identity.Policy.MagicDNS)
+		mode := "a separate login"
+		if cmd.preserve {
+			mode = "same-device verification"
+		}
+		_, err = fmt.Fprintf(w, "Original client eligible for %s. Version=%s  enabled=%t  DNS=%t  routes=%t  SSH=%t  shields=%t  MagicDNS=%t\nNo changes. Stage the verified kit and run plan before switching.\n", mode, old.Version, old.Enabled, old.Identity.Policy.DNS, old.Identity.Policy.Routes, old.Identity.Policy.SSH, old.Identity.Policy.Shields, old.Identity.Policy.MagicDNS)
 		return err
 	}
 	self, err := os.Executable()
@@ -49,6 +55,9 @@ func runLocal(ctx context.Context, cmd command, w io.Writer) (err error) {
 		return errHost
 	}
 	unix.Umask(0077)
+	if cmd.action == "guard-start" {
+		return m.guardStart(ctx)
+	}
 	lock, err := m.lock()
 	if cmd.action == "watch" && errors.Is(err, errBusy) {
 		return nil
@@ -60,6 +69,9 @@ func runLocal(ctx context.Context, cmd command, w io.Writer) (err error) {
 	t, err := m.load()
 	if err != nil {
 		return err
+	}
+	if cmd.action != "plan" && cmd.action != "begin" {
+		m.preserve = t.preserves()
 	}
 	err = execute(ctx, m, &t, cmd)
 	return report(w, cmd, t, err)
@@ -101,11 +113,11 @@ func systemctl(ctx context.Context, args ...string) ([]byte, error) {
 	if args[0] == "stop" || args[0] == "start" {
 		timeout = 55 * time.Second
 	}
-	return localCommand(ctx, timeout, "/usr/bin/systemctl", append([]string{"--system", "--no-ask-password", "--no-pager"}, args...)...)
+	return localCommand(ctx, timeout, linuxpaths.Systemctl(), append([]string{"--system", "--no-ask-password", "--no-pager"}, args...)...)
 }
 
 func onlyDaemon(ctx context.Context, expected int) bool {
-	out, err := localCommand(ctx, 3*time.Second, "/usr/bin/pgrep", "-x", "tailscaled")
+	out, err := localCommand(ctx, 3*time.Second, linuxpaths.Pgrep(), "-x", "tailscaled")
 	if expected > 1 {
 		return err == nil && strings.TrimSpace(string(out)) == strconv.Itoa(expected)
 	}
@@ -188,11 +200,18 @@ func (m linuxHost) checkOriginal(ctx context.Context) (baseline, error) {
 		return baseline{}, err
 	}
 	defer b.clear()
-	id, version, err := observe(ctx, old, false, b.port)
+	id, version, err := observe(ctx, old, false, b.port, m.preserve)
 	if err != nil {
 		return baseline{}, err
 	}
-	return baseline{Identity: id, Version: version, Enabled: old.enabled == "enabled", Installation: b.installation, Invocation: old.invocation}, nil
+	base := baseline{Identity: id, Version: version, Enabled: old.enabled == "enabled", Installation: b.installation, Invocation: old.invocation}
+	if m.preserve {
+		base.Daemon, err = fileHash(ctx, oldBinary, true)
+		if err != nil || !base.canPreserveLinux() {
+			return baseline{}, errPreserve
+		}
+	}
+	return base, nil
 }
 
 func (m linuxHost) stopOriginal(ctx context.Context, t transaction) error {
@@ -223,6 +242,11 @@ func (m linuxHost) startFull(ctx context.Context, t transaction) (string, error)
 	if err := checkKit(ctx); err != nil {
 		return "", err
 	}
+	if t.preserves() {
+		if err := m.stageSameDevice(ctx, t); err != nil {
+			return "", err
+		}
+	}
 	inv, err := m.services.duringTrial(m, t).startFull(ctx, t)
 	if err != nil {
 		return "", err
@@ -237,11 +261,17 @@ func (m linuxHost) startFull(ctx context.Context, t transaction) (string, error)
 			return "", errManager
 		}
 		if !missing(socketPath) {
-			_, _, err = observe(ready, u, true, "")
+			var id identity
+			id, _, err = observe(ready, u, true, "", t.preserves())
 			if errors.Is(err, errPending) {
-				return inv, nil
+				if !t.preserves() {
+					return inv, nil
+				}
 			}
 			if err == nil {
+				if t.preserves() && id == t.Original.Identity {
+					return inv, nil
+				}
 				return "", errIdentity // unattended login in a fresh directory
 			}
 		}
@@ -268,7 +298,7 @@ func (m linuxHost) inspect(ctx context.Context, t transaction) (identity, error)
 	if err != nil || !u.running() || !u.available() || (u.enabled == "enabled") != wantEnabled || u.invocation != t.Invocation || !onlyDaemon(ctx, u.pid) {
 		return identity{}, errConflict
 	}
-	id, _, err := observe(ctx, u, true, "")
+	id, _, err := observe(ctx, u, true, "", t.preserves())
 	if err == nil {
 		err = privateFullState(newDir)
 	}
@@ -340,7 +370,7 @@ func (m linuxHost) restore(ctx context.Context, t transaction) error {
 	ready, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	for {
-		id, version, err := observe(ready, u, false, b.port)
+		id, version, err := observe(ready, u, false, b.port, t.preserves())
 		if err == nil {
 			if id != t.Original.Identity || version != t.Original.Version {
 				return errIdentity

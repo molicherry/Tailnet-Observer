@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { ui } from './locale'
 import { computed, ref } from 'vue'
 import { ChevronLeft, ChevronRight } from '@lucide/vue'
 import { columns, duration, hour, minute, type HistoryReport } from './history'
@@ -28,7 +29,7 @@ function clock(ms: number) {
 }
 function description(i: number) {
   const b = bars.value[i]
-  return clock(b.start) + ' 至 ' + clock(b.end) + '，' +
+  return clock(b.start) + ui(' 至 ') + clock(b.end) + '，' +
     b.segments.map(s => s.label + ' ' + duration(s.value)).join('，')
 }
 function toggle(byHour: boolean) {
@@ -45,25 +46,25 @@ function select(i: number, focus = false) {
 <template>
   <div class="trend">
     <div class="trend-head">
-      <strong>路径时长分布</strong>
-      <div class="trend-range" role="group" aria-label="趋势时间范围">
-        <button :aria-pressed="hourly" @click="toggle(true)">{{ report.hours_ms.length === 24 ? '24 小时' : '逐小时' }}</button>
-        <button v-if="report.minutes_ms.length" :aria-pressed="!hourly" @click="toggle(false)">最近 1 小时</button>
+      <strong>{{ ui('路径时长分布') }}</strong>
+      <div class="trend-range" role="group" :aria-label="ui('趋势时间范围')">
+        <button :aria-pressed="hourly" @click="toggle(true)">{{ report.hours_ms.length === 24 ? ui('24 小时') : ui('逐小时') }}</button>
+        <button v-if="report.minutes_ms.length" :aria-pressed="!hourly" @click="toggle(false)">{{ ui('最近 1 小时') }}</button>
       </div>
     </div>
     <div v-if="hourly && report.hours_ms.length > 24" class="trend-nav chart-days">
-      <button class="icon-button" aria-label="前一天" :disabled="(offset + 1) * 24 >= report.hours_ms.length" @click="move(1)"><ChevronLeft/></button>
+      <button class="icon-button" :aria-label="ui('前一天')" :disabled="(offset + 1) * 24 >= report.hours_ms.length" @click="move(1)"><ChevronLeft/></button>
       <span>{{ timeText(new Date(bars[0].start).toISOString(), true) }} – {{ timeText(new Date(end).toISOString(), true) }}</span>
-      <button class="icon-button" aria-label="后一天" :disabled="!offset" @click="move(-1)"><ChevronRight/></button>
+      <button class="icon-button" :aria-label="ui('后一天')" :disabled="!offset" @click="move(-1)"><ChevronRight/></button>
     </div>
     <div class="trend-layout">
       <div class="trend-axis" aria-hidden="true">
-        <span>{{ hourly ? '60 分' : '60 秒' }}</span>
-        <span>{{ hourly ? '30 分' : '30 秒' }}</span>
+        <span>{{ hourly ? ui('60 分') : ui('60 秒') }}</span>
+        <span>{{ hourly ? ui('30 分') : ui('30 秒') }}</span>
         <span>0</span>
       </div>
       <div>
-        <div class="trend-bars" ref="buttons" role="group" :aria-label="hourly ? '逐小时路径时长' : '逐分钟路径时长'">
+        <div class="trend-bars" ref="buttons" role="group" :aria-label="hourly ? ui('逐小时路径时长') : ui('逐分钟路径时长')">
           <button v-for="(bar, i) in bars" :key="i" type="button" :aria-label="description(i)"
             :aria-pressed="i === current" :tabindex="i === current ? 0 : -1"
             @pointerenter="e => { if (e.pointerType === 'mouse') select(i) }"
@@ -80,9 +81,9 @@ function select(i: number, focus = false) {
     </div>
     <div class="trend-focus">
       <div class="trend-nav">
-        <button class="icon-button" aria-label="上一个时段" :disabled="current === 0" @click="select(current - 1)"><ChevronLeft/></button>
+        <button class="icon-button" :aria-label="ui('上一个时段')" :disabled="current === 0" @click="select(current - 1)"><ChevronLeft/></button>
         <strong>{{ clock(selected.start) }} – {{ clock(selected.end) }}</strong>
-        <button class="icon-button" aria-label="下一个时段" :disabled="current === bars.length - 1" @click="select(current + 1)"><ChevronRight/></button>
+        <button class="icon-button" :aria-label="ui('下一个时段')" :disabled="current === bars.length - 1" @click="select(current + 1)"><ChevronRight/></button>
       </div>
       <div class="trend-values" role="status">
         <span v-for="s in selected.segments" :key="s.key">

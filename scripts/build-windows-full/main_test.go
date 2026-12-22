@@ -87,7 +87,7 @@ func TestDevelopmentVersionStamps(t *testing.T) {
 
 func TestWindowsAgentModuleIsSeparate(t *testing.T) {
 	t.Chdir(filepath.Join("..", ".."))
-	path, err := agentModule(t.TempDir())
+	path, err := pinned.WindowsAgentModule(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}

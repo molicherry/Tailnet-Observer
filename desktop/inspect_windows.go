@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/molicherry/Tailnet-Observer/internal/statuspath"
@@ -13,16 +14,19 @@ import (
 )
 
 type Desktop struct {
+	setup   bool // Show the optional enrollment step after VPN sign-in.
 	monitor *desktopMonitor
 	mu      sync.Mutex
 	ctx     context.Context
 	cancel  context.CancelFunc
 	busy    bool
 	actions *localActions
-	last    *observation // accessed exclusively while busy
+	last    *observation             // accessed exclusively while busy
+	tray    atomic.Pointer[trayView] // no identifiers, signals or IPC on the native menu thread
 }
 
 type Overview struct {
+	Setup    bool                        `json:"setup,omitempty"`
 	Versions LocalVersions               `json:"versions"`
 	Monitor  *MonitorView                `json:"monitor,omitempty"`
 	At       time.Time                   `json:"at"`
@@ -135,6 +139,7 @@ func (d *Desktop) Inspect() (Overview, error) {
 	}
 	defer finish()
 	d.last = nil
+	d.tray.Store(nil)
 	platform, err := windowsfull.Inspect(ctx)
 	if err != nil {
 		return d.withoutService("local platform unavailable")
@@ -160,6 +165,8 @@ func (d *Desktop) Inspect() (Overview, error) {
 		return d.withoutService("local check timed out")
 	}
 	out.Monitor = d.monitorView()
+	out.Setup = d.setup
 	out.At = time.Now().UTC()
+	d.tray.Store(&trayView{out.At, out.Network.State, out.Controls})
 	return out, nil
 }

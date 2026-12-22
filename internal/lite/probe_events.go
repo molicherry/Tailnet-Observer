@@ -35,11 +35,15 @@ func (d *diagnostics) attach(b *protocol.TelemetryBatch, captured time.Time) {
 			continue
 		}
 		offset := diag.MonotonicOffsetNS - age.Nanoseconds()
+		method := "disco"
+		if d.config.FullEcho {
+			method = "icmp"
+		}
 		e := protocol.Event{SchemaVersion: b.SchemaVersion, AgentID: k.AgentID, InstanceID: k.InstanceID, SessionID: k.SessionID,
 			TailnetID: n.Binding.TailnetID, SourceNodeID: n.Binding.NodeID, TargetNodeID: r.id,
 			CounterSourceID: r.source, ObservedAt: r.at.UTC(), MonotonicOffsetNS: offset, Event: protocol.EventProbeCompleted,
 			Severity: protocol.SeverityInfo, Source: protocol.SourceProbed, Confidence: protocol.ConfidenceHigh, ReasonCode: r.reason,
-			Attributes: map[string]string{"method": "disco", "attempt": strconv.Itoa(r.attempt), "hourly_session": strconv.Itoa(r.used),
+			Attributes: map[string]string{"method": method, "attempt": strconv.Itoa(r.attempt), "hourly_session": strconv.Itoa(r.used),
 				"path": string(r.path), "outcome": r.outcome}}
 		if r.outcome == ingest.ProbeReceived {
 			ms := float64(r.rtt) / float64(time.Millisecond)
@@ -85,7 +89,7 @@ func (d *diagnostics) attach(b *protocol.TelemetryBatch, captured time.Time) {
 		}
 	}
 	if missed {
-		d.notify("Embedded diagnostic sample omitted. No matching recent observation")
+		d.notify("Lite diagnostic sample omitted. No matching recent observation")
 	}
 }
 

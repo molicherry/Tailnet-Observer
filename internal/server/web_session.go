@@ -18,6 +18,7 @@ const (
 type webSession struct {
 	id, csrf, username string
 	expires            time.Time
+	viewer             bool
 }
 
 // The CLI sees only an irreversible fingerprint of the browser's random
@@ -63,6 +64,10 @@ func (ss *webSessions) revoke(id string) {
 // Never evict an authenticated session to make room for an anonymous one.
 // Successful authentication rotates both the cookie and its CSRF token.
 func (ss *webSessions) issue(previous, username string, now time.Time) (webSession, bool) {
+	return ss.issueFor(previous, username, now, false)
+}
+
+func (ss *webSessions) issueFor(previous, username string, now time.Time, viewer bool) (webSession, bool) {
 	ss.mu.Lock()
 	defer ss.mu.Unlock()
 	if ss.byID == nil {
@@ -94,7 +99,7 @@ func (ss *webSessions) issue(previous, username string, now time.Time) (webSessi
 	if username != "" {
 		lifetime = loginLifetime
 	}
-	s := webSession{id: randomToken(), csrf: randomToken(), username: username, expires: now.Add(lifetime)}
+	s := webSession{id: randomToken(), csrf: randomToken(), username: username, expires: now.Add(lifetime), viewer: viewer}
 	ss.byID[s.id] = s
 	return s, true
 }
@@ -117,6 +122,7 @@ func (a *dashboardAPI) setCookie(w http.ResponseWriter, s webSession, now time.T
 }
 
 type sessionView struct {
+	Viewer      bool   `json:"viewer,omitempty"`
 	ReadOnly    bool   `json:"read_only,omitempty"`
 	State       string `json:"state"`
 	Username    string `json:"username,omitempty"`
@@ -131,7 +137,7 @@ func (a *dashboardAPI) session(w http.ResponseWriter, r *http.Request, now time.
 		s, _ = a.sessions.issue("", "", now)
 		a.setCookie(w, s, now)
 	}
-	view := sessionView{State: "authenticated", ReadOnly: a.public, Username: s.username, CSRF: s.csrf, ExpiresIn: int(s.expires.Sub(now) / time.Second)}
+	view := sessionView{State: "authenticated", ReadOnly: a.public, Viewer: s.viewer, Username: s.username, CSRF: s.csrf, ExpiresIn: int(s.expires.Sub(now) / time.Second)}
 	if s.username == "" {
 		account, deadline, err := a.accounts.Account(r.Context(), s.fingerprint(), now)
 		if err != nil {

@@ -25,11 +25,11 @@ func loadProbes(ctx context.Context, tx *sql.Tx, namespace, agent, peer string, 
 		WHERE f.agent_id=? AND f.namespace=? AND f.core_source IS NOT NULL AND f.event_count>0
 			AND f.captured_ns>=? AND f.captured_ns<=? AND f.captured_ns-b.received_ns<=?
 			AND e.core_observed_ns>=? AND e.core_observed_ns<?
-			AND e.quarantined=0 AND json_extract(e.payload,'$.target_node_id')=?
+			AND e.quarantined=0 AND (?='' OR json_extract(e.payload,'$.target_node_id')=?)
 			AND json_extract(e.payload,'$.event')='probe.completed'
 		ORDER BY e.core_observed_ns DESC,f.id DESC,e.sequence DESC LIMIT ?`,
 		agent, namespace, start.UnixNano(), end.Add(ingest.MaxCoreEventAge).UnixNano(), history.MaxLead.Nanoseconds(),
-		start.UnixNano(), end.UnixNano(), peer, maxProbeSamples+1)
+		start.UnixNano(), end.UnixNano(), peer, peer, maxProbeSamples+1)
 	if err != nil {
 		return nil, false, fmt.Errorf("query probe samples: %w", err)
 	}
@@ -46,13 +46,14 @@ func loadProbes(ctx context.Context, tx *sql.Tx, namespace, agent, peer string, 
 			return nil, false, fmt.Errorf("read probe sample: %w", err)
 		}
 		var e protocol.Event
-		if json.Unmarshal(raw, &e) != nil || e.AgentID != agent || e.TargetNodeID != peer || e.ObservedAt.Before(start) || !e.ObservedAt.Before(end) {
+		if json.Unmarshal(raw, &e) != nil || e.AgentID != agent || peer != "" && e.TargetNodeID != peer || e.ObservedAt.Before(start) || !e.ObservedAt.Before(end) {
 			return nil, false, ErrInvalid
 		}
 		fields, ok := ingest.ProbeResult(e)
 		if !ok {
 			return nil, false, ErrInvalid
 		}
+		fields.Peer = e.TargetNodeID
 		samples = append(samples, fields)
 	}
 	if err := rows.Err(); err != nil {

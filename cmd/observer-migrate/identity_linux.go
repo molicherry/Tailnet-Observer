@@ -70,7 +70,7 @@ func connectLocal(ctx context.Context, path string, pid int) (net.Conn, error) {
 	return conn, nil
 }
 
-func observe(parent context.Context, u unit, patched bool, port string) (identity, string, error) {
+func observe(parent context.Context, u unit, patched bool, port string, preserve bool) (identity, string, error) {
 	ctx, cancel := context.WithTimeout(parent, 5*time.Second)
 	defer cancel()
 	if err := verifyProcess(u, patched, port); err != nil {
@@ -87,6 +87,9 @@ func observe(parent context.Context, u unit, patched bool, port string) (identit
 	}
 	if patched && st.Version != fullVersion || !patched && !nativeVersion(st.Version) {
 		return identity{}, "", errVersion
+	}
+	if preserve && !patched && !sameLinuxRelease(st.Version) {
+		return identity{}, "", errPreserve
 	}
 	if patched {
 		switch st.BackendState {
@@ -126,9 +129,21 @@ func observe(parent context.Context, u unit, patched bool, port string) (identit
 	if readLocal(ctx, rt, "status?peers=false", &after) != nil || st.Version != after.Version {
 		return identity{}, "", errIdentity
 	}
-	check, err := identify(after, prefs, kernel, time.Now())
-	if err != nil || id != check || ctx.Err() != nil {
+	var again preferences
+	if readLocal(ctx, rt, "prefs", &again) != nil {
 		return identity{}, "", errIdentity
+	}
+	check, err := identify(after, again, kernel, time.Now())
+	if err != nil || id != check || ctx.Err() != nil || verifyProcess(u, patched, port) != nil {
+		return identity{}, "", errIdentity
+	}
+	if preserve {
+		id.Device = deviceDigest(st)
+		id.Addresses, err = addressSet(st.TailscaleIPs)
+		last, e := addressSet(after.TailscaleIPs)
+		if id.Device == "" || id.Device != deviceDigest(after) || err != nil || e != nil || id.Addresses != last {
+			return identity{}, "", errIdentity
+		}
 	}
 	return id, st.Version, nil
 }

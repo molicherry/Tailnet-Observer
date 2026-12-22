@@ -23,6 +23,7 @@ const (
 // ProbeFields is both the accepted event projection and the public-safe part
 // of a private history result. Arbitrary attributes and error text cannot pass.
 type ProbeFields struct {
+	Peer          string            `json:"-"` // for grouping private multi-link reads only
 	At            time.Time         `json:"at"`
 	Method        string            `json:"method"`
 	Trigger       string            `json:"trigger"`
@@ -37,7 +38,7 @@ func ProbeResult(e protocol.Event) (ProbeFields, bool) {
 	a := e.Attributes
 	var empty ProbeFields
 	if e.Event != protocol.EventProbeCompleted || e.Source != protocol.SourceProbed || e.Confidence != protocol.ConfidenceHigh || e.Severity != protocol.SeverityInfo ||
-		e.Path != nil || len(a) != 5 || a["method"] != "disco" || e.Activity != "" || e.Message != "" || e.Diagnostic != nil || e.Underlay != nil ||
+		e.Path != nil || len(a) != 5 || (a["method"] != "disco" && a["method"] != "icmp") || e.Activity != "" || e.Message != "" || e.Diagnostic != nil || e.Underlay != nil ||
 		e.Traffic != nil || e.ArbitrationCause != "" || !e.SentAt.IsZero() {
 		return empty, false
 	}
@@ -59,7 +60,7 @@ func ProbeResult(e protocol.Event) (ProbeFields, bool) {
 		return empty, false
 	}
 	path := protocol.PathType(a["path"])
-	if !validSelection(path) {
+	if !validSelection(path) || a["method"] == "icmp" && (path != protocol.PathTypeUnknown || e.ReasonCode != ProbeReasonFocus) {
 		return empty, false
 	}
 	switch a["outcome"] {
@@ -74,5 +75,5 @@ func ProbeResult(e protocol.Event) (ProbeFields, bool) {
 	default:
 		return empty, false
 	}
-	return ProbeFields{At: e.ObservedAt, Method: "disco", Trigger: e.ReasonCode, Path: path, Outcome: a["outcome"], Attempt: attempt, HourlySession: used, RTTMs: e.RTTMs}, true
+	return ProbeFields{At: e.ObservedAt, Method: a["method"], Trigger: e.ReasonCode, Path: path, Outcome: a["outcome"], Attempt: attempt, HourlySession: used, RTTMs: e.RTTMs}, true
 }

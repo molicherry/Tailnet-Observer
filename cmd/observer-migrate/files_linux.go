@@ -377,7 +377,7 @@ func checkKit(ctx context.Context) error {
 		}
 		expected[name] = sum
 	}
-	for _, name := range []string{"bin/observer-migrate", "bin/tailscale", "bin/tailscaled", "bin/observer-agent-full", "preflight.sh",
+	for _, name := range []string{"bin/observer-migrate", "bin/tailscale", "bin/tailscaled", "bin/observer-agent-full", "bin/tailnet-observer", "preflight.sh",
 		"systemd/" + agent, "systemd/" + core, "systemd/" + guard, "systemd/" + timer} {
 		unit, systemd := strings.CutPrefix(name, "systemd/")
 		sum, err := fileHash(ctx, kitDir+"/"+name, !systemd)

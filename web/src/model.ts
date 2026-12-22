@@ -1,3 +1,5 @@
+import { ui } from './locale.ts'
+import { display } from './preferences.ts'
 export type Activity = 'active' | 'idle' | 'unknown'
 export type PathKind = 'direct_ipv4' | 'direct_ipv6' | 'peer_relay' | 'derp' | 'unknown'
 type Mode = 'agent-lite' | 'agent-full' | 'agent-embedded'
@@ -15,6 +17,8 @@ interface Presence {
 }
 
 export interface Collector extends Presence {
+  sample_seconds?: number
+  probe_mode?: 'passive' | 'adaptive' | 'survey'
   underlay?: { sampled_at: string; total_dials: number; failed_dials: number }
   mode?: Mode
   agent_id: string
@@ -30,6 +34,12 @@ export interface Collector extends Presence {
   cache: Cache
   can_read_path: boolean
   lifecycle: 'running' | 'unknown'
+}
+
+export function probeLabel(c?: Collector | null): string {
+  if (c?.probe_mode === 'passive') return ui('被动采集')
+  if (c?.probe_mode === 'adaptive' || c?.probe_mode === 'survey') return ui('已启用本机探测')
+  return ui('探测模式未知')
 }
 
 export interface Comparison {
@@ -64,6 +74,7 @@ export interface Link extends Presence, Direction {
 }
 
 export interface Source {
+  sample_seconds?: number
   mode?: Mode
   agent_id: string
   instance_id: string
@@ -74,6 +85,12 @@ export interface Source {
   sampled_at: string | null
   fresh_until: string | null
   reporting_until: string | null
+}
+
+export function samplingPeriod(source: Source | Collector) {
+  const n = source.sample_seconds
+  if (!source.sampled_at || modeName(source) === 'Embedded' || (n !== 10 && n !== 15 && n !== 30)) return ''
+  return n + ' ' + ui('秒')
 }
 
 export interface Application {
@@ -120,6 +137,7 @@ export interface Diagnosis {
 }
 
 export interface Snapshot {
+  overview?: import('./network').NetworkSnapshot
   diagnostics?: Diagnosis
   server_time: string
   collector: Collector | null
@@ -141,7 +159,7 @@ export interface NodeRow {
   hostname?: string
 }
 
-export const connections = { online: '在线', offline: '离线', unknown: '状态未知' }
+export const connections = { get online() { return ui('在线') }, get offline() { return ui('离线') }, get unknown() { return ui('状态未知') } }
 
 function presence(p: Presence, fresh: boolean): Pick<NodeRow, 'connection' | 'keyExpired' | 'keyExpiry'> {
   const online = fresh ? p.online : undefined
@@ -163,37 +181,37 @@ export function statusCounts(nodes: NodeRow[]) {
 }
 
 export const paths = {
-  direct_ipv4: { label: '直连 IPv4', color: '#159668', tone: 'green' },
-  direct_ipv6: { label: '直连 IPv6', color: '#65bdac', tone: 'green' },
+  direct_ipv4: { get label() { return ui('直连 IPv4') }, color: '#159668', tone: 'green' },
+  direct_ipv6: { get label() { return ui('直连 IPv6') }, color: '#65bdac', tone: 'green' },
   peer_relay: { label: 'Peer Relay', color: '#8466ce', tone: 'purple' },
   derp: { label: 'DERP', color: '#cf7d33', tone: 'amber' },
-  unknown: { label: '未知路径', color: '#bbc8d1', tone: 'gray' },
+  unknown: { get label() { return ui('未知路径') }, color: '#bbc8d1', tone: 'gray' },
 } as const
 
-export const activities = { active: '活跃', idle: '空闲', unknown: '未知' }
-export const caches = { empty: '空', buffering: '缓冲中', degraded_dropped: '有数据丢弃', '': '未上报' }
+export const activities = { get active() { return ui('活跃') }, get idle() { return ui('空闲') }, get unknown() { return ui('未知') } }
+export const caches = { get empty() { return ui('空') }, get buffering() { return ui('缓冲中') }, get degraded_dropped() { return ui('有数据丢弃') }, get ''() { return ui('未上报') } }
 
 export function timeText(iso?: string | null, full = false): string {
-  if (!iso) return '未观测'
+  if (!iso) return ui('未观测')
   const dt = new Date(iso)
   const parts = [dt.getHours(), dt.getMinutes(), dt.getSeconds()].map(n => String(n).padStart(2, '0'))
-  return (full ? dt.toLocaleDateString('zh-CN') + ' ' : '') + parts.join(':')
+  return (full ? dt.toLocaleDateString(display.locale) + ' ' : '') + parts.join(':')
 }
 
 export function age(iso: string | null, now: number): string {
-  if (!iso) return '未观测'
+  if (!iso) return ui('未观测')
   const seconds = Math.floor((now - Date.parse(iso)) / 1000)
-  if (seconds < -1) return '采样时间超前'
-  if (seconds < 1) return '刚刚'
-  if (seconds < 60) return seconds + ' 秒前'
-  if (seconds < 3600) return Math.floor(seconds / 60) + ' 分钟前'
-  if (seconds < 86400) return Math.floor(seconds / 3600) + ' 小时前'
-  return Math.floor(seconds / 86400) + ' 天前'
+  if (seconds < -1) return ui('采样时间超前')
+  if (seconds < 1) return ui('刚刚')
+  if (seconds < 60) return seconds + ui(' 秒前')
+  if (seconds < 3600) return Math.floor(seconds / 60) + ui(' 分钟前')
+  if (seconds < 86400) return Math.floor(seconds / 3600) + ui(' 小时前')
+  return Math.floor(seconds / 86400) + ui(' 天前')
 }
 
 export function percent(n: number, total: number): string {
   if (!total) return '—'
-  return (100 * n / total).toLocaleString('zh-CN', { maximumFractionDigits: 1 }) + '%'
+  return (100 * n / total).toLocaleString(display.locale, { maximumFractionDigits: 1 }) + '%'
 }
 
 export function nodeUrl(id: string): string {
@@ -205,11 +223,11 @@ export function current(until: string | null | undefined, now: number): boolean 
 }
 
 export function sourceState(source: Source, now: number) {
-  if (!source.registered) return '等待注册'
-  if (!source.reporting_until) return '等待首报'
-  if (!current(source.reporting_until, now)) return '采集器失联'
-  if (!current(source.fresh_until, now)) return '采样已过期'
-  return '上报正常'
+  if (!source.registered) return ui('等待注册')
+  if (!source.reporting_until) return ui('等待首报')
+  if (!current(source.reporting_until, now)) return ui('采集器失联')
+  if (!current(source.fresh_until, now)) return ui('采样已过期')
+  return ui('上报正常')
 }
 
 // Age each observation even if refresh has stopped. The server alone
@@ -258,7 +276,7 @@ export function project(snapshot: Snapshot, now: number) {
     u.failed_dials >= 0 && u.total_dials >= u.failed_dials ? u : undefined
   const stale = !!c?.sampled_at && !fresh
   const reporting = !c?.received_at ? 'unknown' : current(c.reporting_until, now) ? 'healthy' : 'unavailable'
-  const collectorName = c?.machine_name || c?.hostname || c?.node_id || '未接入'
+  const collectorName = c?.machine_name || c?.hostname || c?.node_id || ui('未接入')
   const nodes: NodeRow[] = c ? [{ id: c.node_id, name: collectorName, hostname: c.hostname,
     managed: true, source: byMode.get(mode + '/' + c.node_id), sourceFresh: fresh,
     ips: c.ips, link: null, ...presence(c, fresh) }] : []
@@ -286,12 +304,12 @@ export function project(snapshot: Snapshot, now: number) {
   const preview = nodes.slice(1).filter(n => !n.link?.observer_server)
     .sort((a, b) => priority[a.link!.activity] - priority[b.link!.activity]).slice(0, 5)
   const warnings: string[] = []
-  if (!c) warnings.push('当前采集器尚未注册。请在对应设备上启动已批准的采集器。')
-  else if (!c.sampled_at) warnings.push('缺少有效采样时间，暂时无法判断当前链路。')
-  else if (stale) warnings.push('快照已过期，已停止统计当前路径。节点列表保留上次可见的设备。')
-  if (reporting === 'unavailable') warnings.push('90 秒未收到有效上报。采集器失联，VPN 状态未知。')
-  if (c?.cache === 'degraded_dropped') warnings.push('采样时缓存曾丢弃数据，可能存在观测缺口。')
-  if (c?.cache === 'buffering') warnings.push('采样时有待补传数据，请留意接收时间。')
+  if (!c) warnings.push(ui('当前采集器尚未注册。请在对应设备上启动已批准的采集器。'))
+  else if (!c.sampled_at) warnings.push(ui('缺少有效采样时间，暂时无法判断当前链路。'))
+  else if (stale) warnings.push(ui('快照已过期，已停止统计当前路径。节点列表保留上次可见的设备。'))
+  if (reporting === 'unavailable') warnings.push(ui('90 秒未收到有效上报。采集器失联，VPN 状态未知。'))
+  if (c?.cache === 'degraded_dropped') warnings.push(ui('采样时缓存曾丢弃数据，可能存在观测缺口。'))
+  if (c?.cache === 'buffering') warnings.push(ui('采样时有待补传数据，请留意接收时间。'))
   const diagnosis = snapshot.diagnostics?.version === 'lite-1' ? snapshot.diagnostics : undefined
   const evidence = new Map(nodes.filter(n => n.keyExpired).map(n => [n.id, n]))
   const findings = fresh && diagnosis?.state === 'observed' ? diagnosis.findings.filter(f =>
@@ -304,7 +322,7 @@ export function project(snapshot: Snapshot, now: number) {
       return n.sourceFresh || (!!anySource?.registered && current(anySource.fresh_until, now))
     }).length,
     pending: roster?.pending?.filter(p => current(p.expires_at, now)) ?? [],
-    freshness: fresh ? '新鲜' : stale ? '已过期' : '缺失', reporting, now }
+    freshness: fresh ? ui('新鲜') : stale ? ui('已过期') : ui('缺失'), reporting, now }
 }
 
 export type View = ReturnType<typeof project>

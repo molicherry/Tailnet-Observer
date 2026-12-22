@@ -3,11 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
-	"io"
 	"os"
-	"strings"
 
 	"github.com/molicherry/Tailnet-Observer/internal/windowsfull"
 )
@@ -27,82 +24,7 @@ func windowsFormat(data []byte) string {
 }
 
 func windowsEnvelope(data []byte, requireProfile bool) string {
-	if len(data) == 0 || len(data) > maxWinState {
-		return ""
-	}
-	d := json.NewDecoder(bytes.NewReader(data))
-	tok, err := d.Token()
-	if err != nil || tok != json.Delim('{') {
-		return ""
-	}
-	fields := map[string]bool{}
-	for d.More() {
-		key, e := d.Token()
-		name, ok := key.(string)
-		if e != nil || !ok || name == "" || len(name) > 1024 || len(fields) >= 4096 {
-			return ""
-		}
-		if _, seen := fields[name]; seen {
-			return ""
-		}
-		if name == "key" {
-			if t, e := d.Token(); e != nil || t != json.Delim('{') {
-				return ""
-			}
-			keys := map[string]bool{}
-			for d.More() {
-				part, e := d.Token()
-				k, ok := part.(string)
-				var value opaque
-				if e != nil || !ok || k != "Private" && k != "Public" || keys[k] || d.Decode(&value) != nil || !bool(value) {
-					return ""
-				}
-				keys[k] = true
-			}
-			if t, e := d.Token(); e != nil || t != json.Delim('}') || len(keys) != 2 {
-				return ""
-			}
-			fields[name] = true
-		} else {
-			var value opaque
-			if d.Decode(&value) != nil {
-				return ""
-			}
-			fields[name] = bool(value)
-		}
-	}
-	if t, e := d.Token(); e != nil || t != json.Delim('}') {
-		return ""
-	}
-	if _, e := d.Token(); e != io.EOF {
-		return ""
-	}
-	if len(fields) == 3 && fields["key"] && fields["nonce"] && fields["data"] {
-		return "tpm"
-	}
-	for _, k := range []string{"key", "nonce", "data"} {
-		if _, ok := fields[k]; ok {
-			return ""
-		}
-	}
-	if fields["_machinekey"] {
-		// For an unsealed store check the presence of an unattended
-		// profile before stopping the service. Do not decode its values.
-		// The TPM provider alone can check the inner entries after opening.
-		if requireProfile {
-			if !fields["_profiles"] || !fields["server-mode-start-key"] {
-				return ""
-			}
-			for k, present := range fields {
-				if present && strings.HasPrefix(k, "profile-") && len(k) > len("profile-") {
-					return "file"
-				}
-			}
-			return ""
-		}
-		return "file"
-	}
-	return ""
+	return windowsfull.StateEnvelope(data, requireProfile)
 }
 
 type winUnit struct {
@@ -205,9 +127,12 @@ func (m *winMachine) preflight(ctx context.Context) (baseline, error) {
 	b, err := m.state(ctx)
 	defer clear(b)
 	if err != nil || windowsEnvelope(b, m.preserve) == "" {
-		return baseline{}, errStore
+		return baseline{}, errors.Join(errStore, err)
 	}
 	id, live, err := m.observe(ctx, u)
+	if errors.Is(err, errVersion) {
+		return baseline{}, errVersion
+	}
 	if err != nil || v != live || !digest.MatchString(id.Node) || !digest.MatchString(id.Network) || id.Policy.SSH {
 		return baseline{}, errIdentity
 	}
@@ -242,7 +167,7 @@ func (m *winMachine) backup(ctx context.Context, t transaction, stopped bool) (s
 	defer clear(b)
 	format := windowsEnvelope(b, m.preserve)
 	if err != nil || format == "" {
-		return "", errStore
+		return "", errors.Join(errStore, err)
 	}
 	if stopped {
 		before, err := m.backupData(t, false)
@@ -297,7 +222,7 @@ func (m *winMachine) frozen(ctx context.Context, t transaction, check originalSt
 	defer clear(current)
 	if t.preserves() {
 		if !m.preserve || err != nil || windowsFormat(current) != windowsFormat(after) {
-			return errStore
+			return errors.Join(errStore, err)
 		}
 		if check == beforeTransfer {
 			if !bytes.Equal(current, after) || m.vault.onlyHandoff("") != nil {

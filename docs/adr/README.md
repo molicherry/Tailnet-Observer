@@ -62,3 +62,9 @@
 - [0049-windows-full-1066-setup.md](0049-windows-full-1066-setup.md) — Windows Full 独立升级 1.106.6，统一安装与恢复入口
 - [0050-private-network-topology.md](0050-private-network-topology.md) — 私网全网拓扑与有向观测
 - [0051-windows-setup-steps.md](0051-windows-setup-steps.md) — Windows Full 的分步安装选择
+- [0052-windows-prepared-retry.md](0052-windows-prepared-retry.md) — Windows Full 区分已准备组件与迁移事务
+- [0053-windows-setup-diagnostics.md](0053-windows-setup-diagnostics.md) — Windows Full 单文件安装与内置诊断日志
+- [0054-windows-stock-revision.md](0054-windows-stock-revision.md) — Windows 原版构建核对与空闲恢复组件更新
+- [0055-windows-full-enrollment.md](0055-windows-full-enrollment.md) — Windows Full 安装向导与桌面的采集器注册
+- [0056-private-settings-and-client.md](0056-private-settings-and-client.md) — 私网设置、质量统计与 Full 统一入口
+- [0057-linux-observer-client.md](0057-linux-observer-client.md) — Linux Full 统一客户端与同机保留配置

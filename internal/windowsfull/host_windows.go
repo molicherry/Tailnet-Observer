@@ -5,7 +5,6 @@ import (
 	"debug/pe"
 	"errors"
 	"os"
-	"path/filepath"
 	"runtime"
 	"time"
 
@@ -24,7 +23,7 @@ func Inspect(ctx context.Context) (Report, error) {
 	if err != nil {
 		return Report{}, errors.New("cannot locate Agent Full executable")
 	}
-	r.WintunDigest, r.Signature, err = inspectDriver(ctx, filepath.Dir(exe), r.BinaryArch)
+	r.WintunDigest, r.Signature, err = inspectDriver(ctx, coreDirectory(exe), r.BinaryArch)
 	return r, err
 }
 

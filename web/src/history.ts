@@ -1,15 +1,18 @@
+import { ui } from './locale.ts'
+import { display } from './preferences.ts'
 import type { Link, PathKind } from './model'
+import { validStats, type ProbeStats } from './quality.ts'
 
 export const series = [
-  { key: 'direct_ipv4', label: '直连 IPv4', color: '#159668' },
-  { key: 'direct_ipv6', label: '直连 IPv6', color: '#65bdac' },
+  { key: 'direct_ipv4', get label() { return ui('直连 IPv4') }, color: '#159668' },
+  { key: 'direct_ipv6', get label() { return ui('直连 IPv6') }, color: '#65bdac' },
   { key: 'peer_relay', label: 'Peer Relay', color: '#8466ce' },
   { key: 'derp', label: 'DERP', color: '#cf7d33' },
-  { key: 'mixed', label: '混合路径', color: '#4983c4' },
-  { key: 'active_unknown', label: '活跃 · 路径未知', color: '#94a5af' },
-  { key: 'idle', label: '空闲', color: '#c5d2d3' },
-  { key: 'unknown', label: '活动状态未知', color: '#6b7a89' },
-  { key: 'gap', label: '无连续观测', color: '#edf1f3' },
+  { key: 'mixed', get label() { return ui('混合路径') }, color: '#4983c4' },
+  { key: 'active_unknown', get label() { return ui('活跃 · 路径未知') }, color: '#94a5af' },
+  { key: 'idle', get label() { return ui('空闲') }, color: '#c5d2d3' },
+  { key: 'unknown', get label() { return ui('活动状态未知') }, color: '#6b7a89' },
+  { key: 'gap', get label() { return ui('无连续观测') }, color: '#edf1f3' },
 ] as const
 
 export type Kind = typeof series[number]['key']
@@ -24,10 +27,10 @@ export interface Change {
 type Transport = Exclude<PathKind, 'unknown'>
 const transports: Transport[] = ['direct_ipv4', 'direct_ipv6', 'peer_relay', 'derp']
 export const changes = {
-  'path.selected': '首次选定',
-  'path.changed': '选路变化',
-  'path.degraded': '转为中继',
-  'path.recovered': '恢复直连',
+  get 'path.selected'() { return ui('首次选定') },
+  get 'path.changed'() { return ui('选路变化') },
+  get 'path.degraded'() { return ui('转为中继') },
+  get 'path.recovered'() { return ui('恢复直连') },
 } as const
 
 export interface Traffic {
@@ -41,17 +44,21 @@ export interface Traffic {
   event_gaps: number
 }
 
-export const triggers = { direct_to_derp: '直连转为持续 DERP', high_rtt: '连续延迟升高', focus: '重点链路采样' } as const
-export const outcomes = { received: '收到回应', timeout: '超时', unavailable: '无法测量', canceled: '已取消' } as const
+export const triggers = { get direct_to_derp() { return ui('直连转为持续 DERP') }, get high_rtt() { return ui('连续延迟升高') }, get focus() { return ui('重点链路采样') } } as const
+export const outcomes = { get received() { return ui('收到回应') }, get timeout() { return ui('超时') }, get unavailable() { return ui('无法测量') }, get canceled() { return ui('已取消') } } as const
 export interface Probe {
   at: string
-  method: 'disco'
+  method: 'disco' | 'icmp'
   trigger: keyof typeof triggers
   outcome: keyof typeof outcomes
   path: PathKind
   attempt: number
   hourly_session: number
   rtt_ms: number | null
+}
+
+export function jitterText(ms?: number | null) {
+  return ms === 0 ? '0 ms' : rttText(ms ?? null)
 }
 
 export function rttText(ms: number | null) {
@@ -72,14 +79,15 @@ function utcNanos(value: string): bigint | undefined {
   return BigInt(ms) * nanosPerMs + BigInt((parts[2] ?? '').padEnd(9, '0'))
 }
 
-function validProbes(r: HistoryReport, allowed: boolean, start: bigint, end: bigint) {
-  if (r.probes === undefined) return r.probes_limited === undefined
-  if (!allowed || r.observer_server || r.aggregated || !r.traffic ||
+function validProbes(r: HistoryReport, embedded: boolean, start: bigint, end: bigint) {
+  if (r.probes === undefined) return r.probes_limited === undefined && r.probe_stats === undefined
+  if (r.observer_server || r.aggregated || !r.traffic ||
       !Array.isArray(r.probes) || !r.probes.length || r.probes.length > 256 ||
       (r.probes_limited !== undefined && (typeof r.probes_limited !== 'boolean' || r.probes_limited && r.probes.length !== 256))) return false
   let last = start
   return r.probes.every(p => {
-    if (!p || Object.keys(p).length !== 8 || typeof p.at !== 'string' || p.method !== 'disco' ||
+    if (!p || Object.keys(p).length !== 8 || typeof p.at !== 'string' ||
+        (embedded ? p.method !== 'disco' : p.method !== 'icmp' || p.trigger !== 'focus' || p.path !== 'unknown') ||
         typeof p.trigger !== 'string' || !Object.hasOwn(triggers, p.trigger) ||
         typeof p.outcome !== 'string' || !Object.hasOwn(outcomes, p.outcome) ||
         !Number.isInteger(p.attempt) || p.attempt < 1 || p.attempt > (p.trigger === 'focus' ? 1 : 3) ||
@@ -90,14 +98,15 @@ function validProbes(r: HistoryReport, allowed: boolean, start: bigint, end: big
     if (p.outcome !== 'received') return p.path === 'unknown' && p.rtt_ms === null
     return (p.path === 'unknown' || transports.includes(p.path)) &&
       typeof p.rtt_ms === 'number' && Number.isFinite(p.rtt_ms) && p.rtt_ms > 0 && p.rtt_ms <= 3000
-  })
+  }) && (r.probe_stats === undefined || (validStats(r.probe_stats, embedded ? 'disco' : 'icmp', r.probes) &&
+    r.probe_stats.limited === !!r.probes_limited))
 }
 
 function validCount(value: string) {
   return typeof value === 'string' && /^(0|[1-9][0-9]{0,19})$/.test(value) && BigInt(value) <= 18446744073709551615n
 }
 export function countText(value: string) {
-  return validCount(value) ? BigInt(value).toLocaleString('zh-CN') : '—'
+  return validCount(value) ? BigInt(value).toLocaleString(display.locale) : '—'
 }
 
 function validTraffic(t: Traffic, start: bigint, end: bigint, limit: number) {
@@ -125,6 +134,7 @@ function validTraffic(t: Traffic, start: bigint, end: bigint, limit: number) {
 }
 
 export interface HistoryReport {
+  probe_stats?: ProbeStats
   traffic?: Traffic
   probes?: Probe[]
   probes_limited?: boolean
@@ -151,18 +161,18 @@ export const hour = 60 * minute
 export const day = 24 * hour
 
 export function label(kind: Kind) {
-  return series.find(s => s.key === kind)?.label ?? '未知'
+  return series.find(s => s.key === kind)?.label ?? ui('未知')
 }
 
 export function duration(ms?: number) {
   if (ms === undefined || ms < 0) return '—'
-  if (ms === 0) return '0 秒'
-  if (ms < 1000) return ms + ' 毫秒'
-  if (ms < minute) return Math.floor(ms / 100) / 10 + ' 秒'
+  if (ms === 0) return ui('0 秒')
+  if (ms < 1000) return ms + ui(' 毫秒')
+  if (ms < minute) return Math.floor(ms / 100) / 10 + ui(' 秒')
   const h = Math.floor(ms / hour)
   const m = Math.floor(ms / minute) % 60
   const s = Math.floor(ms / 1000) % 60
-  return [h && h + ' 小时', m && m + ' 分', s && s + ' 秒'].filter(Boolean).join(' ')
+  return [h && h + ui(' 小时'), m && m + ui(' 分'), s && s + ui(' 秒')].filter(Boolean).join(' ')
 }
 
 function share(n: number, d: number) {
@@ -206,7 +216,7 @@ export function validReport(r: HistoryReport, source: string, link: Link, width 
   const upper = utcNanos(r.end)
   if (lower === undefined || upper === undefined || upper - lower !== BigInt(width) * nanosPerMs ||
       !validProbes(r, embedded, lower, upper)) return false
-  const max = r.aggregated ? 512 * hours : hours > 24 ? 24576 : 4096
+  const max = r.aggregated ? 512 * hours : hours > 24 ? 64512 : 9216
   if (link.core && !r.aggregated) {
     if (!r.traffic || !validTraffic(r.traffic, lower, upper, max)) return false
   } else if (r.traffic !== undefined) return false

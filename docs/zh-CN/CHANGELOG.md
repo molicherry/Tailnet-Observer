@@ -9,7 +9,19 @@
 
 ## [Unreleased]
 
+### Full 客户端与私网面板
+
+- 各平台新装与迁移统一使用 Observer 客户端。Windows 增加托盘操作与可撤销的登录启动项。Linux 提供命令行与 GTK 3 桌面，兼容的 1.106.4 安装可试用同机保留身份。
+- 增加可点击的全网预览、保留筛选的节点卡片、中英界面、主题、刷新周期、私网上报周期与只读账号。私网 Web 账户库由 v1 升至 v2，更新前务必备份。独立公网库保持 v1。
+- 增加分方向的加密收发增量、Full 本地可选回显、服务端超时比例、RTT 分位数和抖动。无样本和不可用请求不计入丢包。见 [ADR-0056](../adr/0056-private-settings-and-client.md) 与 [ADR-0057](../adr/0057-linux-observer-client.md)。
+
 ### 修复（Fixed）
+
+- [全网拓扑](../adr/0050-private-network-topology.md)支持单击节点或按 Enter 进入详情，按采集器分别查看观测与历史。按住 Shift 单击或按空格可筛选相关方向。拖动画面不会打开节点。
+- [Windows Full 安装向导](../adr/0051-windows-setup-steps.md)首次进入安装方式页或从诊断返回时，等待用户自己选择。修复原生单选框接收焦点时可能自动选中并启用「下一步」的问题。
+- [Windows Full 安装和恢复](../adr/0054-windows-stock-revision.md)支持已核实的 x64 原版 `1.106.6-1` 构建。仅有受支持的准备组件、没有迁移记录时，向导可在单独确认后更新空闲恢复服务。此步骤保持 Tailscale 运行并保留新旧程序。
+- [Windows Full 安装向导](../../deploy/full/WINDOWS-MIGRATION.md#只读诊断窗口)把安装和诊断合并到同一个 EXE。三个页面均可查看并复制脱敏结果，单独说明 `1.106.6-1` 等额外构建修订号和身份核对失败。安装程序自带签名清单、构建记录与许可说明，旧恢复程序的兼容范围保持不变。
+- [Windows Full 安装向导](../../deploy/full/WINDOWS-MIGRATION.md#上次检查失败或连接中断)区分已准备组件与已有迁移记录，部署前检查无人值守，并说明各选项的适用条件。新版恢复程序已通过 [14 个原版](../adr/0052-windows-prepared-retry.md)的隔离状态读写与回退测试。已部署的恢复程序保留原来的版本限制。
 
 - 修复 [Mihomo 和 FlClash 重载配置](../adr/0043-ephemeral-outbound-reload.md)时，旧配置释放导致已交接的临时 Tailscale 出站被注销的问题。未配置入站规则时也能保留该节点。[Android 方案 A 实测](../../test/phase3b/ANDROID-SUBSCRIPTION-2026-12-17.md#0009-常规-apk-方案-a-实网复测)中，两次 HTTP 503 后重试成功，3 个样本全部入库且无重复。
 - [Embedded 探测和链路历史](../adr/0040-embedded-sample-clock.md)使用同一采样时刻为探测和选路变化排序，避免采集过程中的延迟导致有效探测被遗漏。服务端和仪表盘保留查询边界的小数毫秒精度，使样本数与流量统计一致。
@@ -24,6 +36,9 @@
 - [Mihomo 和 FlClash 重载配置](../adr/0035-inbound-profile-handoff.md)时，身份、网络设置和受信根证书相同的直连 Tailscale 出站可保留已就绪的节点和未变更的 TCP 监听。更改规则会关闭原有转发。完全重启仍需重新建立连接。
 
 ### 新增（Added）
+
+- [Windows Full](../adr/0055-windows-full-enrollment.md) 在安装完成或确认迁移后提供监控配置。已有 Full 可以用同一安装包补齐桌面客户端，无须切换 VPN 服务。填写接收端私网地址，在面板核对两项标识并批准，客户端会自动开始采集。隐藏到托盘时继续，退出客户端时停止。
+- [Linux Full 安装包](../../deploy/full/README.md)为全新 x86_64 systemd 主机提供默认只读检查和显式 `setup.sh prepare`。准备程序和服务单元后保留停用状态，由管理员另行启动网络并注册采集器。
 
 - 私网[全网拓扑](../adr/0050-private-network-topology.md)在一张图中展示全部已授权采集器上报的方向。每份观测保留自己的时效、路径和历史入口，缺少反向上报时保持未观测。
 - [Windows Full x64 分步向导](../adr/0051-windows-setup-steps.md)支持首次直接安装。已有原版或恢复记录时可按本机检查结果选择同机迁移或继续恢复。只读预览不会执行安装。

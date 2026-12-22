@@ -171,7 +171,7 @@ func run(ctx context.Context, args []string) (err error) {
 	if len(args) == 0 || args[0] != "serve" || len(args) != 2 && !withOrigins {
 		return errors.New("usage: server-init or lite-init ABSOLUTE_DIR [--https DOMAIN [--ipv6]] | lite-auto ABSOLUTE_DIR PLUGIN_DIR SERVER_ID NAME SHA256 | " +
 			"serve ABSOLUTE_DIR [--origins] | origin-web-init ABSOLUTE_DIR HOST USERNAME | lite-run ABSOLUTE_DIR [--public-fallback HOST | --match-core] | lite-status or lite-check or lite-web ABSOLUTE_DIR | lite-join ABSOLUTE_DIR SERVER_IP SERVER_NODE_ID TAILNET_ID [--https DOMAIN] | " +
-			"Linux full-join ABSOLUTE_DIR SERVER_IP SERVER_NODE_ID TAILNET_ID [--https DOMAIN] | full-run or full-check ABSOLUTE_DIR | full-inspect NODE_ID TAILNET_ID | " +
+			"Linux full-join ABSOLUTE_DIR SERVER_IP SERVER_NODE_ID TAILNET_ID [--https DOMAIN] | full-run ABSOLUTE_DIR [--probe-peer STABLE_NODE_ID] | full-check ABSOLUTE_DIR | full-inspect NODE_ID TAILNET_ID | " +
 			"doctor ABSOLUTE_DIR [--browser-dns] | lite-diagnostics ABSOLUTE_DIR [--source AGENT_ID] | " +
 			"lite-collectors ABSOLUTE_DIR [--list] | lite-history ABSOLUTE_DIR [PEER_ID] [--week | --range FROM TO] [--source AGENT_ID] | lite-links ABSOLUTE_DIR [--list] [--source AGENT_ID] | " +
 			"collector-list or collector-target ABSOLUTE_DIR | collector-approve or collector-deny or collector-revoke ABSOLUTE_DIR COLLECTOR_ID | embedded-issue or embedded-bootstrap ABSOLUTE_DIR NODE_ID | embedded-cancel ABSOLUTE_DIR INVITATION_ID | " +

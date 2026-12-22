@@ -1,12 +1,14 @@
 <script setup lang="ts">
+import { ui } from './locale'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { Focus, Minus, Plus } from '@lucide/vue'
 import { paths } from './model'
 import type { Edge, Vertex } from './network'
 import { layout } from './networkLayout'
+import NodePopover from './NodePopover.vue'
 
-const props = defineProps<{ nodes: Vertex[]; edges: Edge[]; focus: string }>()
-const emit = defineEmits<{ select: [key: string] }>()
+const props = defineProps<{ nodes: Vertex[]; edges: Edge[]; focus: string; detail?: string }>()
+const emit = defineEmits<{ select: [key: string, keep?: boolean] }>()
 const small = window.matchMedia('(max-width: 680px)')
 const narrow = ref(small.matches)
 function resize() { narrow.value = small.matches }
@@ -18,8 +20,19 @@ const zoom = ref(1)
 const ox = ref(0)
 const oy = ref(0)
 const hovered = ref('')
+const peek = ref('')
+const keyboard = ref(false)
+let trigger: SVGElement | undefined
+const point = computed(() => plot.value.points.find(p => p.node.id === peek.value && p.node.id === props.focus))
+function close(restore = false) {
+  peek.value = ''
+  if (restore && trigger?.isConnected) trigger.focus({ preventScroll: true })
+  trigger = undefined
+}
+watch(() => props.detail, () => close())
+watch(() => props.focus, k => { if (k !== peek.value) close() })
 watch(plot, () => { hovered.value = '' })
-const highlight = computed(() => hovered.value || props.focus)
+const highlight = computed(() => peek.value || hovered.value || props.focus)
 const viewBox = computed(() => {
   const w = plot.value.width / zoom.value, h = plot.value.height / zoom.value
   return [ox.value - w / 2, oy.value - h / 2, w, h].join(' ')
@@ -46,9 +59,9 @@ function label(v: Vertex) {
   return v.duplicate ? name.slice(0, max - 7) + ' · ' + v.id.slice(-5) : name
 }
 function description(e: Edge) {
-  const kind = e.different ? '多来源路径不同' : e.active ? paths[e.path].label :
-    e.reports.some(r => r.activity === 'idle') ? '空闲' : '活动未知'
-  return e.from.name + ' → ' + e.to.name + ' · ' + kind + ' · ' + e.reports.length + ' 份观测'
+  const kind = e.different ? ui('多来源路径不同') : e.active ? paths[e.path].label :
+    e.reports.some(r => r.activity === 'idle') ? ui('空闲') : ui('活动未知')
+  return e.from.name + ' → ' + e.to.name + ' · ' + kind + ' · ' + e.reports.length + ui(' 份观测')
 }
 function position(x: number, y: number) {
   const k = (1 - 1 / zoom.value) / 2
@@ -84,18 +97,31 @@ function end(event: PointerEvent) {
   if (drag?.id === event.pointerId) drag = undefined
 }
 function pick(event: MouseEvent, key: string) {
+  if (peek.value && !key) return close()
   if (!moved || !event.detail) emit('select', key)
+}
+function openNode(event: MouseEvent | KeyboardEvent, id: string) {
+  if (moved && event.detail) return
+  if (event.shiftKey || event instanceof KeyboardEvent && event.key === ' ') {
+    close()
+    return emit('select', id)
+  }
+  if (peek.value === id) return close()
+  trigger = event.currentTarget as SVGElement
+  peek.value = id
+  keyboard.value = !event.detail
+  emit('select', id, true)
 }
 </script>
 
 <template>
   <div class="net-stage" :class="{ zoomed: zoom > 1 }">
-    <div class="net-controls" role="group" aria-label="拓扑缩放">
-      <button class="icon-button" aria-label="缩小拓扑" :disabled="zoom <= 1" @click="scale(1/1.5)"><Minus/></button>
-      <button class="icon-button" aria-label="适应画面" @click="reset"><Focus/></button>
-      <button class="icon-button" aria-label="放大拓扑" :disabled="zoom >= 8" @click="scale(1.5)"><Plus/></button>
+    <div class="net-controls" role="group" :aria-label="ui('拓扑缩放')">
+      <button class="icon-button" :aria-label="ui('缩小拓扑')" :disabled="zoom <= 1" @click="scale(1/1.5)"><Minus/></button>
+      <button class="icon-button" :aria-label="ui('适应画面')" @click="reset"><Focus/></button>
+      <button class="icon-button" :aria-label="ui('放大拓扑')" :disabled="zoom >= 8" @click="scale(1.5)"><Plus/></button>
     </div>
-    <svg ref="canvas" :viewBox="viewBox" :width="plot.width" :height="plot.height" role="group" aria-label="全部采集器的有向链路"
+    <svg ref="canvas" :viewBox="viewBox" :width="plot.width" :height="plot.height" role="group" :aria-label="ui('全部采集器的有向链路')"
       @pointerdown="down" @pointermove="move" @pointerup="end" @pointercancel="end"
       @pointerleave="end" @click.self="pick($event, '')">
       <defs>
@@ -113,20 +139,24 @@ function pick(event: MouseEvent, key: string) {
         <path :d="d" class="net-ink" :marker-end="'url(#arrow-' + tone(edge) + ')'"/>
         <path :d="d" class="net-hit"/>
       </g>
-      <g v-for="{node, x, y, radius, side} in plot.points" :key="node.id" class="net-node" role="button"
-        :tabindex="0" :aria-pressed="focus === node.id" :aria-label="node.name + ' · ' + node.id"
+      <g v-for="{node, x, y, radius, side} in plot.points" :key="node.id" class="net-node" :data-node="node.id"
+        role="button" aria-haspopup="dialog" :aria-expanded="node.id === peek" :aria-pressed="node.id === focus"
+        :tabindex="0" :aria-label="node.name + ' · ' + node.id + ui(' · 连接概况')"
         :transform="'translate(' + x + ' ' + y + ')'"
         :class="{ collector: node.collectors.length, observer: node.monitor, lit: highlight === node.id, faded: highlight && !nodesLit.has(node.id) }"
-        @mouseenter="hovered = node.id" @mouseleave="hovered = ''" @click="pick($event, node.id)"
-        @keydown.enter.prevent="emit('select', node.id)" @keydown.space.prevent="emit('select', node.id)">
-        <title>{{ node.name }} · {{ node.id }} · {{ node.collectors.length ? node.collectors.length + ' 个采集器' : node.monitor ? '监控服务' : '仅对端' }}</title>
+        @mouseenter="hovered = node.id" @mouseleave="hovered = ''" @click="openNode($event, node.id)"
+        @keydown.enter.prevent="openNode($event, node.id)" @keydown.space.prevent="openNode($event, node.id)">
+        <title>{{ node.name }} · {{ node.id }} · {{ node.collectors.length ? node.collectors.length + ui(' 个采集器') : node.monitor ? ui('监控服务') : ui('仅对端') }}</title>
         <circle class="net-halo" :r="radius + 4"/>
         <circle class="net-disc" :r="radius"/>
         <path v-if="node.collectors.length" d="M-7 -5H7V4H-7Z M0 4V7 M-4 7H4" stroke="white" fill="none" stroke-width="1.6" stroke-linejoin="round"/>
         <circle v-else :r="radius * .38" fill="currentColor"/>
         <text v-if="!plot.dense || !side || zoom > 1.4 || highlight === node.id" :x="side * (radius + 9)" :y="side ? 5 : radius + 21"
           :text-anchor="side === 0 ? 'middle' : side === 1 ? 'start' : 'end'">{{ label(node) }}</text>
+        <circle v-if="node.status !== 'unknown'" :class="'status-pin ' + node.status" :cx="radius * .74" :cy="-radius * .74" r="4.4"/>
       </g>
     </svg>
+    <NodePopover v-if="point && !detail" :key="point.node.id" :node="point.node" :edges="edges"
+      :class="{ 'on-left': point.x > ox }" :keyboard="keyboard" @close="close"/>
   </div>
 </template>

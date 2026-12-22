@@ -192,6 +192,58 @@ const managed = {
   },
 }
 
+test('tray navigation, local settings and session-only measurements use fresh views', async ({ page }, info) => {
+  await page.addInitScript(value => {
+    const controls = value.controls
+    controls.actions.push('devices', 'shields-on')
+    controls.shields = false
+    value.service.location = 'companion'
+    value.monitor = { state: 'running', registration: 'approved', canProbe: true, action: 'monitor-stop', revision: controls.revision }
+    window.actions = []
+    window.runtime = { EventsOn: (event, handler) => {
+      if (event === 'observer:tray') window.selectTray = handler
+      return () => { window.selectTray = null }
+    } }
+    window.go = { main: { Desktop: {
+      Inspect: async () => structuredClone(value),
+      Control: async (name, revision) => {
+        if (revision !== controls.revision) throw new Error('stale revision')
+        window.actions.push(name)
+        if (name === 'monitor-probe' || name === 'monitor-passive') {
+          value.monitor.probeExcluded = name === 'monitor-probe' && window.actions.length > 3
+          value.monitor.probing = name === 'monitor-probe' && !value.monitor.probeExcluded
+          value.monitor.canPassive = value.monitor.probing
+          value.monitor.canProbe = !value.monitor.probing
+          return 'monitoring'
+        }
+        return 'cancelled'
+      },
+    } } }
+  }, managed)
+  await page.goto('http://desktop.invalid')
+  const button = name => page.getByRole('button', { name, exact: true })
+  await expect(button('网络设备')).toBeVisible()
+  await page.evaluate(() => window.selectTray('settings'))
+  await expect(page.getByRole('switch', { name: '阻止传入连接' })).toBeVisible()
+  await page.evaluate(() => window.selectTray('connect'))
+  await expect(page.getByRole('status')).toContainText('当前状态已变化')
+  expect(await page.evaluate(() => window.actions)).toEqual([])
+  await page.evaluate(() => window.selectTray('devices'))
+  await expect.poll(() => page.evaluate(() => window.actions)).toEqual(['devices'])
+  await button('选择测量对端').click()
+  await expect(button('恢复被动采集')).toBeVisible()
+  await page.setViewportSize({ width: 1080, height: 770 })
+  await page.screenshot({ path: info.outputPath('desktop-settings.png'), fullPage: true })
+  await button('恢复被动采集').click()
+  await expect(button('选择测量对端')).toBeVisible()
+  await page.evaluate(() => window.selectTray('not-a-command'))
+  expect(await page.evaluate(() => window.actions)).toEqual(['devices','monitor-probe','monitor-passive'])
+  await button('选择测量对端').click()
+  await expect(page.getByText(/不能测量本机或监控接收端/)).toBeVisible()
+  await expect(button('恢复被动采集')).toHaveCount(0)
+  await expect(button('停止采集')).toBeVisible()
+})
+
 test('installed controls require an explicit click and fresh status after each request', async ({ page }) => {
   await page.addInitScript(value => {
     window.actions = []
@@ -385,6 +437,80 @@ test('a private writer stays independent of VPN control, including after the ser
   expect(await page.evaluate(() => window.actions)).toEqual([
     ['monitor-start', 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'], ['monitor-stop', 'BCDEFGHIJKLMNOPQRSTUVWXYZA'],
   ])
+})
+
+for (const setup of [true, false]) test('native enrollment stays local and approval starts the running collector · ' + (setup ? 'wizard' : 'client'), async ({ page }) => {
+  await page.clock.install({ time: new Date('2026-12-01T00:00:00Z') })
+  await page.clock.pauseAt(new Date('2026-12-01T00:01:00Z'))
+  await page.addInitScript(value => {
+    window.actions = []
+    const revision = value.controls.revision
+    value.service.location = 'companion'
+    const ready = () => {
+      value.monitor = { state: 'stopped', registration: 'unknown', action: 'monitor-start', configure: true, revision }
+      value.network.state = 'Running'
+      value.controls.actions = ['disconnect']
+    }
+    window.connected = ready
+    window.lostPoll = () => { value.monitor.retrying = true }
+    if (value.setup) {
+      value.network.state = 'NeedsLogin'
+      value.controls.actions = ['login']
+    } else ready()
+    window.received = () => Object.assign(value.monitor, { state: 'running', registration: 'approved', receipt: '2026-11-30T23:59:00Z' })
+    window.go = { main: { Desktop: {
+      Inspect: async () => structuredClone(value),
+      Control: async (...args) => {
+        window.actions.push(args)
+        if (args[0] === 'monitor-configure') {
+          value.setup = false
+          value.monitor = { state: 'waiting', registration: 'pending', compare: true, action: 'monitor-stop',
+            revision, target: 'private-address', application: 'private-application' }
+          return 'monitoring'
+        }
+        if (args[0] === 'monitor-compare') return 'compared'
+        throw new Error('unexpected action')
+      },
+    } } }
+  }, { ...managed, setup })
+  await page.goto('http://desktop.invalid')
+  const area = page.getByRole('region', { name: '本窗口监控采集' })
+  const checkLayout = async state => {
+    const width = setup ? 730 : 1080
+    await page.setViewportSize({ width, height: 770 })
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+    if (process.env.OBSERVER_DESKTOP_PREVIEW === '1') {
+      await page.screenshot({ path: resolve('../../build/desktop-enrollment-' + width + '-' + state + '.png'), fullPage: true })
+    }
+  }
+  if (setup) {
+    await expect(page.getByText(/连接成功后将打开服务器地址窗口/)).toBeVisible()
+    expect(await page.evaluate(() => window.actions)).toEqual([])
+    await page.evaluate(() => window.connected())
+    await page.clock.runFor(5000)
+  } else {
+    await expect(area.getByRole('button', { name: '配置监控' })).toBeVisible()
+    expect(await page.evaluate(() => window.actions)).toEqual([])
+    await checkLayout('configure')
+    await area.getByRole('button', { name: '配置监控' }).click()
+  }
+  await expect(area).toContainText('等待批准')
+  await expect(area.getByRole('button', { name: '配置监控' })).toHaveCount(0)
+  await expect(area.getByRole('button', { name: '核对申请' })).toBeInViewport()
+  await checkLayout('pending')
+  await area.getByRole('button', { name: '核对申请' }).click()
+  await expect(page.locator('body')).not.toContainText('private-')
+  await page.evaluate(() => window.lostPoll())
+  await page.clock.runFor(5000)
+  await expect(area).toContainText('正在重查审批')
+  await expect(area).toContainText('确认批准前不会采集')
+  await page.evaluate(() => window.received())
+  await page.clock.runFor(5000)
+  await expect(area).toContainText('运行中')
+  await expect(area).not.toContainText('未确认')
+  await expect(area.getByRole('button', { name: '核对申请' })).toHaveCount(0)
+  await checkLayout('approved')
+  expect(await page.evaluate(() => window.actions)).toEqual([['monitor-configure', managed.controls.revision], ['monitor-compare', managed.controls.revision]])
 })
 
 test('monitor transitions poll briefly without replay, stale banners or background reads', async ({ page }) => {

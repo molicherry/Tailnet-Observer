@@ -24,7 +24,11 @@ func placeholderSetup(t *testing.T, target string, extra bool) (string, ed25519.
 		names = append(names, "extra.bin")
 	}
 	for _, name := range names {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte("placeholder"), 0600); err != nil {
+		content := "placeholder"
+		if name == "BUILD.txt" {
+			content += "\n" + release.SingleSetupRecord + "\n"
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -45,6 +49,53 @@ func placeholderSetup(t *testing.T, target string, extra bool) (string, ed25519.
 		t.Fatal(err)
 	}
 	return dir, pub, sig
+}
+
+func TestSingleSetupPinnedWithoutSidecars(t *testing.T) {
+	ctx := t.Context()
+	dir, key, _ := placeholderSetup(t, release.WindowsSetup, false)
+	path := filepath.Join(t.TempDir(), SetupName)
+	var image bytes.Buffer
+	if err := release.PackSetup(ctx, dir, key, &image); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, image.Bytes(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, extra := range []bool{false, true} {
+		if extra {
+			if err := os.WriteFile(filepath.Join(filepath.Dir(path), release.Signature), []byte("unrelated"), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var lock TrialLock
+		if err := lock.VerifySetupFile(ctx, path, key); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(path, path+".replaced"); err == nil {
+			t.Fatal("unlocked image")
+		}
+		if err := lock.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var lock TrialLock
+	defer func() {
+		if err := lock.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	if lock.VerifySetupFile(ctx, filepath.Join(dir, SetupName), key) == nil {
+		t.Fatal("detached image used as customer launcher")
+	}
+	body := image.Bytes()
+	body[0] ^= 1
+	if err := os.WriteFile(path, body, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if lock.VerifySetupFile(ctx, path, key) == nil {
+		t.Fatal("accepted a changed launcher")
+	}
 }
 
 func TestSetupPinsExactAuthorizedRelease(t *testing.T) {

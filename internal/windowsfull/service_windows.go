@@ -64,7 +64,7 @@ func LocalService(ctx context.Context) (ServiceSnapshot, error) {
 
 func inspectService(ctx context.Context, target *Installation, desktop string) (ServiceSnapshot, error) {
 	r, err := readService(ctx)
-	if err == nil && target != nil && r.State == "running" && r.Location == "adjacent" && r.config != nil {
+	if err == nil && target != nil && r.State == "running" && (r.Location == "adjacent" || r.Location == "companion") && r.config != nil {
 		*target = installed(ctx, *r.config, r.pid, desktop)
 	}
 	return r.ServiceSnapshot, errors.Join(err, ctx.Err())
@@ -115,7 +115,11 @@ func readService(ctx context.Context) (out serviceReading, err error) {
 		out.config = &cfg
 		out.Startup = serviceStartup(&cfg)
 		if exe, exeErr := os.Executable(); exeErr == nil {
-			out.Location = location(cfg.BinaryPathName, filepath.Dir(exe))
+			core := coreDirectory(exe)
+			out.Location = location(cfg.BinaryPathName, core)
+			if out.Location == "adjacent" && !strings.EqualFold(core, filepath.Dir(exe)) {
+				out.Location = "companion"
+			}
 		}
 	}
 	if err := ctx.Err(); err != nil {

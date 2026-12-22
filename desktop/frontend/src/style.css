@@ -15,6 +15,16 @@ h3, dl div, dd, summary, footer, footer span { display: flex; align-items: cente
 .logo { width: 33px; height: 33px }
 .brand span { color: var(--muted); font-weight: 400 }
 .target, footer span { color: var(--muted); gap: 8px; font-size: 13px }
+.quick-nav { display:flex; align-items:center; gap:6px; margin-inline:auto 20px }
+.quick-nav button { border:0; background:none; color:var(--green); box-shadow:none; font-weight:550; padding:7px 9px }
+.quick-nav button:hover:not(:disabled) { background:#ecf6f3 }
+.panels:focus-visible, .monitor:focus-visible, .preferences:focus-visible { outline:2px solid #3da789; outline-offset:3px }
+@media(max-width:860px) {
+  .top .target { display:none }
+  .top .quick-nav { margin-right:0; flex-wrap:wrap; justify-content:flex-end; gap:2px }
+  .top .quick-nav button { padding:5px; font-size:12px }
+}
+@media(max-width:570px) { .top { flex-wrap:wrap; padding-block:10px; gap:7px } .top .quick-nav { margin:0 } }
 main { width: 91.6%; margin: 0 auto; max-width: 1140px; padding: 24px 0 14px }
 h1 { font-weight: 650; font-size: 24px; letter-spacing: .25px }
 .actions { gap: 16px }
@@ -80,6 +90,16 @@ footer button { color: var(--green); font-size: 13px }
 .monitor h3 span { color: #52666d; font-size: 12px; margin-left: 4px; font-weight: 500 }
 .monitor p { margin: 2px 0 0 27px; font-size: 13px; color: var(--muted) }
 .monitor button { flex-shrink: 0; padding: 7px 15px; font-size: 13px }
+.monitor .inline-actions { flex: none }
+.monitor .enroll { background: var(--green); color: #fff; border-color: var(--green) }
+.monitor .enroll:hover:not(:disabled) { background: #09534c }
+@media (max-width: 840px) {
+  .monitor .inline-actions { flex-direction: column }
+}
+@media (max-width: 560px) {
+  .monitor { align-items: start; flex-direction: column; gap: 10px }
+  .monitor .inline-actions { flex-flow: row wrap }
+}
 .logout { color: #973d2c }
 [role="switch"] span { width: 28px; height: 16px; padding: 3px; background: #85969e; border-radius: 10px }
 [role="switch"] span::before { content: ''; display: block; height: 10px; width: 10px; border-radius: 50%; background: white }

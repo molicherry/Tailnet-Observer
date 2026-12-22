@@ -5,7 +5,7 @@
   "scripts": {
     "build": "vue-tsc --noEmit && vite build",
     "test": "node --test tests/*.test.mjs",
-    "test:browser": "go test -tags=integration,observer_web -timeout=150s -count=1 -run TestBrowser ."
+    "test:browser": "go test -tags=integration,observer_web -timeout=210s -count=1 -run TestBrowser ."
   },
   "dependencies": {
     "@lucide/vue": "1.91.0",

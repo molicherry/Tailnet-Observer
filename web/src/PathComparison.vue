@@ -1,15 +1,16 @@
 <script setup lang="ts">
+import { ui } from './locale'
 import { modeName, paths, timeText, type Comparison } from './model'
 defineProps<{ selection: Comparison; from: string; to: string }>()
-const outcomes = { conflict: '观测冲突', dual_corroborated: '观测一致', single_observed: '单一有效观测' }
+const outcomes = { conflict: ui('观测冲突'), dual_corroborated: ui('观测一致'), single_observed: ui('单一有效观测') }
 </script>
 
 <template>
-  <section class="comparison" aria-label="采集视角对照">
+  <section class="comparison" :aria-label="ui('采集视角对照')">
     <div class="comparison-title">
       <h3>{{ from }} → {{ to }}</h3>
       <span :class="['badge', selection.outcome === 'conflict' ? 'amber' : selection.comparable ? 'green' : 'gray']">
-        {{ !selection.comparable ? '未确认同一核心' : selection.outcome ? outcomes[selection.outcome] : '无新鲜路径' }}
+        {{ !selection.comparable ? ui('未确认同一核心') : selection.outcome ? outcomes[selection.outcome] : ui('无新鲜路径') }}
       </span>
     </div>
     <ul>
@@ -17,10 +18,10 @@ const outcomes = { conflict: '观测冲突', dual_corroborated: '观测一致', 
         <b>{{ modeName({ agent_id: item.agent, mode: item.mode }) }}</b>
         <span>{{ paths[item.path].label }}</span>
         <span>{{ timeText(item.observed_at) }}</span>
-        <span v-if="item.agent === selection.preferred" class="badge green">优先参考</span>
+        <span v-if="item.agent === selection.preferred" class="badge green">{{ ui('优先参考') }}</span>
       </li>
     </ul>
-    <p class="hint">{{ selection.comparable ? '按同一核心、同一方向比较有效观测。下方历史仅来自当前视角。' : '两个采集器分别保留记录，不确定优先级。' }}</p>
+    <p class="hint">{{ selection.comparable ? ui('按同一核心、同一方向比较有效观测。下方历史仅来自当前视角。') : ui('两个采集器分别保留记录，不确定优先级。') }}</p>
   </section>
 </template>
 

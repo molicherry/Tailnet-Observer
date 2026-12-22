@@ -64,6 +64,29 @@ func (p TrialPaths) Core(full bool) string {
 	return p.Original
 }
 
+// RunningOriginal binds a read-only probe to the standard running service
+// and its actual process. The caller pins and authenticates the stock image.
+func (p TrialPaths) RunningOriginal(ctx context.Context) (Installation, error) {
+	before, err := readService(ctx)
+	if err != nil || before.State != "running" || before.pid == 0 {
+		return Installation{}, errTrial
+	}
+	layout, startup := originalConfig(before.config, filepath.Dir(filepath.Dir(p.Original)))
+	if layout != "standard" || startup != "manual" && startup != "automatic" {
+		return Installation{}, errTrial
+	}
+	owner, _, err := p.Processes(ctx, before.pid, false)
+	if err != nil {
+		return Installation{}, errTrial
+	}
+	after, err := readService(ctx)
+	nextLayout, nextStartup := originalConfig(after.config, filepath.Dir(filepath.Dir(p.Original)))
+	if err != nil || after.State != before.State || after.pid != before.pid || nextLayout != layout || nextStartup != startup || ctx.Err() != nil {
+		return Installation{}, errTrial
+	}
+	return owner, nil
+}
+
 var trialPayload = []string{
 	"tailscaled.exe", "tailscale.exe", "observer-agent-full.exe", "Observer-Desktop.exe", "observer-doctor.exe",
 	"wintun.dll", "Wintun-LICENSE.txt", "BUILD.txt", "Desktop-Notices.txt", "Go-LICENSE.txt",
@@ -111,7 +134,10 @@ func (l *TrialLock) pin(ctx context.Context, dir string, names []string) error {
 	if err != nil {
 		return errTrial
 	}
-	h, err := windows.CreateFile(name, windows.FILE_READ_ATTRIBUTES, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, nil, windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+	// Attribute-only handles do not reliably participate in Windows share
+	// checks. Request directory read access so a concurrent rename cannot
+	// move an otherwise empty vault out from under the lock.
+	h, err := windows.CreateFile(name, windows.FILE_LIST_DIRECTORY|windows.FILE_READ_ATTRIBUTES, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, nil, windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
 	if err != nil {
 		return errTrial
 	}
@@ -326,7 +352,7 @@ func (p TrialPaths) Processes(ctx context.Context, pid uint32, full bool) (Insta
 	path := p.Core(full)
 	owner, e1 := readProcess(pid, path)
 	peer, e2 := readProcess(child, path)
-	instance := Installation{path, pid, owner.started}
+	instance := Installation{image: path, pid: pid, created: owner.started}
 	if e1 != nil || e2 != nil || !instance.matches(child, owner, peer) || ctx.Err() != nil {
 		return Installation{}, "", errTrial
 	}

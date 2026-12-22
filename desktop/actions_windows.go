@@ -21,6 +21,8 @@ type ControlView struct {
 	DNS         bool     `json:"dns"`
 	Routes      bool     `json:"routes"`
 	Unattended  bool     `json:"unattended"`
+	Shields     bool     `json:"shields"`
+	ExitLAN     bool     `json:"exitLAN"`
 	UsingExit   bool     `json:"usingExit"`
 	Advertising bool     `json:"advertising"`
 }
@@ -34,14 +36,14 @@ type preferenceState struct {
 	want, loggedOut, dns, routes, unattended bool
 	exitID                                   tailcfg.StableNodeID
 	exitIP                                   netip.Addr
-	autoExit, allowLAN                       bool
+	autoExit, allowLAN, shields              bool
 	advertised                               []netip.Prefix
 }
 
 func settings(p *ipn.Prefs) preferenceState {
 	return preferenceState{want: p.WantRunning, loggedOut: p.LoggedOut, dns: p.CorpDNS, routes: p.RouteAll, unattended: p.ForceDaemon,
 		exitID: p.ExitNodeID, exitIP: p.ExitNodeIP, autoExit: p.AutoExitNode != "", allowLAN: p.ExitNodeAllowLANAccess,
-		advertised: slices.Clone(p.AdvertiseRoutes)}
+		advertised: slices.Clone(p.AdvertiseRoutes), shields: p.ShieldsUp}
 }
 
 type controlState struct {
@@ -51,14 +53,21 @@ type controlState struct {
 	state   string
 	prefs   preferenceState
 	exits   []exitChoice
+	peers   []exitChoice // native menus only
+	devices []deviceLine
 }
 
 type observation struct {
-	monitor  *monitorChild
-	canStart bool
-	revision string
-	at       time.Time
-	state    controlState
+	monitor      *monitorChild
+	canStart     bool
+	canConfigure bool
+	canCompare   bool
+	canRenew     bool
+	canProbe     bool
+	canPassive   bool
+	revision     string
+	at           time.Time
+	state        controlState
 }
 
 // Prompts are implemented by native Windows code. Never accept prompt text,
@@ -67,6 +76,7 @@ type localActions struct {
 	read    func(context.Context) (controlState, controlAPI, error)
 	confirm func(context.Context, string) (bool, error)
 	choose  func(context.Context, []exitChoice) (int, error)
+	devices func(context.Context, []deviceLine) error
 }
 
 type controlAPI interface {
@@ -78,7 +88,7 @@ type controlAPI interface {
 func (p preferenceState) same(o preferenceState) bool {
 	return p.want == o.want && p.loggedOut == o.loggedOut && p.dns == o.dns && p.routes == o.routes &&
 		p.unattended == o.unattended && p.exitID == o.exitID && p.exitIP == o.exitIP &&
-		p.autoExit == o.autoExit && p.allowLAN == o.allowLAN && slices.Equal(p.advertised, o.advertised)
+		p.autoExit == o.autoExit && p.allowLAN == o.allowLAN && p.shields == o.shields && slices.Equal(p.advertised, o.advertised)
 }
 
 func (s controlState) same(o controlState) bool {
@@ -88,7 +98,7 @@ func (s controlState) same(o controlState) bool {
 
 func (s controlState) view() *ControlView {
 	p := s.prefs
-	v := &ControlView{DNS: p.dns, Routes: p.routes, Unattended: p.unattended,
+	v := &ControlView{DNS: p.dns, Routes: p.routes, Unattended: p.unattended, Shields: p.shields, ExitLAN: p.allowLAN,
 		UsingExit:   p.exitID != "" || p.exitIP.IsValid() || p.autoExit,
 		Advertising: (&ipn.Prefs{AdvertiseRoutes: p.advertised}).AdvertisesExitNode()}
 	switch s.state {
@@ -116,10 +126,13 @@ func (s controlState) view() *ControlView {
 	default:
 		return nil
 	}
-	v.Actions = append(v.Actions, "logout", onOff("dns", p.dns), onOff("routes", p.routes), onOff("unattended", p.unattended))
+	v.Actions = append(v.Actions, "logout", onOff("dns", p.dns), onOff("routes", p.routes), onOff("shields", p.shields), onOff("unattended", p.unattended))
+	if s.state == "Running" && len(s.devices) > 0 {
+		v.Actions = append(v.Actions, "devices")
+	}
 	if !p.autoExit {
 		if v.UsingExit {
-			v.Actions = append(v.Actions, "exit-clear")
+			v.Actions = append(v.Actions, "exit-clear", onOff("exit-lan", p.allowLAN))
 		}
 		if s.state == "Running" && !v.Advertising && len(s.exits) > 0 {
 			v.Actions = append(v.Actions, "exit-choose")
@@ -158,6 +171,10 @@ func (s controlState) mask(action string, exit exitChoice) *ipn.MaskedPrefs {
 		m.CorpDNSSet, m.CorpDNS = true, action == "dns-on"
 	case "routes-on", "routes-off":
 		m.RouteAllSet, m.RouteAll = true, action == "routes-on"
+	case "shields-on", "shields-off":
+		m.ShieldsUpSet, m.ShieldsUp = true, action == "shields-on"
+	case "exit-lan-on", "exit-lan-off":
+		m.ExitNodeAllowLANAccessSet, m.ExitNodeAllowLANAccess = true, action == "exit-lan-on"
 	case "unattended-on", "unattended-off":
 		m.ForceDaemonSet, m.ForceDaemon = true, action == "unattended-on"
 	case "exit-choose", "exit-clear":
@@ -215,12 +232,25 @@ func (d *Desktop) Control(action, revision string) string {
 	if d.actions == nil || selection == nil || selection.revision != revision || revision == "" || time.Since(selection.at) > observationLifetime {
 		return "refresh"
 	}
-	if action == "monitor-start" || action == "monitor-stop" {
+	if action == "monitor-start" || action == "monitor-stop" || action == "monitor-configure" || action == "monitor-compare" ||
+		action == "monitor-probe" || action == "monitor-passive" {
 		return d.controlMonitor(ctx, selection, action)
 	}
 	v := selection.state.view()
 	if v == nil || !slices.Contains(v.Actions, action) {
 		return "unavailable"
+	}
+	if action == "devices" {
+		check, stop := context.WithTimeout(ctx, 8*time.Second)
+		fresh, api, err := d.actions.read(check)
+		stop()
+		if err != nil || api == nil || !fresh.same(selection.state) || time.Since(selection.at) > observationLifetime {
+			return "refresh"
+		}
+		if d.actions.devices == nil || d.actions.devices(ctx, fresh.devices) != nil {
+			return "unavailable"
+		}
+		return "viewed"
 	}
 	var exit exitChoice
 	if action == "exit-choose" {
@@ -288,6 +318,9 @@ func (s controlState) acknowledged(m *ipn.MaskedPrefs, after *ipn.Prefs) bool {
 	}
 	if m.RouteAllSet {
 		p.routes = m.RouteAll
+	}
+	if m.ShieldsUpSet {
+		p.shields = m.ShieldsUp
 	}
 	if m.ForceDaemonSet {
 		p.unattended = m.ForceDaemon

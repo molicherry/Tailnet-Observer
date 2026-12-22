@@ -41,7 +41,7 @@ func pack(ctx context.Context, work, src, bin, output string, transfer bool) err
 		}
 		fmt.Fprintf(&info, "Patch %x  %s\n", sha256.Sum256(bytes.ReplaceAll(raw, []byte("\r\n"), []byte("\n"))), patch)
 	}
-	for _, name := range []string{"tailscaled", "tailscale", "observer-agent-full", "observer-migrate"} {
+	for _, name := range []string{"tailscaled", "tailscale", "observer-agent-full", "observer-migrate", "tailnet-observer"} {
 		path := filepath.Join(bin, name)
 		meta, err := buildinfo.ReadFile(path)
 		if err != nil {
@@ -66,7 +66,7 @@ func pack(ctx context.Context, work, src, bin, output string, transfer bool) err
 		member{"licenses/tailscale.md", filepath.Join(src, "licenses", "tailscale.md"), nil, 0644})
 	for _, name := range []string{"README.md", "MIGRATION.md", "systemd/observer-tailscaled.service", "systemd/observer-agent-full.service",
 		"systemd/observer-migrate-recover.service", "systemd/observer-migrate-recover.timer",
-		".dockerignore", "Dockerfile", "compose.yaml", "preflight.sh", "check-full.sh"} {
+		".dockerignore", "Dockerfile", "compose.yaml", "preflight.sh", "check-full.sh", "setup.sh", "client.py", "tailnet-observer.desktop"} {
 		mode := fs.FileMode(0644)
 		if strings.HasSuffix(name, ".sh") {
 			mode = 0755

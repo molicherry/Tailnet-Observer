@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { ui } from './locale'
 import { computed, ref } from 'vue'
 import { ArrowRight, Check, Eye, EyeOff, Fingerprint, KeyRound, LockKeyhole, RefreshCw, ShieldCheck, UserRound } from '@lucide/vue'
 import type { Session } from './api'
@@ -12,7 +13,7 @@ const approvalCommand = computed(() => {
   if (!waiting.value || typeof fingerprint !== 'string' || !/^[a-f0-9]{32}$/.test(fingerprint)) return ''
   return 'runuser -u observer-server -- /usr/local/bin/observer-server web-approve /var/lib/observer-server ' + fingerprint
 })
-const countdown = computed(() => Math.floor(props.remaining / 60) + ' 分 ' + String(props.remaining % 60).padStart(2, '0') + ' 秒')
+const countdown = computed(() => Math.floor(props.remaining / 60) + ui(' 分 ') + String(props.remaining % 60).padStart(2, '0') + ui(' 秒'))
 const username = ref('')
 const password = ref('')
 const repeat = ref('')
@@ -21,11 +22,11 @@ const validation = ref('')
 function submit() {
   validation.value = ''
   if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]{2,31}$/.test(username.value)) {
-    validation.value = '用户名需为 3–32 位字母、数字、点、下划线或短横线，以字母或数字开头。'
+    validation.value = ui('用户名需为 3–32 位字母、数字、点、下划线或短横线，以字母或数字开头。')
   } else if (!password.value.trim() || [...password.value].length < 12 || [...password.value].length > 128) {
-    validation.value = '请使用 12–128 个字符的密码。'
+    validation.value = ui('请使用 12–128 个字符的密码。')
   } else if (first.value && password.value !== repeat.value) {
-    validation.value = '两次输入的密码不一致。'
+    validation.value = ui('两次输入的密码不一致。')
   } else {
     emit('submit', username.value, password.value)
     reveal.value = false
@@ -61,59 +62,59 @@ function submit() {
       </div>
       <div class="welcome-copy">
         <div class="eyebrow"><span class="dot"></span> {{ session?.read_only ? 'READ-ONLY ACCESS' : 'TAILNET OBSERVER' }}</div>
-        <h1>看清每一条可见链路。</h1>
-        <p>从一台设备出发，查看 Tailnet 节点、活动路径和采集状态。</p>
+        <h1>{{ ui('看清每一条可见链路。') }}</h1>
+        <p>{{ ui('从一台设备出发，查看 Tailnet 节点、活动路径和采集状态。') }}</p>
       </div>
     </div>
     <section class="access-panel">
       <div class="access-card">
         <span class="icon-tile large"><Fingerprint v-if="waiting"/><KeyRound v-else/></span>
-        <h2>{{ retryLogout ? '退出登录' : !session ? (error ? '连接中断' : '正在连接面板') : waiting ? '授权此浏览器' : first ? '创建管理员账户' : '登录监控面板' }}</h2>
-        <p v-if="waiting && !approvalCommand" class="error" role="alert">指纹格式异常，请重新检查。</p>
+        <h2>{{ retryLogout ? ui('退出登录') : !session ? (error ? ui('连接中断') : ui('正在连接面板')) : waiting ? ui('授权此浏览器') : first ? ui('创建管理员账户') : ui('登录监控面板') }}</h2>
+        <p v-if="waiting && !approvalCommand" class="error" role="alert">{{ ui('指纹格式异常，请重新检查。') }}</p>
         <template v-else-if="waiting && session">
-          <p class="subtle">首次设置需要服务器授权。请在可信终端核对下方浏览器指纹。授权生效后会自动进入账户设置。</p>
+          <p class="subtle">{{ ui('首次设置需要服务器授权。请在可信终端核对下方浏览器指纹。授权生效后会自动进入账户设置。') }}</p>
           <div class="fingerprint">
-            <span>浏览器指纹 · {{ countdown }}后更新</span><code>{{ session.fingerprint }}</code>
+            <span>{{ ui('浏览器指纹 ·') }} {{ countdown }}{{ ui('后更新') }}</span><code>{{ session.fingerprint }}</code>
           </div>
           <details>
-            <summary>服务器管理员操作说明</summary>
-            <p>核对完整指纹后，在 Linux 服务器的 root 终端执行整行命令。默认安装使用 runuser 切换到 observer-server 服务账户。授权最长有效 10 分钟。</p>
-            <textarea class="command" rows="5" readonly aria-label="授权命令" :value="approvalCommand"></textarea>
-            <a class="text-link" :href="'data:text/plain;charset=utf-8,' + encodeURIComponent(approvalCommand + '\n')" download="observer-web-approve.txt">下载命令文本</a>
+            <summary>{{ ui('服务器管理员操作说明') }}</summary>
+            <p>{{ ui('核对完整指纹后，在 Linux 服务器的 root 终端执行整行命令。默认安装使用 runuser 切换到 observer-server 服务账户。授权最长有效 10 分钟。') }}</p>
+            <textarea class="command" rows="5" readonly :aria-label="ui('授权命令')" :value="approvalCommand"></textarea>
+            <a class="text-link" :href="'data:text/plain;charset=utf-8,' + encodeURIComponent(approvalCommand + '\n')" download="observer-web-approve.txt">{{ ui('下载命令文本') }}</a>
           </details>
         </template>
         <template v-else-if="session">
-          <p class="subtle" v-if="first"><Check :size="16"/> 浏览器已获授权。请在 {{ countdown }}内设置登录凭据。</p>
-          <p v-else-if="session?.read_only" class="subtle">可查看节点、链路、历史和基础诊断。</p>
-          <p v-else class="subtle">使用此 Observer Server 的本地账户继续。</p>
+          <p class="subtle" v-if="first"><Check :size="16"/> {{ ui('浏览器已获授权。请在') }} {{ countdown }}{{ ui('内设置登录凭据。') }}</p>
+          <p v-else-if="session?.read_only" class="subtle">{{ ui('可查看节点、链路、历史和基础诊断。') }}</p>
+          <p v-else class="subtle">{{ ui('使用此 Observer Server 的本地账户继续。') }}</p>
           <form @submit.prevent="submit">
-            <label for="name">用户名</label>
-            <div class="input-shell"><UserRound/><input id="name" v-model="username" autocomplete="username" maxlength="32" :placeholder="first ? '3–32 位，以字母或数字开头' : '输入用户名'" required></div>
-            <label for="password">密码</label>
+            <label for="name">{{ ui('用户名') }}</label>
+            <div class="input-shell"><UserRound/><input id="name" v-model="username" autocomplete="username" maxlength="32" :placeholder="first ? ui('3–32 位，以字母或数字开头') : ui('输入用户名')" required></div>
+            <label for="password">{{ ui('密码') }}</label>
             <div class="input-shell">
-              <LockKeyhole/><input id="password" v-model="password" :type="reveal ? 'text' : 'password'" :autocomplete="first ? 'new-password' : 'current-password'" :placeholder="first ? '12–128 个字符' : '输入密码'" required>
-              <button class="icon-button" type="button" :aria-label="reveal ? '隐藏密码' : '显示密码'" @click="reveal = !reveal"><EyeOff v-if="reveal"/><Eye v-else/></button>
+              <LockKeyhole/><input id="password" v-model="password" :type="reveal ? 'text' : 'password'" :autocomplete="first ? 'new-password' : 'current-password'" :placeholder="first ? ui('12–128 个字符') : ui('输入密码')" required>
+              <button class="icon-button" type="button" :aria-label="reveal ? ui('隐藏密码') : ui('显示密码')" @click="reveal = !reveal"><EyeOff v-if="reveal"/><Eye v-else/></button>
             </div>
             <template v-if="first">
-              <label for="repeat">确认密码</label>
-              <div class="input-shell"><LockKeyhole/><input id="repeat" v-model="repeat" type="password" autocomplete="new-password" placeholder="再次输入密码" required></div>
+              <label for="repeat">{{ ui('确认密码') }}</label>
+              <div class="input-shell"><LockKeyhole/><input id="repeat" v-model="repeat" type="password" autocomplete="new-password" :placeholder="ui('再次输入密码')" required></div>
             </template>
-            <button type="submit" class="primary" :disabled="busy">{{ busy ? '正在验证…' : first ? '创建账户并进入' : '登录' }}<ArrowRight/></button>
+            <button type="submit" class="primary" :disabled="busy">{{ busy ? ui('正在验证…') : first ? ui('创建账户并进入') : ui('登录') }}<ArrowRight/></button>
           </form>
         </template>
         <p v-if="validation || error" class="error" role="alert">{{ validation || error }}</p>
         <button v-if="waiting || !session" class="outline wide" :disabled="busy" @click="emit('check')">
-          <RefreshCw :class="{ spin: busy }"/>{{ busy ? '正在检查' : retryLogout ? '重试退出' : '重新检查' }}
+          <RefreshCw :class="{ spin: busy }"/>{{ busy ? ui('正在检查') : retryLogout ? ui('重试退出') : ui('重新检查') }}
         </button>
         <div class="access-notice">
           <ShieldCheck/>
-          <div v-if="session?.read_only"><strong>公网只读 · HTTPS</strong>
-            <p>请使用独立的只读账号登录。请勿输入私网管理员密码或采集器凭据。</p>
+          <div v-if="session?.read_only"><strong>{{ ui('公网只读 · HTTPS') }}</strong>
+            <p>{{ ui('请使用独立的只读账号登录。请勿输入私网管理员密码或采集器凭据。') }}</p>
           </div>
-          <div v-else-if="session"><strong>仅限 Tailnet 私网 · {{ secure ? 'HTTPS' : 'HTTP' }}</strong>
-            <p>{{ secure ? '请确认私网连接、域名与证书有效。' : '连接由 WireGuard 保护，HTTP 不提供独立 TLS 验证。请仅在可信设备上确认 Tailnet 连接和目标地址后使用。' }}</p>
+          <div v-else-if="session"><strong>{{ ui('仅限 Tailnet 私网 ·') }} {{ secure ? 'HTTPS' : 'HTTP' }}</strong>
+            <p>{{ secure ? ui('请确认私网连接、域名与证书有效。') : ui('连接由 WireGuard 保护，HTTP 不提供独立 TLS 验证。请仅在可信设备上确认 Tailnet 连接和目标地址后使用。') }}</p>
           </div>
-          <div v-else><strong>监控面板</strong><p>连接后请先确认当前访问方式。</p></div>
+          <div v-else><strong>{{ ui('监控面板') }}</strong><p>{{ ui('连接后请先确认当前访问方式。') }}</p></div>
         </div>
       </div>
     </section>

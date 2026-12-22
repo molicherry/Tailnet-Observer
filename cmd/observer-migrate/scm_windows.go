@@ -14,7 +14,6 @@ import (
 
 	"github.com/molicherry/Tailnet-Observer/internal/windowsfull"
 	"golang.org/x/sys/windows"
-	"golang.org/x/sys/windows/registry"
 	"golang.org/x/sys/windows/svc"
 	"golang.org/x/sys/windows/svc/mgr"
 )
@@ -43,6 +42,21 @@ func (h nativeWindows) clock() (stamp, error) {
 }
 
 func (h nativeWindows) kit(ctx context.Context, preserve bool) (string, string, error) {
+	if h.paths.UsesUpdatedRecovery() {
+		if !preserve {
+			return "", "", errKit
+		}
+		prior := filepath.Dir(h.paths.RecoverySlot(false).Recovery)
+		// Verify the exact signed pair independently of any launcher.
+		if h.pins.VerifyPreviousWizard(ctx, prior, h.key) != nil && h.pins.VerifyStableWizard(ctx, prior, h.key) != nil {
+			return "", "", errKit
+		}
+		kit, daemon, err := h.pins.VerifyPreservedTrial(ctx, h.paths, h.key)
+		if err != nil || !windowsfull.ApprovedPreparedPair(ctx, h.paths.FullDir, prior) {
+			return "", "", errKit
+		}
+		return kit, daemon, nil
+	}
 	if preserve {
 		return h.pins.VerifyPreservedTrial(ctx, h.paths, h.key)
 	}
@@ -51,51 +65,11 @@ func (h nativeWindows) kit(ctx context.Context, preserve bool) (string, string, 
 }
 
 func (h nativeWindows) sharedStore(ctx context.Context) ([]byte, error) {
-	if h.vault.access.checkDirectory(ctx, filepath.Dir(h.paths.OriginalState), true) != nil {
-		return nil, errStore
-	}
-	f, err := h.paths.SharedStateFile(ctx)
+	data, err := h.paths.ReadPreservedState(ctx, h.vault.access.principal)
 	if err != nil {
-		return nil, errStore
+		return nil, errors.Join(errStore, err)
 	}
-	valid := h.vault.access.stateFile(windows.Handle(f.Fd()))
-	data, err := readWinBounded(f, maxWinState)
-	sealed, e := encryptedStatePolicy(ctx)
-	if err != nil || e != nil || !valid || !matchesPolicy(windowsEnvelope(data, true), sealed) {
-		clear(data)
-		return nil, errStore
-	}
-	return data, ctx.Err()
-}
-
-func matchesPolicy(kind string, sealed bool) bool {
-	return kind == "file" && !sealed || kind == "tpm" && sealed
-}
-
-// Mirror the fixed upstream machine policy lookup order. Reject an
-// unreadable policy rather than letting a provider migration decide.
-func encryptedStatePolicy(ctx context.Context) (bool, error) {
-	for _, path := range []string{`SOFTWARE\Policies\Tailscale`, `SOFTWARE\Tailscale IPN`} {
-		if err := ctx.Err(); err != nil {
-			return false, err
-		}
-		k, err := registry.OpenKey(registry.LOCAL_MACHINE, path, registry.QUERY_VALUE|registry.WOW64_64KEY)
-		if errors.Is(err, registry.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			return false, errStore
-		}
-		value, _, err := k.GetIntegerValue("EncryptState")
-		if k.Close() != nil {
-			return false, errStore
-		}
-		if errors.Is(err, registry.ErrNotExist) {
-			continue
-		}
-		return value != 0, err
-	}
-	return false, ctx.Err()
+	return data, nil
 }
 
 func (h nativeWindows) original(ctx context.Context) (string, string, error) {
@@ -375,16 +349,7 @@ func (h nativeWindows) change(ctx context.Context, u winUnit, operation winChang
 }
 
 func reliableRecovery(config mgr.Config, actions []mgr.RecoveryAction, path string) bool {
-	if config.StartType != windows.SERVICE_AUTO_START || config.DelayedAutoStart || config.ServiceType != windows.SERVICE_WIN32_OWN_PROCESS ||
-		!strings.EqualFold(config.ServiceStartName, "LocalSystem") || !strings.EqualFold(config.BinaryPathName, `"`+path+`" windows guard`) || len(actions) == 0 || len(config.Dependencies) > 0 {
-		return false
-	}
-	for _, action := range actions {
-		if action.Type != mgr.ServiceRestart || action.Delay < 0 || action.Delay > 30*time.Second {
-			return false
-		}
-	}
-	return true
+	return windowsfull.ReliableRecovery(config, actions, path)
 }
 
 func (h nativeWindows) guardInstance(ctx context.Context) (instance string, err error) {

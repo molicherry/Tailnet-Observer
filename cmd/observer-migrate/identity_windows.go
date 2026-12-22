@@ -2,45 +2,25 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
 	"net/http"
 	"net/netip"
-	"slices"
 	"strings"
 	"time"
 
 	"github.com/molicherry/Tailnet-Observer/internal/full"
 	kitrelease "github.com/molicherry/Tailnet-Observer/internal/release"
-	"github.com/molicherry/Tailnet-Observer/pkg/protocol"
-	"github.com/tailscale/go-winio"
-	"golang.org/x/sys/windows"
+	"github.com/molicherry/Tailnet-Observer/internal/windowsfull"
+	"github.com/molicherry/Tailnet-Observer/internal/windowsfull/trialapi"
 )
 
-const localWindowsPipe = `\\.\pipe\ProtectedPrefix\Administrators\Tailscale\tailscaled`
-
 func windowsTransport(u winUnit) *http.Transport {
-	return &http.Transport{
-		DisableKeepAlives: true, DisableCompression: true, MaxResponseHeaderBytes: 16 << 10,
-		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-			if !u.running || !u.valid() || network != "tcp" || addr != "local-tailscaled.sock:80" {
-				return nil, errLocal
-			}
-			// Match the pinned upstream identification level, then bind the
-			// accepted handle to the service before emitting any HTTP bytes.
-			conn, err := winio.DialPipeAccessImpLevel(ctx, localWindowsPipe, windows.GENERIC_READ|windows.GENERIC_WRITE, winio.PipeImpLevelIdentification)
-			if err != nil {
-				return nil, errLocal
-			}
-			handle, ok := conn.(interface{ Fd() uintptr })
-			if !ok || !u.owner.OwnsPipe(ctx, windows.Handle(handle.Fd())) {
-				return nil, errors.Join(errLocal, conn.Close())
-			}
-			return conn, nil
-		},
+	if !u.running || !u.valid() {
+		return trialapi.Transport(windowsfull.Installation{}, errLocal)
 	}
+	return trialapi.Transport(u.owner, errLocal)
 }
 
 func windowsIPs() ([]netip.Addr, error) {
@@ -64,40 +44,11 @@ func windowsIPs() ([]netip.Addr, error) {
 var errStarting = fmt.Errorf("starting Windows client: %w", errPending)
 var errWinOriginalTimeout = fmt.Errorf("original Windows client readiness check timed out: %w", errIdentity)
 
-func addressSet(ips []netip.Addr) (string, error) {
-	sorted := slices.Clone(ips)
-	slices.SortFunc(sorted, netip.Addr.Compare)
-	var data []byte
-	for i, ip := range sorted {
-		if !protocol.IsTailnetIP(ip) || ip.Zone() != "" || ip.Is4In6() || i > 0 && sorted[i-1] == ip {
-			return "", errIdentity
-		}
-		data = append(ip.AppendTo(data), 0)
-	}
-	if len(data) == 0 {
-		return "", errIdentity
-	}
-	return hash(data), nil
-}
-
-// A display name is not a node identifier. Independently compare the
-// names, account and assigned tags, without journaling any cleartext.
-// A tailnet without MagicDNS can have an empty DNS name.
-func deviceDigest(st localStatus) string {
-	s := st.Self
-	if s == nil || s.HostName == "" && s.DNSName == "" {
-		return ""
-	}
-	tags := append([]string{}, s.Tags...)
-	slices.Sort(tags)
-	b, err := json.Marshal([]any{s.HostName, s.DNSName, s.UserID, tags})
-	if err != nil {
-		return ""
-	}
-	return hash(b)
-}
-
 func observeWindows(ctx context.Context, rt http.RoundTripper, trial bool, addresses func() ([]netip.Addr, error)) (identity, string, error) {
+	return observeMeasuredWindows(ctx, rt, trial, addresses, "", "")
+}
+
+func observeMeasuredWindows(ctx context.Context, rt http.RoundTripper, trial bool, addresses func() ([]netip.Addr, error), file, digest string) (identity, string, error) {
 	var st localStatus
 	if err := readLocal(ctx, rt, "status?peers=false", &st); err != nil {
 		return identity{}, "", err
@@ -107,11 +58,18 @@ func observeWindows(ctx context.Context, rt http.RoundTripper, trial bool, addre
 		if version != kitrelease.WindowsCoreLong {
 			return identity{}, "", errVersion
 		}
+	} else if kitrelease.WindowsRevisionMatch(file, digest, version) {
+		// Preserve the numeric PE version in the existing journal. The
+		// measured service bytes remain bound to baseline.Installation.
+		version = file
 	} else {
-		if !nativeVersion(version) {
+		if digest == kitrelease.WindowsStock1066Service || !nativeVersion(version) {
 			return identity{}, "", errVersion
 		}
 		version, _, _ = strings.Cut(version, "-")
+		if file != "" && version != file {
+			return identity{}, "", errVersion
+		}
 	}
 	switch st.BackendState {
 	case "NoState", "Starting":
@@ -174,10 +132,20 @@ func (h nativeWindows) observe(ctx context.Context, u winUnit, preserve bool) (i
 	if !u.running || !u.valid() {
 		return identity{}, "", errNative
 	}
+	var file, digest string
+	if preserve && !u.full {
+		// Do not infer compatibility from LocalAPI alone. original pins
+		// the signed image for the entire command, including rollback.
+		var err error
+		file, digest, err = h.original(ctx)
+		if err != nil {
+			return identity{}, "", errVersion
+		}
+	}
 	rt := windowsTransport(u)
 	defer rt.CloseIdleConnections()
 	return pollWindowsIdentity(ctx, u, preserve, func(ctx context.Context) (identity, string, error) {
-		return observeWindows(ctx, rt, u.full, windowsIPs)
+		return observeMeasuredWindows(ctx, rt, u.full, windowsIPs, file, digest)
 	}, h.unit)
 }
 

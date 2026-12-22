@@ -14,6 +14,7 @@ import (
 // CollectorSummary describes one approved identity, including the time
 // before registration and the interval before its first valid sample.
 type CollectorSummary struct {
+	SampleSeconds  int                `json:"sample_seconds,omitempty"`
 	Mode           protocol.AgentMode `json:"mode,omitempty"`
 	AgentID        string             `json:"agent_id"`
 	InstanceID     string             `json:"instance_id"`
@@ -67,7 +68,7 @@ func sources(ctx context.Context, cfg PrivateConfig, now time.Time) ([]PrivateCo
 		// These copies are read selectors only, never listener credentials.
 		ns := cfg.Namespace
 		ns.LocalNodeID, ns.InstanceID = g.NodeID, g.InstanceID
-		active = append(active, PrivateConfig{AgentID: g.AgentID, Namespace: ns})
+		active = append(active, PrivateConfig{AgentID: g.AgentID, Namespace: ns, periods: cfg.periods})
 	}
 	return active, pending, nil
 }
@@ -97,6 +98,7 @@ func summarizeCollector(c PrivateConfig, primary string, source *dashboardCollec
 	}
 	if source != nil {
 		s.Registered = true
+		s.SampleSeconds = source.SampleSeconds
 		s.MachineName = source.MachineName
 		if s.MachineName == "" {
 			s.MachineName = source.Hostname
@@ -195,7 +197,7 @@ func (a *dashboardAPI) decideCollector(w http.ResponseWriter, r *http.Request, n
 		http.Error(w, "login required", http.StatusUnauthorized)
 		return
 	}
-	if !csrfOK(r, s) {
+	if s.viewer || !csrfOK(r, s) {
 		http.Error(w, "csrf rejected", http.StatusForbidden)
 		return
 	}

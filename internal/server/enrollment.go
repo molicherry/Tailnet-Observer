@@ -20,10 +20,12 @@ import (
 )
 
 type privateWriter struct {
-	ns     protocol.NamespaceBinding
-	agent  string
-	access *storage.CollectorAccess
-	digest [32]byte
+	periods       *samplePeriods
+	reportSeconds func(context.Context) (int, error)
+	ns            protocol.NamespaceBinding
+	agent         string
+	access        *storage.CollectorAccess
+	digest        [32]byte
 }
 
 func (p privateWriter) matches(b protocol.TailnetBinding, remote string) bool {
