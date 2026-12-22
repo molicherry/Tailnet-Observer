@@ -2,7 +2,9 @@
 
 # Tailnet Observer（简体中文简介）
 
-> **Phase 3 开发版。** [Embedded](../PHASE3B-EMBEDDED.md) 支持私网申请、限额探测和独立的探测历史。[Windows x64 迁移](../../deploy/full/WINDOWS-MIGRATION.md)提供离线验证包及单独构建的限时试用工具。离线验证使用模拟服务。真实切换仍需有独立恢复条件的 Windows 10 和 11 工作站。
+> **Phase 3 开发版。** [Embedded](../PHASE3B-EMBEDDED.md) 支持私网申请、限额探测和独立的探测历史。[Windows x64 迁移](../../deploy/full/WINDOWS-MIGRATION.md)提供离线验证包及单独构建的限时试用工具。离线验证使用模拟服务。
+>
+> [Windows Full](../../desktop/README.md) 可识别 Windows 10/11 和 Windows Server 2022/2025 x64 桌面体验版。排除 Server Core 和域控制器。已有 Tailscale 安装时会阻止全新安装。一台 Server 2025 独立服务器已分别完成[重新登录](../../test/phase3c/SERVER-2026-12-20.md#真实切换与显式回退)和[同机保留身份](../../test/phase3c/PRESERVE-SERVER-2026-12-20.md)试用，均已恢复原版。后一次试用保留了节点 ID 与双栈地址，回退后首次 RDP 端口检查双栈超时，后续五轮均成功。各平台仍待完整验收。
 >
 > [Linux amd64 Full 开发包](../PHASE3A-FULL.md)包含带补丁的系统级 VPN、配套命令行、可单独停用的采集器和适用于标准 systemd 主机的[本机迁移工具](../../deploy/full/MIGRATION.md)。迁移需要重新登录，核验失败或确认超时将触发回退。私网面板可查看选路、切换和按方向分类的加密字节数与包数。[本地验证](../../test/phase3a/LOCAL-2026-12-14.md)使用合成遥测并核对了打包内容。[隔离 Docker 实测](../../test/phase3a/DOCKER-2026-12-14.md)已验证私网上报、业务与监控链路独立历史、IPv4 直连和 DERP 流量计数。部分探测超时。IPv6 直连、Peer Relay、独立 Linux 主机、迁移回滚与性能仍待实测。
 >

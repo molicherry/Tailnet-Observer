@@ -23,13 +23,22 @@ const devVersion = release.WindowsDevelopment
 func recordBuild(ctx context.Context, src, out, arch string, desktop bool, programs []component, migration bool) error {
 	var record strings.Builder
 	version, detail := devVersion, "No driver, installer or release approval."
+	patches := pinned.OfficialPatches()
 	if migration {
-		version, detail = release.WindowsMigration, "Isolated migration candidate. Verified Wintun 0.14.1. No installer or release approval."
+		switch programs[0].tags {
+		case release.WindowsTrialTags:
+			version, detail = release.WindowsMigration, "Isolated migration candidate. Verified Wintun 0.14.1. No installer or release approval."
+		case release.WindowsPreserveTags:
+			version, detail = release.WindowsPreserve, "Same-device migration candidate. Verified Wintun 0.14.1. No installer or release approval."
+			patches = append(patches, pinned.WindowsPreservePatch)
+		default:
+			return errors.New("unknown migration core")
+		}
 	}
 	fmt.Fprintf(&record, "Tailnet Observer Windows Full %s %s\nPrivate development build. Unsigned. %s\n", arch, version, detail)
 	fmt.Fprintf(&record, "Toolchain %s\nUpstream %s\nRevision %s\nModule %s\n", pinned.OfficialGo, pinned.OfficialModule, pinned.OfficialRevision, pinned.OfficialSum)
 	fmt.Fprintf(&record, "Core and CLI %s (%s)\n", release.WindowsCoreLong, release.WindowsCoreShort)
-	for _, name := range pinned.OfficialPatches() {
+	for _, name := range patches {
 		raw, err := os.ReadFile(filepath.Join("upstream", "tailscale", name))
 		if err != nil {
 			return err

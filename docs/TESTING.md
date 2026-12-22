@@ -274,6 +274,87 @@ T81 的本地 TCP 生命周期和双栈回环由 Mihomo 定向测试覆盖。另
 另测签名、原版保护和限时切换。按[本轮记录](../test/phase3c/MIGRATION-2026-12-16.md)
 核对试用入口、恢复服务约束、受保护备份与真实测试子进程中断。
 
+[Server 2025 现场记录](../test/phase3c/SERVER-2026-12-20.md#身份核验的短暂占锁)另有
+`go test -race -count=12 -mod=readonly -run '^TestWinGuardContention$' ./cmd/observer-migrate`。
+用 Windows 独占文件和受保护事务记录复现占锁，受控时钟覆盖 2 秒等待、取消、原试用截止时间和过期决定。
+检查等待期间已有决定不会被覆盖，切换、确认、回退及后台检查均不会自动排队重放。
+
+Windows amd64 可分三步核对 [ADR-0047](adr/0047-windows-migration-signing.md) 的交付和恢复流程。
+签名前用刚构建的目录运行第一项。它只在私有副本上使用一次性密钥，检查无签名、目标错用、
+替换文件和锁定期间写入均被拒绝。这些副本不能部署到主机。
+
+```powershell
+go test -race -count=1 -mod=readonly '-tags=integration,observer_trial_kit' -run '^TestTrialKit$' ./internal/windowsfull -args '-trial-root=ABSOLUTE_UNSIGNED_KIT'
+if ($LASTEXITCODE) { throw 'Unsigned trial checks failed.' }
+```
+
+独立签名后，只读核验实际解包目录、迁移程序的候选锁、恢复程序及外部公钥。
+最后的自然时限测试需要约 15 分钟，使用真实 Windows 启动标识、系统时钟、文件权限和 DPAPI，
+服务及身份均为合成。
+
+```powershell
+go test -race -count=1 -mod=readonly '-tags=integration,observer_trial_release' -run '^TestWindowsMigrationRelease$' ./internal/windowsfull -args '-migration-release-root=ABSOLUTE_KIT' '-migration-release-public=PUBLIC_HEX'
+if ($LASTEXITCODE) { throw 'Signed trial verification failed.' }
+go test -race -count=1 -mod=readonly -parallel=3 -timeout=18m '-tags=integration,migrationlab,migrationclock' -v -run '^TestWinRealTimeRecovery$' ./cmd/observer-migrate
+if ($LASTEXITCODE) { throw 'Windows recovery clock verification failed.' }
+```
+
+自然时限测试的三个场景同时等待，不能调整时钟或缩短时限。等待登录、等待业务确认都应回退，已确认的事务保持不变。
+再检查一次，三者均不得重复执行切换动作。该测试不承担真实服务控制、重启和远程访问验收。
+
+保留身份模式单独运行以下命令。三个场景以同一实际时限检查等待原身份核对、等待业务确认和已确认。
+两类待确认事务要关闭交接记录并退回原版，已确认事务要保留交接记录。三个场景都要保留最新正常写入。
+
+```powershell
+go test -race -count=1 -mod=readonly -parallel=3 -timeout=18m '-tags=integration,migrationlab,migrationclock' -v -run '^TestWinPreserveRealTimeRecovery$' ./cmd/observer-migrate
+if ($LASTEXITCODE) { throw 'Windows same-device clock verification failed.' }
+```
+
+### 同机保留身份的隔离验证
+
+对应 T22、T28、T40、T42、G04、AT11、AT12。按 [ADR-0048](adr/0048-windows-preserve-identity.md)
+和[本轮记录](../test/phase3c/IDENTITY-2026-12-20.md)，在 Windows x64 上使用 Go 1.27.4 和可运行
+竞态检查的本机编译器。两份模块归档来自固定版本的 `go mod download -json` 返回值 `Zip`。
+在单独的临时模块缓存下载参考版，禁止把参考版加入产品依赖。设置 `$stockZip`、`$fullZip` 为两份归档绝对路径。
+
+```powershell
+go test -mod=readonly -count=1 -timeout=8m '-tags=integration,observer_state_roundtrip' -run '^TestWindowsStateRoundTrip$' -v ./scripts/build-windows-full -args "-stock-zip=$stockZip" "-full-zip=$fullZip" -provider-race
+if ($LASTEXITCODE) { throw 'Cross-version state checks failed.' }
+```
+
+该用例校验两份归档的实际内容，分别以 1.104.7、1.106.4 为原版，先对照上游存储，再用独立进程执行
+原版写入、恢复程序建立交接记录、补丁版存储更新、恢复程序核对并退回原版、原版读写和新版复读。
+运行时不需要实际 VPN 或登录凭据。`-provider-race` 另测原子替换、并发写入、写入者互斥及中断。
+不得把真实状态放入测试目录。`observer_state_bridge` 只用于该命令临时编译的测试进程。
+
+跨进程用例在两个新建的临时目录中分别模拟原版和恢复存储。原版目录使用 Windows 原生接口设置
+与上游一致的可继承 `GENERIC_ALL`，以测试用户替代管理员。必须实际观察到两条授权拆分为四条，
+文件继承后仅有两条。恢复目录必须拒绝原版的拆分布局。若环境重写权限，应在原生 Windows
+测试环境复现并记录差异，禁止修改真实客户端目录或跳过断言。
+
+按[迁移手册](../deploy/full/WINDOWS-MIGRATION.md#同机保留原节点身份)构建专用候选。
+前述 `TestTrialKit` 在 `-args` 后追加 `-preserve-identity`，对独立签名后的 `TestWindowsMigrationRelease`
+则追加 `-preserve-release`。两种包应分别拒绝另一种目标，旧版恢复服务不得批准新工具切换。
+隔离测试不涵盖真实 TPM、SCM 交接、权限继承效果、控制平面或 RDP。不能据此批准现场切换。
+
+### Windows 回退结果的复核
+
+参照[保留身份的 Server 2025 记录](../test/phase3c/PRESERVE-SERVER-2026-12-20.md)分别记录服务启动、
+同一事务的恢复结果及远程业务首次可用时间。检查 RDP 时独立记录 IPv4、IPv6 首次握手及每次复测。
+只在获准的对端和端口测试。不能从身份一致、端口监听、Tailscale 探测或 TCP 握手推断桌面登录成功。
+
+在 Windows x64 上用模拟服务、真实锁及受保护临时记录执行下列回归，无须真实切换。
+
+```powershell
+go test -race -count=12 -timeout=3m -mod=readonly '-tags=observer_migration,integration,migrationlab' -run '^TestWin(RecoveryProgress|OriginalReadiness|RecoveryFollow)$' ./cmd/observer-migrate
+```
+
+原版已启动且首次就绪检查超时后，只有独立恢复服务可以继续恢复，前台仅查询同一事务。
+检查 12 秒截止点与轮询同时触发、调用取消、登录要求、身份漂移、记录变化、写入失败、
+三次恢复耗尽以及 30 秒查询上限。核对原服务没有重复启动，备份未覆盖原状态。
+
+### Windows 路径与中断测试
+
 按 T40、T73 和 AT12 复核 Windows 路径时，在支持 8.3 短名的卷上用同一临时目录的长名和短名
 分别设置测试进程的 `TEMP` 和 `TMP`，用 `-count=1` 重跑 Windows Full、Embedded 及私有配置测试。
 [测试目录助手](../test/testutil/tempdir.go)只解析测试框架创建的目录。直接传给产品的非规范路径仍应被拒绝。
@@ -288,14 +369,17 @@ go test -race -count=1 -timeout=3m -mod=readonly '-tags=integration,migrationlab
 ```
 
 额外使用 Windows x64 执行新版服务切换模拟，测试不会安装或切换服务。
+Windows CI 的测试命令包含两种模式的子进程中断和专用命令入口。独立实验包不含真实切换入口。
 
 ```powershell
 go test -race -count=1 -timeout=3m -mod=readonly '-tags=observer_migration,integration,migrationlab' ./cmd/observer-migrate
 ./scripts/build-windows-migration-lab.ps1 -Name migrationlab01 -IncludeInventory
 ```
 
-核对以上两种启动策略下的全部中断点及边界场景。必须看到进程独占、
-中断后重新获得锁、状态重读、恢复后的幂等和损坏记录拒绝。只用临时文件与模拟服务。
+核对以上两种启动策略下的全部中断点及边界场景。保留身份时还要覆盖交接记录关闭后、原版接管前的中断，
+以及系统先启动原版的恢复顺序。原版未启动时必须拒绝未知替换，已经启动时不得覆盖它的新写入。
+必须看到进程独占、中断后重新获得锁、状态重读、恢复后的幂等和损坏记录拒绝。
+只用临时文件与模拟服务。
 缺少真实安装、重启、业务和恢复对照时保留 AT12。
 
 在 Windows 上参照 [ADR-0024](adr/0024-windows-full-local.md)、[本机控制约束](adr/0027-windows-local-control.md)和 [开发构建](../desktop/README.md)。
@@ -385,15 +469,17 @@ if ($LASTEXITCODE) { throw 'readback failed' }
 后者只包含无可执行内容的占位文件，使用系统目录与不存在的随机路径代表目录有无。
 另在[受限维护测试](../scripts/internal/winmsi/maintenance_fixture_windows_test.go)中先验证原生搜索结果，再设置合成的已安装和移除属性。
 逐条检查安装表内的服务归属、维护限制、服务动作条件。只对表达式求值，不运行安装序列。
-两项测试都不查找实际 VPN 服务，不生成发行签名，不安装驱动或注册服务。在 Windows x64 执行
+另用 [ADR-0046](adr/0046-windows-server-full.md) 的[系统样本](../test/testutil/windows_targets.go)
+分别核对 Go 运行时判断与受限会话中的原生安装条件。检查真实系统时直接比较两者的判定。
+合成测试不查找实际 VPN 服务，不生成发行签名，不安装驱动或注册服务。在 Windows x64 执行
 
 ```powershell
-go test -race -count=1 -mod=readonly '-tags=integration,msisearchfixture' -timeout=2m -run '^TestMSINative(Search|Maintenance)$' ./scripts/internal/winmsi
+go test -race -count=1 -mod=readonly '-tags=integration,msisearchfixture' -timeout=2m -run '^TestMSINative(Search|Maintenance|Platform)$' ./scripts/internal/winmsi
 ```
 
 若另需在已有标准原版客户端的机器上确认拒绝覆盖，须事先取得只读核验许可。
 Windows Installer 服务可能按需启动。`stock-workstation` 用于 Windows 10/11 x64，
-`stock-server` 用于非域控制器的 Windows Server x64。主机应有运行中的原服务、标准目录和状态目录，
+`stock-server` 用于 Windows Server 2022/2025 x64 桌面体验版，排除域控制器。主机应有运行中的原服务、标准目录和状态目录，
 没有安装过此 Full 包。下例在已有原版的工作站构建并先自检。
 
 ```powershell
@@ -413,8 +499,9 @@ if ($LASTEXITCODE) { throw 'host check failed' }
 `TestWindowsHostGate` 和前述回读用例应全部通过且无跳过。
 [受限的原生搜索](../scripts/internal/winmsi/search_windows_test.go)只运行目录解析和 `AppSearch`，
 以新装上下文求值实际条件，不执行安装序列或自定义动作。禁止通过预填搜索结果、忽略平台条件或
-启动安装来替代该检查。预期两类原版主机均不满足空环境要求，服务器还不满足工作站条件。
-[本轮实测](../test/phase3c/HOST-GATE-2026-12-16.md)记录缺表、对照复现、修复和限制。
+启动安装来替代该检查。预期两类主机的平台条件均通过，原版客户端令全新安装条件失败。
+[早期实测](../test/phase3c/HOST-GATE-2026-12-16.md)记录工作站限定时期的缺表、对照复现、修复和限制。
+[Server 兼容验证](../test/phase3c/SERVER-2026-12-20.md)记录新版安装条件和真实预检结果。
 真实登录、安装、切换、重启和无人值守仍按
 [AT11、AT12 补测步骤](../test/phase3c/LOCAL-2026-12-15.md)执行。
 

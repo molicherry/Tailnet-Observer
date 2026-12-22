@@ -7,6 +7,7 @@ export interface Report {
     native_arch: string
     binary_arch: string
     windows_10_11_x64_target: boolean
+    windows_server_x64_target?: boolean
     wintun_0_14_1_sha256: string
     wintun_signature: string
   }
@@ -47,6 +48,21 @@ function label(dict: Record<string, string>, key?: string) {
   return key && Object.hasOwn(dict, key) ? dict[key]! : '未知'
 }
 
+// Older workstation reports have no Server flag. Never infer a Server
+// edition from a build number shared with desktop Windows.
+function windowsTarget(p?: Report['platform']) {
+  if (!p || typeof p.windows_10_11_x64_target !== 'boolean') return
+  if (p.native_arch !== 'amd64' || p.binary_arch !== 'amd64') return 'unsupported'
+  if (p.windows_10_11_x64_target) {
+    return p.windows_server_x64_target === false || p.windows_server_x64_target === undefined ? 'workstation' : 'unsupported'
+  }
+  if (p.windows_server_x64_target === true) {
+    if (p.windows_build === 20348) return 'Server 2022'
+    if (p.windows_build === 26100) return 'Server 2025'
+  }
+  return 'unsupported'
+}
+
 function versionSummary(data?: Report) {
   const s = data?.service
   const v = data?.versions
@@ -65,8 +81,8 @@ function versionSummary(data?: Report) {
   }
   if (s.state === 'missing') result.upgrade = '未安装本机服务'
   else if (s.location === 'separate') result.upgrade = '需单独迁移'
-  else if (s.location === 'adjacent' && data?.platform?.windows_10_11_x64_target === false) result.upgrade = '不在支持范围'
-  else if (s.location === 'adjacent' && data?.platform?.windows_10_11_x64_target === true && result.core !== '未知') {
+  else if (s.location === 'adjacent' && windowsTarget(data?.platform) === 'unsupported') result.upgrade = '不在支持范围'
+  else if (s.location === 'adjacent' && windowsTarget(data?.platform) && result.core !== '未知') {
     if (!same) result.upgrade = '核心版本不一致'
     else if (v.kind === 'observer-dev') result.upgrade = '开发版不支持升级'
     else result.upgrade = '需核对构建来源'
@@ -89,7 +105,9 @@ export function summarize(data?: Report) {
   const paths = categories && categories.every(known) &&
     categories.reduce((sum, count) => sum + count, 0) === counts[1] ? categories : null
   const build = platform?.windows_build
-  const system = known(build) && build > 0 ? 'Windows · ' + build : '系统未知'
+  const target = windowsTarget(platform)
+  const name = target === 'Server 2022' || target === 'Server 2025' ? 'Windows ' + target : 'Windows'
+  const system = known(build) && build > 0 ? name + ' · ' + build : '系统未知'
   const arch = (name?: string) => name === 'amd64' ? 'x64' : name === 'arm64' ? 'ARM64' : '未知'
   const existing = local?.location === 'separate'
   const network = local?.state === 'running' ? label(states, n?.state) : '连接状态未知'
@@ -123,8 +141,9 @@ export type LocalAction = typeof actionNames[number]
 
 export function controlView(data?: Report) {
   const c = data?.controls
+  const target = windowsTarget(data?.platform)
   if (!c || data?.service.state !== 'running' || data.service.location !== 'adjacent' ||
-      data.platform.windows_10_11_x64_target !== true || !summarize(data).signed ||
+      !target || target === 'unsupported' || !summarize(data).signed ||
       typeof c.revision !== 'string' || !/^[A-Z2-7]{26,64}$/.test(c.revision) ||
       !Array.isArray(c.actions) || !c.actions.length || c.actions.length > actionNames.length ||
       c.actions.some(name => !actionNames.includes(name as LocalAction)) ||

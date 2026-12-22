@@ -18,6 +18,7 @@ import (
 // service configuration, paths, timestamps, state contents or IDs leave here.
 type OriginalEvidence struct {
 	Workstation  bool   `json:"windows_10_11_x64_target"`
+	ServerX64    bool   `json:"windows_server_x64_target"`
 	Service      string `json:"service"`
 	Startup      string `json:"startup"`
 	Layout       string `json:"service_layout"`
@@ -193,7 +194,7 @@ type originalInspection struct {
 	image          func(context.Context, string, uint32) (string, string, string)
 }
 
-func (p originalInspection) check(ctx context.Context, workstation bool) (OriginalEvidence, error) {
+func (p originalInspection) check(ctx context.Context, platform Report) (OriginalEvidence, error) {
 	if err := ctx.Err(); err != nil {
 		return OriginalEvidence{}, err
 	}
@@ -202,14 +203,15 @@ func (p originalInspection) check(ctx context.Context, workstation bool) (Origin
 		return OriginalEvidence{}, err
 	}
 	layout, startup := originalConfig(first.config, p.programs)
-	e := OriginalEvidence{Workstation: workstation, Service: first.State, Layout: layout, Startup: startup, RunningImage: "unknown", Signature: "not_checked", StateFile: "unknown", Destination: "unknown"}
+	e := OriginalEvidence{Workstation: platform.X64Baseline, ServerX64: platform.ServerX64,
+		Service: first.State, Layout: layout, Startup: startup, RunningImage: "unknown", Signature: "not_checked", StateFile: "unknown", Destination: "unknown"}
 	if fixedPath(p.data) {
 		e.StateFile = originalLocation(ctx, filepath.Join(p.data, "Tailscale", "server-state.conf"), false)
 	}
 	if fixedPath(p.programs) {
 		e.Destination = originalLocation(ctx, filepath.Join(p.programs, "Tailnet Observer Full"), true)
 	}
-	if workstation && layout == "standard" && first.State == "running" && first.pid != 0 && ctx.Err() == nil {
+	if platform.SupportsFull() && layout == "standard" && first.State == "running" && first.pid != 0 && ctx.Err() == nil {
 		e.FileVersion, e.Signature, e.RunningImage = p.image(ctx, filepath.Join(p.programs, "Tailscale", "tailscaled.exe"), first.pid)
 	}
 	if err := ctx.Err(); err != nil {
@@ -241,5 +243,5 @@ func InspectOriginal(ctx context.Context) (OriginalEvidence, error) {
 	if dir, err := windows.KnownFolderPath(windows.FOLDERID_ProgramData, windows.KF_FLAG_DONT_VERIFY); err == nil {
 		p.data = dir
 	}
-	return p.check(ctx, inspectPlatform().X64Baseline)
+	return p.check(ctx, inspectPlatform())
 }

@@ -37,7 +37,10 @@ const usage = `observer-migrate (Linux amd64, local administrator only)
 The original identity is retained only for rollback. Use a separate console.
 Never pass login URLs, keys or tokens. See MIGRATION.md before beginning.`
 
-type command struct{ action, id, expected string }
+type command struct {
+	action, id, expected string
+	preserve             bool
+}
 
 var runID = regexp.MustCompile(`^[0-9a-f]{32}$`)
 

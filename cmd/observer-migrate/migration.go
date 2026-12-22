@@ -7,28 +7,32 @@ import (
 	"encoding/hex"
 	"errors"
 	"regexp"
+	"runtime"
 	"time"
 )
 
 const (
-	schema = 1
-	window = 15 * time.Minute
+	schema         = 1
+	preserveSchema = 2
+	window         = 15 * time.Minute
 
-	switching   = "switching"
-	waiting     = "awaiting-login"
-	verified    = "awaiting-business-check"
-	committing  = "committing"
-	committed   = "committed"
-	recovering  = "recovering"
-	rescue      = "console-required"
-	restored    = "restored"
-	maxAttempts = 3
+	switching        = "switching"
+	waiting          = "awaiting-login"
+	awaitingIdentity = "awaiting-identity"
+	verified         = "awaiting-business-check"
+	committing       = "committing"
+	committed        = "committed"
+	recovering       = "recovering"
+	rescue           = "console-required"
+	restored         = "restored"
+	maxAttempts      = 3
 )
 
 var (
 	errInvalid  = errors.New("invalid migration journal, use the independent recovery console")
 	errExpired  = errors.New("trial deadline, clock change or reboot detected")
 	errIdentity = errors.New("client identity, network or original settings could not be verified")
+	errPreserve = errors.New("preserving identity requires a supported Windows original, unattended mode, verified addresses and a dedicated signed kit")
 	errPending  = errors.New("official login and machine approval are still pending")
 	errState    = errors.New("command does not match the current transaction or phase")
 	errRestore  = errors.New("automatic recovery incomplete, check the independent console")
@@ -63,6 +67,8 @@ type policy struct {
 type identity struct {
 	Node, Network string
 	Policy        policy
+	Addresses     string `json:",omitempty"`
+	Device        string `json:",omitempty"`
 }
 
 type baseline struct {
@@ -71,6 +77,7 @@ type baseline struct {
 	Enabled      bool
 	Installation string
 	Invocation   string
+	Daemon       string `json:",omitempty"`
 }
 
 type transaction struct {
@@ -88,22 +95,35 @@ func hash(data []byte) string {
 	return hex.EncodeToString(h[:])
 }
 
+func (t transaction) preserves() bool { return t.Schema == preserveSchema }
+
+func (b baseline) validMode(preserve bool) bool {
+	if !preserve {
+		return b.Identity.Addresses == "" && b.Identity.Device == "" && b.Daemon == ""
+	}
+	return runtime.GOOS == "windows" && runtime.GOARCH == "amd64" &&
+		(b.Version == "1.104.7" || b.Version == "1.106.4") && b.Identity.Policy.Unattended &&
+		!b.Identity.Policy.SSH && digest.MatchString(b.Identity.Addresses) && digest.MatchString(b.Identity.Device) && digest.MatchString(b.Daemon)
+}
+
 func (t transaction) valid() bool {
 	b := t.Original
-	if t.Schema != schema || !runID.MatchString(t.ID) || !t.Start.valid() ||
+	if t.Schema != schema && !t.preserves() || !b.validMode(t.preserves()) || !runID.MatchString(t.ID) || !t.Start.valid() ||
 		!nativeVersion(b.Version) || !digest.MatchString(b.Identity.Node) || !digest.MatchString(b.Identity.Network) ||
 		!runID.MatchString(b.Invocation) || !digest.MatchString(b.Installation) || !digest.MatchString(t.Before) ||
 		t.Attempts < 0 || t.Attempts > maxAttempts ||
 		t.Stopped != "" && !digest.MatchString(t.Stopped) ||
 		t.Invocation != "" && !runID.MatchString(t.Invocation) ||
-		t.Candidate != "" && (!digest.MatchString(t.Candidate) || t.Candidate == b.Identity.Node) {
+		t.Candidate != "" && (!digest.MatchString(t.Candidate) || (t.Candidate == b.Identity.Node) != t.preserves()) {
 		return false
 	}
 	switch t.Phase {
 	case switching, recovering, rescue, restored:
 		return true
-	case waiting, verified, committing, committed:
-		return t.Stopped != "" && t.Invocation != "" && (t.Phase == waiting || t.Candidate != "")
+	case waiting:
+		return !t.preserves() && t.Stopped != "" && t.Invocation != ""
+	case awaitingIdentity, verified, committing, committed:
+		return (t.Phase != awaitingIdentity || t.preserves()) && t.Stopped != "" && t.Invocation != "" && t.Candidate != ""
 	}
 	return false
 }
@@ -136,8 +156,14 @@ func execute(ctx context.Context, m machine, t *transaction, cmd command) error 
 			return errState
 		}
 		old, err := m.preflight(ctx)
-		if err != nil || cmd.action == "plan" {
+		if err != nil {
 			return err
+		}
+		if !old.validMode(cmd.preserve) {
+			return errPreserve
+		}
+		if cmd.action == "plan" {
+			return nil
 		}
 		return begin(ctx, m, t, old)
 	}
@@ -163,7 +189,7 @@ func execute(ctx context.Context, m machine, t *transaction, cmd command) error 
 		t.Attempts = 0
 		return revert(m, t, nil)
 	}
-	if cmd.action == "verify" && t.Phase != waiting || cmd.action == "confirm" && t.Phase != verified {
+	if cmd.action == "verify" && t.Phase != waiting && t.Phase != awaitingIdentity || cmd.action == "confirm" && t.Phase != verified {
 		return errState
 	}
 	if err := checkTrial(ctx, m, *t); err != nil {
@@ -181,11 +207,15 @@ func execute(ctx context.Context, m machine, t *transaction, cmd command) error 
 		}
 		return errPending
 	}
+	if t.preserves() && errors.Is(err, errPending) {
+		return revert(m, t, errIdentity)
+	}
 	if err != nil {
 		return revert(m, t, err)
 	}
 	old := t.Original.Identity
-	if !digest.MatchString(fresh.Node) || fresh.Network != old.Network || fresh.Node == old.Node || fresh.Policy != old.Policy ||
+	if !digest.MatchString(fresh.Node) || fresh.Network != old.Network || (fresh.Node == old.Node) != t.preserves() ||
+		fresh.Addresses != old.Addresses || fresh.Device != old.Device || fresh.Policy != old.Policy ||
 		t.Candidate != "" && fresh.Node != t.Candidate ||
 		cmd.action == "verify" && fresh.Node != hash([]byte(cmd.expected)) {
 		return revert(m, t, errIdentity)
@@ -258,6 +288,9 @@ func begin(ctx context.Context, m machine, t *transaction, old baseline) error {
 		return errInvalid
 	}
 	next := transaction{Schema: schema, ID: hex.EncodeToString(id[:]), Original: old, Phase: switching}
+	if old.Daemon != "" {
+		next.Schema = preserveSchema
+	}
 	var err error
 	next.Before, err = m.backup(ctx, next, false)
 	if err != nil {
@@ -299,7 +332,20 @@ func begin(ctx context.Context, m machine, t *transaction, old baseline) error {
 	if err = checkTrial(ctx, m, *t); err != nil {
 		return revert(m, t, err)
 	}
-	t.Phase = waiting
+	if t.preserves() {
+		// Never invite a fresh login against the original store. Pin the
+		// running instance before asking for independent business proof.
+		current, observeErr := m.inspect(ctx, *t)
+		if observeErr != nil || current != old.Identity {
+			return revert(m, t, errIdentity)
+		}
+		if err = checkTrial(ctx, m, *t); err != nil {
+			return revert(m, t, err)
+		}
+		t.Candidate, t.Phase = current.Node, awaitingIdentity
+	} else {
+		t.Phase = waiting
+	}
 	if err = m.save(*t); err != nil {
 		return revert(m, t, err)
 	}

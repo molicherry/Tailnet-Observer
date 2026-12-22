@@ -17,13 +17,18 @@
 
 ### 变更（Changed）
 
+- [Windows Full](../adr/0046-windows-server-full.md) 的安装器、迁移检查和桌面控制可识别 Windows Server 2022/2025 x64 桌面体验版。域控制器和 Server Core 仍在范围外。已有客户端仍会阻止全新安装。
+
 - [Android 真机验收](../adr/0042-android-device-eligibility.md)可使用已 root 或未 root 的设备。原版和增强版均须在同一台设备上以普通应用权限运行，报告分别记录安装方式和运行权限。
 - [Mihomo 和 FlClash 重载配置](../adr/0035-inbound-profile-handoff.md)时，身份、网络设置和受信根证书相同的直连 Tailscale 出站可保留已就绪的节点和未变更的 TCP 监听。更改规则会关闭原有转发。完全重启仍需重新建立连接。
 
 ### 新增（Added）
 
+- [Windows 同机迁移候选](../adr/0048-windows-preserve-identity.md)新增 `--preserve-identity`，适用于符合条件、已启用无人值守的 1.104.7 和 1.106.4 客户端。[Server 2025 签名实测](../../test/phase3c/PRESERVE-SERVER-2026-12-20.md)无需重新登录，保留原节点、地址、名称、账号、标签和设置。显式回退首次返回 `recovering`，独立恢复服务后续完成回退。首次 RDP 端口检查双栈均超时，后续五轮均通过。
+- Windows 迁移工具可识别原版目录的四条等价权限记录。后续命令行改动会报告恢复失败次数，原版就绪检查超时后可只读复查同一事务，最多等待 30 秒。该改动只在本地验证，未替换现场签名包。
+
 - [Embedded 注册与测量](../PHASE3B-EMBEDDED.md)支持一次性邀请、本机凭据引用、有界自适应探测和独立的探测历史。备用上报需要宿主保护和独立授权。先备份完整私有状态，再升级 Server 和采集授权库 v3。
-- 单独构建的 [Windows x64 迁移工具](../../deploy/full/WINDOWS-MIGRATION.md)校验签名清单、保留原安装，通过独立恢复服务约束 15 分钟试用。离线验证包使用模拟服务测试中断和回退。真实切换和跨重启恢复仍待实测。
+- 单独构建的 [Windows x64 迁移工具](../../deploy/full/WINDOWS-MIGRATION.md)校验独立发行签名、保留原安装，通过恢复服务约束 15 分钟试用。[Server 2025 实测](../../test/phase3c/SERVER-2026-12-20.md#真实切换与显式回退)已验证重新登录、RDP 端口连通和显式回退。跨重启和实际超时恢复仍待验证。当前源码允许状态查询和身份核验在独占锁忙时等待最多 2 秒。
 
 - Linux amd64 Full 开发包新增 [observer-migrate](../../deploy/full/MIGRATION.md)，适用于受支持的 systemd 安装。工具保留原客户端，在本机备份状态和配置，使用独立目录重登，检查失败或试用超时自动恢复原服务。实际主机切换仍待验证。
 - 新增 [Linux amd64 Full 开发包](../PHASE3A-FULL.md)，包含固定核心补丁、systemd 和隔离 Compose 示例、本机只读检查与独立的私网采集器。私网 Web 和 CLI 支持分路径流量和切换记录。Full 和 Lite 独立授权。升级监控库 v4、采集授权库 v3 前请备份完整服务状态。系统级 VPN 联网和迁移仍待实测。

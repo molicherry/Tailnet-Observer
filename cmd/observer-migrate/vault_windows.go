@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 	"unsafe"
 
 	"github.com/molicherry/Tailnet-Observer/internal/windowsfull"
@@ -61,19 +62,41 @@ func (a winAccess) attributes(dir bool) (*windows.SecurityAttributes, error) {
 }
 
 func (a winAccess) allows(sd *windows.SECURITY_DESCRIPTOR, dir bool) bool {
+	return a.checkAccess(sd, dir, false)
+}
+
+// An upstream state file may inherit its two ACEs from the already
+// verified, protected Tailscale directory. Never relax vault permissions.
+func (a winAccess) stateFile(h windows.Handle) bool {
+	sd, err := windows.GetSecurityInfo(h, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
+	return err == nil && a.checkAccess(sd, false, true)
+}
+
+func (a winAccess) checkAccess(sd *windows.SECURITY_DESCRIPTOR, dir, stock bool) bool {
 	if sd == nil || a.principal == nil {
 		return false
 	}
 	owner, _, e1 := sd.Owner()
 	acl, _, e2 := sd.DACL()
 	control, _, e3 := sd.Control()
+	// Match the dedicated provider. Inherited ACEs are only valid on
+	// an unprotected file inheriting from the checked parent directory.
+	protected := control&windows.SE_DACL_PROTECTED != 0
 	if e1 != nil || e2 != nil || e3 != nil || owner == nil || !owner.Equals(a.principal) && !owner.IsWellKnown(windows.WinLocalSystemSid) ||
-		acl == nil || acl.AceCount != 2 || control&windows.SE_DACL_PROTECTED == 0 {
+		acl == nil || !protected && (dir || !stock) {
+		return false
+	}
+	if dir && stock && acl.AceCount == 4 {
+		return splitStockDirectoryACL(acl, a.principal)
+	}
+	if acl.AceCount != 2 {
 		return false
 	}
 	flags := byte(0)
 	if dir {
 		flags = windows.OBJECT_INHERIT_ACE | windows.CONTAINER_INHERIT_ACE
+	} else if !protected {
+		flags = windows.INHERITED_ACE
 	}
 	var system, principal bool
 	for i := uint32(0); i < 2; i++ {
@@ -89,22 +112,60 @@ func (a winAccess) allows(sd *windows.SECURITY_DESCRIPTOR, dir bool) bool {
 	return system && principal
 }
 
-func (a winAccess) valid(h windows.Handle, dir bool) bool {
+// The stock client requests inheritable GENERIC_ALL for SYSTEM and
+// Administrators. Windows can expand each grant into an effective ACE
+// and an inherit-only ACE. Accept exactly one of each per principal.
+func splitStockDirectoryACL(acl *windows.ACL, principal *windows.SID) bool {
+	if acl == nil || acl.AceCount != 4 || principal == nil {
+		return false
+	}
+	const children = windows.OBJECT_INHERIT_ACE | windows.CONTAINER_INHERIT_ACE | windows.INHERIT_ONLY_ACE
+	var seen [2][2]bool
+	for i := uint32(0); i < 4; i++ {
+		var ace *windows.ACCESS_ALLOWED_ACE
+		if windows.GetAce(acl, i, &ace) != nil || ace == nil || ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE {
+			return false
+		}
+		sid := (*windows.SID)(unsafe.Pointer(&ace.SidStart))
+		who, grant := 0, 0
+		if !sid.IsWellKnown(windows.WinLocalSystemSid) {
+			if !sid.Equals(principal) {
+				return false
+			}
+			who = 1
+		}
+		switch {
+		case ace.Header.AceFlags == children && ace.Mask == windows.GENERIC_ALL:
+			grant = 1
+		case ace.Header.AceFlags == 0 && ace.Mask == 0x1f01ff:
+			grant = 0
+		default:
+			return false
+		}
+		if seen[who][grant] {
+			return false
+		}
+		seen[who][grant] = true
+	}
+	return true
+}
+
+func (a winAccess) valid(h windows.Handle, dir, stock bool) bool {
 	var info windows.ByHandleFileInformation
 	if windows.GetFileInformationByHandle(h, &info) != nil || info.FileAttributes&(windows.FILE_ATTRIBUTE_OFFLINE|windows.FILE_ATTRIBUTE_DEVICE|windows.FILE_ATTRIBUTE_REPARSE_POINT) != 0 ||
 		(info.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY != 0) != dir || !dir && info.NumberOfLinks != 1 {
 		return false
 	}
 	sd, err := windows.GetSecurityInfo(h, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
-	return err == nil && a.allows(sd, dir)
+	return err == nil && a.checkAccess(sd, dir, stock)
 }
 
 func (a winAccess) directory(ctx context.Context, path string, create bool) error {
-	ptr, err := windows.UTF16PtrFromString(path)
-	if err != nil || ctx.Err() != nil {
-		return errPrivate
-	}
 	if create {
+		ptr, err := windows.UTF16PtrFromString(path)
+		if err != nil || ctx.Err() != nil {
+			return errPrivate
+		}
 		sa, err := a.attributes(true)
 		if err != nil {
 			return err
@@ -113,6 +174,14 @@ func (a winAccess) directory(ctx context.Context, path string, create bool) erro
 			return errPrivate
 		}
 	}
+	return a.checkDirectory(ctx, path, false)
+}
+
+func (a winAccess) checkDirectory(ctx context.Context, path string, stock bool) error {
+	ptr, err := windows.UTF16PtrFromString(path)
+	if err != nil || ctx.Err() != nil {
+		return errPrivate
+	}
 	if windowsfull.TrialLocation(ctx, path, true) != "present" {
 		return errPrivate
 	}
@@ -120,7 +189,7 @@ func (a winAccess) directory(ctx context.Context, path string, create bool) erro
 	if err != nil {
 		return errPrivate
 	}
-	ok := a.valid(h, true)
+	ok := a.valid(h, true, stock)
 	if windows.CloseHandle(h) != nil || !ok {
 		return errPrivate
 	}
@@ -155,7 +224,7 @@ func (d winVault) open(name string, access, share, disposition uint32) (*os.File
 		}
 		return nil, errPrivate
 	}
-	if !d.access.valid(h, false) {
+	if !d.access.valid(h, false, false) {
 		return nil, errors.Join(errPrivate, windows.CloseHandle(h))
 	}
 	return os.NewFile(uintptr(h), path), nil
@@ -166,6 +235,39 @@ func (d winVault) lock(ctx context.Context) (*os.File, error) {
 		return nil, err
 	}
 	return d.open(winLock, windows.GENERIC_WRITE, 0, windows.OPEN_ALWAYS)
+}
+
+// A live recovery sweep takes the same writer lock as the operator. Only
+// status and identity verification may wait for a short collision. Retry
+// acquisition alone, before reading any record or starting any action.
+func (d winVault) commandLock(ctx context.Context, action string) (*os.File, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	f, err := d.lock(ctx)
+	if !errors.Is(err, errExclusive) || action != "status" && action != "verify" {
+		return f, err
+	}
+	until := time.Now().Add(2 * time.Second)
+	tick := time.NewTicker(50 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-tick.C:
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if !time.Now().Before(until) {
+			return nil, errExclusive
+		}
+		// Revalidate the directory and the opened file on each attempt.
+		if f, err := d.lock(ctx); !errors.Is(err, errExclusive) {
+			return f, err
+		}
+	}
 }
 
 func (d winVault) read(name string, limit int) ([]byte, error) {

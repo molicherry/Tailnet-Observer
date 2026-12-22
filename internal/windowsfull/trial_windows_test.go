@@ -73,6 +73,14 @@ func TestTrialBuildTags(t *testing.T) {
 	if !isFullBuild(info) {
 		t.Fatal("isolated Full not recognized")
 	}
+	info.Settings[4].Value = release.WindowsPreserveTags
+	if !isFullBuild(info) || kitBuild(info, info.Path, release.WindowsTrialTags) {
+		t.Fatal("same-device Full not independently identified")
+	}
+	info.Settings[4].Value += ",observer_migration"
+	if isFullBuild(info) {
+		t.Fatal("mixed migration tags")
+	}
 	info.Settings[4].Value = "ts_omit_logtail,observer_migration"
 	if isFullBuild(info) {
 		t.Fatal("recovery tool accepted as core")

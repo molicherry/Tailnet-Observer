@@ -94,10 +94,13 @@ func (t table) text() ([]byte, error) {
 // AppSearch requires public uppercase properties. Reject supplied results
 // before searching. Resolve installation directories before the guard runs.
 // The expected paths are private properties, set by type 51 actions only.
-const supplied = "SERVICEIMAGE OR SERVICETYPE OR CLIENTSTATE OR NATIVEARCH OR WINMAJOR OR KITROOT OR ORIGINALDIR"
+const supplied = "SERVICEIMAGE OR SERVICETYPE OR CLIENTSTATE OR NATIVEARCH OR WINMAJOR OR WINBUILD OR WININSTALL OR KITROOT OR ORIGINALDIR"
 const cleanHost = "NOT Installed AND NOT SERVICEIMAGE AND NOT SERVICETYPE AND NOT CLIENTSTATE AND NOT KITROOT AND NOT ORIGINALDIR"
 const ownedService = "Installed AND ((NOT SERVICEIMAGE AND NOT SERVICETYPE) OR SERVICEIMAGE ~= ExpectedService OR SERVICEIMAGE ~= ExpectedExpandable OR SERVICEIMAGE ~= ExpectedUnquoted OR SERVICEIMAGE ~= ExpectedRaw)"
-const platform = "VersionNT64 AND MsiNTProductType = 1 AND NATIVEARCH = \"AMD64\" AND WINMAJOR = \"#10\""
+
+// Use CurrentBuildNumber from the native registry. The Installer's
+// compatibility version cannot distinguish these two Server releases.
+const platform = `VersionNT64 AND NATIVEARCH = "AMD64" AND WINMAJOR = "#10" AND (MsiNTProductType = 1 OR (MsiNTProductType = 3 AND WININSTALL = "Server" AND (WINBUILD = "20348" OR WINBUILD = "26100")))`
 
 func tables(files []file) []table {
 	rows := [][]string{}
@@ -152,6 +155,8 @@ func tables(files []file) []table {
 			{"ServiceType", "2", `SYSTEM\CurrentControlSet\Services\Tailscale`, "Type", "18"},
 			{"Architecture", "2", `SYSTEM\CurrentControlSet\Control\Session Manager\Environment`, "PROCESSOR_ARCHITECTURE", "18"},
 			{"MajorVersion", "2", `SOFTWARE\Microsoft\Windows NT\CurrentVersion`, "CurrentMajorVersionNumber", "18"},
+			{"BuildNumber", "2", `SOFTWARE\Microsoft\Windows NT\CurrentVersion`, "CurrentBuildNumber", "18"},
+			{"InstallType", "2", `SOFTWARE\Microsoft\Windows NT\CurrentVersion`, "InstallationType", "18"},
 		}},
 		{"DrLocator", "Signature_ Parent Path Depth", "s72 S72 L255 I2", "Signature_ Parent Path", [][]string{
 			{"StateDirectory", "", "[CommonAppDataFolder]Tailscale", "0"},
@@ -160,6 +165,7 @@ func tables(files []file) []table {
 		}},
 		{"AppSearch", "Property Signature_", "s72 s72", "Property Signature_", [][]string{
 			{"SERVICEIMAGE", "ExistingPath"}, {"SERVICETYPE", "ServiceType"}, {"NATIVEARCH", "Architecture"}, {"WINMAJOR", "MajorVersion"}, {"CLIENTSTATE", "StateDirectory"},
+			{"WINBUILD", "BuildNumber"}, {"WININSTALL", "InstallType"},
 			{"KITROOT", "InstallDirectory"}, {"ORIGINALDIR", "OriginalDirectory"},
 		}},
 		// Type 19 only stops execution with an error. Type 51 sets a property.
@@ -172,7 +178,7 @@ func tables(files []file) []table {
 			{"Raw", "51", "ExpectedRaw", "#%[InstallDir]tailscaled.exe"},
 		}},
 		{"LaunchCondition", "Condition Description", "s255 l255", "Condition", [][]string{
-			{"Installed OR (" + platform + ")", "Windows 10 or 11 x64 workstation required."},
+			{"Installed OR (" + platform + ")", "Requires Windows 10/11 x64 or Windows Server 2022/2025 x64 with Desktop Experience (excluding domain controllers)."},
 			{"Installed OR (" + cleanHost + ")", "This lab build requires an isolated machine with no previous service, state or installation directory."},
 			{"NOT Installed OR (" + ownedService + ")", "Another client may own the service. Stop and inspect the machine."},
 		}},

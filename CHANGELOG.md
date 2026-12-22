@@ -17,13 +17,18 @@ Format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
+- [Windows Full](docs/adr/0046-windows-server-full.md) recognizes Windows Server 2022 and 2025 x64 with Desktop Experience in the installer, migration checks and desktop controls. Domain controllers and Server Core remain outside the compatibility scope. Existing client installations still block a clean install.
+
 - [Android field validation](docs/adr/0042-android-device-eligibility.md) accepts rooted and unrooted devices. Both the original and enhanced apps must run with ordinary app privileges on the same device. Test reports record how each build was installed and which privileges it used.
 - [Mihomo and FlClash profile reloads](docs/adr/0035-inbound-profile-handoff.md) can keep a ready, direct Tailscale outbound and its unchanged TCP listeners when the identity, network settings and trust roots match. Changing the rules closes prior forwards. A full restart still requires a fresh connection.
 
 ### Added
 
+- The [Windows same-device trial](docs/adr/0048-windows-preserve-identity.md) adds `--preserve-identity` for eligible unattended clients on 1.104.7 and 1.106.4. A [signed Server 2025 trial](test/phase3c/PRESERVE-SERVER-2026-12-20.md) kept the original node, addresses, names, account, tags and settings without another sign-in. The recovery service finished rollback after the first attempt returned `recovering`. Both RDP port probes timed out initially and passed in the next five rounds.
+- The Windows migration tool recognizes the original client's equivalent four-entry directory permissions. A subsequent CLI change reports failed recovery attempts and can check the same run for up to 30 seconds after an original-client readiness timeout. This follow-up was tested locally and is absent from the field build.
+
 - [Embedded enrollment and measurements](docs/PHASE3B-EMBEDDED.md) support single-use invitations, local references to device credentials, bounded adaptive probes and an independent history view. Protected fallback uploads require a compatible host and a separate grant. Upgrade the Server first and back up all private state before the collector store moves to v3.
-- A separate [Windows x64 migration build](deploy/full/WINDOWS-MIGRATION.md) checks signed payloads, preserves the original installation and uses a recovery service to enforce a 15-minute trial. The offline lab tests interruption and rollback with simulated services. Live switching and reboot recovery still need field verification.
+- A separate [Windows x64 migration build](deploy/full/WINDOWS-MIGRATION.md) verifies independently signed payloads and preserves the original installation during a 15-minute trial. A [Server 2025 field test](test/phase3c/SERVER-2026-12-20.md#真实切换与显式回退) verified a fresh login, RDP port connectivity and explicit rollback. Reboot recovery and live timeout tests remain open. The source now lets status and identity checks wait up to two seconds for the writer lock.
 
 - Added [observer-migrate](deploy/full/MIGRATION.md) to the Linux amd64 Full kit for supported systemd installations. It keeps the original client, takes private backups, requires a separate login and restores the original service if checks fail or the trial expires. Live host validation is pending.
 - Added a [Linux amd64 Full development kit](docs/PHASE3A-FULL.md) with a pinned core patch, systemd and isolated Compose examples, a read-only local check and a separate private writer. The private Web and CLI show per-path traffic and transitions. Full and Lite need independent grants. Back up the service before migrating monitoring data to v4 and collector grants to v3. System VPN operation and migration still need field verification.

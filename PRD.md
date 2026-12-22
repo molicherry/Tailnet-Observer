@@ -90,7 +90,7 @@
 |---|---|---|
 | D01 | 面向公众发布 | 开源、自托管、可安装、可升级、文档和许可证合规 |
 | D02 | 官方 Tailscale（v1.0），Headscale（P1） | 每次部署绑定一个控制平面及一个 Tailnet；v1.0 面向官方 Tailscale，架构保留 Provider 抽象并在 P1 完成 Headscale 真实兼容测试 |
-| D03 | Windows 完整客户端纳入首版 | Linux/Docker、Windows、Android FlClash 并行纳入 v1.0 范围 |
+| D03 | Windows 完整客户端纳入首版 | Linux/Docker、Windows、Android FlClash 并行纳入 v1.0 范围。Windows Full 兼容范围含 Windows Server 2022/2025 x64 桌面体验版 |
 | D04 | 集中管理仅监控与诊断 | 不远程修改客户端 VPN、路由、DNS、Exit Node 或代理配置 |
 | D05 | 默认被动，异常时主动探测 | 默认 Adaptive；Passive 可完全禁止主动探测；Survey 须显式授权；禁止默认全网持续互 Ping，重点链路周期探测默认关闭 |
 | D06 | 默认仅 Tailnet；A 默认 HTTP、C 可选自有域名 HTTPS；独立可选公网功能 | A/C 均为 P0，显式选择，不依赖 MagicDNS 或官方 HTTPS Certificates；HTTP 只允许已验证的 Tailnet 通道，HTTPS 不自动降级；公网 Web（P0）、已注册 Agent 公网备用遥测（P0）、公网告警 Webhook（P1）独立授权、默认关闭、仅 HTTPS；Manager/Runner 禁止公网暴露；网络不可达才可触发经授权的公网备用 |
@@ -525,7 +525,9 @@ Docker 场景必须检测 Socket 对应的实际网络实例和 Tailnet 路由�
 - 支持登录/退出、连接/断开、MagicDNS、Exit Node 与其他上游已验证的本地设置；控制服务器选择仅预留扩展入口，v1.0 只正式支持官方 Tailscale，不以入口存在宣称 Headscale 兼容。远程 Server 不可代用户修改。
 - 支持托盘、普通用户 UI、开机运行和受支持的无人值守模式；明确权限提示，IPC 必须验证调用者。
 - 显示本机节点状态、当前可观测链路、监控注册状态、诊断入口、日志脱敏及升级状态；完整全局视图仍由 Web 提供。
-- 正式发布验证 Windows 10/11 x64，ARM64 目标为可构建并在实机及驱动验证后发布。不能承诺替代闭源官方 GUI 的全部细节；与官方 Windows 客户端的明确能力对照如下：
+- 正式发布验证 Windows 10/11 x64，ARM64 目标为可构建并在实机及驱动验证后发布。
+- 2026-12-20 补充 D03、T28。Windows Full 同时面向 Windows Server 2022 和 2025 x64 桌面体验版的独立服务器和成员服务器。每个版本分别记录 G04、AT11、AT12 的安装、驱动、迁移恢复和远程访问结果。保留 Windows 10/11 x64 原发布基线，隔离检查不能替代实机验收。Server Core 与域控制器不在本次范围内。
+- 不能承诺替代闭源官方 GUI 的全部细节。与官方 Windows 客户端的明确能力对照如下。
 
 | 特性 / 能力 | v1.0 Windows Full 支持情况 | 说明 |
 |---|---|---|

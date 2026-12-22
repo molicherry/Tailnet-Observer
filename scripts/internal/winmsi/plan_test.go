@@ -81,7 +81,28 @@ func TestIsolatedInstallation(t *testing.T) {
 		t.Fatal("raw registry and directory searches require the empty MSI Signature table")
 	}
 	if len(plan["LaunchCondition"].Rows) != 3 || !strings.Contains(plan["LaunchCondition"].Rows[0][0], platform) {
-		t.Fatal("missing Windows 10/11 x64 check")
+		t.Fatal("missing Windows x64 platform check")
+	}
+	for _, want := range []string{`MsiNTProductType = 1`, `MsiNTProductType = 3`, `WININSTALL = "Server"`, `WINBUILD = "20348"`, `WINBUILD = "26100"`} {
+		if !strings.Contains(platform, want) {
+			t.Errorf("missing platform test %q", want)
+		}
+	}
+	for prop, name := range map[string]string{"WINBUILD": "CurrentBuildNumber", "WININSTALL": "InstallationType"} {
+		found := false
+		for _, search := range plan["AppSearch"].Rows {
+			if search[0] != prop {
+				continue
+			}
+			for _, loc := range plan["RegLocator"].Rows {
+				if loc[0] == search[1] && loc[1] == "2" && loc[2] == `SOFTWARE\Microsoft\Windows NT\CurrentVersion` && loc[3] == name && loc[4] == "18" {
+					found = true
+				}
+			}
+		}
+		if !found {
+			t.Errorf("missing native Windows registry search for %s", prop)
+		}
 	}
 	gate := plan["LaunchCondition"].Rows[1][0] + " " + plan["LaunchCondition"].Rows[2][0]
 	for _, s := range []string{"NOT Installed AND NOT SERVICEIMAGE AND NOT SERVICETYPE AND NOT CLIENTSTATE AND NOT KITROOT AND NOT ORIGINALDIR", "Installed AND ((NOT SERVICEIMAGE AND NOT SERVICETYPE) OR SERVICEIMAGE ~= ExpectedService", "SERVICEIMAGE ~= ExpectedExpandable", "SERVICEIMAGE ~= ExpectedUnquoted", "SERVICEIMAGE ~= ExpectedRaw"} {

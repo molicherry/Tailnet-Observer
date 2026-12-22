@@ -45,7 +45,7 @@ func assessOriginal(e windowsfull.OriginalEvidence) windowsInventory {
 			r.Blockers = append(r.Blockers, reason)
 		}
 	}
-	require(e.Workstation, "workstation_required")
+	require(e.Workstation != e.ServerX64, "supported_windows_x64_required")
 	require(e.Service == "running", "running_service_unverified")
 	require(e.Layout == "standard", "service_layout_unverified")
 	require(e.Startup == "automatic" || e.Startup == "manual", "startup_policy_unverified")

@@ -193,9 +193,9 @@ jobs:
       - name: Check the MSI readback envelope with synthetic files
         run: go test -race -count=1 -mod=readonly '-tags=integration,msireadback,msiprepare' -run '^TestReadbackEnvelope$' ./scripts/internal/winmsi
       - name: Check MSI search and maintenance conditions in a restricted session
-        run: go test -race -count=1 -mod=readonly '-tags=integration,msisearchfixture' -timeout=2m -run '^TestMSINative(Search|Maintenance)$' ./scripts/internal/winmsi
-      - name: Exercise migration interruption in an isolated Windows fixture
-        run: go test -race -count=1 -timeout=3m -mod=readonly '-tags=integration,migrationlab' -run '^TestWindowsMigration(Interrupt|FailureBoundaries)$' ./cmd/observer-migrate
+        run: go test -race -count=1 -mod=readonly '-tags=integration,msisearchfixture' -timeout=2m -run '^TestMSINative(Search|Maintenance|Platform)$' ./scripts/internal/winmsi
+      - name: Exercise migration interruption and both handoff modes in an isolated Windows fixture
+        run: go test -race -count=1 -timeout=3m -mod=readonly '-tags=observer_migration,integration,migrationlab' -run '^Test(WindowsMigration(Interrupt|FailureBoundaries)|WinHandoffInterruptedProcess|WinTrialCLI)$' ./cmd/observer-migrate
       - name: Check Embedded state directories and queue isolation on Windows
         run: go test -race -count=1 -mod=readonly ./integrations/embedded
       - name: Validate isolated Full and Embedded measurement pipelines

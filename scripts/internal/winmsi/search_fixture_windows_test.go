@@ -8,8 +8,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/molicherry/Tailnet-Observer/internal/windowsfull"
+	"github.com/molicherry/Tailnet-Observer/test/testutil"
 )
 
 // Run the native search against inert bytes and synthetic locations. Reuse
@@ -25,6 +30,16 @@ func TestMSINativeSearch(t *testing.T) {
 				if err := evalHostCondition(ctx, session, "NOT Installed AND WINMAJOR AND NATIVEARCH AND NOT SERVICEIMAGE AND NOT SERVICETYPE", true, "registry search"); err != nil {
 					return err
 				}
+				host, err := windowsfull.Inspect(ctx)
+				if err != nil {
+					return err
+				}
+				if err := evalHostCondition(ctx, session, platform, host.SupportsFull(), "native MSI and running OS disagree"); err != nil {
+					return err
+				}
+				if present == "none" {
+					t.Logf("actual platform: build=%d workstation=%t server=%t supported=%t", host.WindowsBuild, host.X64Baseline, host.ServerX64, host.SupportsFull())
+				}
 				for _, f := range []struct{ key, name string }{
 					{"CLIENTSTATE", "StateDirectory"}, {"KITROOT", "InstallDirectory"}, {"ORIGINALDIR", "OriginalDirectory"},
 				} {
@@ -33,6 +48,52 @@ func TestMSINativeSearch(t *testing.T) {
 					}
 				}
 				return evalHostCondition(ctx, session, cleanHost, present == "none", "clean host")
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+// These properties exist only on a restricted handle to a synthetic MSI.
+// They exercise the actual LaunchCondition read back from the database.
+func TestMSINativePlatform(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	path := nativeSearchPackage(t, ctx, "none")
+	for _, tc := range testutil.WindowsTargets() {
+		t.Run(tc.Name, func(t *testing.T) {
+			err := runAppSearch(ctx, path, func(db, session handle) error {
+				for _, pair := range [][2]string{
+					{"NATIVEARCH", strings.ToUpper(tc.Native)},
+					{"MsiNTProductType", strconv.Itoa(int(tc.Product))},
+					{"WINMAJOR", fmt.Sprintf("#%d", tc.Major)},
+					{"WININSTALL", tc.Installation},
+					{"WINBUILD", strconv.Itoa(int(tc.Build))},
+				} {
+					if err := setFixtureProperty(session, pair[0], pair[1]); err != nil {
+						return err
+					}
+				}
+				var count int
+				if err := query(ctx, db, "SELECT `Condition` FROM `LaunchCondition`", func(row handle) error {
+					expr, err := field(row, 1)
+					if err != nil {
+						return err
+					}
+					if expr != "Installed OR ("+platform+")" {
+						return nil
+					}
+					count++
+					return evalHostCondition(ctx, session, expr, tc.Client || tc.Server, tc.Name)
+				}); err != nil {
+					return err
+				}
+				if count != 1 {
+					return fmt.Errorf("expected one platform condition, got %d", count)
+				}
+				return nil
 			})
 			if err != nil {
 				t.Fatal(err)

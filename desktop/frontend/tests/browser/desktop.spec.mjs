@@ -22,6 +22,24 @@ test.beforeEach(async ({ page }) => {
   })
 })
 
+test('Server 2025 displays the target but never offers control of an existing stock service', async ({ page }) => {
+  const host = { ...sample,
+    platform: { ...sample.platform, windows_10_11_x64_target: false, windows_server_x64_target: true,
+      wintun_0_14_1_sha256: 'match', wintun_signature: 'verified_cached' },
+    versions: { desktop: 'v0.0.0-dev', base: '1.106.4', core: '1.104.7', kind: 'reported' },
+    controls: { revision: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', actions: ['disconnect'],
+      dns: false, routes: false, unattended: false, usingExit: false, advertising: false } }
+  await page.addInitScript(value => {
+    window.go = { main: { Desktop: { Inspect: async () => value } } }
+  }, host)
+  await page.goto('http://desktop.invalid')
+  await expect(page.getByText('Windows Server 2025 · 26100')).toBeVisible()
+  await expect(page.getByText('需单独迁移')).toBeVisible()
+  await expect(page.getByRole('button', { name: '断开连接' })).toHaveCount(0)
+  await page.setViewportSize({ width: 580, height: 730 })
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+})
+
 test('fresh local service, responsive layout, private report and forced refresh error', async ({ page }) => {
   await page.addInitScript(value => {
     window.go = { main: { Desktop: {

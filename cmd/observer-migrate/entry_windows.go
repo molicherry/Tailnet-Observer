@@ -25,18 +25,22 @@ var trialPublicKey string
 func init() { windowsTrialEntry = runWindowsTrial }
 
 const trialHelp = `observer-migrate.exe windows (separate local migration build, x64)
-  plan
-  begin --recovery-console --baseline-verified --relogin
+  plan [--preserve-identity]
+  begin --recovery-console --baseline-verified (--relogin | --preserve-identity)
   status
-  verify RUN_ID EXPECTED_NEW_NODE_ID
+  verify RUN_ID EXPECTED_NODE_ID  (original ID for --preserve-identity)
   confirm RUN_ID --business-verified
   rollback RUN_ID --recovery-console
   guard  (pre-installed independent Windows service only)
 No paths, login URLs, passwords or tokens. Use a separate recovery console.`
 
-var errTrialDenied = errors.New("the dedicated trusted Windows kit, local administrator and supported workstation are required")
+var errTrialDenied = errors.New("the dedicated trusted Windows kit, local administrator and supported Windows x64 host are required")
 
 func trialCommand(args []string) (command, bool) {
+	if len(args) == 2 && args[0] == "plan" && args[1] == "--preserve-identity" ||
+		len(args) == 4 && args[0] == "begin" && args[1] == "--recovery-console" && args[2] == "--baseline-verified" && args[3] == "--preserve-identity" {
+		return command{action: args[0], preserve: true}, true
+	}
 	if len(args) == 1 && args[0] == "guard" {
 		return command{action: "guard"}, true
 	}
@@ -113,6 +117,6 @@ func runWindowsTrial(args []string, w io.Writer) error {
 		}
 		return nil
 	}
-	t, err := host.run(ctx, cmd)
+	t, err := winOperator(ctx, cmd, host.run)
 	return winReport(w, cmd, t, err)
 }

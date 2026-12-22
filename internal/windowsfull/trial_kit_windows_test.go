@@ -16,6 +16,7 @@ import (
 )
 
 var trialDirectory = flag.String("trial-root", "", "absolute path to a newly built, unsigned Windows migration kit")
+var preserveKit = flag.Bool("preserve-identity", false, "verify the same-device migration target")
 
 // An ephemeral signature on a private copy verifies the release contract.
 // No private key is written, and no binary from the candidate is executed.
@@ -30,6 +31,9 @@ func TestTrialKit(t *testing.T) {
 	defer clear(private)
 	ctx := t.Context()
 	dirs := map[string]string{"Full": release.WindowsMigration, "Recovery": release.WindowsRecovery}
+	if *preserveKit {
+		dirs["Full"] = release.WindowsPreserve
+	}
 	for name, version := range dirs {
 		t.Run(name, func(t *testing.T) {
 			from, dir := filepath.Join(*trialDirectory, name), t.TempDir()
@@ -65,6 +69,15 @@ func TestTrialKit(t *testing.T) {
 				verify := func(ctx context.Context) (string, error) {
 					pin := new(TrialLock)
 					id, err := pin.VerifyTrial(ctx, p, key)
+					same, daemon, preserveErr := pin.VerifyPreservedTrial(ctx, p, key)
+					if *preserveKit {
+						if err == nil || preserveErr == nil && len(daemon) != 64 {
+							t.Fatal("accepted same-device kit as a fresh login or lacked daemon proof")
+						}
+						id, err = same, preserveErr
+					} else if preserveErr == nil {
+						t.Fatal("accepted fresh login for same-device use")
+					}
 					if err == nil {
 						if os.WriteFile(p.Core(true), []byte("change"), 0600) == nil {
 							t.Fatal("unsigned replacement was allowed")

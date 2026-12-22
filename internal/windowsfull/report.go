@@ -18,10 +18,28 @@ type Report struct {
 	NativeArch   string `json:"native_arch"`
 	BinaryArch   string `json:"binary_arch"`
 	X64Baseline  bool   `json:"windows_10_11_x64_target"`
+	ServerX64    bool   `json:"windows_server_x64_target"`
 	WintunDigest string `json:"wintun_0_14_1_sha256"`
 	Signature    string `json:"wintun_signature"`
 	VPNBackend   string `json:"vpn_backend"`
 	Ready        bool   `json:"ready"`
+}
+
+// SupportsFull is only a platform check. Inconsistent or absent evidence
+// cannot authorize a managed desktop or a migration attempt.
+func (r Report) SupportsFull() bool {
+	return r.X64Baseline != r.ServerX64
+}
+
+// Product type is independent of the kernel build. In particular, Windows 11
+// and Server 2025 can both report 26100. Keep the original workstation flag.
+func (r *Report) classifyOS(major uint32, product byte, installation, registryBuild string) {
+	const workstation, server = 1, 3 // VER_NT_WORKSTATION, VER_NT_SERVER (not a DC)
+	x64 := major == 10 && r.NativeArch == "amd64" && r.BinaryArch == "amd64"
+	r.X64Baseline = x64 && product == workstation
+	r.ServerX64 = x64 && product == server && installation == "Server" &&
+		((r.WindowsBuild == 20348 && registryBuild == "20348") ||
+			(r.WindowsBuild == 26100 && registryBuild == "26100"))
 }
 
 // These are the per-DLL pins in test/phase0/g04-windows-full/REPORT.md, not

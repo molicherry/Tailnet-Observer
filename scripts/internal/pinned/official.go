@@ -14,11 +14,12 @@ import (
 )
 
 const (
-	Integration      = "integrations/tsnetserver"
-	OfficialModule   = "tailscale.com@v1.106.4"
-	OfficialRevision = "495fc46e0376ace00c2c941cafd9d43a7be01e73"
-	OfficialSum      = "h1:ovVFRX+0ftg1mEtfiA6ZO+M3U5UGbQmZE7M9mgA4L7M="
-	OfficialGo       = "go1.27.4"
+	Integration          = "integrations/tsnetserver"
+	OfficialModule       = "tailscale.com@v1.106.4"
+	OfficialRevision     = "495fc46e0376ace00c2c941cafd9d43a7be01e73"
+	OfficialSum          = "h1:ovVFRX+0ftg1mEtfiA6ZO+M3U5UGbQmZE7M9mgA4L7M="
+	OfficialGo           = "go1.27.4"
+	WindowsPreservePatch = "0004-windows-preserve-identity.patch"
 )
 
 func OfficialPatches() []string {
@@ -53,7 +54,22 @@ func StageOfficial(ctx context.Context, dest string) error {
 }
 
 func PatchOfficial(ctx context.Context, src string) error {
-	for _, name := range OfficialPatches() {
+	return patchOfficial(ctx, src, OfficialPatches(), nil)
+}
+
+// PatchWindowsPreserve is intentionally outside the normal patch list.
+// No same-device provider hooks go into a Linux, fresh-login or MSI build.
+func PatchWindowsPreserve(ctx context.Context, src string) error {
+	return patchOfficial(ctx, src, append(OfficialPatches(), WindowsPreservePatch), []string{
+		"atomicfile/atomicfile.go", "atomicfile/observer_preserve_windows.go", "atomicfile/observer_preserve_windows_test.go",
+		"cmd/tailscaled/observer_preserve_windows.go", "cmd/tailscaled/observer_preserve_windows_test.go",
+		"feature/tpm/tpm.go", "ipn/ipnlocal/profiles_windows.go", "ipn/store/stores.go",
+		"ipn/store/observer_preserve_windows.go", "ipn/store/observer_preserve_windows_test.go", "ipn/store/observer_bridge_windows_test.go",
+	})
+}
+
+func patchOfficial(ctx context.Context, src string, patches, extraFiles []string) error {
+	for _, name := range patches {
 		data, err := os.ReadFile(filepath.Join("upstream", "tailscale", name))
 		if err != nil {
 			return err
@@ -67,10 +83,11 @@ func PatchOfficial(ctx context.Context, src string) error {
 		}
 	}
 	var files bytes.Buffer
-	if err := Run(ctx, src, nil, nil, &files, "gofmt", "-l", "wgengine/magicsock/derp.go", "wgengine/magicsock/endpoint.go",
+	args := []string{"-l", "wgengine/magicsock/derp.go", "wgengine/magicsock/endpoint.go",
 		"wgengine/magicsock/magicsock.go", "wgengine/magicsock/observer.go", "wgengine/magicsock/observer_test.go",
 		"wgengine/magicsock/observer_journal.go", "wgengine/magicsock/observer_journal_test.go", "ipn/localapi/observer_full.go", "ipn/localapi/observer_full_test.go",
-		"cmd/tailscaled/tailscaled.go", "cmd/tailscaled/observer_trial_windows.go", "cmd/tailscaled/observer_trial_windows_test.go"); err != nil {
+		"cmd/tailscaled/tailscaled.go", "cmd/tailscaled/observer_trial_windows.go", "cmd/tailscaled/observer_trial_windows_test.go"}
+	if err := Run(ctx, src, nil, nil, &files, "gofmt", append(args, extraFiles...)...); err != nil {
 		return err
 	}
 	if files.Len() != 0 {

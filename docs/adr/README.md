@@ -56,3 +56,6 @@
 - [0043-ephemeral-outbound-reload.md](0043-ephemeral-outbound-reload.md) — 临时出站在订阅重载时的归属与退出注销
 - [0044-dashboard-inventory.md](0044-dashboard-inventory.md) — 内嵌看板的依赖与构建文件核对
 - [0045-android-package-inventory.md](0045-android-package-inventory.md) — Android 开发包的组件与文件核对
+- [0046-windows-server-full.md](0046-windows-server-full.md) — Windows Full 的 Server 2022/2025 桌面体验版兼容与独立验收
+- [0047-windows-migration-signing.md](0047-windows-migration-signing.md) — Windows 私有迁移包的独立签名与恢复
+- [0048-windows-preserve-identity.md](0048-windows-preserve-identity.md) — Windows Full 在同机保留原节点身份

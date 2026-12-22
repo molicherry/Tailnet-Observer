@@ -27,6 +27,7 @@ func main() {
 	gui := flag.Bool("desktop", false, "also compile the prepared local desktop frontend")
 	driver := flag.String("msi-wintun", "", "build a clean-host test MSI using the pinned original Wintun 0.14.1 zip")
 	trial := flag.String("migration-wintun", "", "build separate x64 trial and recovery directories with the pinned Wintun zip (no MSI)")
+	preserve := flag.Bool("preserve-identity", false, "build a dedicated same-device trial (requires -migration-wintun)")
 	public := flag.String("migration-pub", "", "optional Ed25519 PUBLIC KEY PEM file for recovery, omission disables live trials")
 	flag.Parse()
 	if flag.NArg() != 0 || *name == "" {
@@ -34,7 +35,7 @@ func main() {
 		os.Exit(2)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-	err := buildWindows(ctx, *name, *arch, *gui, *driver, *trial, *public)
+	err := buildWindowsMode(ctx, *name, *arch, *gui, *driver, *trial, *public, *preserve)
 	stop()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "build Windows Full:", err)
@@ -124,7 +125,11 @@ func build(parent context.Context, name, arch string, desktop bool, driver strin
 }
 
 func buildWindows(parent context.Context, name, arch string, desktop bool, driver, trial, public string) (err error) {
-	if public != "" && trial == "" || trial != "" && (driver != "" || arch != "amd64" || !desktop || runtime.GOOS != "windows" || runtime.GOARCH != "amd64") {
+	return buildWindowsMode(parent, name, arch, desktop, driver, trial, public, false)
+}
+
+func buildWindowsMode(parent context.Context, name, arch string, desktop bool, driver, trial, public string, preserve bool) (err error) {
+	if (public != "" || preserve) && trial == "" || trial != "" && (driver != "" || arch != "amd64" || !desktop || runtime.GOOS != "windows" || runtime.GOARCH != "amd64") {
 		return errors.New("migration requires a separate Windows x64 desktop build, without MSI")
 	}
 	key, err := readReleasePublicKey(public)
@@ -161,7 +166,11 @@ func buildWindows(parent context.Context, name, arch string, desktop bool, drive
 	if err := pinned.StageOfficial(ctx, src); err != nil {
 		return err
 	}
-	if err := pinned.PatchOfficial(ctx, src); err != nil {
+	patch := pinned.PatchOfficial
+	if preserve {
+		patch = pinned.PatchWindowsPreserve
+	}
+	if err := patch(ctx, src); err != nil {
 		return err
 	}
 	out, err := filepath.Abs(filepath.Join(work, "out"))
@@ -180,7 +189,13 @@ func buildWindows(parent context.Context, name, arch string, desktop bool, drive
 			return err
 		}
 		programs[0].tags = release.WindowsTrialTags
-		if err := pinned.Run(ctx, src, env, nil, os.Stdout, "go", "test", "-mod=readonly", "-tags="+release.WindowsTrialTags, "-count=1", "-run", "^TestObserverWindowsTrial$", "./cmd/tailscaled"); err != nil {
+		tests := []string{"^TestObserverWindowsTrial$", "./cmd/tailscaled"}
+		if preserve {
+			programs[0].tags = release.WindowsPreserveTags
+			tests = []string{"^TestObserverWindowsPreserve", "./atomicfile", "./ipn/store", "./cmd/tailscaled"}
+		}
+		args := []string{"test", "-mod=readonly", "-tags=" + programs[0].tags, "-count=1", "-run"}
+		if err := pinned.Run(ctx, src, env, nil, os.Stdout, "go", append(args, tests...)...); err != nil {
 			return err
 		}
 	}

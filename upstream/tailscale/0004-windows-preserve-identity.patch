@@ -1,0 +1,1082 @@
+diff --git a/atomicfile/atomicfile.go b/atomicfile/atomicfile.go
+index 1fa4c06..8681a9e 100644
+--- a/atomicfile/atomicfile.go
++++ b/atomicfile/atomicfile.go
+@@ -19,6 +19,10 @@ import (
+ // exists then the target file's attributes and ACLs are preserved. If the target
+ // filename already exists but is not a regular file, WriteFile returns an error.
+ func WriteFile(filename string, data []byte, perm os.FileMode) (err error) {
++	return writeFile(filename, data, perm, Rename)
++}
++
++func writeFile(filename string, data []byte, perm os.FileMode, commit func(string, string) error) (err error) {
+ 	fi, err := os.Stat(filename)
+ 	if err == nil && !fi.Mode().IsRegular() {
+ 		return fmt.Errorf("%s already exists and is not a regular file", filename)
+@@ -48,7 +52,7 @@ func WriteFile(filename string, data []byte, perm os.FileMode) (err error) {
+ 	if err := f.Close(); err != nil {
+ 		return err
+ 	}
+-	return Rename(tmpName, filename)
++	return commit(tmpName, filename)
+ }
+ 
+ // Rename srcFile to dstFile, similar to [os.Rename] but preserving file
+diff --git a/atomicfile/observer_preserve_windows.go b/atomicfile/observer_preserve_windows.go
+new file mode 100644
+index 0000000..51f2793
+--- /dev/null
++++ b/atomicfile/observer_preserve_windows.go
+@@ -0,0 +1,22 @@
++//go:build windows && amd64 && observer_full && observer_preserve
++
++package atomicfile
++
++import (
++	"errors"
++	"sync"
++)
++
++// WriteExisting keeps the old file pinned while staging and syncing the
++// replacement. Always release the pin, including on an early I/O error.
++// ReplaceFileW must succeed with the original ACL. No rename fallback.
++func WriteExisting(filename string, data []byte, release func() error) (err error) {
++	unpin := sync.OnceValue(release)
++	defer func() { err = errors.Join(err, unpin()) }()
++	return writeFile(filename, data, 0600, func(src, dst string) error {
++		if err := unpin(); err != nil {
++			return err
++		}
++		return replaceFile(dst, src)
++	})
++}
+diff --git a/atomicfile/observer_preserve_windows_test.go b/atomicfile/observer_preserve_windows_test.go
+new file mode 100644
+index 0000000..d06a6dc
+--- /dev/null
++++ b/atomicfile/observer_preserve_windows_test.go
+@@ -0,0 +1,41 @@
++//go:build windows && amd64 && observer_full && observer_preserve
++
++package atomicfile
++
++import (
++	"errors"
++	"os"
++	"path/filepath"
++	"testing"
++)
++
++func TestObserverWindowsPreserveExistingOnly(t *testing.T) {
++	dir := t.TempDir()
++	path := filepath.Join(dir, "synthetic")
++	if err := os.WriteFile(path, []byte("before"), 0600); err != nil {
++		t.Fatal(err)
++	}
++	count := 0
++	err := WriteExisting(path, []byte("after"), func() error {
++		count++
++		return os.Remove(path)
++	})
++	if err == nil || count != 1 {
++		t.Fatal("lost original accepted")
++	}
++	if entries, e := os.ReadDir(dir); e != nil || len(entries) != 0 {
++		t.Fatal("recreated original or leaked staging file")
++	}
++	count = 0
++	err = WriteExisting(dir, []byte("unused"), func() error { count++; return nil })
++	if err == nil || count != 1 {
++		t.Fatal("handle leak on early failure")
++	}
++	if err := os.WriteFile(path, []byte("unchanged"), 0600); err != nil {
++		t.Fatal(err)
++	}
++	err = WriteExisting(path, []byte("after"), func() error { return errors.New("release failed") })
++	if b, e := os.ReadFile(path); err == nil || e != nil || string(b) != "unchanged" {
++		t.Fatal("replaced despite failed release")
++	}
++}
+diff --git a/cmd/tailscaled/observer_preserve_windows.go b/cmd/tailscaled/observer_preserve_windows.go
+new file mode 100644
+index 0000000..596cbf7
+--- /dev/null
++++ b/cmd/tailscaled/observer_preserve_windows.go
+@@ -0,0 +1,46 @@
++//go:build windows && amd64 && observer_full && observer_preserve
++
++package main
++
++import (
++	"errors"
++	"flag"
++	"path/filepath"
++	"strings"
++
++	"golang.org/x/sys/windows"
++	"tailscale.com/ipn/store"
++	"tailscale.com/paths"
++	"tailscale.com/tsconst"
++)
++
++// Deliberately conflicts with the fresh-identity build if both tags are set.
++var errObserverTrial = errors.New("same-device migration requires the original Windows service and store")
++
++func init() {
++	observerTrialState = func() error {
++		if !store.ObserverHandoff() || flag.NFlag() != 0 || args.windowsMode != tsconst.WindowsModeDefault ||
++			args.socketpath != paths.DefaultTailscaledSocket() || args.statepath != "" || args.statedir != "" {
++			return errObserverTrial
++		}
++		data, err := windows.KnownFolderPath(windows.FOLDERID_ProgramData, 0)
++		if err != nil {
++			return errObserverTrial
++		}
++		path, err := observerOriginalPath(data, paths.DefaultTailscaledStateFile())
++		if err != nil {
++			return err
++		}
++		args.statedir, args.statepath = filepath.Dir(path), path
++		return nil
++	}
++}
++
++func observerOriginalPath(data, configured string) (string, error) {
++	path := filepath.Join(data, "Tailscale", "server-state.conf")
++	if len(filepath.VolumeName(data)) != 2 || !filepath.IsAbs(data) || filepath.Clean(data) != data ||
++		strings.Contains(data[2:], ":") || !strings.EqualFold(path, configured) {
++		return "", errObserverTrial
++	}
++	return path, nil
++}
+diff --git a/cmd/tailscaled/observer_preserve_windows_test.go b/cmd/tailscaled/observer_preserve_windows_test.go
+new file mode 100644
+index 0000000..514481e
+--- /dev/null
++++ b/cmd/tailscaled/observer_preserve_windows_test.go
+@@ -0,0 +1,23 @@
++//go:build windows && amd64 && observer_full && observer_preserve
++
++package main
++
++import (
++	"path/filepath"
++	"testing"
++
++	"tailscale.com/ipn/store"
++)
++
++func TestObserverWindowsPreservePath(t *testing.T) {
++	data := t.TempDir()
++	path := filepath.Join(data, "Tailscale", "server-state.conf")
++	if got, err := observerOriginalPath(data, path); got != path || err != nil || observerTrialState == nil || !store.ObserverHandoff() {
++		t.Fatal("dedicated store not installed")
++	}
++	for _, invalid := range []string{"", "relative", path + ":alternate", filepath.Join(data, "Tailnet Observer Full", "VPN", "server-state.conf"), "mem:", store.TPMPrefix + path} {
++		if _, err := observerOriginalPath(data, invalid); err == nil {
++			t.Fatal("alternate location")
++		}
++	}
++}
+diff --git a/cmd/tailscaled/tailscaled.go b/cmd/tailscaled/tailscaled.go
+index 2df7ed8..d8d27f0 100644
+--- a/cmd/tailscaled/tailscaled.go
++++ b/cmd/tailscaled/tailscaled.go
+@@ -745,7 +745,15 @@ func getLocalBackend(ctx context.Context, logf logger.Logf, logID logid.PublicID
+ 
+ 	opts := ipnServerOpts()
+ 
++	requireExisting := store.ObserverHandoff()
+ 	store, err := store.New(logf, statePathOrDefault())
++	if err != nil && requireExisting {
++		// Do not start another identity, expose store errors or enter a
++		// child restart loop. The independent guard stops this service.
++		logf("existing Windows profile unavailable, waiting for service stop")
++		<-ctx.Done()
++		return nil, ctx.Err()
++	}
+ 	if err != nil {
+ 		// If we can't create the store (for example if it's TPM-sealed and the
+ 		// TPM is reset), create a dummy in-memory store to propagate the error
+diff --git a/feature/tpm/tpm.go b/feature/tpm/tpm.go
+index fdf3920..72dbf29 100644
+--- a/feature/tpm/tpm.go
++++ b/feature/tpm/tpm.go
+@@ -22,7 +22,6 @@ import (
+ 	"github.com/google/go-tpm/tpm2"
+ 	"github.com/google/go-tpm/tpm2/transport"
+ 	"golang.org/x/crypto/nacl/secretbox"
+-	"tailscale.com/atomicfile"
+ 	"tailscale.com/envknob"
+ 	"tailscale.com/feature"
+ 	"tailscale.com/hostinfo"
+@@ -172,6 +171,9 @@ func newStore(logf logger.Logf, path string) (ipn.StateStore, error) {
+ 	var parsed map[ipn.StateKey][]byte
+ 	bs, err := os.ReadFile(path)
+ 	if err != nil {
++		if store.ObserverHandoff() {
++			return nil, fmt.Errorf("existing TPM state required")
++		}
+ 		if !os.IsNotExist(err) {
+ 			return nil, fmt.Errorf("failed to open %q: %w", path, err)
+ 		}
+@@ -266,7 +268,7 @@ func (s *tpmStore) writeSealed() error {
+ 	if err != nil {
+ 		return err
+ 	}
+-	return atomicfile.WriteFile(s.path, buf, 0600)
++	return store.WriteStateFile(s.path, buf)
+ }
+ 
+ func (s *tpmStore) All() iter.Seq2[ipn.StateKey, []byte] {
+diff --git a/ipn/ipnlocal/profiles_windows.go b/ipn/ipnlocal/profiles_windows.go
+index a0b5bbf..7e343f9 100644
+--- a/ipn/ipnlocal/profiles_windows.go
++++ b/ipn/ipnlocal/profiles_windows.go
+@@ -13,6 +13,7 @@ import (
+ 
+ 	"tailscale.com/atomicfile"
+ 	"tailscale.com/ipn"
++	"tailscale.com/ipn/store"
+ 	"tailscale.com/util/winutil/policy"
+ )
+ 
+@@ -40,6 +41,9 @@ func legacyPrefsDir(uid ipn.WindowsUserID) (string, error) {
+ }
+ 
+ func (pm *profileManager) loadLegacyPrefs(uid ipn.WindowsUserID) (string, ipn.PrefsView, error) {
++	if store.ObserverHandoff() {
++		return "", ipn.PrefsView{}, errAlreadyMigrated
++	}
+ 	userLegacyPrefsDir, err := legacyPrefsDir(uid)
+ 	if err != nil {
+ 		pm.dlogf("no legacy preferences directory for %q: %v", uid, err)
+diff --git a/ipn/store/observer_bridge_windows_test.go b/ipn/store/observer_bridge_windows_test.go
+new file mode 100644
+index 0000000..82df7f6
+--- /dev/null
++++ b/ipn/store/observer_bridge_windows_test.go
+@@ -0,0 +1,50 @@
++//go:build windows && amd64 && observer_full && observer_preserve && observer_state_bridge
++
++package store
++
++import (
++	"crypto/sha256"
++	"encoding/hex"
++	"os"
++	"path/filepath"
++	"testing"
++
++	"golang.org/x/sys/windows"
++	"tailscale.com/ipn"
++	"tailscale.com/types/logger"
++)
++
++// Isolated cross-binary fixture. Only the running service and image
++// measurement are simulated. The original stock file and recovery receipt
++// come from independent test processes.
++func TestObserverStateBridge(t *testing.T) {
++	dir, err := os.Getwd()
++	u, e := windows.GetCurrentProcessToken().GetTokenUser()
++	if err != nil || e != nil || filepath.Base(filepath.Dir(dir)) != "observer-synthetic" ||
++		filepath.Base(dir) != "isolated" || os.Getenv("OBSERVER_STATE_FIXTURE") != "update" {
++		t.Fatal("missing synthetic fixture")
++	}
++	digest := sha256.Sum256([]byte("signed same-device daemon"))
++	path := filepath.Join(dir, "observer-synthetic-state.json")
++	recovery := filepath.Join(filepath.Dir(dir), "recovery")
++	if checkDir(dir, u.User.Sid, false) || !checkDir(dir, u.User.Sid, true) {
++		t.Fatal("stock directory ACL required")
++	}
++	s, err := activeWriter.start(path, false, recovery, hex.EncodeToString(digest[:]), u.User.Sid, func() (ipn.StateStore, error) {
++		return NewFileStore(logger.Discard, path)
++	})
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer closeWriter(t, &activeWriter)
++	b, err := s.ReadState("profile-0001")
++	p := new(ipn.Prefs)
++	if err != nil || ipn.PrefsFromBytes(b, p) != nil || p.Persist == nil || p.Persist.NodeID != "synthetic-device" ||
++		!p.ForceDaemon || p.ProfileName != "" {
++		t.Fatal("stock profile mismatch")
++	}
++	p.ProfileName = "candidate"
++	if err := s.WriteState("profile-0001", p.ToBytes()); err != nil {
++		t.Fatal(err)
++	}
++}
+diff --git a/ipn/store/observer_preserve_windows.go b/ipn/store/observer_preserve_windows.go
+new file mode 100644
+index 0000000..7ea27bc
+--- /dev/null
++++ b/ipn/store/observer_preserve_windows.go
+@@ -0,0 +1,404 @@
++//go:build windows && amd64 && observer_full && observer_preserve
++
++package store
++
++import (
++	"bytes"
++	"crypto/sha256"
++	"encoding/hex"
++	"encoding/json"
++	"errors"
++	"io"
++	"os"
++	"path/filepath"
++	"strings"
++	"sync"
++	"unsafe"
++
++	"golang.org/x/sys/windows"
++	"golang.org/x/sys/windows/svc"
++	"golang.org/x/sys/windows/svc/mgr"
++	"tailscale.com/atomicfile"
++	"tailscale.com/ipn"
++	"tailscale.com/types/logger"
++)
++
++const (
++	observerHeader = 5 + 32 + 64 + 64 + 64
++	observerSize   = observerHeader + 2*sha256.Size
++	observerLimit  = 8 << 20
++)
++
++var errHandoff = errors.New("existing Windows state cannot be safely handed off")
++
++// One writer for the lifetime of the SCM child. Holding this handle denies
++// other writers and deletion. The guard only reads, and retires it after exit.
++type handoffWriter struct {
++	mu        sync.Mutex
++	receipt   *os.File
++	header    [observerHeader]byte
++	path      string
++	current   [sha256.Size]byte
++	principal *windows.SID
++}
++
++var activeWriter handoffWriter
++
++func init() {
++	observerOpen = openOriginal
++	writeStateFile = activeWriter.replace
++}
++
++func serviceChild(exe string) (ok bool) {
++	u, err := windows.GetCurrentProcessToken().GetTokenUser()
++	if err != nil || !u.User.Sid.IsWellKnown(windows.WinLocalSystemSid) ||
++		len(os.Args) != 3 || os.Args[1] != "/subproc" {
++		return false
++	}
++	scm, err := windows.OpenSCManager(nil, nil, windows.SC_MANAGER_CONNECT)
++	if err != nil {
++		return false
++	}
++	defer func() { ok = windows.CloseServiceHandle(scm) == nil && ok }()
++	name, err := windows.UTF16PtrFromString("Tailscale")
++	if err != nil {
++		return false
++	}
++	handle, err := windows.OpenService(scm, name, windows.SERVICE_QUERY_STATUS|windows.SERVICE_QUERY_CONFIG)
++	if err != nil {
++		return false
++	}
++	s := mgr.Service{Name: "Tailscale", Handle: handle}
++	defer func() { ok = s.Close() == nil && ok }()
++	cfg, err := s.Config()
++	st, e := s.Query()
++	return err == nil && e == nil && st.ProcessId != 0 && int(st.ProcessId) == os.Getppid() &&
++		(st.State == svc.Running || st.State == svc.StartPending) &&
++		cfg.ServiceType == windows.SERVICE_WIN32_OWN_PROCESS && !cfg.DelayedAutoStart &&
++		(cfg.StartType == windows.SERVICE_DEMAND_START || cfg.StartType == windows.SERVICE_AUTO_START) &&
++		cfg.DisplayName == "Tailnet Observer Full (development)" && strings.EqualFold(cfg.ServiceStartName, "LocalSystem") &&
++		strings.EqualFold(cfg.BinaryPathName, `"`+exe+`"`)
++}
++
++func openOriginal(logf logger.Logf, path string) (ipn.StateStore, error) {
++	dir, e1 := windows.KnownFolderPath(windows.FOLDERID_ProgramData, 0)
++	programs, e2 := windows.KnownFolderPath(windows.FOLDERID_ProgramFilesX64, 0)
++	exe, e3 := os.Executable()
++	admins, e4 := windows.CreateWellKnownSid(windows.WinBuiltinAdministratorsSid)
++	plain, sealed := strings.CutPrefix(path, TPMPrefix)
++	if e1 != nil || e2 != nil || e3 != nil || e4 != nil ||
++		!strings.EqualFold(filepath.Join(programs, "Tailnet Observer Full", "tailscaled.exe"), exe) ||
++		plain != filepath.Join(dir, "Tailscale", "server-state.conf") || !serviceChild(exe) {
++		return nil, errHandoff
++	}
++	f, err := checkedFile(exe, windows.GENERIC_READ, nil, false)
++	if err != nil {
++		return nil, errHandoff
++	}
++	h := sha256.New()
++	n, err := io.Copy(h, io.LimitReader(f, (256<<20)+1))
++	if f.Close() != nil || err != nil || n < 1 || n > 256<<20 {
++		return nil, errHandoff
++	}
++	provider := Provider(NewFileStore)
++	if sealed {
++		provider = knownStores[TPMPrefix]
++	}
++	if provider == nil {
++		return nil, errHandoff
++	}
++	return activeWriter.start(plain, sealed, filepath.Join(dir, "Tailnet Observer Recovery"), hex.EncodeToString(h.Sum(nil)), admins, func() (ipn.StateStore, error) {
++		return provider(logf, path)
++	})
++}
++
++// No legacy import, user directory lookup, empty initialization, provider
++// conversion or fallback. Keep the validated state handle pinned until
++// the original file/TPM provider finishes loading the same file.
++func (w *handoffWriter) start(path string, sealed bool, dir, image string, principal *windows.SID, open func() (ipn.StateStore, error)) (ipn.StateStore, error) {
++	w.mu.Lock()
++	defer w.mu.Unlock()
++	if w.receipt != nil || open == nil || principal == nil || !checkDir(dir, principal, false) || !checkDir(filepath.Dir(path), principal, true) {
++		return nil, errHandoff
++	}
++	id, err := receiptID(dir)
++	if err != nil {
++		return nil, errHandoff
++	}
++	f, err := checkedFile(filepath.Join(dir, id+".handoff"), windows.GENERIC_READ|windows.GENERIC_WRITE, principal, false)
++	if err != nil {
++		return nil, errHandoff
++	}
++	kind := "f"
++	if sealed {
++		kind = "t"
++	}
++	b, err := readReceipt(f)
++	if err != nil || !validReceipt(b, kind, id, image) {
++		return nil, errors.Join(errHandoff, f.Close())
++	}
++	state, err := checkedFile(path, windows.GENERIC_READ, principal, true)
++	if err != nil {
++		return nil, errors.Join(errHandoff, f.Close())
++	}
++	sum, err := stateDigest(state)
++	if err != nil || matchingSlot(b, sum) < 0 {
++		return nil, errors.Join(errHandoff, state.Close(), f.Close())
++	}
++	s, err := open()
++	if state.Close() != nil || err != nil || s == nil || !boundProfile(s, b[observerHeader-64:observerHeader]) {
++		return nil, errors.Join(errHandoff, f.Close())
++	}
++	copy(w.header[:], b[:observerHeader])
++	w.receipt, w.path, w.current, w.principal = f, path, sum, principal
++	return s, nil
++}
++
++func boundProfile(s ipn.StateStore, node []byte) bool {
++	key, err := s.ReadState(ipn.ServerModeStartKey)
++	profiles, e := s.ReadState(ipn.KnownProfilesStateKey)
++	if err != nil || e != nil || !bytes.HasPrefix(key, []byte("profile-")) || len(key) > 256 || len(profiles) > observerLimit {
++		return false
++	}
++	var known map[string]struct{ Key, NodeID string }
++	if json.Unmarshal(profiles, &known) != nil {
++		return false
++	}
++	found := false
++	for _, p := range known {
++		if p.Key == string(key) {
++			h := sha256.Sum256([]byte(p.NodeID))
++			if found || p.NodeID == "" || hex.EncodeToString(h[:]) != string(node) {
++				return false
++			}
++			found = true
++		}
++	}
++	store, ok := s.(ExportableStore)
++	if !found || !ok {
++		return false
++	}
++	// Check presence only, never decode, copy or export the machine key
++	// or the login profile. Both were loaded by the native provider.
++	var machine, profile bool
++	for k, value := range store.All() {
++		switch k {
++		case ipn.MachineKeyStateKey:
++			machine = len(value) > 0
++		case ipn.StateKey(key):
++			profile = len(value) > 0
++		}
++	}
++	return machine && profile
++}
++
++func receiptID(dir string) (string, error) {
++	entries, err := os.ReadDir(dir)
++	if err != nil {
++		return "", errHandoff
++	}
++	id := ""
++	for _, entry := range entries {
++		name := entry.Name()
++		if !strings.EqualFold(filepath.Ext(name), ".handoff") {
++			continue
++		}
++		if id != "" || !entry.Type().IsRegular() || !strings.HasSuffix(name, ".handoff") {
++			return "", errHandoff
++		}
++		id = strings.TrimSuffix(name, ".handoff")
++		if len(id) != 32 || !lowerHex([]byte(id)) {
++			return "", errHandoff
++		}
++	}
++	if id == "" {
++		return "", errHandoff
++	}
++	return id, nil
++}
++
++func lowerHex(b []byte) bool {
++	for _, v := range b {
++		if !(v >= '0' && v <= '9' || v >= 'a' && v <= 'f') {
++			return false
++		}
++	}
++	return true
++}
++
++func validReceipt(b []byte, kind, id, image string) bool {
++	return len(b) == observerSize && string(b[:5]) == "TOH1"+kind &&
++		string(b[5:37]) == id && lowerHex(b[5:observerHeader]) &&
++		string(b[101:165]) == image
++}
++
++func readReceipt(f *os.File) ([]byte, error) {
++	b := make([]byte, observerSize+1)
++	n, err := f.ReadAt(b, 0)
++	if n != observerSize || err != io.EOF {
++		return nil, errHandoff
++	}
++	return b[:n], nil
++}
++
++func matchingSlot(b []byte, current [sha256.Size]byte) int {
++	for i := 0; i < 2; i++ {
++		offset := observerHeader + i*sha256.Size
++		if bytes.Equal(current[:], b[offset:offset+sha256.Size]) {
++			return i
++		}
++	}
++	return -1
++}
++
++func stateDigest(f *os.File) ([sha256.Size]byte, error) {
++	h := sha256.New()
++	n, err := io.Copy(h, io.LimitReader(f, observerLimit+1))
++	if err != nil || n < 1 || n > observerLimit {
++		return [sha256.Size]byte{}, errHandoff
++	}
++	return [sha256.Size]byte(h.Sum(nil)), nil
++}
++
++func (w *handoffWriter) replace(path string, data []byte, perm os.FileMode) error {
++	w.mu.Lock()
++	defer w.mu.Unlock()
++	if w.receipt == nil || path != w.path || perm != 0600 || len(data) == 0 || len(data) > observerLimit ||
++		!checkDir(filepath.Dir(path), w.principal, true) {
++		return errHandoff
++	}
++	b, err := readReceipt(w.receipt)
++	if err != nil || !bytes.Equal(b[:observerHeader], w.header[:]) {
++		return errHandoff
++	}
++	state, err := checkedFile(path, windows.GENERIC_READ, w.principal, true)
++	if err != nil {
++		return errHandoff
++	}
++	current, err := stateDigest(state)
++	slot := matchingSlot(b, current)
++	if err != nil || current != w.current || slot < 0 {
++		return errors.Join(errHandoff, state.Close())
++	}
++	next := sha256.Sum256(data)
++	// Make either side of an interrupted replacement verifiable. Never
++	// overwrite the only matching slot, including after a worker restart.
++	n, err := w.receipt.WriteAt(next[:], int64(observerHeader+(1-slot)*sha256.Size))
++	if errors.Join(err, w.receipt.Sync()) != nil || n != sha256.Size {
++		return errors.Join(errHandoff, state.Close())
++	}
++	if err := atomicfile.WriteExisting(path, data, state.Close); err != nil {
++		return errHandoff
++	}
++	w.current = next
++	return nil
++}
++
++func checkDir(path string, principal *windows.SID, stock bool) bool {
++	f, err := checkedFile(path, windows.FILE_READ_ATTRIBUTES, principal, stock)
++	return err == nil && f.Close() == nil
++}
++
++func checkedFile(path string, access uint32, principal *windows.SID, stock bool) (*os.File, error) {
++	p, err := windows.UTF16PtrFromString(path)
++	if err != nil {
++		return nil, errHandoff
++	}
++	dir := access == windows.FILE_READ_ATTRIBUTES
++	flags, share := uint32(windows.FILE_FLAG_OPEN_REPARSE_POINT), uint32(windows.FILE_SHARE_READ)
++	if dir {
++		flags |= windows.FILE_FLAG_BACKUP_SEMANTICS
++		share |= windows.FILE_SHARE_WRITE
++	}
++	h, err := windows.CreateFile(p, access|windows.READ_CONTROL, share, nil, windows.OPEN_EXISTING, flags, 0)
++	if err != nil {
++		return nil, errHandoff
++	}
++	var info windows.ByHandleFileInformation
++	if windows.GetFileInformationByHandle(h, &info) != nil ||
++		info.FileAttributes&(windows.FILE_ATTRIBUTE_REPARSE_POINT|windows.FILE_ATTRIBUTE_OFFLINE|windows.FILE_ATTRIBUTE_DEVICE) != 0 ||
++		(info.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY != 0) != dir || !dir && info.NumberOfLinks != 1 ||
++		principal != nil && !privateACL(h, principal, dir, stock) {
++		return nil, errors.Join(errHandoff, windows.CloseHandle(h))
++	}
++	return os.NewFile(uintptr(h), path), nil
++}
++
++func privateACL(h windows.Handle, principal *windows.SID, dir, stock bool) bool {
++	sd, err := windows.GetSecurityInfo(h, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
++	if err != nil || sd == nil {
++		return false
++	}
++	owner, _, e1 := sd.Owner()
++	acl, _, e2 := sd.DACL()
++	control, _, e3 := sd.Control()
++	if e1 != nil || e2 != nil || e3 != nil || owner == nil || !owner.Equals(principal) && !owner.IsWellKnown(windows.WinLocalSystemSid) ||
++		acl == nil {
++		return false
++	}
++	flags := byte(0)
++	if control&windows.SE_DACL_PROTECTED == 0 {
++		if !stock || dir {
++			return false
++		}
++		flags = windows.INHERITED_ACE
++	} else if dir {
++		if stock && acl.AceCount == 4 {
++			return splitStockDirectoryACL(acl, principal)
++		}
++		flags = windows.OBJECT_INHERIT_ACE | windows.CONTAINER_INHERIT_ACE
++	}
++	if acl.AceCount != 2 {
++		return false
++	}
++	var system, authorized bool
++	for i := uint32(0); i < 2; i++ {
++		var ace *windows.ACCESS_ALLOWED_ACE
++		if windows.GetAce(acl, i, &ace) != nil || ace == nil || ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE ||
++			ace.Header.AceFlags != flags || ace.Mask != 0x1f01ff {
++			return false
++		}
++		sid := (*windows.SID)(unsafe.Pointer(&ace.SidStart))
++		system = system || sid.IsWellKnown(windows.WinLocalSystemSid)
++		authorized = authorized || sid.Equals(principal)
++	}
++	return system && authorized
++}
++
++// The stock client requests inheritable GENERIC_ALL for SYSTEM and
++// Administrators. Windows can expand each grant into an effective ACE
++// and an inherit-only ACE. Accept exactly one of each per principal.
++func splitStockDirectoryACL(acl *windows.ACL, principal *windows.SID) bool {
++	if acl == nil || acl.AceCount != 4 || principal == nil {
++		return false
++	}
++	const children = windows.OBJECT_INHERIT_ACE | windows.CONTAINER_INHERIT_ACE | windows.INHERIT_ONLY_ACE
++	var seen [2][2]bool
++	for i := uint32(0); i < 4; i++ {
++		var ace *windows.ACCESS_ALLOWED_ACE
++		if windows.GetAce(acl, i, &ace) != nil || ace == nil || ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE {
++			return false
++		}
++		sid := (*windows.SID)(unsafe.Pointer(&ace.SidStart))
++		who, grant := 0, 0
++		if !sid.IsWellKnown(windows.WinLocalSystemSid) {
++			if !sid.Equals(principal) {
++				return false
++			}
++			who = 1
++		}
++		switch {
++		case ace.Header.AceFlags == children && ace.Mask == windows.GENERIC_ALL:
++			grant = 1
++		case ace.Header.AceFlags == 0 && ace.Mask == 0x1f01ff:
++			grant = 0
++		default:
++			return false
++		}
++		if seen[who][grant] {
++			return false
++		}
++		seen[who][grant] = true
++	}
++	return true
++}
+diff --git a/ipn/store/observer_preserve_windows_test.go b/ipn/store/observer_preserve_windows_test.go
+new file mode 100644
+index 0000000..15bb59d
+--- /dev/null
++++ b/ipn/store/observer_preserve_windows_test.go
+@@ -0,0 +1,304 @@
++//go:build windows && amd64 && observer_full && observer_preserve
++
++package store
++
++import (
++	"bytes"
++	"crypto/sha256"
++	"encoding/hex"
++	"encoding/json"
++	"errors"
++	"os"
++	"path/filepath"
++	"strings"
++	"sync"
++	"testing"
++	"unsafe"
++
++	"golang.org/x/sys/windows"
++	"tailscale.com/ipn"
++	"tailscale.com/types/logger"
++)
++
++type handoffFixture struct {
++	dir, path, marker, image string
++	user                     *windows.SID
++	before                   []byte
++}
++
++func syntheticACL(t *testing.T, user *windows.SID, inherit string) *windows.SecurityAttributes {
++	t.Helper()
++	who := user.String()
++	sd, err := windows.SecurityDescriptorFromString("O:" + who + "D:P(A;" + inherit + ";FA;;;SY)(A;" + inherit + ";FA;;;" + who + ")")
++	if err != nil {
++		t.Fatal(err)
++	}
++	return &windows.SecurityAttributes{Length: uint32(unsafe.Sizeof(windows.SecurityAttributes{})), SecurityDescriptor: sd}
++}
++
++func newFixture(t *testing.T, kind string) *handoffFixture {
++	t.Helper()
++	u, err := windows.GetCurrentProcessToken().GetTokenUser()
++	if err != nil {
++		t.Fatal(err)
++	}
++	f := &handoffFixture{dir: filepath.Join(t.TempDir(), "isolated"), user: u.User.Sid, image: strings.Repeat("b", 64)}
++	dir, err := windows.UTF16PtrFromString(f.dir)
++	if err != nil || windows.CreateDirectory(dir, syntheticACL(t, f.user, "OICI")) != nil {
++		t.Fatal("private directory")
++	}
++	f.path = filepath.Join(f.dir, "synthetic.conf")
++	f.before, err = json.Marshal(map[ipn.StateKey][]byte{
++		ipn.MachineKeyStateKey: []byte("opaque"), ipn.ServerModeStartKey: []byte("profile-0001"),
++		ipn.KnownProfilesStateKey: []byte(`{"0001":{"Key":"profile-0001","NodeID":"synthetic-device"}}`),
++		"profile-0001":            []byte("synthetic"),
++	})
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err := os.WriteFile(f.path, f.before, 0600); err != nil {
++		t.Fatal(err)
++	}
++	id := strings.Repeat("a", 32)
++	f.marker = filepath.Join(f.dir, id+".handoff")
++	path, err := windows.UTF16PtrFromString(f.marker)
++	if err != nil {
++		t.Fatal(err)
++	}
++	h, err := windows.CreateFile(path, windows.GENERIC_WRITE, 0, syntheticACL(t, f.user, ""), windows.CREATE_NEW, windows.FILE_ATTRIBUTE_NORMAL, 0)
++	if err != nil {
++		t.Fatal(err)
++	}
++	file := os.NewFile(uintptr(h), f.marker)
++	sum, node := sha256.Sum256(f.before), sha256.Sum256([]byte("synthetic-device"))
++	header := []byte("TOH1" + kind + id + hex.EncodeToString(sum[:]) + f.image + hex.EncodeToString(node[:]))
++	data := append(append(header, sum[:]...), sum[:]...)
++	n, err := file.Write(data)
++	if errors.Join(err, file.Sync(), file.Close()) != nil || n != observerSize {
++		t.Fatal("receipt")
++	}
++	return f
++}
++
++func (f *handoffFixture) start(w *handoffWriter) (ipn.StateStore, error) {
++	return w.start(f.path, false, f.dir, f.image, f.user, func() (ipn.StateStore, error) {
++		return NewFileStore(logger.Discard, f.path)
++	})
++}
++
++func closeWriter(t *testing.T, w *handoffWriter) {
++	t.Helper()
++	if w.receipt == nil || w.receipt.Close() != nil {
++		t.Fatal("writer close")
++	}
++	w.receipt = nil
++}
++
++func TestObserverWindowsPreserveStockGrants(t *testing.T) {
++	admins, err := windows.CreateWellKnownSid(windows.WinBuiltinAdministratorsSid)
++	if err != nil {
++		t.Fatal(err)
++	}
++	const system = "(A;;FA;;;SY)(A;OICIIO;GA;;;SY)"
++	const elevated = "(A;;FA;;;BA)(A;OICIIO;GA;;;BA)"
++	for _, tc := range []struct {
++		name, rules string
++		want        bool
++	}{
++		{"stock", system + elevated, true},
++		{"reordered", elevated + system, true},
++		{"duplicate", system + system, false},
++		{"extra trustee", system + elevated + "(A;;FR;;;BU)", false},
++		{"child trustee", system + "(A;;FA;;;BA)(A;OICIIO;GA;;;BU)", false},
++		{"not inherit-only", system + "(A;;FA;;;BA)(A;OICI;GA;;;BA)", false},
++		{"wrong mask", system + "(A;;FR;;;BA)(A;OICIIO;GA;;;BA)", false},
++		{"missing grant", system + "(A;;FA;;;BA)(A;;FA;;;BA)", false},
++		{"deny", system + "(D;;FA;;;BA)(A;OICIIO;GA;;;BA)", false},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			sd, err := windows.SecurityDescriptorFromString("O:SYD:P" + tc.rules)
++			if err != nil {
++				t.Fatal(err)
++			}
++			acl, _, err := sd.DACL()
++			if err != nil || splitStockDirectoryACL(acl, admins) != tc.want {
++				t.Fatal("unexpected stock grants")
++			}
++		})
++	}
++}
++
++func TestObserverWindowsPreserveStore(t *testing.T) {
++	f := newFixture(t, "f")
++	w := new(handoffWriter)
++	s, err := f.start(w)
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer closeWriter(t, w)
++	if _, err := f.start(new(handoffWriter)); err == nil {
++		t.Fatal("second writer")
++	}
++	if err := os.Rename(f.marker, f.marker+".closed"); err == nil {
++		t.Fatal("receipt retired with active writer")
++	}
++	if err := w.replace(f.path+".other", []byte("other"), 0600); err == nil {
++		t.Fatal("alternate path")
++	}
++	if err := w.replace(f.path, nil, 0600); err == nil {
++		t.Fatal("empty state")
++	}
++	if err := w.replace(f.path, []byte("other"), 0644); err == nil {
++		t.Fatal("permissions")
++	}
++	// Exercise the actual final file provider and the receipt logic together.
++	prior := writeStateFile
++	writeStateFile = w.replace
++	defer func() { writeStateFile = prior }()
++	if err := s.WriteState("change", []byte("one")); err != nil {
++		t.Fatal(err)
++	}
++	mid, err := os.ReadFile(f.path)
++	if err != nil || bytes.Equal(mid, f.before) {
++		t.Fatal("first replacement")
++	}
++	if err := s.WriteState("change", []byte("two")); err != nil {
++		t.Fatal(err)
++	}
++	now, err := os.ReadFile(f.path)
++	if err != nil || bytes.Equal(mid, now) {
++		t.Fatal("second replacement")
++	}
++	b, err := readReceipt(w.receipt)
++	if err != nil || matchingSlot(b, sha256.Sum256(now)) < 0 || matchingSlot(b, sha256.Sum256(mid)) < 0 || matchingSlot(b, sha256.Sum256(f.before)) >= 0 {
++		t.Fatal("rotation")
++	}
++	closeWriter(t, w)
++	if _, err := f.start(w); err != nil {
++		t.Fatal("restart", err)
++	}
++	if err := os.WriteFile(f.path, []byte("unexpected replacement"), 0600); err != nil {
++		t.Fatal(err)
++	}
++	if err := w.replace(f.path, now, 0600); err == nil {
++		t.Fatal("accepted external state")
++	}
++	if got, err := os.ReadFile(f.path); err != nil || string(got) != "unexpected replacement" {
++		t.Fatal("overwrote unknown state")
++	}
++}
++
++func TestObserverWindowsPreserveBinding(t *testing.T) {
++	f := newFixture(t, "f")
++	s, err := NewFileStore(logger.Discard, f.path)
++	if err != nil {
++		t.Fatal(err)
++	}
++	node := sha256.Sum256([]byte("synthetic-device"))
++	digest := []byte(hex.EncodeToString(node[:]))
++	if !boundProfile(s, digest) {
++		t.Fatal("valid synthetic profile")
++	}
++	files := s.(*FileStore).cache
++	for _, k := range []ipn.StateKey{ipn.ServerModeStartKey, ipn.MachineKeyStateKey, ipn.KnownProfilesStateKey, "profile-0001"} {
++		prior := files[k]
++		delete(files, k)
++		if boundProfile(s, digest) {
++			t.Fatal("missing entry accepted")
++		}
++		files[k] = prior
++	}
++	files[ipn.KnownProfilesStateKey] = []byte(`{"1":{"Key":"profile-0001","NodeID":"synthetic-device"},"2":{"Key":"profile-0001","NodeID":"synthetic-device"}}`)
++	if boundProfile(s, digest) {
++		t.Fatal("ambiguous profile")
++	}
++}
++
++func TestObserverWindowsPreserveReject(t *testing.T) {
++	for _, problem := range []string{"provider", "missing", "empty", "missing marker", "bad header", "other daemon", "other node", "duplicate", "hard link", "marker link", "wrong ACL", "multiple"} {
++		t.Run(problem, func(t *testing.T) {
++			f := newFixture(t, "f")
++			data, err := os.ReadFile(f.marker)
++			if err != nil {
++				t.Fatal(err)
++			}
++			switch problem {
++			case "provider":
++				data[4] = 't'
++				err = os.WriteFile(f.marker, data, 0600)
++			case "missing":
++				err = os.Remove(f.path)
++			case "empty":
++				err = os.WriteFile(f.path, nil, 0600)
++			case "missing marker":
++				err = os.Remove(f.marker)
++			case "bad header":
++				err = os.WriteFile(f.marker, data[:len(data)-1], 0600)
++			case "other daemon":
++				f.image = strings.Repeat("c", 64)
++			case "other node":
++				data[observerHeader-1] ^= 1
++				err = os.WriteFile(f.marker, data, 0600)
++			case "duplicate":
++				err = os.WriteFile(filepath.Join(f.dir, "second.handoff"), data, 0600)
++			case "hard link":
++				err = os.Link(f.path, f.path+".alias")
++			case "marker link":
++				err = os.Link(f.marker, f.marker+".alias")
++			case "wrong ACL":
++				f.user, err = windows.CreateWellKnownSid(windows.WinWorldSid)
++			case "multiple":
++				err = os.WriteFile(f.marker, append(data, 0), 0600)
++			}
++			if err != nil {
++				t.Fatal(err)
++			}
++			if _, err := f.start(new(handoffWriter)); err == nil {
++				t.Fatal("unverified state")
++			}
++			if _, err := os.Stat(f.path); problem == "missing" && !os.IsNotExist(err) {
++				t.Fatal("recreated missing state")
++			}
++		})
++	}
++}
++
++func TestObserverWindowsPreserveInterrupt(t *testing.T) {
++	for _, after := range []bool{false, true} {
++		f := newFixture(t, "f")
++		next := append(bytes.Clone(f.before), ' ')
++		sum := sha256.Sum256(next)
++		b, err := os.ReadFile(f.marker)
++		if err != nil {
++			t.Fatal(err)
++		}
++		copy(b[observerHeader+sha256.Size:], sum[:])
++		if err := os.WriteFile(f.marker, b, 0600); err != nil {
++			t.Fatal(err)
++		}
++		if after {
++			if err := os.WriteFile(f.path, next, 0600); err != nil {
++				t.Fatal(err)
++			}
++		}
++		w := new(handoffWriter)
++		if _, err := f.start(w); err != nil {
++			t.Fatal("resume", after, err)
++		}
++		var wg sync.WaitGroup
++		for i := 0; i < 6; i++ {
++			wg.Go(func() {
++				if err := w.replace(f.path, append(bytes.Clone(f.before), bytes.Repeat([]byte{' '}, i+2)...), 0600); err != nil {
++					t.Error(err)
++				}
++			})
++		}
++		wg.Wait()
++		got, e1 := os.ReadFile(f.path)
++		receipt, e2 := readReceipt(w.receipt)
++		if e1 != nil || e2 != nil || matchingSlot(receipt, sha256.Sum256(got)) < 0 {
++			t.Fatal("untracked write")
++		}
++		closeWriter(t, w)
++	}
++}
+diff --git a/ipn/store/stores.go b/ipn/store/stores.go
+index 31a0553..ea9613e 100644
+--- a/ipn/store/stores.go
++++ b/ipn/store/stores.go
+@@ -37,6 +37,19 @@ func init() {
+ 
+ var knownStores map[string]Provider
+ 
++var observerOpen Provider
++var writeStateFile = atomicfile.WriteFile
++
++// ObserverHandoff reports whether this specific service requires an existing
++// same-device store. The normal client and installer do not use this path.
++func ObserverHandoff() bool { return observerOpen != nil }
++
++// WriteStateFile is the final write for both providers. The TPM provider
++// only passes its already sealed bytes.
++func WriteStateFile(path string, data []byte) error {
++	return writeStateFile(path, data, 0600)
++}
++
+ // TPMPrefix is the path prefix used for TPM-encrypted StateStore.
+ const TPMPrefix = "tpmseal:"
+ 
+@@ -57,6 +70,9 @@ const TPMPrefix = "tpmseal:"
+ //     filepath that is sealed with the local TPM device.
+ //   - In all other cases, the path is treated as a filepath.
+ func New(logf logger.Logf, path string) (ipn.StateStore, error) {
++	if observerOpen != nil {
++		return observerOpen(logf, path)
++	}
+ 	for prefix, sf := range knownStores {
+ 		if strings.HasPrefix(path, prefix) {
+ 			// We can't strip the prefix here as some NewStoreFunc (like arn:)
+@@ -171,6 +187,9 @@ func NewFileStore(logf logger.Logf, path string) (ipn.StateStore, error) {
+ 	}
+ 
+ 	if err != nil {
++		if ObserverHandoff() {
++			return nil, errors.New("existing state required")
++		}
+ 		if os.IsNotExist(err) {
+ 			// Write out an initial file, to verify that we can write
+ 			// to the path.
+@@ -223,7 +242,7 @@ func (s *FileStore) WriteState(id ipn.StateKey, bs []byte) error {
+ 	if err != nil {
+ 		return err
+ 	}
+-	return atomicfile.WriteFile(s.path, bs, 0600)
++	return WriteStateFile(s.path, bs)
+ }
+ 
+ func (s *FileStore) All() iter.Seq2[ipn.StateKey, []byte] {
