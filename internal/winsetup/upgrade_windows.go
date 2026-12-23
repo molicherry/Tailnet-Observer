@@ -21,7 +21,12 @@ import (
 // Use the same non-shared files and private ACLs as observer-migrate.
 // Do not create a new vault, repair a bad ACL or consume its contents.
 func recoveryLock(ctx context.Context, p windowsfull.TrialPaths, admin *windows.SID, name string) (*os.File, error) {
-	if (name != "wizard.lock" && name != "writer.lock") || !windowsfull.TrialDirectory(ctx, admin, p.Private, false) || recoveryFiles(ctx, p.Private) != preparedOnly {
+	return lockRecoveryFor(ctx, p, admin, name, preparedOnly)
+}
+
+func lockRecoveryFor(ctx context.Context, p windowsfull.TrialPaths, admin *windows.SID, name string, expected recoveryEvidence) (*os.File, error) {
+	if (expected != preparedOnly && (expected != journalPresent || name != "wizard.lock")) ||
+		(name != "wizard.lock" && name != "writer.lock") || !windowsfull.TrialDirectory(ctx, admin, p.Private, false) || recoveryFiles(ctx, p.Private) != expected {
 		return nil, errGuardBusy
 	}
 	sd, err := windows.SecurityDescriptorFromString("O:" + admin.String() + "D:P(A;;FA;;;SY)(A;;FA;;;" + admin.String() + ")")
@@ -41,7 +46,7 @@ func recoveryLock(ctx context.Context, p windowsfull.TrialPaths, admin *windows.
 	}
 	f := os.NewFile(uintptr(h), path)
 	st, err := f.Stat()
-	if err != nil || st.Size() != 0 || !windowsfull.TrialHandle(admin, h, false, false) || recoveryFiles(ctx, p.Private) != preparedOnly || ctx.Err() != nil {
+	if err != nil || st.Size() != 0 || !windowsfull.TrialHandle(admin, h, false, false) || recoveryFiles(ctx, p.Private) != expected || ctx.Err() != nil {
 		return nil, errors.Join(errGuardBusy, f.Close())
 	}
 	return f, nil

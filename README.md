@@ -35,16 +35,26 @@ Tailnet Observer is an open-source, self-hosted, Tailnet-native network observab
 
 ## Planned release artifacts
 
-Start with **1× `observer-server`**, then follow the Server Web UI (**Agents → Add Device** or **DERP → Add VPS**) for guided downloads and scoped tokens (full template in [.github/release-template.md](.github/release-template.md) and [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)):
+One tag identifies **one version**. Choose your product, then your platform. A new Beta tag starts a read-only preflight. Stable tags need a manual preflight on `main`. Both produce plans. See the [release guide](docs/RELEASING.md) and [download page template](.github/release-template.md).
 
-| Scenario / Device | Artifact / Mode | Purpose |
+| I want to… | Product | Choose |
 |---|---|---|
-| **Control Server (Required, 1 host)** | `docker compose` (`observer-server`) | Monitoring, diagnostics, Web UI (add `--profile derp` for `observer-derp-manager`) |
-| **Existing official Tailscale (keep VPN untouched)** | `observer-agent-lite` | Lightweight read-only LocalAPI collector (`Linux` / `Docker` / `Windows`) |
-| **Replace official Tailscale (per-peer/path metrics)** | `Observer-Setup-x64.exe` (Windows)<br>`observer-agent-full` (Linux/Docker) | Patched Tailscale core; Windows bundles upstream signed `wintun.dll` |
-| **FlClash / Mihomo proxy nodes** | `FlClash-Observer-arm64.apk` (Android)<br>`mihomo-observer` (Linux/Windows/Docker) | Reuses existing outbound `tsnet`; zero FlClash UI changes (`D07`) |
-| **Self-hosted DERP VPS only (Optional)** | `observer-derp-runner` | **Only for managed DERP VPS hosts** (never install on regular PCs/phones) |
-| **Standalone CLI / `doctor`** | `observer-cli` | Query, diagnostics, and preflight checks (`T75`) |
+| Connect a Windows PC and see traffic by peer | [Windows Full](desktop/README.md) | x64 EXE for a new install or migration |
+| Run the enhanced VPN core on Linux | Linux Full | Linux amd64 or arm64, subject to the compatibility matrix included with the release |
+| Use a phone with the existing FlClash interface | FlClash Observer | Android arm64-v8a APK |
+| Set up a monitoring dashboard | Observer Server | One Linux receiver for the network, with the Web UI included |
+
+**Docker** · The [container build](deploy/docker/README.md) targets Linux amd64 and arm64 under one tag per image. Full uses a core and a separate collector. Check [deployment requirements](docs/DEPLOYMENT.md) and the signed inventory before installing. CI does not publish images or packages.
+
+<details>
+<summary>Keep an existing VPN, use other tools or verify a download</summary>
+
+- **Lite** collects read-only data from an existing Tailscale client on Linux, Docker or Windows. A standalone Windows **MSI** is for clean Full installs only.
+- **Mihomo** uses the existing outbound `tsnet`. The **CLI** provides queries, diagnostics and self-checks.
+- **DERP Manager** and **Runner** are planned for independently authorized relay management. Runner belongs only on managed relay hosts.
+- Use the signed manifest, checksums, license notices, SBOM and corresponding source archives for the selected release.
+
+</details>
 
 ---
 
@@ -58,6 +68,7 @@ Start with **1× `observer-server`**, then follow the Server Web UI (**Agents �
 | [SECURITY.md](SECURITY.md) ([中文](docs/zh-CN/SECURITY.md)) | Trust boundaries, A/C & Origin isolation, subscription trust, 24h/7d SLA |
 | [CHANGELOG.md](CHANGELOG.md) ([中文](docs/zh-CN/CHANGELOG.md)) | Release and baseline change log |
 | [docs/VERSIONING.md](docs/VERSIONING.md) | SemVer, component/protocol/DB compatibility, release signing & rollback rules |
+| [docs/RELEASING.md](docs/RELEASING.md) | Beta and stable workflows, package counts, annotated tag templates and changelog examples |
 | [docs/DOCS.md](docs/DOCS.md) | Bilingual documentation rules, ID references, and link checks |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | System topology, Go package boundaries, A/C dialers, storage & session matrix |
 | [docs/PROTOCOL.md](docs/PROTOCOL.md) | Telemetry envelope (`schema_version`), `T77` clock estimation, `T78` arbitration |

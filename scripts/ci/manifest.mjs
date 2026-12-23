@@ -4,6 +4,7 @@ import { createHash, createPublicKey, verify } from 'node:crypto'
 import { createReadStream, lstatSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { ids, p0, verifyReceipt } from './acceptance.mjs'
+import { checkImageIndex } from './image-index.mjs'
 
 export function requireThat(ok, message) {
   if (!ok) throw new Error(message)
@@ -142,6 +143,16 @@ async function measure(dir, tag) {
     requireThat(allowed.has(name), 'Staging directory contains an unapproved name')
     const path = join(dir, name)
     const { size } = regular(path)
+    if (name === 'IMAGES.json') {
+      requireThat(size <= 32768, 'Oversized image index')
+      const raw = readFileSync(path)
+      const index = JSON.parse(raw.toString('utf8'))
+      requireThat(Buffer.from(canonical(index)).equals(raw), 'Use canonical JSON for the image index')
+      const { milestone, beta } = version(tag.includes('-beta.') ? 'beta' : 'stable', tag)
+      checkImageIndex(index, tag, !milestone && !beta)
+      files.push({ name, bytes: raw.length, sha256: hash(raw) })
+      continue
+    }
     if (name === 'RELEASE_PUBLIC_KEY.pem') {
       requireThat(size <= 65536, 'Invalid public key size')
       const pem = readFileSync(path, 'utf8')

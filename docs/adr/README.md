@@ -73,3 +73,7 @@
 - [0060-windows-setup-launch.md](0060-windows-setup-launch.md) — Windows 单文件安装器启动诊断
 - [0061-windows-connections-and-sharing.md](0061-windows-connections-and-sharing.md) — Windows 本机链路、测量与文件及账号操作
 - [0062-ci-release-acceptance.md](0062-ci-release-acceptance.md) — 只读 CI 验收和分开的 Beta、正式版预检
+- [0063-container-platforms.md](0063-container-platforms.md) — 分组下载与 Linux 多架构容器
+- [0064-windows-desktop-pages.md](0064-windows-desktop-pages.md) — Windows 本机分页、设备状态与帮助
+- [0065-windows-independent-install.md](0065-windows-independent-install.md) — Windows Full 独立安装、桌面交接与维护
+- [0066-windows-monitor-startup.md](0066-windows-monitor-startup.md) — Windows 桌面按用户和接收端记住被动采集选择

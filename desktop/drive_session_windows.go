@@ -51,6 +51,25 @@ type sharedMount struct {
 
 const drivePipePrefix = `\\.\pipe\TailnetObserver-Drive-`
 
+// With the pinned go-winio listener, cancellation racing ConnectNamedPipe
+// can return ERROR_OPERATION_ABORTED in place of ErrPipeListenerClosed.
+// Its accept loop has consumed the shutdown request but is waiting for the
+// next request, while Close is waiting for that loop to exit. Reissue Close
+// on the pipe itself before returning to net/http, which holds the server
+// lock while closing listeners. No new Accept can start in that interval.
+type drivePipeListener struct {
+	net.Listener
+	ctx context.Context
+}
+
+func (l drivePipeListener) Accept() (net.Conn, error) {
+	conn, err := l.Listener.Accept()
+	if errors.Is(err, windows.ERROR_OPERATION_ABORTED) && l.ctx.Err() != nil {
+		return conn, errors.Join(err, l.Listener.Close())
+	}
+	return conn, err
+}
+
 // The pinned daemon uses safesocket.ConnectContext for non-IP addresses.
 // ListenPipe rejects network clients. Do not use a user-wide ACL, fall back
 // to a TCP listener or derive the access token from the discoverable name.
@@ -97,7 +116,7 @@ func startDrive(parent context.Context, s controlState, api toolAPI) (*driveSess
 		ErrorLog: log.New(io.Discard, "", 0), BaseContext: func(net.Listener) context.Context { return ctx },
 	}
 	go func() {
-		err := server.Serve(ln)
+		err := server.Serve(drivePipeListener{ln, ctx})
 		if errors.Is(err, http.ErrServerClosed) {
 			err = nil
 		}

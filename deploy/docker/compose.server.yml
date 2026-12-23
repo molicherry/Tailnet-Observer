@@ -1,0 +1,17 @@
+# Private tsnet listener only. Provision with server-init before starting.
+services:
+  server:
+    image: ${OBSERVER_SERVER_IMAGE:?provide the verified multi-platform server reference}
+    user: "10002:10002"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,mode=1777,size=32m
+    volumes:
+      - server-state:/var/lib/observer-server
+    stop_grace_period: 45s
+    restart: unless-stopped
+
+volumes:
+  server-state: {}

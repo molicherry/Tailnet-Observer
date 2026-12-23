@@ -120,10 +120,15 @@ func monitorEvent(message string) byte {
 
 type monitorWorker func(context.Context, windowsfull.MonitorHello, windowsfull.MonitorTarget, func(string), chan<- lite.EchoSample) error
 
-// The only value in these control events is a public Full application
-// identifier for the native approval comparison. No free-form strings cross
-// the pipe. Optional numeric previews use a separate, lower priority queue.
+// Only fixed-width native approval, local preference and preview frames
+// cross the pipe. Optional numeric previews use a lower priority queue.
 func monitorFrame(message string) []byte {
+	if data, ok := strings.CutPrefix(message, "startup/"); ok && len(data) == 65 &&
+		(data[0] == windowsfull.StartupOn || data[0] == windowsfull.StartupOff || data[0] == windowsfull.StartupAsk) {
+		if b, err := hex.DecodeString(data[1:]); err == nil {
+			return append([]byte{data[0]}, b...)
+		}
+	}
 	if id, ok := strings.CutPrefix(message, "application/"); ok && ingest.FullCollector(id) {
 		b, err := hex.DecodeString(id[3:])
 		if err == nil && len(b) == 16 {

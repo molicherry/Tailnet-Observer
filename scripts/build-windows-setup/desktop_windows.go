@@ -198,6 +198,7 @@ func hasDesktopFeatures(js []byte) bool {
 		"monitor-configure", "monitor-compare", "observer:tray", "monitor-probe", "monitor-passive",
 		"connections", "handshake", "transfers", "rttMs", "canPassive", "account-switch",
 		"file-send", "file-receive", "drive-list", "drive-share", "drive-start", "drive-stop", "drive-unshare",
+		"data-page", "help-topics", "device-summary", "traffic-summary", "localName",
 	} {
 		if !bytes.Contains(js, []byte(name)) {
 			return false

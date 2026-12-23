@@ -169,6 +169,10 @@ func (k Keys) prior(ctx context.Context, lock *windowsfull.TrialLock, dir string
 }
 
 func (k Keys) wizard(ctx context.Context, p windowsfull.TrialPaths, i inspection, payload fs.FS) (err error) {
+	if i.transferInProgress || i.ownership != productMissing || i.originalUnavailable ||
+		registration(release.WindowsOwnerProduct) != productMissing || windowsfull.TrialLocation(ctx, ownershipStage(p), true) != "missing" {
+		return errOwnership
+	}
 	var lock windowsfull.TrialLock
 	defer func() { err = errors.Join(err, lock.Close()) }()
 	dir := filepath.Dir(p.Recovery)
@@ -399,7 +403,7 @@ func Run(ctx context.Context, payload fs.FS, keys Keys) (err error) {
 			// A canceled migration may leave the original running. It is
 			// never an implicit request to install or to register anything.
 			if completed == clean {
-				return desktopProblem()
+				return desktopProblem(e)
 			}
 		}
 		var unavailable notAvailable

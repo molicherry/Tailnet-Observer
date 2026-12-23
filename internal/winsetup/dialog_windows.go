@@ -5,8 +5,10 @@ package winsetup
 import (
 	"context"
 	"errors"
+	"fmt"
 	"runtime"
 	"sync/atomic"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -28,6 +30,10 @@ const (
 	resumeID      = 213
 	recheckID     = 214
 	detailsID     = 215
+	independentID = 216
+	trayID        = 217
+	consentID     = 218
+	sidebarID     = 220
 )
 
 var (
@@ -57,6 +63,13 @@ type setupDialog struct {
 	steps    setupSteps
 	selected route
 	font     uintptr
+	accent   uintptr
+	contrast bool
+	work     func() error
+	progress <-chan error
+	started  time.Time
+	elapsed  int
+	workErr  error
 	err      error
 }
 
@@ -114,7 +127,7 @@ func setControl(hwnd, id uintptr, text string, visible, enabled bool) bool {
 	return true
 }
 
-func (d *setupDialog) headingFont(hwnd uintptr) {
+func dialogFont(hwnd uintptr, points int32) uintptr {
 	dpi := uintptr(96)
 	if getDPI.Find() == nil {
 		if n, _, _ := getDPI.Call(hwnd); n > 0 {
@@ -123,14 +136,25 @@ func (d *setupDialog) headingFont(hwnd uintptr) {
 	}
 	face, err := windows.UTF16PtrFromString("Microsoft YaHei UI")
 	if err != nil {
-		return
+		return 0
 	}
 	// A font failure only affects emphasis. The resource's dialog font
 	// remains valid on every supported Windows version.
-	h := -int32(13 * dpi / 72)
-	d.font, _, _ = createFont.Call(uintptr(h), 0, 0, 0, 600, 0, 0, 0, 1, 0, 0, 5, 0, uintptr(unsafe.Pointer(face)))
+	h := -int32(uintptr(points) * dpi / 72)
+	font, _, _ := createFont.Call(uintptr(h), 0, 0, 0, 600, 0, 0, 0, 1, 0, 0, 5, 0, uintptr(unsafe.Pointer(face)))
+	return font
+}
+
+func (d *setupDialog) headingFont(hwnd uintptr) {
+	d.font = dialogFont(hwnd, 15)
 	if d.font != 0 {
 		sendControl.Call(control(hwnd, headingID), 0x30, d.font, 1) // WM_SETFONT
+	}
+	d.accent = dialogFont(hwnd, 10)
+	if d.accent != 0 {
+		for _, id := range []uintptr{231, 232, 233, cleanID, preserveID, resumeID} {
+			sendControl.Call(control(hwnd, id), 0x30, d.accent, 1)
+		}
 	}
 }
 
@@ -140,9 +164,10 @@ func (d *setupDialog) render(hwnd uintptr) bool {
 	pick := s.page == methodStep
 	done := s.page == completeStep
 	back, cancel := "< 上一步(&B)", "取消"
-	showBack := !done
+	working := s.page == progressStep
+	showBack := !done && !working && s.page != ownershipStep
 	if s.page == desktopStep {
-		back, cancel, showBack = "迁移与恢复(&R)", "跳过(&S)", s.migrated
+		back, cancel, showBack = "迁移与恢复(&R)", "跳过(&S)", s.migrated && !s.independent
 	}
 	ready := !pick || s.eligible == blocked || s.chosen == s.eligible
 	alternate := "重新检查(&T)"
@@ -150,18 +175,49 @@ func (d *setupDialog) render(hwnd uintptr) bool {
 	if openClient {
 		alternate = "打开客户端(&O)"
 	}
-	if !textControl(hwnd, p.title) ||
+	if openClient && s.updating {
+		alternate = "更新并打开(&O)"
+	}
+	if s.page == ownershipStep {
+		ready = !s.availableConversion() || s.acknowledged
+	}
+	tray := openClient && s.installed && !s.updating
+	panels := s.panels()
+	for j := 0; j < 3; j++ {
+		var entry setupPanel
+		if j < len(panels) {
+			entry = panels[j]
+		}
+		if !setControl(hwnd, uintptr(231+j), entry.title, j < len(panels), true) ||
+			!setControl(hwnd, uintptr(241+j), entry.note, j < len(panels), true) {
+			return false
+		}
+	}
+	if !positionControls(hwnd, s) ||
+		!textControl(hwnd, p.title) ||
 		!setControl(hwnd, headingID, p.heading, true, true) ||
-		!setControl(hwnd, stepID, p.step, !done, true) ||
+		!setControl(hwnd, stepID, p.step, p.step != "", true) ||
 		!setControl(hwnd, descriptionID, p.description, true, true) ||
-		!setControl(hwnd, bodyID, p.body, !pick, true) ||
+		!setControl(hwnd, bodyID, p.body, !pick && len(panels) == 0, true) ||
 		!setControl(hwnd, footerID, p.footer, true, true) ||
 		!setControl(hwnd, recheckID, alternate, pick || openClient, pick || openClient) ||
 		!setControl(hwnd, detailsID, "诊断日志(&D)", s.canCheck(), s.canCheck()) ||
 		!setControl(hwnd, backID, back, showBack, s.page != welcomeStep && showBack) ||
-		!setControl(hwnd, nextID, p.next, true, ready) ||
-		!setControl(hwnd, cancelID, cancel, !done, !done) {
+		!setControl(hwnd, independentID, "转为独立安装(&I)", s.canReviewConversion(), s.canReviewConversion()) ||
+		!setControl(hwnd, trayID, "登录时启动(&T)", tray, tray) ||
+		!setControl(hwnd, consentID, "已备份，有独立控制台，允许暂时断开 VPN 连接(&A)", s.availableConversion(), s.availableConversion()) ||
+		!setControl(hwnd, nextID, p.next, !working, ready && !working) ||
+		!setControl(hwnd, cancelID, cancel, !done && !working && (s.page != ownershipStep || s.availableConversion()), !done && !working) {
 		return false
+	}
+	invalidateWindow.Call(hwnd, 0, 1)
+	invalidateWindow.Call(control(hwnd, sidebarID), 0, 1)
+	if s.availableConversion() {
+		checked := uintptr(0)
+		if s.acknowledged {
+			checked = 1
+		}
+		sendControl.Call(control(hwnd, consentID), 0xf1, checked, 0) // BM_SETCHECK
 	}
 	focus := uintptr(nextID)
 	if pick {
@@ -181,7 +237,7 @@ func (d *setupDialog) render(hwnd uintptr) bool {
 	}
 	// Enter after Next must never double as permission to install.
 	defaultID := uintptr(nextID)
-	if (s.page == reviewStep || s.page == desktopStep) && !s.preview {
+	if (s.page == reviewStep || s.page == desktopStep || s.availableConversion()) && !s.preview {
 		focus = cancelID
 		defaultID = cancelID
 	}
@@ -191,7 +247,30 @@ func (d *setupDialog) render(hwnd uintptr) bool {
 }
 
 func (d *setupDialog) handle(hwnd, id uintptr) (close bool) {
+	if d.steps.page == progressStep {
+		return false
+	}
 	switch id {
+	case consentID:
+		if d.steps.availableConversion() {
+			checked, _, _ := sendControl.Call(control(hwnd, consentID), 0xf0, 0, 0)
+			d.steps.acknowledged = checked == 1
+			enableControl.Call(control(hwnd, nextID), checked&1)
+		}
+		return false
+	case independentID:
+		if d.steps.canReviewConversion() {
+			d.selected = checkOwnership
+			return true
+		}
+		return false
+	case trayID:
+		if d.steps.page == desktopStep && d.steps.eligible == configure && d.steps.installed &&
+			!d.steps.updating && !d.steps.preview {
+			d.selected = traySettings
+			return true
+		}
+		return false
 	case cancelID:
 		return true
 	case recheckID:
@@ -212,7 +291,7 @@ func (d *setupDialog) handle(hwnd, id uintptr) (close bool) {
 		return true
 	case backID:
 		if d.steps.page == desktopStep {
-			if d.steps.migrated && !d.steps.preview {
+			if d.steps.migrated && !d.steps.independent && !d.steps.preview {
 				d.selected = resume
 				return true
 			}
@@ -230,6 +309,7 @@ func (d *setupDialog) handle(hwnd, id uintptr) (close bool) {
 				d.steps.choose(m.action)
 				ok, _, _ := checkRadio.Call(hwnd, cleanID, resumeID, id)
 				page := d.steps.text()
+				invalidateWindow.Call(hwnd, 0, 1)
 				if ok == 0 || !setControl(hwnd, footerID, page.footer, true, true) ||
 					!setControl(hwnd, nextID, page.next, true, d.steps.eligible == blocked || d.steps.chosen != "") {
 					d.err = errDialog
@@ -263,17 +343,32 @@ func setSetupIcon(hwnd uintptr) {
 	}
 }
 
-func dialogProcedure(hwnd, msg, wparam, _ uintptr) uintptr {
+func dialogProcedure(hwnd, msg, wparam, lparam uintptr) uintptr {
 	d := activeDialog.Load()
 	if d == nil {
 		return 0
 	}
+	if reply, handled := d.draw(hwnd, msg, wparam, lparam); handled {
+		return reply
+	}
 	switch msg {
 	case 0x110: // WM_INITDIALOG
+		d.contrast = highContrast()
 		setSetupIcon(hwnd)
+		if d.steps.page == progressStep {
+			if menu, _, _ := ui.NewProc("GetSystemMenu").Call(hwnd, 0); menu != 0 {
+				ui.NewProc("EnableMenuItem").Call(menu, 0xf060, 1)
+			}
+		}
 		d.headingFont(hwnd)
 		timer, _, _ := setTimer.Call(hwnd, 1, 500, 0)
 		if timer != 0 && d.render(hwnd) {
+			if d.steps.page == progressStep && d.work != nil {
+				finish := make(chan error, 1)
+				d.progress = finish
+				d.started = time.Now()
+				go func(run func() error) { finish <- run() }(d.work)
+			}
 			return 0 // focus explicitly assigned
 		}
 		d.err = errDialog
@@ -283,14 +378,33 @@ func dialogProcedure(hwnd, msg, wparam, _ uintptr) uintptr {
 		if wparam>>16 != 0 {
 			return 0
 		}
-		if d.ctx.Err() == nil && !d.handle(hwnd, wparam&0xffff) {
+		if d.progress != nil || d.ctx.Err() == nil && !d.handle(hwnd, wparam&0xffff) {
 			return 1
 		}
 	case 0x113: // WM_TIMER
-		if d.ctx.Err() == nil {
+		if d.progress != nil {
+			select {
+			case d.workErr = <-d.progress:
+				d.progress = nil
+			default:
+				// Only update the timer label. Never redraw the full page,
+				// report an invented percentage, or end the worker early.
+				seconds := int(time.Since(d.started) / time.Second)
+				if seconds != d.elapsed && !d.started.IsZero() {
+					d.elapsed = seconds
+					if !textControl(control(hwnd, stepID), fmt.Sprintf("%02d:%02d", seconds/60, seconds%60)) {
+						d.err = errDialog
+					}
+				}
+				return 0
+			}
+		} else if d.ctx.Err() == nil {
 			return 0
 		}
 	case 0x10: // WM_CLOSE
+		if d.progress != nil {
+			return 1
+		}
 	default:
 		return 0
 	}
@@ -301,10 +415,25 @@ func dialogProcedure(hwnd, msg, wparam, _ uintptr) uintptr {
 }
 
 func showSteps(ctx context.Context, steps setupSteps) (route, error) {
+	return presentSetup(&setupDialog{ctx: ctx, steps: steps})
+}
+
+// Start work only once a responsive, read-only progress window exists.
+// Never abandon an active service transaction on window teardown.
+func showProgress(ctx context.Context, heading, message string, run func() error) error {
+	d := &setupDialog{ctx: ctx, steps: setupSteps{page: progressStep, completed: heading, finding: message}, work: run}
+	_, err := presentSetup(d)
+	if d.progress != nil {
+		d.workErr = <-d.progress
+	}
+	return errors.Join(err, d.workErr)
+}
+
+func presentSetup(d *setupDialog) (route, error) {
+	ctx := d.ctx
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	d := &setupDialog{ctx: ctx, steps: steps}
 	if !activeDialog.CompareAndSwap(nil, d) {
 		return "", errDialog
 	}
@@ -316,6 +445,11 @@ func showSteps(ctx context.Context, steps setupSteps) (route, error) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	result, _, _ := dialogBox.Call(instance, setupDialogID, 0, setupProcedure, 0)
+	if d.accent != 0 {
+		if ok, _, _ := deleteObject.Call(d.accent); ok == 0 {
+			d.err = errDialog
+		}
+	}
 	if d.font != 0 {
 		if ok, _, _ := deleteObject.Call(d.font); ok == 0 {
 			d.err = errDialog

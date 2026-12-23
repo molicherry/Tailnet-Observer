@@ -188,6 +188,36 @@ jobs:
           docker compose --profile monitor config --quiet
           ./bin/tailscale version
           ./bin/tailscaled --version
+      - name: Stage Linux amd64 and arm64 image programs with the private dashboard
+        run: |
+          npm --prefix web ci --ignore-scripts --no-audit
+          npm --prefix web run build
+          go run -mod=readonly ./scripts/build-linux-full -docker-dir image-input
+          for arch in amd64 arm64; do
+            (cd "build/image-input/$arch" && sha256sum -c SHA256SUMS)
+            for bin in observer-server observer-agent-full tailscale tailscaled; do
+              flags=()
+              if [[ "$bin" == observer-server ]]; then flags=(-web-root web); fi
+              build/phase3-bom -in "build/image-input/$arch/$bin" "${flags[@]}" -out "build/image-$arch-$bin.cdx.json"
+              build/phase3-bom -in "build/image-input/$arch/$bin" "${flags[@]}" -check "build/image-$arch-$bin.cdx.json"
+            done
+          done
+      - name: Build and verify local multi-platform OCI indexes without publishing
+        run: |
+          docker buildx version
+          docker buildx create --name observer-ci --driver docker-container \
+            --driver-opt image=moby/buildkit:buildx-stable-1@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+          trap 'docker buildx rm observer-ci' EXIT
+          export BUILDX_BUILDER=observer-ci
+          docker buildx inspect --bootstrap observer-ci
+          node scripts/ci/docker.mjs build image-input image-output registry.example.invalid/observer v0.0.0-beta.1
+          node scripts/ci/docker.mjs verify image-input image-output registry.example.invalid/observer v0.0.0-beta.1
+          export OBSERVER_SERVER_IMAGE=observer-server:ci OBSERVER_FULL_CORE_IMAGE=observer-full-core:ci
+          export OBSERVER_FULL_IMAGE=observer-agent-full:ci OBSERVER_LITE_IMAGE=observer-agent-lite:ci
+          export TAILSCALE_CONTAINER=fixture-client TAILSCALE_API_VOLUME=fixture-api
+          for role in server lite full; do
+            docker compose -f "deploy/docker/compose.$role.yml" --profile monitor config --quiet
+          done
       - name: Scan the packaged Go programs
         id: security
         working-directory: .
@@ -267,10 +297,14 @@ jobs:
         run: go test -race -count=1 -mod=readonly ./internal/windowsfull ./internal/winsetup ./cmd/observer-agent-full ./cmd/observer-migrate ./internal/release ./cmd/observer-verify ./scripts/...
       - name: Build the read-only Windows compatibility viewer and check its PE manifest
         run: go run -mod=readonly ./scripts/build-windows-setup -preview -out win-preview-x64
+      - name: Check installer windows, client handoff and independent installation safeguards
+        run: |
+          $viewer = (Resolve-Path -LiteralPath 'build/win-preview-x64/Observer-Preview-x64.exe' -ErrorAction Stop).Path
+          node scripts/ci/go-test.mjs setup '-tags=integration,observer_setup_ui' -timeout=3m ./internal/winsetup -args -setup-resource $viewer
       - name: Check the MSI readback envelope with synthetic files
         run: node scripts/ci/go-test.mjs envelope '-tags=integration,msireadback,msiprepare' -run '^TestReadbackEnvelope$' ./scripts/internal/winmsi
       - name: Check MSI search and maintenance conditions in a restricted session
-        run: node scripts/ci/go-test.mjs msi '-tags=integration,msisearchfixture' -timeout=2m -run '^TestMSINative(Search|Maintenance|Platform)$' ./scripts/internal/winmsi
+        run: node scripts/ci/go-test.mjs msi '-tags=integration,msisearchfixture' -timeout=2m -run '^Test(MSINative(Search|Maintenance|Platform)|OwnerNativeConditions|OwnerDatabaseReadback)$' ./scripts/internal/winmsi
       - name: Exercise migration interruption and both handoff modes in an isolated Windows fixture
         run: node scripts/ci/go-test.mjs recovery -timeout=3m '-tags=observer_migration,integration,migrationlab' -run '^Test(WindowsMigration(Interrupt|FailureBoundaries)|WinHandoffInterruptedProcess|WinTrialCLI)$' ./cmd/observer-migrate
       - name: Check Embedded state directories and queue isolation on Windows

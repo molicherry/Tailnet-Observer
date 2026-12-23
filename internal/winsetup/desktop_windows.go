@@ -39,8 +39,9 @@ func desktopPayload(payload fs.FS) (fs.FS, bool) {
 }
 
 type desktopHost struct {
-	paths    windowsfull.TrialPaths
-	migrated bool
+	paths       windowsfull.TrialPaths
+	migrated    bool
+	independent bool
 }
 
 func (h desktopHost) directory() string {
@@ -90,9 +91,17 @@ func cleanDesktopFiles(payload fs.FS) (core, driver [32]byte, err error) {
 }
 
 func cleanDesktopCandidate(i inspection) bool {
-	return i.stock.Workstation != i.stock.ServerX64 && i.stock.Destination == "present" &&
+	return i.ownership == productMissing && !i.transferInProgress &&
+		i.stock.Workstation != i.stock.ServerX64 && i.stock.Destination == "present" &&
 		i.stock.Service == "running" && i.stock.Layout == "other" && i.evidence == undetermined &&
 		i.noGuard && i.recovery == "missing" && i.supplement == "missing" && i.private == "missing"
+}
+
+func (i inspection) convertedCandidate() bool {
+	return i.ownership == productInstalled && !i.transferInProgress && i.originalUnavailable &&
+		i.stock.Workstation != i.stock.ServerX64 && i.stock.Destination == "present" &&
+		i.stock.Service == "running" && i.stock.Layout == "other" && i.evidence == journalPresent &&
+		i.recovery == "present" && i.private == "present" && !i.noGuard
 }
 
 // A zero exit status from a recovery wizard may also mean cancellation
@@ -103,18 +112,26 @@ func (k Keys) desktopHost(parent context.Context, payload fs.FS, lock *windowsfu
 	ctx, cancel := context.WithTimeout(parent, 30*time.Second)
 	defer cancel()
 	p, i, err := inspect(ctx)
-	if err != nil || lock == nil || !k.Valid() || i.stock.Destination != "present" || !p.RunningFull(ctx) {
+	if err != nil || lock == nil || !k.Valid() || i.stock.Destination != "present" || !p.RunningFull(ctx) ||
+		i.transferInProgress || i.ownership == productUncertain {
 		return none, errDesktop
 	}
 	host := desktopHost{paths: p}
 	switch {
-	case i.evidence == journalPresent && i.choice() == resume && k.Migration != "":
+	case i.evidence == journalPresent && (i.choice() == resume || i.ownership == productInstalled) && k.Migration != "":
+		if i.ownership == productInstalled {
+			if !i.convertedCandidate() || !ownerRegistered(ctx, p) {
+				return none, errProduct
+			}
+			host.independent = true
+		}
 		kind, err := k.operator(ctx, lock, p, i, payload)
 		if err != nil || !k.matchFull(ctx, lock, p, payload, kind) || recordedPhase(ctx, p) != phases["committed"] {
 			return none, errDesktop
 		}
 		host.migrated = true
-	case cleanDesktopCandidate(i) && k.Installer != "":
+	case i.ownership == productMissing && cleanDesktopCandidate(i) && k.Installer != "":
+		host.independent = true
 		core, driver, err := cleanDesktopFiles(payload)
 		if err != nil || lock.PinCleanDesktopHost(ctx, p.FullDir, core, driver) != nil {
 			return none, errDesktop
@@ -187,8 +204,13 @@ func (k Keys) installDesktop(parent context.Context, payload fs.FS, expected des
 	defer func() { err = errors.Join(err, lock.Close()) }()
 	actual, err := k.desktopHost(ctx, payload, &lock)
 	files, ok := desktopPayload(payload)
-	if err != nil || !ok || actual != expected || publishDesktop(ctx, actual.directory(), files) != nil ||
-		lock.PinDesktop(ctx, actual.directory(), files) != nil || !actual.paths.RunningFull(ctx) {
+	if err != nil || !ok || actual != expected {
+		return errDesktop
+	}
+	if e := publishDesktop(ctx, actual.directory(), files); e != nil {
+		return e
+	}
+	if lock.PinDesktop(ctx, actual.directory(), files) != nil || !actual.paths.RunningFull(ctx) {
 		return errDesktop
 	}
 	if linkErr := desktopShortcut(ctx, filepath.Join(actual.directory(), desktopExe)); linkErr != nil {
@@ -203,19 +225,49 @@ func (k Keys) installDesktop(parent context.Context, payload fs.FS, expected des
 	return ctx.Err()
 }
 
-func desktopProblem() error {
-	_, err := Dialog("桌面客户端未准备完成。请从托盘退出旧版 Tailnet Observer Desktop，再运行本安装包。系统 VPN 无需停止。若仍失败，请保留桌面目录、原版和恢复记录，核对安装诊断。", windows.MB_ICONWARNING)
+func desktopProblem(cause error) error {
+	message := "桌面客户端未准备完成。请保留桌面目录、原版和恢复记录，打开诊断日志查看 MON02。无需停止系统 VPN。"
+	switch {
+	case errors.Is(cause, errDesktopBusy):
+		message = "旧版客户端尚未完成退出，安装程序保留了原有文件。请完成客户端内的弹窗或文件传输，再重试更新。系统 VPN 无需停止。"
+	case errors.Is(cause, errDesktopSession):
+		message = "无法确认占用文件的是当前用户的桌面客户端。请检查其他用户会话或单独运行的采集程序。已停止更新，未强制结束任何进程。"
+	}
+	_, err := Dialog(message, windows.MB_ICONWARNING)
 	return errors.Join(ErrExplained, err)
 }
 
-// An existing installation gets an explicit choice, separate from the
-// recovery wizard. A completed new install already includes its desktop.
+func (h desktopHost) maintenance(ctx context.Context, files fs.FS, fresh bool) setupSteps {
+	s := setupSteps{page: desktopStep, eligible: configure, migrated: h.migrated, independent: h.independent}
+	s.installed = fresh || pinDesktop(ctx, h.directory(), files) == nil
+	if !s.installed {
+		_, e := previousDesktop(ctx, h.directory())
+		s.updating = e == nil
+	}
+	return s
+}
+
+func (k Keys) setupClient(ctx context.Context, payload fs.FS, h desktopHost) error {
+	return showProgress(ctx, "正在准备桌面客户端", "正在验证新版文件并核对当前用户。如果旧版正在运行，将请求它正常退出。\r\n\r\n本次操作不停止系统 VPN，不修改登录身份。", func() error {
+		return k.installDesktop(ctx, payload, h)
+	})
+}
+
+// Fresh installs and updates never silently change a machine-wide login
+// preference. Editing the tray is a separate, explicit maintenance action.
 func (k Keys) offerDesktop(ctx context.Context, payload fs.FS, h desktopHost, fresh bool, log func(context.Context) error) (again bool, err error) {
-	if fresh && k.installDesktop(ctx, payload, h) != nil {
-		return false, desktopProblem()
+	files, ok := desktopPayload(payload)
+	if !ok {
+		return false, desktopProblem(errDesktop)
+	}
+	if fresh {
+		if e := k.setupClient(ctx, payload, h); e != nil {
+			return false, desktopProblem(e)
+		}
 	}
 	for ctx.Err() == nil {
-		choice, err := showSteps(ctx, setupSteps{page: desktopStep, eligible: configure, migrated: h.migrated && !fresh, installed: fresh})
+		s := h.maintenance(ctx, files, fresh)
+		choice, err := showSteps(ctx, s)
 		if err != nil {
 			return false, err
 		}
@@ -223,25 +275,38 @@ func (k Keys) offerDesktop(ctx context.Context, payload fs.FS, h desktopHost, fr
 		case "":
 			return false, nil
 		case details:
-			if err := log(ctx); err != nil {
-				return false, err
+			if e := log(ctx); e != nil {
+				return false, e
 			}
 		case resume:
-			return h.migrated && !fresh, nil
-		case configure, desktopOnly:
-			if !fresh && k.installDesktop(ctx, payload, h) != nil {
-				return false, desktopProblem()
+			return h.migrated && !h.independent, nil
+		case traySettings:
+			host, e := k.verifiedHost(ctx, payload)
+			if e != nil || host != h || !s.installed {
+				return false, desktopProblem(errDesktop)
 			}
-			files, ok := desktopPayload(payload)
-			if !ok {
-				return false, desktopProblem()
-			}
-			if e := offerLoginTray(ctx, h, files, !fresh && choice == desktopOnly); e != nil {
+			if e := offerLoginTray(ctx, h, files, true); e != nil {
 				if ctx.Err() != nil {
 					return false, ctx.Err()
 				}
-				if _, warn := Dialog("未能核对登录启动项。请检查 Windows 启动应用和已有的托盘快捷方式，保留原版及备份。仍可用开始菜单打开 Tailnet Observer，系统 VPN 不受影响。", windows.MB_ICONWARNING); warn != nil {
+				if _, warn := Dialog("未能核对登录启动项。请检查 Windows 启动应用与已有的托盘快捷方式。系统 VPN 不受影响。", windows.MB_ICONWARNING); warn != nil {
 					return false, warn
+				}
+			}
+		case checkOwnership:
+			if !s.canReviewConversion() {
+				return false, errDesktop
+			}
+			// The read-only review returns to this page on cancellation.
+			next, e := k.convertInstallation(ctx, payload, h)
+			if e != nil {
+				return false, e
+			}
+			h = next
+		case configure, desktopOnly:
+			if !fresh {
+				if e := k.setupClient(ctx, payload, h); e != nil {
+					return false, desktopProblem(e)
 				}
 			}
 			if choice == desktopOnly {

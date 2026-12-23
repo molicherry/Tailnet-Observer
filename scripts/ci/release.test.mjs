@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { bindRun, plan, preflight, resolveTag } from './release.mjs'
 import { candidate, canonical, hash, products, publicationDocs, version } from './manifest.mjs'
 import { ids, p0 } from './acceptance.mjs'
-import { bytes, context, results, scratch } from './fixtures.mjs'
+import { bytes, context, imageIndex, results, scratch } from './fixtures.mjs'
 
 const beta = 'v0.2.1-beta.7'
 const stable = 'v1.0.1'
@@ -36,6 +36,26 @@ function fixture(t, en = notes, zh = notes) {
     repository: context.repository, trigger: 'workflow_dispatch', ref: 'refs/heads/main', sha: head, ...event })
   return { dir, git, head, check }
 }
+
+test('both annotated tag templates work with the documented Git commands and unprefixed changelog headings', t => {
+  const entries = notes.replaceAll('## [v', '## [')
+  const { dir, git, head, check } = fixture(t, entries, entries)
+  for (const [channel, tag, placeholder] of [['beta', beta, '<vX.Y.Z-beta.N>'], ['stable', stable, '<vX.Y.Z>']]) {
+    const body = readFileSync(new URL('../../docs/release/' + channel + '-tag.txt', import.meta.url), 'utf8')
+      .replaceAll('\r\n', '\n').replace(placeholder, tag).replaceAll(/<[^<>\n]+>/g, '示例').trim()
+    assert.ok(body.startsWith('Tailnet Observer ' + tag + ' · 示例\n\n'))
+    const file = join(dir, 'tag notes.txt')
+    writeFileSync(file, body + '\n')
+    git('tag', '-a', '-F', file, tag, head)
+    const ref = 'refs/tags/' + tag
+    assert.equal(git('cat-file', '-t', ref), 'tag')
+    assert.equal(git('rev-parse', ref + '^{commit}'), head)
+    assert.equal(git('tag', '-l', tag, '--format=%(contents)'), body)
+    const result = check({ channel, tag, ...(channel === 'beta' ? { trigger: 'push', ref } : {}) })
+    assert.equal(result.commit, head)
+    assert.equal(result.date, date)
+  }
+})
 
 test('separate strict stable and beta version syntax', () => {
   assert.deepEqual(version('beta', beta), { beta: true, milestone: true })
@@ -214,6 +234,9 @@ test('resolve and plan recheck the exact run after download without contacting G
   assert.equal(report.tagObject, git('rev-parse', 'refs/tags/' + beta))
   assert.equal(report.release.target_commitish, head)
   assert.equal(report.ci.attempt, 3)
+  assert.equal(report.signedInventory, null)
+  assert.equal(report.releaseNotesMarkdown, null)
+  assert.match(readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8'), /No signed inventory supplied/)
   assert.match(readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8'), /Pre-release/)
 })
 
@@ -231,7 +254,8 @@ test('stable workflow resolves a signed archive on a later main commit, without 
   writeFileSync(receipt, bytes({ ...context, commit: head }))
   writeFileSync(proofs, canonical(Object.fromEntries(ids.map(id => [id, hash('synthetic ' + id)]))))
   for (const name of [...publicationDocs, ...products(stable)]) {
-    writeFileSync(join(payload, name), name === 'RELEASE_PUBLIC_KEY.pem' ? key : 'synthetic ' + name)
+    writeFileSync(join(payload, name), name === 'RELEASE_PUBLIC_KEY.pem' ? key
+      : name === 'IMAGES.json' ? canonical(imageIndex(stable)) : 'synthetic ' + name)
   }
   await candidate('prepare', payload, archive, receipt, stable, proofs)
   const manifest = join(archive, 'RELEASE_MANIFEST.txt')
@@ -262,6 +286,10 @@ test('stable workflow resolves a signed archive on a later main commit, without 
   assert.equal(report.release.target_commitish, head)
   assert.notEqual(report.release.target_commitish, revision)
   assert.equal(report.signedManifestSHA256, hash(readFileSync(manifest)))
+  assert.equal(report.signedInventory.total, 33)
+  assert.match(report.releaseNotesMarkdown, /Observer-Setup-v1\.0\.1-x64\.exe/)
+  assert.ok(readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8').includes(report.releaseNotesMarkdown.trim()))
+  assert.match(readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8'), /20 product files \(Linux 14, Windows 5, Android 1\)/)
   assert.deepEqual(report.pendingP0, [])
   assert.doesNotMatch(raw, /BEGIN PUBLIC KEY|synthetic/)
 })

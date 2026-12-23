@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
-import { ArrowDown, ArrowRight, ArrowUp, ChevronDown, CircleHelp, Laptop, Network, Search, X } from '@lucide/vue'
-import { bytes, moment, moving, pathNames, rate, type Connections } from './links'
+import { ArrowDown, ArrowRight, ArrowUp, ChevronDown, CircleHelp, Clock3, Laptop, Network, Search, X } from '@lucide/vue'
+import { bytes, intervalSummary, moment, moving, pathNames, rate, type Connections, type Traffic } from './links'
 
 const props = defineProps<{ links: Connections; at: string }>()
 const query = ref('')
@@ -49,19 +49,55 @@ async function toggle(key: string, event: MouseEvent) {
   }
 }
 const seconds = computed(() => props.links.seconds ? Math.round(props.links.seconds * 10) / 10 : undefined)
+const total = computed(() => intervalSummary(props.links))
+const peerCount = computed(() => props.links.rows.length + (props.links.more ?? 0))
+const directions = [
+  { key: 'sent', icon: ArrowUp, label: '发送', color: 'up' },
+  { key: 'received', icon: ArrowDown, label: '接收', color: 'down' },
+] as const
+const compact = new Intl.NumberFormat('zh-CN', { notation: 'compact', maximumFractionDigits: 1 })
+const packetCount = (n: number) => n < 10000 ? String(n) : compact.format(n)
+function packetPair(value?: Traffic) {
+  return value ? packetCount(value.sent) + ' / ' + packetCount(value.received) + ' 包' : '—'
+}
+function packetDetail(value?: Traffic) {
+  return value ? '发送 ' + value.sent.toLocaleString('zh-CN') + ' 包，接收 ' + value.received.toLocaleString('zh-CN') + ' 包' : '缺少可比的收发包数'
+}
+function amountDetail(label: string, n?: number) {
+  return n === undefined ? label + '量暂无可比数据' : label + ' ' + n.toLocaleString('zh-CN') + ' B'
+}
 </script>
 
 <template>
   <div class="link-heading">
-    <h3><Network/>对端连接 <span class="total">{{ links.rows.length }}{{ links.more ? '+' : '' }}</span></h3>
+    <div class="scope">
+      <h3><Network/>对端连接 <span class="total">近期 {{ peerCount }}</span></h3>
+      <slot/>
+    </div>
     <div class="period">
-      {{ seconds ? '最近 ' + seconds + ' 秒均速' : links.measured ? '等待第二次采样' : '仅连接状态' }}
+      <Clock3/>{{ seconds ? '最近 ' + seconds + ' 秒' : links.measured ? '等待第二次采样' : '仅连接状态' }}
       <button class="explain" aria-label="连接数据说明" :aria-expanded="guidance" @click="guidance = !guidance"><CircleHelp/></button>
     </div>
   </div>
+  <div class="interval" role="group" aria-label="本机区间收发">
+    <div class="coverage">
+      <strong>本机收发</strong>
+      <span v-if="total">已计入 {{ total.peers }} / {{ peerCount }} 个对端</span>
+      <span v-else>{{ !links.measured ? '计数不可用' : !seconds ? '等待连续计数' : '暂无可比数据' }}</span>
+    </div>
+    <div v-for="dir in directions" :key="dir.key" :class="dir.color" :title="amountDetail(dir.label, total?.bytes?.[dir.key])">
+      <span><component :is="dir.icon"/>{{ dir.label }}</span>
+      <strong>{{ bytes(total?.bytes?.[dir.key]) }}</strong>
+    </div>
+    <div class="pair" :title="packetDetail(total?.packets)">
+      <span>包数 · 发 / 收</span>
+      <strong>{{ packetPair(total?.packets) }}</strong>
+    </div>
+  </div>
   <p v-if="guidance" class="guide">
-    这里展示本机活跃、最近 15 分钟有握手或发送记录、或本次区间有流量的设备。在线由控制服务报告，活跃由本机核心报告。
-    当前路径与区间实际收发路径可能不同。速率来自连续两次可比的核心计数，未核实的数值用横线表示。不会为刷新而主动探测。
+    这里只显示本机活跃、最近 15 分钟有握手或发送记录、或本次区间有流量的设备。其他可见设备和地址请看「网络设备」。在线由控制服务报告，活跃由本机核心报告。
+    发送和接收以本机为准，均速按实际采样时长计算。合计包含筛选前所有具有连续计数的对端，包括超过列表上限的部分。
+    缺少连续计数的不计入，包数不完整时不显示包数合计。横线表示未知。当前路径可能与区间收发路径不同。刷新不会发起探测。
   </p>
   <div class="link-tools">
     <div class="pills" role="group" aria-label="筛选对端">
@@ -74,7 +110,7 @@ const seconds = computed(() => props.links.seconds ? Math.round(props.links.seco
   </div>
   <div class="columns caption" aria-hidden="true">
     <span>设备 / 状态</span><span>当前路径</span><span class="speed up"><ArrowUp/>发送</span><span class="speed down"><ArrowDown/>接收</span>
-    <span class="last">最近握手</span>
+    <span>包数 · 发 / 收</span><span class="last">最近握手</span>
   </div>
   <div v-if="visible.length" class="entries">
     <article v-for="{ row, key, label } in visible" :key="key">
@@ -87,8 +123,15 @@ const seconds = computed(() => props.links.seconds ? Math.round(props.links.seco
           </span>
         </span>
         <span class="route" :class="row.path">{{ row.active ? pathNames[row.path] : '当前未活跃' }}</span>
-        <span class="speed up" :class="{ muted: row.delta === undefined }"><ArrowUp/>{{ rate(row.delta?.sent, links.seconds) }}</span>
-        <span class="speed down" :class="{ muted: row.delta === undefined }"><ArrowDown/>{{ rate(row.delta?.received, links.seconds) }}</span>
+        <span v-for="dir in directions" :key="dir.key" class="volume" :class="dir.color"
+          :title="amountDetail(dir.label, row.delta?.[dir.key])">
+          <span class="speed"><component :is="dir.icon"/><span class="sr-only">{{ dir.label }}</span>{{ bytes(row.delta?.[dir.key]) }}</span>
+          <small>{{ rate(row.delta?.[dir.key], links.seconds) }}</small>
+        </span>
+        <span class="pair" :title="packetDetail(row.packets)">
+          <span class="sr-only">{{ packetDetail(row.packets) }}</span>
+          <span aria-hidden="true">{{ packetPair(row.packets) }}</span>
+        </span>
         <span class="last">{{ moment(at, row.handshake) }}</span>
         <ChevronDown class="expand"/>
       </button>
@@ -124,7 +167,7 @@ const seconds = computed(() => props.links.seconds ? Math.round(props.links.seco
   <p class="empty" v-else-if="query">没有名称匹配的设备。</p>
   <p class="empty" v-else-if="which === 'flow'">{{ seconds ? '本次没有确认发生收发的设备。' : '尚无两次可比采样，无法判断区间流量。' }}</p>
   <p class="empty" v-else-if="which === 'active'">当前列表中没有活跃对端。</p>
-  <p class="empty" v-else>暂无可展示的活跃或近期连接。可以在“网络设备”里查看其他设备。</p>
+  <p class="empty" v-else>本机暂无可核实的近期通信。这里显示活跃、有区间收发或最近 15 分钟内有握手或发送记录的对端。</p>
   <p v-if="links.more" class="limited">另有 {{ links.more }} 条连接未展示，筛选只适用于当前列表。</p>
 </template>
 
@@ -133,8 +176,23 @@ const seconds = computed(() => props.links.seconds ? Math.round(props.links.seco
   display: flex; align-items: center; gap: 7px;
 }
 .link-heading, .link-tools { justify-content: space-between; flex-wrap: wrap; }
+.scope { display: flex; gap: 5px 12px; align-items: center; flex-wrap: wrap; }
 .total { padding: 0 7px; font-size: 12px; border-radius: 6px; background: #edf3f4; color: #435e69; }
 .period { color: var(--muted); font-size: 12px; gap: 4px; }
+.period > svg { width: 13px; height: 13px; }
+.interval {
+  display: grid; grid-template-columns: minmax(136px, 1.3fr) repeat(2, minmax(90px, 1fr)) minmax(142px, 1.3fr);
+  align-items: center; gap: 0; padding: 12px 0; margin-top: 12px; background: #f4f8f9; border-radius: 10px;
+}
+.interval > div { padding: 0 clamp(10px, 2cqi, 22px); }
+.interval > div + div { border-left: 1px solid #dbe6e9; }
+.interval span { display: flex; align-items: center; gap: 3px; color: var(--muted); font-size: 12px; }
+.interval svg { width: 14px; height: 14px; stroke-width: 2.4; }
+.interval strong { line-height: 1.45; font-size: 16px; overflow: visible; white-space: normal; overflow-wrap: anywhere; }
+.interval .coverage strong { font-size: 14px; margin-bottom: 2px; }
+.interval .up strong { color: #225eac; }
+.interval .down strong { color: #067258; }
+.interval .pair strong { font-size: 14px; margin-top: 2px; }
 .explain, .search button { min-height: 25px; width: 25px; padding: 0; border: 0; background: transparent; color: var(--muted); }
 .explain svg, .search svg { width: 15px; height: 15px; }
 .guide { background: #eef6f5; padding: 10px 12px; border-radius: 8px; margin-top: 10px; }
@@ -149,7 +207,7 @@ input { border: 0; min-width: 0; flex: 1; font: inherit; font-size: 13px; color:
 input::placeholder { color: #667a84; }
 .entries { max-height: 358px; overflow-y: auto; scrollbar-width: thin; }
 article { border-top: 1px solid #eaf0f2; }
-.columns { display: grid; grid-template-columns: minmax(120px, 2fr) minmax(92px, 1.12fr) repeat(2, minmax(84px, 1fr)) minmax(75px, 1fr) 15px; align-items: center; column-gap: 10px; }
+.columns { display: grid; grid-template-columns: minmax(140px, 1.9fr) minmax(90px, 1.1fr) repeat(2, minmax(80px, 1fr)) minmax(105px, 1.2fr) minmax(65px, .9fr) 15px; align-items: center; column-gap: 9px; }
 .caption { font-size: 12px; color: var(--muted); padding: 7px 10px; background: #f5f8f9; border-radius: 6px; }
 .link-row { border: 0; text-align: left; width: 100%; font-weight: 500; font-size: 13px; padding: 11px 10px; border-radius: 6px; color: #203d49; }
 .link-row:hover, .link-row[aria-expanded=true] { background: #f2f8f7; color: #203d49; }
@@ -173,8 +231,12 @@ i.live { background: #15a17a; }
 .up svg { color: #276ec7; }
 .down svg { color: #088663; }
 .speed svg { width: 13px; height: 13px; stroke-width: 2.3; }
+.sr-only { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
+.volume { min-width: 0; }
+.volume .speed { font-size: 13px; font-weight: 620; }
+.link-row .pair { font-size: 12px; overflow-wrap: anywhere; }
 .link-row .speed svg { display: none; }
-.last, .muted, .expand { color: var(--muted); font-size: 12px; }
+.last, .expand { color: var(--muted); font-size: 12px; }
 .expand { width: 15px; height: 15px; }
 .link-row[aria-expanded=true] .expand { transform: rotate(180deg); }
 .inspection { font-size: 12px; padding: 14px; background: #f7fafb; border-radius: 0 0 8px 8px; }
@@ -191,21 +253,36 @@ h4 { overflow-wrap: anywhere; margin: 0 0 8px; font-size: 13px; }
 .changes svg { color: var(--muted); width: 14px; height: 14px; }
 .inspection p, .limited { font-size: 12px; }
 .empty { padding: 22px 8px; text-align: center; }
-@container (max-width: 640px) {
-  .columns { grid-template-columns: minmax(130px, 2fr) minmax(84px, 1fr) repeat(2,minmax(70px, 1fr)) 15px; gap: 6px; padding-inline: 5px; }
+@container (max-width: 710px) {
+  .columns { grid-template-columns: minmax(125px, 1.8fr) minmax(82px, 1fr) repeat(2,minmax(72px, 1fr)) minmax(85px, 1.2fr) 15px; gap: 6px; padding-inline: 5px; }
   .device { gap: 7px; }
   .last { display: none; }
   .route { padding-inline: 6px; }
   .facts { grid-template-columns: repeat(2, 1fr); }
 }
-@container (max-width: 478px) {
+@container (max-width: 528px) {
+  .interval { grid-template-columns: repeat(2,minmax(0,1fr)) minmax(95px,1.25fr); padding-top: 8px; }
+  .interval .coverage { grid-column: 1/-1; display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 6px; }
+  .interval > div { padding: 0 7px; }
+  .interval .up { border: none; }
+  .interval strong, .interval .pair strong { font-size: 13px; }
+  .interval span { font-size: 11px; }
   .caption { display: none; }
-  .columns { grid-template-columns: 1fr 1fr 15px; gap: 5px; }
+  .columns { grid-template-columns: 1fr 1fr minmax(48px,1fr) 15px; gap: 7px 4px; }
+  .device { grid-column: 1 / 3; }
+  .link-row .volume { grid-row: 2; }
+  .volume .speed { font-size: 12px; }
   .link-row .speed svg { display: block; }
   .link-row .route { justify-self: end; }
-  .link-row .speed { margin-left: 0; grid-row: 2; }
-  .link-row .expand { grid-column: 3; grid-row: 1; }
+  .link-row .pair { grid-area: 2 / 3 / 3 / 5; text-align: right; }
+  .link-row .pair::before { content: '发 / 收'; display: block; font-size: 11px; color: var(--muted); }
+  .link-row .expand { grid-column: 4; grid-row: 1; }
   .avatar { display: none; }
   .pills button { padding-inline: 10px; }
+  .search { flex: 1 1 140px; min-width: 0; }
+}
+@container (max-width: 330px) {
+  .pills { flex: 1 0 100%; }
+  .pills button { flex: 1; }
 }
 </style>

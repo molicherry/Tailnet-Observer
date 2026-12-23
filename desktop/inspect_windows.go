@@ -16,6 +16,7 @@ import (
 type Desktop struct {
 	setup    bool // Show the optional enrollment step after VPN sign-in.
 	monitor  *desktopMonitor
+	startup  *monitorStartup
 	sharing  atomic.Pointer[driveSession]
 	mu       sync.Mutex
 	ctx      context.Context
@@ -29,6 +30,7 @@ type Desktop struct {
 }
 
 type Overview struct {
+	LocalName   string                      `json:"localName,omitempty"`
 	Tray        bool                        `json:"tray"`
 	Setup       bool                        `json:"setup,omitempty"`
 	Versions    LocalVersions               `json:"versions"`
@@ -57,6 +59,8 @@ type Network struct {
 	Peers   *int   `json:"peers"`
 	Active  *int   `json:"active"`
 	Expired *int   `json:"expired"`
+	Online  *int   `json:"online"`
+	Offline *int   `json:"offline"`
 }
 
 // This public summary never contains device names or identifiers. Only the
@@ -82,7 +86,7 @@ func summarize(st *ipnstate.Status, now time.Time) Network {
 			return v
 		}
 		seen := map[string]bool{}
-		active, expiredCount := 0, 0
+		active, expiredCount, online, offline := 0, 0, 0, 0
 		var paths Paths
 		for _, p := range st.Peer {
 			if p == nil || p.ID == "" || p.ID == st.Self.ID || seen[string(p.ID)] {
@@ -91,7 +95,16 @@ func summarize(st *ipnstate.Status, now time.Time) Network {
 			seen[string(p.ID)] = true
 			if expired(p, now) {
 				expiredCount++
-			} else if p.Active {
+				continue
+			}
+			// Match the native device list. Presence and recent traffic are
+			// independent, including while a peer is going offline.
+			if p.Online {
+				online++
+			} else {
+				offline++
+			}
+			if p.Active {
 				active++
 				switch statuspath.Selected(p.CurAddr, p.PeerRelay) {
 				case protocol.PathTypeDirectIPv4:
@@ -108,6 +121,7 @@ func summarize(st *ipnstate.Status, now time.Time) Network {
 		n := len(seen)
 		v.Paths = &paths
 		v.Peers, v.Active, v.Expired = &n, &active, &expiredCount
+		v.Online, v.Offline = &online, &offline
 	}
 	return v
 }
@@ -120,19 +134,41 @@ func (d *Desktop) start(ctx context.Context) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.ctx, d.cancel = context.WithCancel(ctx)
+	if d.startup != nil && !d.setup && d.monitor != nil && d.actions != nil {
+		d.startup.pending.Store(true)
+		done := make(chan struct{})
+		d.startup.done = done
+		go func(ctx context.Context) {
+			defer close(done)
+			d.resumeOnStart(ctx)
+		}(d.ctx)
+	}
 }
 func (d *Desktop) stop(context.Context) {
 	d.mu.Lock()
 	cancel := d.cancel
+	var startupDone <-chan struct{}
+	if d.startup != nil {
+		startupDone = d.startup.done
+	}
 	d.mu.Unlock()
 	if cancel != nil {
 		cancel()
 	}
 	d.stopSharing()
+	deadline := time.NewTimer(10 * time.Second)
+	defer deadline.Stop()
+	if startupDone != nil {
+		select {
+		case <-startupDone:
+		case <-deadline.C:
+			return
+		}
+	}
 	if d.monitor != nil {
 		select {
 		case <-d.monitor.exited():
-		case <-time.After(10 * time.Second):
+		case <-deadline.C:
 			// The parent process closing will also close the inherited pipe.
 		}
 	}
@@ -169,6 +205,8 @@ func (d *Desktop) Inspect() (Overview, error) {
 	}
 	if out.Controls == nil {
 		d.stopSharing()
+	} else if d.last != nil {
+		out.LocalName = d.last.state.localName
 	}
 	if out.Controls != nil && d.last != nil && d.last.state.links != nil {
 		out.Network = d.last.state.links.network
@@ -183,6 +221,7 @@ func (d *Desktop) Inspect() (Overview, error) {
 		return d.withoutService("local check timed out")
 	}
 	out.Monitor = d.monitorView()
+	d.showStartup(ctx, out.Monitor)
 	if out.Connections != nil {
 		out.Connections.Measuring = d.measuring()
 	}

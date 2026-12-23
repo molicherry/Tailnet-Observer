@@ -11,11 +11,22 @@ Format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### CI and release checks
 
+- Grouped the release draft by use case. Signed inventories drive platform links and optional downloads. An unarchived Beta has no download draft.
+- Added a [Linux multi-platform image workflow](deploy/docker/README.md) for Server, Lite and the two Full components. CI checks amd64 and arm64 locally on the runner without publishing images. DERP Manager remains a GA requirement.
+- Documented the [release procedure](docs/RELEASING.md), the purpose and count of delivery files, and separate annotated tag messages for Beta and stable versions.
 - Added a [CI acceptance report](docs/CI.md) that ties the required jobs, targeted Go tests, dependency scans and acceptance matrix to the tested commit. The job summary shows package coverage separately from field acceptance.
 - Added separate read-only Beta and stable workflows. Beta plans use Pre-release and never request Latest. Stable plans require a clean scan, independent signature and P0 evidence. Neither workflow creates tags, publishes assets or deploys software.
 
 ### Full clients and private dashboard
 
+- Windows Full can [remember a monitoring choice](docs/adr/0066-windows-monitor-startup.md) for each local user, Tailscale profile, receiver and grant. On launch it checks current authorization before collecting passively. Stopping a session leaves the startup choice intact. The installer now recognizes the signed 23b desktop.
+
+- The Windows sidebar shows the verified local Tailscale device name and keeps it out of diagnostic exports. [Windows setup](docs/adr/0065-windows-independent-install.md) can ask a verified older desktop, including 23a, to exit before updating it. A separate maintenance action checks whether a confirmed migration from the official 1.106.6 x64 MSI can switch to independent installation. Live conversion and recovery still need disposable-host testing.
+
+- Windows Full now opens one page per sidebar item. The overview links to recent traffic and device status. Help explains window behavior and diagnostic results. The installer recognizes the complete signed 22e desktop for an in-place desktop update.
+
+- [Windows Full](desktop/README.md) now shows sent and received bytes and packet counts for each recent peer and the local total over the same sampling interval. Filtering keeps the total intact. Missing samples stay visibly unknown.
+- The Connections view links to the full device list when authorized. Its sidebar entry stays visible when the client cannot verify a connection. Local diagnostics remain accessible without exposing stale peer information.
 - The [private overview](docs/adr/0058-overview-and-local-ui.md) combines observations from all collectors and keeps per-collector views available separately. Select a topology node to see its connections, then open details from its card.
 - [Windows Full](docs/adr/0061-windows-connections-and-sharing.md) shows active and recent peers, observed path changes, traffic rates and optional ICMP results. The sidebar collapses and automatic updates preserve focus and expanded rows. The new searchable measurement picker distinguishes cancellation from errors.
 - Windows Full adds personal Taildrop transfers, session-based Taildrive sharing and switching between accounts already signed in by the same Windows user. Switching stops this client's collection and shares. Live cross-device acceptance is still pending.

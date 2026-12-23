@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { echoView, connectionView, rate, bytes } from '../src/links.ts'
+import { echoView, connectionView, intervalSummary, moving, rate, bytes, machineLabel } from '../src/links.ts'
 import { controlView, responseText, summarize } from '../src/model.ts'
 
 function report() {
@@ -17,6 +17,18 @@ function report() {
     ] },
   }
 }
+
+test('local label requires a verified session and a safe short name', () => {
+  const base = { ...report(), localName: 'lab-desktop' }
+  assert.equal(machineLabel(base, true), 'lab-desktop')
+  assert.equal(machineLabel(base, false), '本机')
+  for (const localName of [undefined, null, 5, '', 'host.example.invalid', 'private user', 'host-tskey-example', 'a'.repeat(64)]) {
+    assert.equal(machineLabel({ ...base, localName }, true), '本机')
+  }
+  for (const state of ['NeedsLogin', 'Starting', 'NoState', 'NeedsMachineAuth', 'unknown']) {
+    assert.equal(machineLabel({ ...base, network: { ...base.network, state } }, true), '本机')
+  }
+})
 
 test('only the authenticated view can display labels and current paths with comparable traffic samples', () => {
   const state = report()
@@ -50,6 +62,58 @@ test('only the authenticated view can display labels and current paths with comp
   assert.equal(rate(0, 30), '0 B/s')
   assert.equal(rate(undefined, 30), '—')
   assert.equal(rate(99), '—')
+})
+
+test('local interval uses comparable deltas once, preserves direction and distinguishes silence from gaps', () => {
+  const v = report().connections
+  const first = v.rows[0]
+  first.packets = { sent: 3, received: 0 }
+  const peer = { ...first, slot: 'BBBBBBBBBBBBBBBB', bytes: { sent: 8000, received: 9000 },
+    delta: { sent: 0, received: 444 }, packets: { sent: 0, received: 7 } }
+  v.rows.push(peer, { slot: 'CCCCCCCCCCCCCCCC', name: 'unmeasured' })
+  assert.deepEqual(intervalSummary(v), { peers: 2, bytes: { sent: 200, received: 444 }, packets: { sent: 3, received: 7 } })
+  delete peer.packets
+  assert.deepEqual(intervalSummary(v), { peers: 2, bytes: { sent: 200, received: 444 }, packets: undefined })
+  const idle = { ...first, delta: { sent: 0, received: 0 }, packets: { sent: 0, received: 0 } }
+  v.rows = [idle]
+  assert.equal(moving(idle), false)
+  assert.deepEqual(intervalSummary(v), { peers: 1, bytes: idle.delta, packets: idle.packets })
+  idle.packets.sent++
+  assert.equal(moving(idle), true)
+  assert.equal(intervalSummary({ ...v, seconds: undefined }), undefined)
+  assert.equal(intervalSummary({ ...v, measured: false }), undefined)
+  assert.equal(intervalSummary({ ...v, rows: [{ bytes: first.bytes }] }), undefined)
+})
+
+test('local interval accounts for non-displayed peers without unsafe totals or fake coverage', () => {
+  const state = report()
+  const v = state.connections
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'
+  const first = v.rows[0]
+  v.rows = Array.from({ length: 128 }, (_, i) => ({
+    ...first, active: false, path: 'unknown', packets: { sent: 2, received: 0 },
+    slot: 'Q'.repeat(14) + alphabet[i >> 5] + alphabet[i % 32],
+  }))
+  state.network.peers = 132
+  v.more = 3
+  assert.equal(intervalSummary(v), undefined)
+  v.unlisted = { peers: 2, bytes: { sent: 40, received: 3 }, packets: { sent: 1, received: 3 } }
+  assert.deepEqual(intervalSummary(connectionView(state, true)), {
+    peers: 130, bytes: { sent: 25640, received: 3 }, packets: { sent: 257, received: 3 },
+  })
+  for (const bad of [null, { peers: -1 }, { peers: 4 }, { peers: 1.1 }, { peers: 0, bytes: first.bytes },
+    { peers: 1, packets: { sent: -1, received: 2 } }, { peers: 2, bytes: { sent: Number.MAX_SAFE_INTEGER + 1, received: 3 } }]) {
+    assert.equal(connectionView({ ...state, connections: { ...v, unlisted: bad } }, true), undefined)
+  }
+  v.unlisted.bytes.sent = Number.MAX_SAFE_INTEGER
+  const overflow = intervalSummary(v)
+  assert.equal(overflow.bytes, undefined)
+  assert.equal(overflow.packets.sent, 257)
+  delete v.unlisted.packets
+  assert.equal(intervalSummary(v).packets, undefined)
+  v.unlisted = { peers: 0 }
+  assert.equal(intervalSummary(v).peers, 128)
+  assert.equal(intervalSummary(v).bytes.sent, 25600)
 })
 
 test('tool actions are a closed set, disabled on partial or inconsistent capabilities', () => {

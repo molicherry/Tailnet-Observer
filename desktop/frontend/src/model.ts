@@ -1,10 +1,11 @@
 export interface Report {
   at: string
+  localName?: string
   setup?: boolean
   tray?: boolean
   controls?: Controls
   connections?: import('./links').Connections
-  monitor?: { state: string; registration: string; receipt?: string; samples?: import('./links').EchoSample[]; action?: MonitorAction; revision?: string; configure?: boolean; compare?: boolean; retrying?: boolean; canProbe?: boolean; probing?: boolean; canPassive?: boolean; probeExcluded?: boolean }
+  monitor?: { state: string; registration: string; receipt?: string; samples?: import('./links').EchoSample[]; action?: MonitorAction; revision?: string; configure?: boolean; compare?: boolean; retrying?: boolean; canProbe?: boolean; probing?: boolean; canPassive?: boolean; probeExcluded?: boolean; startup?: string }
   platform: {
     windows_build: number
     native_arch: string
@@ -18,6 +19,7 @@ export interface Report {
   versions?: { desktop: string; base: string; core: string; kind: string }
   network: {
     state: string; peers: number | null; active: number | null; expired: number | null
+    online?: number | null; offline?: number | null
     paths?: { direct4: number; direct6: number; peerRelay: number; unknown: number; derp?: number }
   }
 }
@@ -106,6 +108,8 @@ export function summarize(data?: Report) {
   const known = (count?: number | null): count is number => count != null && Number.isSafeInteger(count) && count >= 0
   const counts = n && connected && known(n.peers) && known(n.expired) && known(n.active) &&
     n.expired + n.active <= n.peers ? [n.peers, n.active, n.expired] : [null, null, null]
+  const presence = n && known(n.online) && known(n.offline) && known(n.expired) &&
+    n.online + n.offline + n.expired === counts[0] ? [n.online, n.offline, n.expired] : null
   const p = n?.paths
   const categories = p && [p.direct4, p.direct6, p.peerRelay, p.unknown, ...(p.derp === undefined ? [] : [p.derp])]
   const paths = categories && categories.every(known) &&
@@ -123,7 +127,7 @@ export function summarize(data?: Report) {
     : local?.state === 'missing' ? '本机未找到 Tailscale 服务。检查程序不会自动安装。'
     : connected ? '本机服务已连接。采集授权和上报状态需单独核对。'
     : '未获得当前的连接证据。请核对系统服务和本机登录状态。'
-  return { ...versionSummary(data), network, connected, detail, counts, paths, existing, signed, placement, system,
+  return { ...versionSummary(data), network, connected, detail, counts, presence, paths, existing, signed, placement, system,
     native: arch(platform?.native_arch), process: arch(platform?.binary_arch),
     service: label(services, local?.state), digest: label(hashes, digest),
     signature: label(signatures, platform?.wintun_signature),
@@ -220,7 +224,7 @@ const monitoring: Record<string, [string, string]> = {
 const registrations: Record<string, string> = {
   unknown: '未核验', pending: '等待批准', approved: '已确认', rejected: '已拒绝',
 }
-export type MonitorAction = 'monitor-start' | 'monitor-stop' | 'monitor-configure' | 'monitor-compare' | 'monitor-probe' | 'monitor-passive'
+export type MonitorAction = 'monitor-start' | 'monitor-stop' | 'monitor-configure' | 'monitor-compare' | 'monitor-probe' | 'monitor-passive' | 'monitor-startup-on' | 'monitor-startup-off'
 
 export function monitorView(data?: Report) {
   if (!data) return
@@ -254,7 +258,13 @@ export function monitorView(data?: Report) {
     /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z$/.test(m.receipt) && Date.parse(m.receipt) <= Date.parse(data.at)
     ? new Date(m.receipt).toLocaleString('zh-CN', { hour12: false }) : ''
   const ready = approval && stopping && !detached && m.state !== 'paused' && controlView(data)?.revision === m.revision
+  const startup = ((starting && m.registration === 'unknown' && m.state !== 'expired') || ready) &&
+    data.network.state === 'Running' && controlView(data)?.revision === m.revision &&
+    (m.startup === 'ask' || m.startup === 'on' || m.startup === 'off' || m.startup === 'checking' || m.startup === 'unavailable' ||
+      (m.startup === 'setup' && starting && m.configure === true && m.state === 'stopped'))
+    ? m.startup : undefined
   return { status, info, registration, receipt, approved: ready && m.state === 'running', waiting: pending && !detached, action: m.action, revision: m.revision,
+    startup,
     probing: ready && m.probing === true,
     excluded: ready && m.probeExcluded === true && !m.probing,
     canProbe: ready && m.canProbe === true && !m.probing && !m.canPassive,
@@ -302,6 +312,11 @@ const responses: Record<string, string> = {
   'unsafe-path': '无法安全打开文件或目录。请选择普通本地文件或目录。',
   'stopped-check': '原采集已停止。状态有变化，请核实当前连接后重新启动采集。',
   compared: '请以接收端的实际审批结果为准。',
+  'startup-starting': '已开启随客户端启动，正在核对当前授权。',
+  'startup-on': '已开启随客户端启动，下次自动恢复被动采集。',
+  'startup-off': '已记住手动启动。本次任务保持不变。',
+  'startup-next': '已保存选择。本次未启动，请核对连接后手动启动。',
+  'startup-unconfirmed': '未能确认启动设置，请刷新后核对。当前任务保持不变。',
   monitoring: '已发起监控检查，请查看下方私网授权和收发情况。',
   stopping: '已请求停止本次采集。系统 VPN 不受此操作影响。',
   browser: '已请求打开 Tailscale 官方页面。请在浏览器中授权，然后刷新状态。',

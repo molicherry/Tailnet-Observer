@@ -29,6 +29,7 @@ type ConnectionView struct {
 	Measured  bool            `json:"measured"`
 	Seconds   float64         `json:"seconds,omitempty"`
 	More      int             `json:"more,omitempty"`
+	Unlisted  *LinkSubtotal   `json:"unlisted,omitempty"`
 }
 
 // The selection belongs to one active collector and must resolve to a
@@ -81,6 +82,45 @@ type LinkBytes struct {
 	Sent     uint64 `json:"sent"`
 	Received uint64 `json:"received"`
 }
+
+// The UI can sum the displayed rows. Beyond the display limit, pass only
+// comparable deltas and their coverage, never another list of peer identities.
+type LinkSubtotal struct {
+	Peers   int          `json:"peers"`
+	Bytes   *LinkBytes   `json:"bytes,omitempty"`
+	Packets *LinkPackets `json:"packets,omitempty"`
+}
+
+func unlistedTraffic(rows []observedLink) *LinkSubtotal {
+	var total LinkSubtotal
+	var bytes LinkBytes
+	var packets LinkPackets
+	complete := true
+	for _, peer := range rows {
+		r := peer.row
+		if r.Delta == nil {
+			continue
+		}
+		// At most MaxCorePeers (512) safe integer pairs fit into uint64.
+		total.Peers++
+		bytes.Sent += r.Delta.Sent
+		bytes.Received += r.Delta.Received
+		if r.Packets == nil {
+			complete = false
+			continue
+		}
+		packets.Sent += r.Packets.Sent
+		packets.Received += r.Packets.Received
+	}
+	if total.Peers > 0 && bytes.Sent <= maxLinkValue && bytes.Received <= maxLinkValue {
+		total.Bytes = &bytes
+	}
+	if total.Peers > 0 && complete && packets.Sent <= maxLinkValue && packets.Received <= maxLinkValue {
+		total.Packets = &packets
+	}
+	return &total
+}
+
 type TransportBytes struct {
 	Path  protocol.PathType `json:"path"`
 	Bytes LinkBytes         `json:"bytes"`
@@ -273,7 +313,7 @@ func adjustPath(p *Paths, t protocol.PathType, n int) {
 }
 
 func moving(row ConnectionRow) bool {
-	return row.Delta != nil && *row.Delta != (LinkBytes{})
+	return row.Delta != nil && (*row.Delta != (LinkBytes{}) || row.Packets != nil && *row.Packets != (LinkPackets{}))
 }
 func lastActivity(r ConnectionRow) time.Time {
 	var at time.Time
@@ -348,6 +388,9 @@ func linkView(s controlState, prev *linkBaseline) (*ConnectionView, *linkBaselin
 	const limit = 128
 	if len(rows) > limit {
 		v.More = len(rows) - limit
+		if prior != nil {
+			v.Unlisted = unlistedTraffic(rows[limit:])
+		}
 		rows = rows[:limit]
 	}
 	for _, peer := range rows {

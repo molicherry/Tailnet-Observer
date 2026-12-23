@@ -3,8 +3,9 @@
 依据 [PRD v1.4](../PRD.md) 第 11.3、11.4、13、14、15.3 节，T27、T40、T41、T55–T57、AT01–AT35、A05。
 设计见 [ADR-0062](adr/0062-ci-release-acceptance.md)，测试条件见[测试规范](TESTING.md)，版本规则见[发布规范](VERSIONING.md)。
 
-**目前只生成验收回执和发布计划。** 工作流没有发布写权限，不会创建标签、Release、镜像或部署。
+**对外输出为验收回执和发布计划。** 主干和 PR 的 Linux 任务在运行器内构建并复核本地 OCI 镜像。工作流没有发布写权限，不创建标签或 Release，不登录镜像仓库、推送镜像或部署。
 CI 不持有发布私钥、Android 发布证书、服务器或 Tailnet 凭据。开发构建不作为客户安装包交付。
+准备发版时见[版本数量、平台分工与附注标签示例](RELEASING.md)。两条入口共用一份产品清单，预检不会组装产品文件。
 
 ## 三个入口
 
@@ -16,6 +17,8 @@ CI 不持有发布私钥、Android 发布证书、服务器或 Tailnet 凭据。
 
 两个版本入口分别生成 `beta-plan-<run>-<attempt>` 或 `stable-plan-<run>-<attempt>`，保留 14 天。
 其中 `release-plan.json` 明确标记 `mode: "ci-only"`、`publishes: false` 和 `payloadBytesCheckedInCI: false`。
+`signedInventory` 只统计通过验签的清单条目，`products` 为三个平台的产品文件之和，`total` 另含合规文件、源码归档和镜像索引。无归档的 Beta 为 `null`，工作流摘要也会提示数量未知。
+`releaseNotesMarkdown` 保存按相同清单生成的[发布页草稿](RELEASING.md#如何检查发布页)。无归档的 Beta 为 `null`。候选链接尚需实际交付与回读核验。
 `make_latest` 只是计划参数。`0.x` 仍是里程碑版本，不能宣称达到 v1.0 GA。Alpha、RC 和带构建后缀的版本暂不走这两个入口。
 
 ## 怎样读一次 CI 结果
@@ -24,13 +27,16 @@ CI 不持有发布私钥、Android 发布证书、服务器或 Tailnet 凭据。
 |---|---|
 | `go-scaffold` | Go 格式、模块完整性、静态检查、普通与竞态测试、架构守卫、编译和语句覆盖率。单独运行 G08 的 SQLite 并发读写、在线备份、保留清理和磁盘预算 |
 | `private-dashboard` | Web 锁定依赖、单测、构建、隔离浏览器、私网服务有无嵌入资源两种构建、资源与软件物料清单（SBOM）回读 |
-| `linux-full` | 固定上游补丁、开发包、SBOM、断网容器对照、迁移故障恢复、包摘要与部署示例 |
+| `linux-full` | 固定上游补丁、amd64 开发包、断网容器对照、迁移故障恢复、包摘要与部署示例。另核对[双架构程序、SBOM、四个本地 OCI 索引和 Compose 配置](../deploy/docker/README.md) |
 | `embedded` | Mihomo 和 FlClash 补丁与适配器、三种目标产物、SBOM、断网容器里的入站重载与首连。未验证实机 Android 生命周期 |
 | `windows-full` | 原生安装条件与受限 MSI 会话、模拟迁移与恢复、采集短测、GUI 和客户端接口、x64 与 ARM64 开发包及 SBOM。未对现网执行安装 |
 | `docs-check` | PRD 稳定编号、文档链接、格式、公开文档双语互链 |
 | `supply-chain` | 工作流静态检查、CI 与发布规则测试、Go 根模块源码与两份 npm 锁文件扫描 |
 
 [指定测试检查](../scripts/ci/go-test.mjs)核对 Go 实际通过的测试名和包结果。缺项、跳过必需测试或空匹配都失败。
+Windows 作业会将只读预览作为资源加载，检查安装向导、诊断窗口、旧桌面正常退出和独立转换保护。
+在受限 Windows Installer 会话核对维护条件和安装表，使用模拟事务核对中断恢复。桌面测试覆盖共享管道在连接过程中关闭。
+[独立安装](adr/0065-windows-independent-install.md)的真实切换、重启、驱动和回滚仍需可恢复的专用系统验收。
 Web 检查分别核对主面板和偏好设置两组用例。历史数据准备和 Playwright 执行分别计时，
 整个 Go 测试仍受 210 秒限制，限流恢复必须真实等待服务端返回的 60 秒。
 [覆盖率摘要](../scripts/ci/coverage.mjs)按语句数统计并展示测试规范第 5.3 节的建议值。低于建议值单列提醒。
@@ -54,6 +60,9 @@ Go 按组内不同的公告编号计数，npm 按各锁文件的审计总数计�
 `Require branches to be up to date before merging`、`Restrict deletions` 和 `Block force pushes`。
 把 **`CI acceptance`** 选为必需检查，来源选 GitHub Actions。保持绕过列表为空，保存时选择 `Active`。
 个人独立维护时可先设置为 0 人批准，另有审阅者时再要求至少 1 人批准。
+
+沿用经典保护规则的仓库可在 `Settings → Branches` 编辑 `main`，同样选择 `CI acceptance`。
+只选 `Dependencies and release policy` 会漏掉其他六项检查。要将要求同时应用于管理员，勾选 `Do not allow bypassing the above settings`。
 
 目标为 `main` 的 PR 创建、重开或更新时，检查页应出现七项前置任务和汇总任务。
 汇总必须对应当前合并测试提交，旧提交、手动执行和发版预检的结果不能代替它。
@@ -92,6 +101,7 @@ Beta 未完成项填写 `null`。正式版只有 AT19 可填 `null`，AT34 仍�
 和至少一项实际产品。公钥用标准 SPKI PEM、LF 换行。产品命名见[发布模板](../.github/release-template.md)。
 包含 Mihomo 或 FlClash 就必须提供 `gpl-source-<tag>.tar.gz` 和对应的构建脚本。
 正式 v1 及以上还要齐备平台矩阵、Windows EXE 或 MSI、Android APK、镜像摘要清单 `IMAGES.json`。
+在实际交付目录执行 `prepare` 和 `verify` 时，按 [ADR-0063](adr/0063-container-platforms.md) 检查索引格式、同版标签、双平台摘要和 Full 组件配对。正式 v1 及以上缺少 DERP Manager 时阻止交付。只读发布工作流只看到清单内的文件名、长度和摘要，无法替代实际文件检查。
 程序检查名称、尺寸、摘要与签名。许可证、SBOM 内容、镜像溯源、GPL 源码完备性、驱动和 APK 的平台签名由负责人另审。
 
 以下命令只读候选目录。示例版本用于说明参数，不代表已存在发行版。使用 Node.js 24，在仓库根目录执行。

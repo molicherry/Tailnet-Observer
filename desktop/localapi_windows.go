@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"regexp"
 	"slices"
 	"strings"
@@ -165,6 +166,12 @@ func (lc localCore) snapshot(ctx context.Context, sid string, now time.Time) (co
 		return s, errControl
 	}
 	s = controlState{profile: ref.ID, node: ref.NodeID, state: n.State, prefs: settings(prefs), user: ref.LocalUserID}
+	// Use the same machine label as the device list, from the verified
+	// active account only. Never substitute a login name, OS user or ID.
+	if st.HaveNodeKey && st.Self != nil && st.Self.ID != "" && ref.ID != "" &&
+		(n.State == "Running" || n.State == "Stopped" || n.State == "expired") {
+		s.localName = localMachineLabel(st.Self)
+	}
 	if n.State == "Running" && n.Peers != nil {
 		if st.Self.UserID != 0 && (st.Self.Tags == nil || st.Self.Tags.Len() == 0) && !st.Self.ShareeNode && st.Self.AltSharerUserID == 0 {
 			s.owner = st.Self.UserID
@@ -180,6 +187,22 @@ func (lc localCore) snapshot(ctx context.Context, sid string, now time.Time) (co
 // Use a single, unambiguous device label in a native Windows menu. Full
 // DNS names, IDs and address lists never leave the native process.
 var deviceLabel = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$`)
+
+func localMachineLabel(self *ipnstate.PeerStatus) string {
+	if self == nil || self.ID == "" {
+		return ""
+	}
+	if self.DNSName != "" {
+		if _, e := netip.ParseAddr(strings.TrimSuffix(self.DNSName, ".")); e == nil {
+			return ""
+		}
+	}
+	name := safeDisplayName(self)
+	if strings.EqualFold(name, string(self.ID)) {
+		return ""
+	}
+	return name
+}
 
 func exitOptions(st *ipnstate.Status, now time.Time) []exitChoice {
 	return nativeOptions(st, now, true)

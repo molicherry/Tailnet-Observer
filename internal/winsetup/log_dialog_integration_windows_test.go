@@ -71,6 +71,7 @@ func TestDiagnosticResource(t *testing.T) {
 		t.Run(which, func(t *testing.T) {
 			runtime.LockOSThread()
 			defer runtime.UnlockOSThread()
+			defer activateDialogTheme(t)()
 			ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
 			defer cancel()
 			var calls atomic.Int32
@@ -135,6 +136,7 @@ func TestDiagnosticResource(t *testing.T) {
 					if !wait() || !enabled(hwnd, logCopyID) || !enabled(hwnd, logRefreshID) || read(hwnd, logBodyID) != snapshot.text || !strings.Contains(read(hwnd, logTitleID), "VER02") {
 						return result
 					}
+					renderPage(t, hwnd, "diagnostics")
 					if !checkCopySelection(hwnd, snapshot.text) {
 						return result
 					}

@@ -20,6 +20,7 @@ import (
 type diagnosticLog struct {
 	revised      bool // exact additional stock revision, never a service authorization
 	cleanFull    bool // current inspection matched the signed clean host
+	ownedFull    bool // verified conversion, not just the existence of an MSI entry
 	lines        []string
 	issues       []string
 	first        error
@@ -68,7 +69,7 @@ func (r diagnosticLog) view(start time.Time) diagnosticView {
 		lines = append(lines, "本次需关注的项目　"+strings.Join(r.issues, "、"))
 	}
 	lines = append(lines, r.lines...)
-	lines = append(lines, "", "请保留原版、已有组件和备份。日志不含账号、节点标识、网络地址或原始配置。")
+	lines = append(lines, "", "请保留现有程序、恢复记录和备份。日志不含账号、节点标识、网络地址或原始配置。")
 	return diagnosticView{headline: summary, text: strings.Join(lines, "\r\n")}
 }
 
@@ -187,13 +188,17 @@ func (r *diagnosticLog) machine(i inspection, version uint32, elevated bool) {
 	r.note("SYS01", fmt.Sprintf("%s · 系统构建 %d", system, version))
 	r.condition("SYS02", elevated, "当前窗口具有管理员权限。", "请关闭后以管理员身份打开，保留文件原有权限。")
 	action, why := i.decision()
-	if r.cleanFull && cleanDesktopCandidate(i) {
+	if r.ownedFull && i.convertedCandidate() {
+		r.good("PLAN", "已核对独立安装的 Full、服务和驱动。可以更新桌面或配置监控。")
+		r.good("OWN", "Observer 已接管安装。原版已移除，旧迁移记录仅供核对。")
+		action = configure
+	} else if r.cleanFull && cleanDesktopCandidate(i) {
 		r.good("PLAN", "已核对全新安装的 Full 和驱动，可选择“配置监控”。")
 		action = configure
 	}
 	switch action {
 	case configure:
-		// No original or migration preflight applies to this clean host.
+		// No original or migration preflight applies to an independent host.
 	case clean:
 		r.note("PLAN", "未发现原版或已有迁移，适用全新安装条件检查。")
 	case preserve:
@@ -216,6 +221,8 @@ func (r *diagnosticLog) machine(i inspection, version uint32, elevated bool) {
 		r.note("SVC01", "未检测到 Tailscale 服务。")
 	case i.stock.Service == "running" && i.stock.Layout == "standard" && i.stock.RunningImage == "path_matched":
 		r.good("SVC01", "原版服务正在运行，进程路径已核对。")
+	case i.stock.Service == "running" && i.stock.Layout == "other" && action == configure:
+		r.good("SVC01", "Observer Full 服务正在运行，进程路径已核对。")
 	case i.stock.Service == "running" && i.stock.Layout == "other":
 		r.note("SVC01", "服务正在运行，配置与原版不同。")
 	case i.stock.Service == "stopped":
@@ -245,6 +252,21 @@ func (r *diagnosticLog) machine(i inspection, version uint32, elevated bool) {
 			r.note("VER01", "无法取得可信的原版文件版本。")
 		}
 		r.condition("FILE01", i.stock.Signature == "verified_cached", "原版缓存签名核验通过。", "未能通过本机缓存核对原版签名。")
+	}
+}
+
+func (r *diagnosticLog) recordPhase(i inspection, phase string) {
+	switch {
+	case phase == "":
+		r.fail("REC03", "未能确认记录阶段。不要重复执行切换或恢复。", errPair)
+	case r.ownedFull && i.convertedCandidate() && phase == phases["committed"]:
+		r.note("REC03", "已确认保留 Full。独立安装不再提供原版恢复。")
+	case i.transferInProgress || i.ownership != productMissing || i.originalUnavailable:
+		r.fail("REC03", "当前安装归属与恢复记录尚未核对一致。请使用独立控制台检查，勿重复转换或恢复。", errOwnership)
+	case phase == phases["console-required"] || phase == phases["recovering"]:
+		r.fail("REC03", phase, errPair)
+	default:
+		r.note("REC03", phase)
 	}
 }
 
@@ -278,7 +300,11 @@ func (r *diagnosticLog) recovery(ctx context.Context, k Keys, p windowsfull.Tria
 	} else {
 		switch p.RecoveryActivity(ctx) {
 		case "running":
-			r.note("GUARD", "恢复服务正在运行，正式迁移还需单独校验配置和心跳。")
+			if r.ownedFull && i.convertedCandidate() {
+				r.note("GUARD", "恢复服务正在运行，历史记录和备份已保留。")
+			} else {
+				r.note("GUARD", "恢复服务正在运行，正式迁移还需单独校验配置和心跳。")
+			}
 		case "stopped":
 			r.note("GUARD", "恢复服务已停止。")
 		default:
@@ -312,14 +338,7 @@ func (r *diagnosticLog) recovery(ctx context.Context, k Keys, p windowsfull.Tria
 		r.good("KIT01", "本批恢复程序已验签。")
 	}
 	if i.evidence == journalPresent {
-		phase := recordedPhase(ctx, p)
-		if phase == "" {
-			r.fail("REC03", "未能确认记录阶段。不要重复执行切换或恢复。", errPair)
-		} else if phase == phases["console-required"] || phase == phases["recovering"] {
-			r.fail("REC03", phase, errPair)
-		} else {
-			r.note("REC03", phase)
-		}
+		r.recordPhase(i, recordedPhase(ctx, p))
 	}
 	match := k.matchFull(ctx, &lock, p, payload, previous)
 	r.condition("KIT02", match, "Full 签名、驱动和配套版本核验通过。", "Full 文件或签名不匹配。请保留现有文件和备份。")
@@ -347,6 +366,7 @@ func (k Keys) collect(parent context.Context, payload fs.FS, trace attemptTrace)
 		host, verifyErr := k.verifiedHost(ctx, payload)
 		desktop, eligibleDesktop = host, verifyErr == nil && host.paths == p
 		r.cleanFull = eligibleDesktop && !desktop.migrated
+		r.ownedFull = eligibleDesktop && desktop.migrated && desktop.independent
 	}
 	r.machine(i, windows.RtlGetVersion().BuildNumber, isAdmin)
 	if isAdmin && i.stock.Layout == "other" && i.stock.Service == "running" && p.RunningFull(ctx) {
@@ -369,7 +389,7 @@ func (k Keys) collect(parent context.Context, payload fs.FS, trace attemptTrace)
 		} else if pinDesktop(ctx, desktop.directory(), files) == nil {
 			r.good("MON02", "桌面组件与本次安装包一致。")
 		} else if revision, err := previousDesktop(ctx, desktop.directory()); err == nil {
-			r.note("MON02", "已核实 "+revision+" 桌面组件。请从托盘退出旧版 Observer，再选择“打开客户端”。将另行核对备份位置和文件占用情况，VPN 保持运行。")
+			r.note("MON02", "已核实 "+revision+" 桌面组件。选择“更新并打开”后，会请求当前用户的旧版正常退出，备份并启动新版。请先完成交互操作，系统 VPN 将保持运行。")
 		} else {
 			r.fail("MON02", "无法核对现有桌面组件。保留原有文件，不覆盖或重复迁移。", errLiveCheck)
 		}

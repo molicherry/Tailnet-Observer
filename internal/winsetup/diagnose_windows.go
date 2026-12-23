@@ -88,8 +88,8 @@ func (log *diagnosticLog) checkPreserve(parent context.Context, p windowsfull.Tr
 	return errors.Join(log.first, ctx.Err())
 }
 
-// Only these phase names may cross the operator/launcher boundary. The run
-// identifier and follow-up commands are deliberately discarded.
+// Only these phase names may reach diagnostics. The optional conversion
+// check uses the fixed run ID in memory to match backup names, never logs it.
 var phases = map[string]string{
 	"switching":               "切换中，请保留恢复服务并在独立控制台复核。",
 	"awaiting-login":          "等待登录。请使用与本次迁移配套的恢复程序。",
@@ -102,14 +102,20 @@ var phases = map[string]string{
 	"restored":                "记录显示已恢复原版。请再次核对原版连接和业务。",
 }
 
-var statusLine = regexp.MustCompile(`^Run [0-9a-f]{32}  phase=([a-z-]{1,32})  original=[0-9]+\.[0-9]+\.[0-9]+  automatic=(true|false)\r?$`)
+var statusLine = regexp.MustCompile(`^Run ([0-9a-f]{32})  phase=([a-z-]{1,32})  original=([0-9]+\.[0-9]+\.[0-9]+)  automatic=(true|false)\r?$`)
+
+type recordedRun struct{ id, phase, version string }
+
+func parseRecordedRun(data []byte) recordedRun {
+	line, _, _ := bytes.Cut(data, []byte{'\n'})
+	if m := statusLine.FindSubmatch(line); m != nil && phases[string(m[2])] != "" {
+		return recordedRun{string(m[1]), string(m[2]), string(m[3])}
+	}
+	return recordedRun{}
+}
 
 func phaseFromStatus(data []byte) string {
-	line, _, _ := bytes.Cut(data, []byte{'\n'})
-	if m := statusLine.FindSubmatch(line); m != nil {
-		return phases[string(m[1])]
-	}
-	return ""
+	return phases[parseRecordedRun(data).phase]
 }
 
 type statusBuffer struct {
@@ -129,9 +135,13 @@ func (w *statusBuffer) Write(p []byte) (int, error) {
 // Called only with a verified and pinned recovery operator and a recorded
 // transaction. Do not use the status command to initialize a new writer lock.
 func recordedPhase(ctx context.Context, p windowsfull.TrialPaths) string {
+	return phases[readRecordedRun(ctx, p).phase]
+}
+
+func readRecordedRun(ctx context.Context, p windowsfull.TrialPaths) recordedRun {
 	lock := windowsfull.TrialLocation(ctx, filepath.Join(p.Private, "writer.lock"), false)
 	if lock != "empty" && lock != "present" {
-		return ""
+		return recordedRun{}
 	}
 	child := exec.CommandContext(ctx, p.Recovery, "windows", "status")
 	child.Dir = filepath.Dir(p.Recovery)
@@ -140,9 +150,9 @@ func recordedPhase(ctx context.Context, p windowsfull.TrialPaths) string {
 	defer clear(output.b[:])
 	child.Stdout = &output
 	if child.Run() != nil || ctx.Err() != nil {
-		return ""
+		return recordedRun{}
 	}
-	return phaseFromStatus(output.b[:output.n])
+	return parseRecordedRun(output.b[:output.n])
 }
 
 var backupName = regexp.MustCompile(`^[0-9a-f]{32}(-before\.bin|-stopped\.bin|\.handoff|\.closed)$`)

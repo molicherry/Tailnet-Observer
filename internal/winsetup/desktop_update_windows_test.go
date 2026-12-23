@@ -13,7 +13,8 @@ import (
 )
 
 func TestDesktopExchangeRetainsOldRelease(t *testing.T) {
-	for _, revision := range []string{"21h", "22b", "22d"} {
+	revisions := []string{"21h", "22b", "22d", "22e", "23a", "23b"}
+	for i, revision := range revisions {
 		for _, state := range []string{"success", "existing", "wrong-old", "after-archive", "after-publish", "cancel", "hijack"} {
 			t.Run(revision+"/"+state, func(t *testing.T) {
 				ctx, cancel := context.WithCancel(t.Context())
@@ -33,11 +34,8 @@ func TestDesktopExchangeRetainsOldRelease(t *testing.T) {
 				}
 				create(live, "old")
 				create(src, "new")
-				if revision == "22b" || revision == "22d" {
-					create(live+".previous-21h", "older")
-				}
-				if revision == "22d" {
-					create(live+".previous-22b", "prior")
+				for _, prior := range revisions[:i] {
+					create(live+".previous-"+prior, "prior-"+prior)
 				}
 				if state == "existing" {
 					create(old, "unrelated")
@@ -80,11 +78,8 @@ func TestDesktopExchangeRetainsOldRelease(t *testing.T) {
 						t.Fatalf("unexpected content %s, %v", filepath.Base(path), e)
 					}
 				}
-				if revision == "22b" || revision == "22d" {
-					expect(live+".previous-21h", "older")
-				}
-				if revision == "22d" {
-					expect(live+".previous-22b", "prior")
+				for _, prior := range revisions[:i] {
+					expect(live+".previous-"+prior, "prior-"+prior)
 				}
 				switch state {
 				case "hijack":

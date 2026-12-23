@@ -4,7 +4,8 @@ import { execFileSync } from 'node:child_process'
 import { appendFileSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { p0, verifyReceipt } from './acceptance.mjs'
-import { canonical, hash, readEvidence, requireThat, sums, verifyManifest, version } from './manifest.mjs'
+import { releasePage } from './release-page.mjs'
+import { canonical, hash, publicationDocs, readEvidence, requireThat, sums, verifyManifest, version } from './manifest.mjs'
 
 function command(cwd, program, args) {
   return execFileSync(program, args, { cwd, encoding: 'utf8', windowsHide: true,
@@ -63,6 +64,22 @@ function trustedRun(target, getRuns) {
   return bindRun(target, response.workflow_runs?.[0])
 }
 
+// Count only files declared by a verified manifest. A Beta preview without
+// evidence has no known inventory, even if we know the full GA target matrix.
+function signedInventory(files) {
+  const counts = { linux: 0, windows: 0, android: 0, documents: 0, sources: 0, imageIndexes: 0 }
+  for (const { name } of files) {
+    if (publicationDocs.includes(name)) counts.documents++
+    else if (name === 'IMAGES.json') counts.imageIndexes++
+    else if (name.startsWith('gpl-source-')) counts.sources++
+    else if (name.includes('_linux_')) counts.linux++
+    else if (name.includes('_windows_') || name.startsWith('Observer-Setup-')) counts.windows++
+    else if (name.startsWith('FlClash-Observer-')) counts.android++
+    else throw new Error('Missing platform in release inventory')
+  }
+  return { ...counts, products: counts.linux + counts.windows + counts.android, total: files.length }
+}
+
 export function plan(target, bytes, evidence = null) {
   const { beta, milestone } = version(target.channel, target.tag)
   const ci = verifyReceipt(bytes, target)
@@ -82,6 +99,8 @@ export function plan(target, bytes, evidence = null) {
     channel: target.channel, milestone, repository: target.repository, date: target.date, tagObject: target.object,
     ci: { run: target.run, attempt: target.attempt, sha256: context.ciSHA256 },
     securityReviewRequired: blockers, pendingP0: p0.filter(id => !m?.acceptance[id]),
+    signedInventory: m ? signedInventory(m.files) : null,
+    releaseNotesMarkdown: releasePage(target, m, beta, milestone),
     signedManifestSHA256: m ? hash(evidence.manifest) : null, payloadBytesCheckedInCI: false,
   }
 }
@@ -117,12 +136,20 @@ export function preflight(cwd, env, mode, getRuns = fetchRuns) {
     const output = join(dir, 'release-ci')
     mkdirSync(output)
     writeFileSync(join(output, 'release-plan.json'), canonical(report), { flag: 'wx' })
+    const files = report.signedInventory
     const summary = ['## ' + target.tag + (report.release.prerelease ? ' · Pre-release' : ' · Stable'),
       'CI preview only. No tag, release, image or deployment was created.',
+      files
+        ? `Signed inventory lists ${files.products} product files (Linux ${files.linux}, Windows ${files.windows}, Android ${files.android}) and ${files.total} files in total.`
+        : 'No signed inventory supplied. The number of candidate files is unknown.',
       'Tested commit ' + target.commit, 'Main run ' + selected.run + ', attempt ' + selected.attempt,
       'P0 items without signed evidence — ' + (report.pendingP0.join(', ') || 'none'),
       'Security review required — ' + (report.securityReviewRequired.join(', ') || 'none'),
       'Payload verification and an independent publication decision remain separate.', '']
+    if (report.releaseNotesMarkdown) {
+      summary.push('<details><summary>发布页草稿 · Copy Markdown after verification</summary>',
+        '```markdown\n' + report.releaseNotesMarkdown.trim() + '\n```', '</details>')
+    }
     appendFileSync(env.GITHUB_STEP_SUMMARY, summary.join('\n\n'))
   }
 }

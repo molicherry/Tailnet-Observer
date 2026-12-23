@@ -13,6 +13,14 @@ func TestRejectIncompatibleDesktopAssets(t *testing.T) {
 		t.Fatal("old UI accepted")
 	}
 	js := append(old, []byte(" connections handshake transfers rttMs canPassive account-switch file-send file-receive drive-list drive-share drive-start drive-stop drive-unshare")...)
+	if hasDesktopFeatures(js) {
+		t.Fatal("single scrolling document accepted")
+	}
+	js = append(js, []byte(" data-page help-topics device-summary traffic-summary")...)
+	if hasDesktopFeatures(js) {
+		t.Fatal("UI missing the local machine label accepted")
+	}
+	js = append(js, []byte(" localName")...)
 	if !hasDesktopFeatures(js) {
 		t.Fatal("current actions missing")
 	}

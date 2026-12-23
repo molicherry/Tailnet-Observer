@@ -21,14 +21,17 @@ import (
 type route string
 
 const (
-	blocked     route = "blocked"
-	clean       route = "clean"
-	preserve    route = "preserve"
-	resume      route = "resume"
-	recheck     route = "recheck"
-	details     route = "details"
-	configure   route = "configure"
-	desktopOnly route = "open-client"
+	blocked        route = "blocked"
+	clean          route = "clean"
+	preserve       route = "preserve"
+	resume         route = "resume"
+	recheck        route = "recheck"
+	details        route = "details"
+	configure      route = "configure"
+	desktopOnly    route = "open-client"
+	traySettings   route = "login-tray"
+	checkOwnership route = "review-ownership"
+	takeOwnership  route = "adopt-verified-full"
 )
 
 type recoveryEvidence uint8
@@ -46,6 +49,9 @@ type inspection struct {
 	supplement                                 string
 	noGuard                                    bool
 	evidence                                   recoveryEvidence
+	ownership                                  productState
+	transferInProgress                         bool
+	originalUnavailable                        bool
 }
 
 func (i inspection) choice() route {
@@ -56,6 +62,8 @@ func (i inspection) choice() route {
 // Keep diagnostics finite. No paths, service arguments or raw errors leave
 // the process. Unknown permissions must not be treated as missing files.
 var reasons = map[string]string{
+	"independent":     "检测到独立安装登记。请在维护页检查客户端与签名，不要执行原版恢复。",
+	"ownership":       "安装归属或原版文件无法确认。请在独立控制台核对服务、系统快照和安装记录。",
 	"inspection":      "当前无法核对本机环境，请检查平台和权限。",
 	"platform":        "需要受支持的 Windows x64 系统。",
 	"recovery":        "恢复目录或恢复服务未通过检查，请核对是否已有配套的恢复程序。",
@@ -75,6 +83,15 @@ var reasons = map[string]string{
 
 func (i inspection) decision() (route, []string) {
 	e := i.stock
+	if i.transferInProgress || i.ownership == productUncertain {
+		return blocked, []string{"ownership"}
+	}
+	if i.ownership == productInstalled {
+		return blocked, []string{"independent"}
+	}
+	if i.originalUnavailable && i.evidence == journalPresent {
+		return blocked, []string{"ownership"}
+	}
 	if e.Workstation == e.ServerX64 {
 		return blocked, []string{"platform"}
 	}
@@ -226,6 +243,11 @@ func inspect(parent context.Context) (windowsfull.TrialPaths, inspection, error)
 	i.supplement = dir(filepath.Dir(paths.RecoverySlot(true).Recovery))
 	if i.private == "present" && (i.recovery == "present" || i.supplement == "present") {
 		i.evidence = recoveryFiles(ctx, paths.Private)
+	}
+	i.ownership = registration(release.WindowsOwnerProduct)
+	i.transferInProgress = dir(ownershipStage(paths)) != "missing"
+	if i.evidence == journalPresent {
+		i.originalUnavailable = windowsfull.TrialLocation(ctx, paths.Original, false) != "present"
 	}
 	// A staged directory is not evidence of activation. Only the configured
 	// service can select it for an existing transaction.

@@ -66,6 +66,11 @@ func TestSetupDialogResource(t *testing.T) {
 					if ok, _, err := destroy.Call(hwnd); ok == 0 {
 						t.Error(err)
 					}
+					if d.accent != 0 {
+						if ok, _, err := deleteObject.Call(d.accent); ok == 0 {
+							t.Error(err)
+						}
+					}
 					if d.font != 0 {
 						if ok, _, err := deleteObject.Call(d.font); ok == 0 {
 							t.Error(err)
@@ -293,6 +298,11 @@ func testHiddenModal(t *testing.T, module windows.Handle) {
 				return result
 			})
 			n, _, _ := dialogBox.Call(uintptr(module), setupDialogID, 0, init, 0)
+			if d.accent != 0 {
+				if ok, _, err := deleteObject.Call(d.accent); ok == 0 {
+					t.Error(err)
+				}
+			}
 			if d.font != 0 {
 				if ok, _, err := deleteObject.Call(d.font); ok == 0 {
 					t.Error(err)
@@ -377,6 +387,11 @@ func testFreshMethodFocus(t *testing.T, module windows.Handle) {
 					return v
 				})
 				result, _, _ := dialogBox.Call(uintptr(module), setupDialogID, 0, proc, 0)
+				if d.accent != 0 {
+					if ok, _, err := deleteObject.Call(d.accent); ok == 0 {
+						t.Error(err)
+					}
+				}
 				if d.font != 0 {
 					if ok, _, err := deleteObject.Call(d.font); ok == 0 {
 						t.Error(err)

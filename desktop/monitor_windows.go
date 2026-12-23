@@ -20,6 +20,7 @@ import (
 // MonitorView never includes configuration, event text, account or device
 // identifiers. A receipt is when this child heard back about a batch.
 type MonitorView struct {
+	Startup       string     `json:"startup,omitempty"`
 	CanProbe      bool       `json:"canProbe,omitempty"`
 	Probing       bool       `json:"probing,omitempty"`
 	Samples       []EchoView `json:"samples,omitempty"`
@@ -277,6 +278,8 @@ func (d *Desktop) controlMonitor(ctx context.Context, selection *observation, ac
 	}
 	var target windowsfull.MonitorTarget
 	switch action {
+	case "monitor-startup-on", "monitor-startup-off":
+		return d.changeStartup(ctx, selection, action)
 	case "monitor-probe", "monitor-passive":
 		return d.changeProbe(ctx, selection, action)
 	case "monitor-compare":
@@ -310,7 +313,7 @@ func (d *Desktop) controlMonitor(ctx context.Context, selection *observation, ac
 	if action == "monitor-configure" {
 		target, ok, err = d.monitor.configure(ctx, d.setup, selection.canRenew)
 		d.setup = false
-		if ok && (!target.Valid() || target.Renew && !selection.canRenew) {
+		if ok && (!target.Valid() || target.Startup.Mode != 0 || target.Focus != "" || target.Renew && !selection.canRenew) {
 			return "unavailable"
 		}
 	} else {

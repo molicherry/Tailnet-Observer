@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -78,6 +79,75 @@ func TestLinkViewUsesActualCountersAndNoAddressBook(t *testing.T) {
 	r = findRow(t, next, "camera")
 	if next.Seconds != 30 || !moving(r) || *r.Delta != (LinkBytes{78, 21}) || len(r.Transfers) != 2 || r.Transfers[1].Path != protocol.PathTypeDERP {
 		t.Fatal("missing path breakdown")
+	}
+}
+
+func TestIntervalBeyondDisplayLimit(t *testing.T) {
+	now := time.Now()
+	snapshot := func(at time.Time, n uint64) controlState {
+		s := connectionFixture(at)
+		s.links.links = nil
+		s.links.frame.Peers = make(map[string]protocol.CorePeer)
+		const size = 131
+		s.links.network = Network{State: "Running", Peers: new(int(size)), Active: new(0), Expired: new(0), Paths: &Paths{}}
+		for i := range size {
+			id := fmt.Sprintf("device-%03d", i)
+			p := protocol.CorePeer{Generation: 4, Selected: protocol.PathTypeUnknown, Paths: make(map[protocol.PathType]protocol.PathCounters)}
+			for _, path := range protocol.CorePaths() {
+				p.Paths[path] = protocol.PathCounters{}
+			}
+			p.Paths[protocol.PathTypeDirectIPv4] = protocol.PathCounters{TxBytes: n * 120, TxPackets: n}
+			p.Paths[protocol.PathTypeDERP] = protocol.PathCounters{RxBytes: n * 490, RxPackets: n * 3}
+			s.links.frame.Peers[id] = p
+			s.links.links = append(s.links.links, observedLink{id, ConnectionRow{Name: id, Path: protocol.PathTypeUnknown, LastSend: &at}})
+		}
+		return s
+	}
+	first, prior := linkView(snapshot(now, 7), nil)
+	if first.Unlisted != nil || first.Seconds != 0 {
+		t.Fatal("first sample cannot supply an interval")
+	}
+	current := snapshot(now.Add(17*time.Second), 8)
+	v, _ := linkView(current, prior)
+	if len(v.Rows) != 128 || v.More != 3 || v.Seconds != 17 || v.Unlisted == nil || v.Unlisted.Peers != 3 ||
+		v.Unlisted.Bytes == nil || *v.Unlisted.Bytes != (LinkBytes{360, 1470}) ||
+		v.Unlisted.Packets == nil || *v.Unlisted.Packets != (LinkPackets{3, 9}) {
+		t.Fatal("missing or double-counted traffic beyond the display limit")
+	}
+	b, err := json.Marshal(v)
+	if err != nil || strings.Contains(string(b), "device-128") || strings.Contains(string(b), "device-130") {
+		t.Fatal("unlisted peer labels must remain private")
+	}
+	current.profile = "another-profile"
+	changed, _ := linkView(current, prior)
+	if changed.Unlisted != nil || changed.Seconds != 0 {
+		t.Fatal("previous account's interval survived a profile change")
+	}
+}
+
+func TestUnlistedTrafficSeparatesZeroMissingAndOverflow(t *testing.T) {
+	var missing observedLink
+	zero := observedLink{row: ConnectionRow{Delta: &LinkBytes{}, Packets: &LinkPackets{}}}
+	if sum := unlistedTraffic([]observedLink{missing}); sum.Peers != 0 || sum.Bytes != nil || sum.Packets != nil {
+		t.Fatal("missing counters presented as zero")
+	}
+	if sum := unlistedTraffic([]observedLink{missing, zero}); sum.Peers != 1 || sum.Bytes == nil || sum.Packets == nil || moving(zero.row) {
+		t.Fatal("comparable idle interval lost")
+	}
+	one := observedLink{row: ConnectionRow{Delta: &LinkBytes{1, 2}}}
+	if sum := unlistedTraffic([]observedLink{one, zero}); sum.Peers != 2 || sum.Packets != nil || sum.Bytes == nil || sum.Bytes.Sent != 1 {
+		t.Fatal("incomplete packets must not mask byte counts")
+	}
+	onlyPackets := observedLink{row: ConnectionRow{Delta: &LinkBytes{}, Packets: &LinkPackets{1, 0}}}
+	if !moving(onlyPackets.row) {
+		t.Fatal("packet activity omitted")
+	}
+	big := observedLink{row: ConnectionRow{Delta: &LinkBytes{maxLinkValue, 0}, Packets: &LinkPackets{maxLinkValue, 0}}}
+	if sum := unlistedTraffic([]observedLink{big, onlyPackets}); sum.Packets != nil || sum.Bytes == nil {
+		t.Fatal("unsafe packet sum")
+	}
+	if sum := unlistedTraffic([]observedLink{big, one}); sum.Bytes != nil {
+		t.Fatal("unsafe byte sum")
 	}
 }
 

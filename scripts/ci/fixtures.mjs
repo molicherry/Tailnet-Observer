@@ -4,7 +4,8 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { jobs, receipt } from './acceptance.mjs'
-import { canonical } from './manifest.mjs'
+import { canonical, hash } from './manifest.mjs'
+import { roles } from './image-index.mjs'
 
 export function scratch(t) {
   const base = resolve(tmpdir())
@@ -28,4 +29,10 @@ export function results() {
 
 export function bytes(c = context, needs = results()) {
   return Buffer.from(canonical(receipt(c, needs)))
+}
+
+export function imageIndex(tag, names = [...Object.keys(roles), 'observer-derp-manager']) {
+  return { schema: 'observer-images-v1', namespace: 'registry.example.invalid/observer', tag,
+    images: names.map(name => ({ name, digest: 'sha256:' + hash(name),
+      platforms: { 'linux/amd64': 'sha256:' + hash(name + 'amd64'), 'linux/arm64': 'sha256:' + hash(name + 'arm64') } })) }
 }

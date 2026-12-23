@@ -91,7 +91,7 @@ func TestManagedProfileConsistency(t *testing.T) {
 					if problem == "stopped-without-key" {
 						return mockResponse(200, `{"BackendState":"Stopped"}`), nil
 					}
-					st := `{"BackendState":"Running","HaveNodeKey":true,"Self":{"ID":"first"},"Peer":{}}`
+					st := `{"BackendState":"Running","HaveNodeKey":true,"Self":{"ID":"first","HostName":"os-host","DNSName":"renamed.example.invalid."},"Peer":{}}`
 					if problem == "state" {
 						st = strings.Replace(st, "first", "changed", 1)
 					}
@@ -110,10 +110,33 @@ func TestManagedProfileConsistency(t *testing.T) {
 				if err != nil || calls != 2 || state.view() == nil {
 					t.Fatal("legitimate request refused")
 				}
+				if (problem == "ok" && state.localName != "renamed") || (problem == "first" && state.localName != "") {
+					t.Fatal("unverified or missing local label")
+				}
 			} else if !errors.Is(err, errControl) {
 				t.Fatal("unverified account accepted")
+			} else if state.localName != "" {
+				t.Fatal("retained device on account change")
 			}
 		})
+	}
+}
+
+func TestLocalMachineLabel(t *testing.T) {
+	for _, test := range []struct{ dns, host, want string }{
+		{"renamed.example.invalid.", "host", "renamed"}, {"", "Lab-01", "lab-01"},
+		{"", "host.example.invalid", ""}, {"", "hidden user", ""}, {"", "", ""},
+		{"100.64.0.1.", "host", ""}, {"node-fixture.example.invalid.", "host", ""},
+		{"unsafe label.invalid.", "host", ""}, {"prefix-tskey-fixture.test.", "", ""},
+		{"", strings.Repeat("a", 64), ""},
+	} {
+		p := &ipnstate.PeerStatus{ID: "node-fixture", DNSName: test.dns, HostName: test.host}
+		if got := localMachineLabel(p); got != test.want {
+			t.Fatalf("unexpected label %q", got)
+		}
+	}
+	if localMachineLabel(nil) != "" || localMachineLabel(&ipnstate.PeerStatus{HostName: "private"}) != "" {
+		t.Fatal("missing self identity")
 	}
 }
 

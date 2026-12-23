@@ -1,10 +1,16 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
-import { PanelLeftClose, PanelLeftOpen, FolderOpen, Send, Inbox, FolderPlus, UsersRound, HardDrive, X, Activity, ArrowDownToLine, Check, ChevronRight, CircleAlert, CircleHelp, Cpu, FileCheck2, ArrowUpRight, Clock3, Info, LayoutDashboard, PanelBottomClose, Power, Radio, Shield, Stethoscope,
-  Fingerprint, KeyRound, LoaderCircle, Monitor, Network, RefreshCw, Server, ShieldCheck, SlidersHorizontal, Unplug } from '@lucide/vue'
+import {
+  Activity, ArrowDown, ArrowDownToLine, ArrowUp, ArrowUpRight, Check, ChevronRight,
+  CircleAlert, CircleHelp, Clock3, Cpu, FileCheck2, Fingerprint, FolderOpen, FolderPlus,
+  HardDrive, Inbox, Info, KeyRound, LayoutDashboard, LoaderCircle, Monitor, Network,
+  PanelLeftClose, PanelLeftOpen, Power, Radio, RefreshCw, Send, Server, Shield, ShieldCheck,
+  SlidersHorizontal, Stethoscope, Unplug, UsersRound, X,
+} from '@lucide/vue'
 import { controlView, monitorView, responseText, summarize, type LocalAction, type MonitorAction, type Report } from './model'
 import ConnectionPanel from './ConnectionPanel.vue'
-import { connectionView, echoView } from './links'
+import HelpPage from './HelpPage.vue'
+import { bytes, connectionView, echoView, intervalSummary, machineLabel } from './links'
 import observerLogo from '../../../web/public/observer.svg?no-inline'
 
 const data = shallowRef<Report>()
@@ -12,26 +18,71 @@ const error = ref(false)
 const loading = ref(false)
 const view = computed(() => summarize(data.value))
 const controls = computed(() => controlView(data.value))
+const localName = computed(() => machineLabel(data.value, !!controls.value))
+const localStatus = computed(() => controls.value ? '本机控制' : '只读检查')
 const monitor = computed(() => monitorView(data.value))
+// Only the visibility of a generic introduction is stored in the WebView.
+// Credentials, server selection and consent belong exclusively to the native client.
+const introKey = 'observer.monitor.intro-dismissed'
+const introHidden = ref(false)
+try { introHidden.value = window.localStorage.getItem(introKey) === '1' } catch { /* Storage can be disabled. */ }
+function hideIntro() {
+  introHidden.value = true
+  try { window.localStorage.setItem(introKey, '1') } catch { /* Dismiss for this window only. */ }
+}
+function setupMonitor() {
+  navigate('monitor')
+  void control('monitor-configure')
+}
 const echo = computed(() => monitor.value?.canPassive ? echoView(data.value) : undefined)
-// Only verified control of a running managed service permits this advice.
+// Only verified control of a running managed service permits showing local links.
 const managed = computed(() => !!controls.value && view.value.connected)
 const links = computed(() => connectionView(data.value, managed.value))
-const section = ref('overview')
+// Keep navigation available even when the entire snapshot must be withheld.
+// Only render fixed explanations here. Never fall back to raw peer data.
+const connectionHint = computed(() => {
+  if (error.value) return '无法读取本机状态。请刷新重试。'
+  const snapshot = data.value
+  if (!snapshot) return '正在检查本机服务和网络状态。'
+  if (snapshot.service.state === 'missing') return '未检测到本机服务。请先核对 Windows Full 的安装状态。'
+  if (snapshot.service.state !== 'running') return '尚未确认本机服务正在运行。请在诊断中查看服务状态。'
+  if (view.value.existing) return '当前服务位于其他目录，无法核实 Windows Full 身份。请先核对服务位置。'
+  if (!view.value.connected) {
+    switch (snapshot.network.state) {
+      case 'NeedsLogin': return '请先在本机登录。连接成功后将自动显示对端。'
+      case 'NeedsMachineAuth': return '正在等待设备批准。入网后将自动显示对端。'
+      case 'Starting': return 'VPN 正在连接，连接成功后将自动显示对端。'
+      case 'Stopped': return '本机 VPN 已停止。连接后可以查看本机与其他设备的收发情况。'
+      default: return '暂时无法确认本机的 VPN 连接状态。请在诊断中核对登录和网络状态。'
+    }
+  }
+  if (!view.value.signed) return '尚未核实本机驱动。请在诊断中检查 Wintun 文件和签名。'
+  if (!managed.value) return 'VPN 已连接，尚未核实 Windows Full 服务与当前登录用户。'
+  return 'VPN 已连接，本次未能核实对端明细。请刷新重试，无需开启主动测量。'
+})
+const pages = [
+  { key: 'overview', title: '本机概览', icon: LayoutDashboard },
+  { key: 'connections', title: '对端连接', icon: Network },
+  { key: 'devices', title: '网络设备', icon: Monitor },
+  { key: 'monitor', title: '监控采集', icon: Radio },
+  { key: 'files', title: '文件与共享', icon: FolderOpen },
+  { key: 'settings', title: 'VPN 设置', icon: SlidersHorizontal },
+  { key: 'diagnostics', title: '诊断与版本', icon: Stethoscope },
+  { key: 'help', title: '帮助', icon: CircleHelp },
+] as const
+type Page = typeof pages[number]['key']
+const section = ref<Page>('overview')
+const title = computed(() => pages.find(p => p.key === section.value)!.title)
+const heading = ref<HTMLHeadingElement>()
 const compact = window.matchMedia('(max-width: 890px)')
 const folded = ref(compact.matches)
 const followWidth = () => { folded.value = compact.matches }
-const pageList = computed(() => [
-  { key: 'overview', title: '本机概览', icon: LayoutDashboard, show: true },
-  { key: 'connections', title: '对端连接', icon: Network, show: !!links.value },
-  { key: 'devices', title: '网络设备', icon: Monitor, show: controls.value?.devices },
-  { key: 'monitor', title: '监控采集', icon: Radio, show: !!monitor.value },
-  { key: 'files', title: '文件与共享', icon: FolderOpen, show: controls.value?.drive || controls.value?.files },
-  { key: 'settings', title: 'VPN 设置', icon: SlidersHorizontal, show: controls.value && (controls.value.logout || controls.value.switches.length > 0) },
-  { key: 'diagnostics', title: '诊断与版本', icon: Stethoscope, show: true },
-].filter(item => item.show))
-const connections = ref<HTMLElement>()
-const files = ref<HTMLElement>()
+const traffic = computed(() => links.value && intervalSummary(links.value))
+const seconds = computed(() => links.value?.seconds ? Math.round(links.value.seconds * 10) / 10 : undefined)
+const transfers = [
+  { key: 'sent', label: '发送', icon: ArrowUp },
+  { key: 'received', label: '接收', icon: ArrowDown },
+] as const
 const pending = ref<LocalAction | MonitorAction>()
 const message = ref('')
 const background = ref(false)
@@ -45,21 +96,14 @@ let current = true
 let generation = 0
 let offTray: (() => void) | undefined
 let requested = ''
-const settings = ref<HTMLDetailsElement>()
-const diagnostics = ref<HTMLElement>()
-const collection = ref<HTMLElement>()
-function navigate(page: string) {
+function navigate(page: Page) {
+  if (section.value !== page && !pending.value) message.value = ''
   section.value = page
-  const node = page === 'connections' ? connections.value : page === 'files' ? files.value : page === 'settings' ? settings.value : page === 'diagnostics' ? diagnostics.value : page === 'monitor' ? collection.value : undefined
-  if (node) {
-    if (node instanceof HTMLDetailsElement) node.open = true
-    node.scrollIntoView({ block: 'start' })
-    node.focus({ preventScroll: true })
-  } else {
-    section.value = 'overview'
+  void nextTick(() => {
+    if (!current || document.hidden || section.value !== page) return
     window.scrollTo(0, 0)
-    if (page !== 'overview') message.value = '请先核对本机 Full 服务、驱动与登录状态。'
-  }
+    heading.value?.focus({ preventScroll: true })
+  })
 }
 function trayRequest(action: unknown) {
   if (!current || typeof action !== 'string' || pending.value ||
@@ -72,14 +116,18 @@ async function dispatchTray() {
   requested = ''
   await nextTick()
   if (document.hidden || !current || busy.value) return
-  if (['overview', 'connections', 'files', 'settings', 'monitor', 'diagnostics'].includes(action)) return navigate(action)
+  const page = pages.find(p => p.key === action)
+  // The native tray's Devices command opens the protected directory. Sidebar
+  // navigation itself never dispatches a command.
+  if (page && page.key !== 'devices') return navigate(page.key)
   // A command must still be available on the new view. Never turn a stale
   // "connect" into "disconnect", even if the connection changed meanwhile.
   if (!document.hasFocus() || !controls.value || !data.value?.controls?.actions.includes(action)) {
     message.value = '当前状态已变化或窗口未激活，请在窗口中复核后再操作。'
     return
   }
-  if (action.startsWith('exit-') || action === 'logout') navigate('settings')
+  if (action.startsWith('exit-') || action === 'logout' || action === 'account-switch') navigate('settings')
+  if (['login', 'connect', 'disconnect'].includes(action)) navigate('overview')
   await control(action as LocalAction)
 }
 function poll() {
@@ -119,10 +167,10 @@ async function inspect(feedback = '', silent = false) {
         // Only the native window can submit a server address. Opening it
         // once cannot enroll the machine or approve a collector.
         offeredSetup = true
-        void nextTick(() => navigate('monitor'))
+        navigate('monitor')
         void control('monitor-configure')
       }
-      else if (monitor.value && ['starting', 'stopping'].includes(data.value?.monitor?.state ?? '')) {
+      else if (monitor.value && (monitor.value.startup === 'checking' || ['starting', 'stopping'].includes(data.value?.monitor?.state ?? ''))) {
         // A brief, bounded follow-up for slow process creation/teardown.
         // Never repeat a command or overlap a manual inspection.
         if (quickChecks < 5) {
@@ -190,6 +238,7 @@ onBeforeUnmount(() => {
   clearInterval(refresh)
   document.removeEventListener('visibilitychange', wake)
 })
+const presenceLabels = ['在线', '离线', '密钥过期']
 const pathLabels = ['IPv4 直连', 'IPv6 直连', '设备中继', '路径未确认', 'DERP 中继']
 const metrics = [
   { icon: Network, name: '可见对端', tip: '本机状态中可见的设备' },
@@ -226,23 +275,15 @@ function exportReport() {
       <div>Tailnet <span>Observer</span><small>Windows Full</small></div>
     </div>
     <nav aria-label="本机功能">
-      <button v-for="item in pageList" :key="item.key" :title="item.title" :aria-label="item.title"
-        :disabled="item.key === 'devices' && busy" :aria-current="section === item.key ? 'page' : undefined"
-        @click="item.key === 'devices' ? control('devices') : navigate(item.key)">
-        <component :is="item.icon"/><span>{{ item.title }}</span><ArrowUpRight v-if="item.key === 'devices'" class="open-icon"/>
+      <button v-for="item in pages" :key="item.key" :title="item.title" :aria-label="item.title"
+        :aria-current="section === item.key ? 'page' : undefined" @click="navigate(item.key)">
+        <component :is="item.icon"/><span>{{ item.title }}</span>
       </button>
     </nav>
-    <div class="rail-foot">
-      <div class="local">
-        <div><Monitor/>本机 · {{ view.native }}</div>
-        <p>{{ controls ? '本机控制' : '只读检查' }} · 每 30 秒更新</p>
+    <div class="rail-foot" :title="localName + ' · ' + localStatus">
+      <div class="local" role="group" :aria-label="localName + ' · ' + localStatus">
+        <Monitor aria-hidden="true"/><span><bdi>{{ localName }}</bdi><small>{{ localStatus }}</small></span>
       </div>
-      <button v-if="controls?.accounts" @click="control('account-switch')" :disabled="busy" title="切换账号" aria-label="切换账号">
-        <UsersRound/><span>切换账号</span>
-      </button>
-      <button @click="exportReport" :disabled="!data || busy" aria-label="导出脱敏摘要" title="导出脱敏摘要，不含设备名称、地址或凭据">
-        <ArrowDownToLine/><span>导出脱敏摘要</span>
-      </button>
     </div>
   </aside>
   <main :class="{ wide: folded }">
@@ -252,193 +293,300 @@ function exportReport() {
           :aria-label="folded ? '展开侧边栏' : '折叠侧边栏'" @click="folded = !folded">
           <PanelLeftOpen v-if="folded"/><PanelLeftClose v-else/>
         </button>
-        <h1>本机概览</h1>
+        <h1 ref="heading" tabindex="-1">{{ title }}</h1>
       </div>
       <div class="actions">
         <span title="每 30 秒自动更新">更新于 {{ checked }}</span>
-        <button @click="inspect()" :disabled="busy"><RefreshCw :class="{ spin: loading && !background }"/>刷新</button>
-      </div>
-    </header>
-    <section class="network" :class="{ online: view.connected, failed: error }" aria-label="本机连接">
-      <div class="connection">
-        <div class="status" aria-live="polite">
-          <div class="signal">
-            <Shield aria-hidden="true"/>
-            <component :is="error ? CircleAlert : loading && !data ? LoaderCircle : view.connected ? Check : Unplug" :class="{ spin: loading && !data }"/>
-          </div>
-          <div>
-            <p class="service-label"><i/>{{ controls ? 'Windows Full' : 'Tailscale' }} · VPN</p>
-            <h2>{{ error ? '检查不可用' : loading && !data ? '正在检查' : view.network }}</h2>
-          </div>
-        </div>
-        <button v-if="controls" class="primary" :class="{ secondary: controls.primary.action === 'disconnect' }"
-          @click="control(controls.primary.action)" :disabled="busy">
-          <LoaderCircle v-if="pending === controls.primary.action" class="spin"/><Power v-else/>
-          {{ controls.primary.label }}
+        <button @click="inspect()" :disabled="busy" aria-label="刷新" title="刷新本机状态">
+          <RefreshCw :class="{ spin: loading && !background }"/><span>刷新</span>
+        </button>
+        <button @click="exportReport" :disabled="!data || busy" aria-label="导出脱敏摘要" title="导出脱敏摘要，不含设备名称、地址或凭据">
+          <ArrowDownToLine/><span>导出摘要</span>
         </button>
       </div>
-      <p class="hint">{{ error ? '无法读取本机状态。请在桌面客户端中刷新。' : !data ? '正在读取 Windows 服务和本地状态。' :
-          managed ? 'Windows Full 正在管理 VPN。可以在官方托盘菜单选 Exit，请保留系统服务。' : view.detail }}</p>
-      <div class="metrics">
-        <div v-for="(m, i) in metrics" :key="m.name" :title="m.tip" :class="{ warn: i === 2 && (view.counts[i] ?? 0) > 0 }">
-          <span><component :is="m.icon"/>{{ m.name }}</span>
-          <strong>{{ view.counts[i] ?? '—' }}</strong>
-        </div>
-      </div>
-    </section>
-    <section v-if="view.connected" class="paths" aria-label="当前活跃链路">
-      <h3><Activity/>当前活跃链路</h3>
-      <p v-if="!view.paths">尚无可核对的路径数据</p>
-      <p v-else-if="view.counts[1] === 0">当前没有活跃对端</p>
-      <template v-else>
-        <div class="bar" aria-hidden="true">
-          <i v-for="(count, i) in view.paths" v-show="count > 0" :key="i" :class="'p' + i" :style="{ flex: count }"/>
-        </div>
-        <div class="legend">
-          <span v-for="(count, i) in view.paths" :key="i"><i aria-hidden="true" :class="'p' + i"/>{{ pathLabels[i] }}<b>{{ count }}</b></span>
-        </div>
-      </template>
-    </section>
-    <section v-if="links && data" ref="connections" tabindex="-1" class="connections" aria-label="本机对端连接">
-      <ConnectionPanel :links="links" :at="data.at"/>
-    </section>
+    </header>
     <p v-if="pending || message" class="notice toast" role="status" aria-live="polite">
       <LoaderCircle v-if="pending" class="spin"/><Info v-else/>
       {{ pending === 'devices' ? '请在网络设备窗口查看和搜索。' : pending ? '请在 Windows 本机确认操作。' : message }}
       <button v-if="!pending" aria-label="关闭提示" @click="message = ''"><X/></button>
     </p>
-    <p v-if="data?.setup && !monitor" class="notice" role="status">安装向导 · 配置监控<br>
-      {{ view.connected ? '等待核实 Full 服务和当前登录用户。' : '请先登录并连接 Tailscale。连接成功后将打开服务器地址窗口。' }}
-    </p>
-    <section v-if="monitor" ref="collection" tabindex="-1" class="monitor" aria-label="本窗口监控采集">
-      <div aria-live="polite">
-        <h3><Radio/>监控采集<span class="tag" :class="{ good: monitor.approved, waiting: monitor.waiting }">{{ monitor.status }}</span></h3>
-        <p>{{ monitor.info }}</p>
-        <p class="receipt"><Clock3/>最近批次回执　{{ monitor.receipt || '未确认' }}</p>
-        <p v-if="monitor.excluded">不能测量本机或监控接收端。仍在被动采集，请选择其他在线设备。</p>
-        <p v-else-if="monitor.canProbe">被动采集中。选择一台在线设备可加测延迟和探测丢包率。</p>
-        <p v-if="monitor.probing">正在低频测量{{ links?.measuring ? ' ' + links.measuring : '所选设备' }}。{{ echo ? '服务端链路详情可查看已送达的记录。' : '等待本机 ICMP 结果。仅在满足授权、在线和频率限制时测量。' }}</p>
-      </div>
-      <div class="inline-actions">
-        <button v-if="monitor.configure" class="primary" :disabled="busy" @click="control('monitor-configure')"><Server/>配置监控</button>
-        <button v-if="monitor.compare" class="primary" :disabled="busy" @click="control('monitor-compare')"><Fingerprint/>核对申请</button>
-        <button v-if="monitor.canProbe" class="primary" :disabled="busy" @click="control('monitor-probe')"><Activity/>选择测量对端</button>
-        <button v-if="monitor.canPassive" :disabled="busy" @click="control('monitor-passive')">恢复被动采集</button>
-        <button v-if="monitor.action && monitor.label" :disabled="busy" @click="control(monitor.action)">{{ monitor.label }}</button>
-      </div>
-      <div v-if="echo" class="echo" role="region" aria-label="本机 ICMP 测量结果">
-        <div class="echo-metrics">
-          <div><small>最近一次 · {{ echo.last.at }}</small><strong>{{ echo.last.value }}</strong></div>
-          <div><small>探测丢包率</small><strong>{{ echo.loss }}</strong></div>
-          <div><small>有效探测 {{ echo.valid }} 次</small><span>回包 {{ echo.received }}　超时 {{ echo.timeouts }}</span></div>
-          <div><small>未计入丢包</small><span>无法核实 {{ echo.unavailable }}　取消 {{ echo.canceled }}</span></div>
-        </div>
-        <details>
-          <summary>
-            <span><ChevronRight/>本机明细 · 近 1 小时 {{ echo.rows.length }} 次</span>
-            <span class="echo-sequence" aria-hidden="true">
-              <i v-for="(item, i) in echo.rows" :key="i" :class="item.outcome" :title="item.at + ' · ' + item.value"></i>
-            </span>
-          </summary>
-          <p>本轮最多保留 12 条。探测丢包率按 ICMP 超时数除以有效探测数计算，业务丢包需另行判断。</p>
-          <ol class="echo-rows" aria-label="从新到旧">
-            <li v-for="row in echo.rows.slice().reverse()" :key="row.id">
-              <span>{{ row.at }}</span><span>{{ row.label }}</span><b>{{ row.outcome === 'received' ? row.value : '—' }}</b>
-            </li>
-          </ol>
-        </details>
-      </div>
-    </section>
-    <section v-if="controls?.files || controls?.drive" ref="files" tabindex="-1" class="tools" aria-label="文件与共享">
-      <h3><FolderOpen/>文件与共享</h3>
-      <div v-if="controls.files" class="tool">
-        <div><h4>Taildrop 文件传输</h4><p>在同一账号的个人设备之间发送文件。选择文件、核对设备和保存位置都在本机完成。</p></div>
-        <div class="inline-actions">
-          <button class="primary" :disabled="busy" @click="control('file-send')"><Send/>发送文件</button>
-          <button :disabled="busy" @click="control('file-receive')"><Inbox/>接收文件</button>
-        </div>
-      </div>
-      <div v-if="controls.drive" class="tool drive">
+    <div class="page" :data-page="section">
+      <p v-if="data?.setup && !monitor && (section === 'overview' || section === 'monitor')" class="notice" role="status">
+        安装向导 · 配置监控<br>
+        {{ view.connected ? '等待核实 Full 服务和当前登录用户。' : '请先登录并连接 Tailscale。连接成功后将打开服务器地址窗口。' }}
+      </p>
+      <section v-if="monitor?.startup === 'setup' && section === 'overview' && !data?.setup && !introHidden"
+        class="startup-offer" aria-labelledby="monitor-intro">
         <div>
-          <h4>Taildrive 目录共享 <span class="tag" :class="{ good: controls.sharing }">{{ controls.sharing ? '本窗口已启动 ' + controls.sharing + ' 项' : '本窗口未启动' }}</span></h4>
-          <p>先核对网络的共享策略。每次选择一个本地目录和访问方式，默认只读。退出客户端会停止本窗口提供的访问，保留目录配置。</p>
+          <h3 id="monitor-intro"><Radio/>要开启本机监控采集吗？</h3>
+          <p>填写接收端地址，获批后上报节点与链路信息。之后可以选择随客户端启动采集。</p>
         </div>
         <div class="inline-actions">
-          <button :disabled="busy" @click="control('drive-list')"><HardDrive/>查看共享</button>
-          <button :disabled="busy" @click="control('drive-share')"><FolderPlus/>新建共享</button>
-          <button :disabled="busy" @click="control('drive-start')">启动已有共享</button>
-          <button v-if="controls.sharing" :disabled="busy" @click="control('drive-stop')">停止本窗口共享</button>
-          <button class="logout" :disabled="busy" @click="control('drive-unshare')">移除共享</button>
+          <button :disabled="busy" @click="hideIntro">暂不开启</button>
+          <button class="primary" :disabled="busy" @click="setupMonitor">配置监控</button>
         </div>
-      </div>
-    </section>
-    <section v-if="managed" class="tray-info">
-      <PanelBottomClose/>
-      <div><h3>关闭窗口与退出</h3>
-        <p>{{ data?.tray === true ? '托盘已就绪。点 × 隐藏窗口，采集和已启动的共享继续。' : '暂未检测到托盘。请保留窗口，以免采集中断。' }}退出 Observer 会停止本窗口的采集和共享，VPN 由系统服务维持。</p>
-        <p>{{ controls?.unattended ? '无人值守已开启，注销 Windows 后服务仍可保持连接。' : '无人值守未开启，注销 Windows 后 VPN 可能断开。' }}</p>
-        <p>想在登录 Windows 时只启动 Observer？在完整安装向导里打开客户端，按提示接管托盘启动项。请保留原版程序以备恢复。</p>
-      </div>
-    </section>
-    <details v-if="controls && (controls.logout || controls.switches.length)" ref="settings" tabindex="-1" class="preferences">
-      <summary><ChevronRight/><SlidersHorizontal/>本机 VPN 设置<span>需在 Windows 确认</span></summary>
-      <div v-for="item in controls.switches" :key="item.label" class="preference">
-        <div><b>{{ item.label }}</b><p>{{ item.info }}</p></div>
-        <button role="switch" :aria-checked="item.enabled" :aria-label="item.label" :disabled="busy"
-          @click="control(item.action)"><span aria-hidden="true"/>{{ item.enabled ? '开启' : '关闭' }}</button>
-      </div>
-      <div v-if="controls.switches.length" class="preference">
-        <div><b>使用出口节点</b>
-          <p>{{ controls.usingExit ? '已配置。本机实际出口以网络状态为准。' : controls.advertising ? '本机已请求发布为出口节点，实际可用性取决于网络审批。' :
-            controls.choose ? '在本机设备列表中选择在线出口。' : '当前没有可选择的在线出口。' }}</p>
-        </div>
-        <div class="inline-actions">
-          <button v-if="controls.choose" :disabled="busy" @click="control('exit-choose')">选择出口</button>
-          <button v-if="controls.clear" :disabled="busy" @click="control('exit-clear')">停止使用</button>
-        </div>
-      </div>
-      <div v-if="controls.logout" class="preference">
-        <div><b>当前账号</b><p>{{ controls.accounts ? '切换账号将停止本窗口的采集和共享。退出账号后需重新登录。' : '退出后再次连接需要重新登录。' }}</p></div>
-        <div class="inline-actions">
-          <button v-if="controls.accounts" :disabled="busy" @click="control('account-switch')"><UsersRound/>切换 Tailscale 账号</button>
-          <button class="logout" :disabled="busy" @click="control('logout')">退出账号</button>
-        </div>
-      </div>
-    </details>
-    <div ref="diagnostics" class="panels" tabindex="-1">
-      <section aria-labelledby="platform">
-        <h3 id="platform"><Cpu/>运行环境</h3>
-        <dl>
-          <div><dt>操作系统</dt><dd>{{ view.system }}</dd></div>
-          <div><dt>本机 / 程序架构</dt><dd>{{ view.native }} / {{ view.process }}</dd></div>
-          <div><dt>系统服务</dt><dd><i :class="{ ok: data?.service.state === 'running' }"></i>{{ view.service }}</dd></div>
-          <div><dt>服务启动方式</dt><dd>{{ view.startup }}</dd></div>
-          <div><dt>服务来源</dt><dd>{{ view.placement }}</dd></div>
-          <div><dt>核心报告版本</dt><dd>{{ view.core }}</dd></div>
-        </dl>
       </section>
-      <section aria-labelledby="trust">
-        <h3 id="trust"><ShieldCheck/>完整性与授权</h3>
-        <dl>
-          <div><dt>Wintun 0.14.1</dt><dd>{{ view.digest }}</dd></div>
-          <div><dt>Windows 签名</dt><dd :class="{ positive: view.signed }">{{ view.signature }}</dd></div>
-          <div><dt>监控上报授权</dt><dd><CircleHelp v-if="!monitor || monitor.registration === '未核验'"/>{{ monitor?.registration || '未核验' }}</dd></div>
-          <div><dt>桌面版本</dt><dd>{{ view.desktop }}</dd></div>
-          <div><dt>发行清单</dt><dd><FileCheck2/>未验证签名</dd></div>
-          <div><dt>本机升级状态</dt><dd>{{ view.upgrade }}</dd></div>
-        </dl>
+      <section v-else-if="monitor?.startup === 'ask' && (section === 'overview' || section === 'monitor') && !data?.setup"
+        class="startup-offer" aria-labelledby="startup-question">
+        <div>
+          <h3 id="startup-question"><Radio/>打开客户端时自动采集吗？</h3>
+          <p>仅对当前账号和接收端生效。核实授权后上报节点与链路信息，不会自动测量或共享文件。</p>
+        </div>
+        <div class="inline-actions">
+          <button :disabled="busy" @click="control('monitor-startup-off')">保持手动</button>
+          <button class="primary" :disabled="busy" @click="control('monitor-startup-on')">开启自动采集</button>
+        </div>
+      </section>
+      <template v-if="section === 'overview'">
+        <section class="network" :class="{ online: view.connected, failed: error }" aria-label="本机连接">
+          <div class="connection">
+            <div class="status" aria-live="polite">
+              <div class="signal">
+                <Shield aria-hidden="true"/>
+                <component :is="error ? CircleAlert : loading && !data ? LoaderCircle : view.connected ? Check : Unplug" :class="{ spin: loading && !data }"/>
+              </div>
+              <div>
+                <p class="service-label"><i/>{{ controls ? 'Windows Full' : '本机' }} · VPN</p>
+                <h2>{{ error ? '检查不可用' : loading && !data ? '正在检查' : view.network }}</h2>
+              </div>
+            </div>
+            <button v-if="controls" class="primary" :class="{ secondary: controls.primary.action === 'disconnect' }"
+              @click="control(controls.primary.action)" :disabled="busy">
+              <LoaderCircle v-if="pending === controls.primary.action" class="spin"/><Power v-else/>
+              {{ controls.primary.label }}
+            </button>
+          </div>
+          <p v-if="!managed" class="hint">{{ error ? '无法读取本机状态。请在桌面客户端中刷新。' : !data ? '正在读取 Windows 服务和本地状态。' :
+              view.detail }}</p>
+          <div class="metrics">
+            <button v-for="(m, i) in metrics" :key="m.name" :title="m.tip" @click="navigate(i === 1 ? 'connections' : 'devices')" :class="{ warn: i === 2 && (view.counts[i] ?? 0) > 0 }">
+              <span><component :is="m.icon"/>{{ m.name }}<ChevronRight/></span>
+              <strong>{{ view.counts[i] ?? '—' }}</strong>
+            </button>
+          </div>
+        </section>
+        <div class="overview-grid" v-if="view.connected">
+          <section class="traffic-summary">
+            <div class="card-head">
+              <h3><Activity/>本机收发</h3>
+              <span v-if="seconds">最近 {{ seconds }} 秒</span>
+            </div>
+            <div class="transfer-pair">
+              <div v-for="dir in transfers" :key="dir.key" :class="dir.key">
+                <p><component :is="dir.icon"/>{{ dir.label }}</p>
+                <strong>{{ bytes(traffic?.bytes?.[dir.key]) }}</strong>
+                <small>{{ traffic?.packets?.[dir.key]?.toLocaleString('zh-CN') ?? '—' }} 包</small>
+              </div>
+            </div>
+            <p>{{ traffic ? '已计入 ' + traffic.peers + ' / ' + ((links?.rows.length ?? 0) + (links?.more ?? 0)) + ' 个对端'
+              : !links || !links.measured ? '暂无可核实的流量计数' : !seconds ? '等待第二次采样' : '暂无可比数据' }}</p>
+          </section>
+          <section class="paths" aria-label="当前活跃链路">
+            <h3><Network/>当前活跃链路</h3>
+            <p v-if="!view.paths">尚无可核对的路径数据</p>
+            <p v-else-if="view.counts[1] === 0">当前没有活跃对端</p>
+            <template v-else>
+              <div class="bar" aria-hidden="true">
+                <i v-for="(count, i) in view.paths" v-show="count > 0" :key="i" :class="'p' + i" :style="{ flex: count }"/>
+              </div>
+              <div class="legend">
+                <span v-for="(count, i) in view.paths" :key="i"><i aria-hidden="true" :class="'p' + i"/>{{ pathLabels[i] }}<b>{{ count }}</b></span>
+              </div>
+            </template>
+          </section>
+        </div>
+        <div class="shortcuts">
+          <button v-if="view.connected" @click="navigate('connections')"><Network/>查看对端连接<ChevronRight/></button>
+          <button v-else @click="navigate('diagnostics')"><Stethoscope/>查看本机诊断<ChevronRight/></button>
+          <button @click="navigate('monitor')"><Radio/>监控采集<span class="tag" :class="{ good: monitor?.approved }">{{ monitor?.status || '未核验' }}</span><ChevronRight/></button>
+        </div>
+      </template>
+      <section v-else-if="section === 'connections'" class="connections" aria-label="本机对端连接">
+        <ConnectionPanel v-if="links && data" :links="links" :at="data.at">
+          <button v-if="controls?.devices" class="device-directory" :disabled="busy" @click="control('devices')"
+            title="打开网络设备，查看本机可见的设备、地址和密钥状态">查看全部设备<ArrowUpRight/></button>
+        </ConnectionPanel>
+        <div v-else class="connection-hint">
+          <div>
+            <h3><Network/>对端连接</h3>
+            <p aria-live="polite">{{ connectionHint }}</p>
+          </div>
+          <button v-if="data || error" @click="navigate('diagnostics')"><Stethoscope/>查看本机诊断</button>
+        </div>
+      </section>
+      <template v-else-if="section === 'devices'">
+        <section class="device-summary">
+          <div class="card-head">
+            <h3><Monitor/>可见设备</h3>
+            <span>不含本机</span>
+          </div>
+          <div class="presence">
+            <div v-for="(name, i) in presenceLabels" :key="name">
+              <span><i/>{{ name }}</span><strong>{{ view.presence?.[i] ?? '—' }}</strong>
+            </div>
+          </div>
+          <p v-if="view.presence">密钥已过期的设备单独计数。在线设备可能没有在传输数据。</p>
+          <p v-else role="status">暂时无法确认设备的在线状态。</p>
+        </section>
+        <section class="directory">
+          <div>
+            <h3><UsersRound/>设备清单</h3>
+            <p>{{ controls?.devices ? '在本机窗口搜索设备、查看地址或复制 IP。' : '核实本机 Full 服务、驱动和登录状态后才能打开清单。' }}</p>
+          </div>
+          <button v-if="controls?.devices" class="primary" :disabled="busy" @click="control('devices')">打开设备清单<ArrowUpRight/></button>
+          <button v-else @click="navigate('diagnostics')"><Stethoscope/>查看本机诊断</button>
+        </section>
+        <button class="page-link" @click="navigate('connections')">查看近期通信和路径<ChevronRight/></button>
+      </template>
+      <section v-else-if="section === 'monitor' && monitor" class="monitor" aria-label="本窗口监控采集">
+        <div class="card-head">
+          <div aria-live="polite">
+            <h3><Radio/>采集状态<span class="tag" :class="{ good: monitor.approved, waiting: monitor.waiting }">{{ monitor.status }}</span></h3>
+          </div>
+          <div class="inline-actions">
+            <button v-if="monitor.configure" class="primary" :disabled="busy" @click="control('monitor-configure')"><Server/>配置监控</button>
+            <button v-if="monitor.compare" class="primary" :disabled="busy" @click="control('monitor-compare')"><Fingerprint/>核对申请</button>
+            <button v-if="monitor.action && monitor.label" :disabled="busy" @click="control(monitor.action)">{{ monitor.label }}</button>
+          </div>
+        </div>
+        <div class="receipt-strip">
+          <div><ShieldCheck/>上报授权 <strong>{{ monitor.registration }}</strong></div>
+          <div><Clock3/>最近批次回执 <strong>{{ monitor.receipt || '未确认' }}</strong></div>
+        </div>
+        <p>{{ monitor.info }}</p>
+        <div v-if="monitor.startup === 'on' || monitor.startup === 'off'" class="preference startup-setting">
+          <div>
+            <h3>随客户端启动采集</h3>
+            <p id="startup-hint">{{ monitor.startup === 'on'
+              ? '下次打开客户端时，核实授权后恢复被动采集。停止本次采集会保留此设置。'
+              : '打开客户端后手动启动。开启后仅适用于当前账号和接收端。' }}</p>
+          </div>
+          <button role="switch" aria-label="随客户端启动采集" aria-describedby="startup-hint"
+            :aria-checked="monitor.startup === 'on'" :disabled="busy"
+            @click="control(monitor.startup === 'on' ? 'monitor-startup-off' : 'monitor-startup-on')">
+            <span aria-hidden="true"/>{{ monitor.startup === 'on' ? '开启' : '关闭' }}
+          </button>
+        </div>
+        <p v-else-if="monitor.startup === 'checking'" role="status">正在核对启动设置…</p>
+        <p v-else-if="monitor.startup === 'unavailable'" role="status">无法核实启动设置，请刷新重试。仍可手动操作采集。</p>
+        <p v-else-if="(!monitor.startup || monitor.startup === 'setup') && monitor.configure && !monitor.approved">首次配置获批并开始采集后，可以选择随客户端启动。</p>
+        <div v-if="monitor.canProbe || monitor.probing || monitor.excluded || monitor.canPassive" class="measurement">
+          <div>
+            <h3><Activity/>链路测量</h3>
+            <p v-if="monitor.excluded">不能测量本机或监控接收端。仍在被动采集，请选择其他在线设备。</p>
+            <p v-else-if="monitor.canProbe">被动采集中。选择一台在线设备可加测延迟和探测丢包率。</p>
+            <p v-if="monitor.probing">正在低频测量{{ links?.measuring ? ' ' + links.measuring : '所选设备' }}。{{ echo ? '服务端链路详情可查看已送达的记录。' : '等待本机 ICMP 结果。仅在满足授权、在线和频率限制时测量。' }}</p>
+          </div>
+          <div class="inline-actions">
+            <button v-if="monitor.canProbe" class="primary" :disabled="busy" @click="control('monitor-probe')">选择测量对端</button>
+            <button v-if="monitor.canPassive" :disabled="busy" @click="control('monitor-passive')">恢复被动采集</button>
+          </div>
+        </div>
+        <div v-if="echo" class="echo" role="region" aria-label="本机 ICMP 测量结果">
+          <div class="echo-metrics">
+            <div><small>最近一次 · {{ echo.last.at }}</small><strong>{{ echo.last.value }}</strong></div>
+            <div><small>探测丢包率</small><strong>{{ echo.loss }}</strong></div>
+            <div><small>有效探测 {{ echo.valid }} 次</small><span>回包 {{ echo.received }}　超时 {{ echo.timeouts }}</span></div>
+            <div><small>未计入丢包</small><span>无法核实 {{ echo.unavailable }}　取消 {{ echo.canceled }}</span></div>
+          </div>
+          <details>
+            <summary>
+              <span><ChevronRight/>本机明细 · 近 1 小时 {{ echo.rows.length }} 次</span>
+              <span class="echo-sequence" aria-hidden="true">
+                <i v-for="(item, i) in echo.rows" :key="i" :class="item.outcome" :title="item.at + ' · ' + item.value"></i>
+              </span>
+            </summary>
+            <p>本轮最多保留 12 条。探测丢包率按 ICMP 超时数除以有效探测数计算，业务丢包需另行判断。</p>
+            <ol class="echo-rows" aria-label="从新到旧">
+              <li v-for="row in echo.rows.slice().reverse()" :key="row.id">
+                <span>{{ row.at }}</span><span>{{ row.label }}</span><b>{{ row.outcome === 'received' ? row.value : '—' }}</b>
+              </li>
+            </ol>
+          </details>
+        </div>
+      </section>
+      <section v-else-if="section === 'files' && (controls?.files || controls?.drive)" class="tools" aria-label="文件与共享">
+        <div v-if="controls.files" class="tool">
+          <div><h3><Send/>Taildrop 文件传输</h3><p>在同一账号的个人设备之间发送文件。选择文件、核对设备和保存位置都在本机完成。</p></div>
+          <div class="inline-actions">
+            <button class="primary" :disabled="busy" @click="control('file-send')"><Send/>发送文件</button>
+            <button :disabled="busy" @click="control('file-receive')"><Inbox/>接收文件</button>
+          </div>
+        </div>
+        <div v-if="controls.drive" class="tool drive">
+          <div>
+            <h3><HardDrive/>Taildrive 目录共享 <span class="tag" :class="{ good: controls.sharing }">{{ controls.sharing ? '本窗口已启动 ' + controls.sharing + ' 项' : '本窗口未启动' }}</span></h3>
+            <p>先核对网络的共享策略。每次选择一个本地目录和访问方式，默认只读。退出客户端会停止本窗口提供的访问，保留目录配置。</p>
+          </div>
+          <div class="inline-actions">
+            <button :disabled="busy" @click="control('drive-list')"><HardDrive/>查看共享</button>
+            <button :disabled="busy" @click="control('drive-share')"><FolderPlus/>新建共享</button>
+            <button :disabled="busy" @click="control('drive-start')">启动已有共享</button>
+            <button v-if="controls.sharing" :disabled="busy" @click="control('drive-stop')">停止本窗口共享</button>
+            <button class="logout" :disabled="busy" @click="control('drive-unshare')">移除共享</button>
+          </div>
+        </div>
+      </section>
+      <section v-else-if="section === 'settings' && controls && (controls.logout || controls.switches.length)" class="preferences">
+        <div class="card-head"><h3><SlidersHorizontal/>本机 VPN 设置</h3><span>需在 Windows 确认</span></div>
+        <div v-for="item in controls.switches" :key="item.label" class="preference">
+          <div><b>{{ item.label }}</b><p>{{ item.info }}</p></div>
+          <button role="switch" :aria-checked="item.enabled" :aria-label="item.label" :disabled="busy"
+            @click="control(item.action)"><span aria-hidden="true"/>{{ item.enabled ? '开启' : '关闭' }}</button>
+        </div>
+        <div v-if="controls.switches.length" class="preference">
+          <div><b>使用出口节点</b>
+            <p>{{ controls.usingExit ? '已配置。本机实际出口以网络状态为准。' : controls.advertising ? '本机已请求发布为出口节点，实际可用性取决于网络审批。' :
+              controls.choose ? '在本机设备列表中选择在线出口。' : '当前没有可选择的在线出口。' }}</p>
+          </div>
+          <div class="inline-actions">
+            <button v-if="controls.choose" :disabled="busy" @click="control('exit-choose')">选择出口</button>
+            <button v-if="controls.clear" :disabled="busy" @click="control('exit-clear')">停止使用</button>
+          </div>
+        </div>
+        <div v-if="controls.logout" class="preference">
+          <div><b>当前账号</b><p>{{ controls.accounts ? '切换账号将停止本窗口的采集和共享。退出账号后需重新登录。' : '退出后再次连接需要重新登录。' }}</p></div>
+          <div class="inline-actions">
+            <button v-if="controls.accounts" :disabled="busy" @click="control('account-switch')"><UsersRound/>切换账号</button>
+            <button class="logout" :disabled="busy" @click="control('logout')">退出账号</button>
+          </div>
+        </div>
+      </section>
+      <div v-else-if="section === 'diagnostics'" class="panels">
+        <section aria-labelledby="platform">
+          <h3 id="platform"><Cpu/>运行环境</h3>
+          <dl>
+            <div><dt>操作系统</dt><dd>{{ view.system }}</dd></div>
+            <div><dt>本机 / 程序架构</dt><dd>{{ view.native }} / {{ view.process }}</dd></div>
+            <div><dt>系统服务</dt><dd><i :class="{ ok: data?.service.state === 'running' }"></i>{{ view.service }}</dd></div>
+            <div><dt>服务启动方式</dt><dd>{{ view.startup }}</dd></div>
+            <div><dt>服务来源</dt><dd>{{ view.placement }}</dd></div>
+            <div><dt>核心报告版本</dt><dd>{{ view.core }}</dd></div>
+          </dl>
+        </section>
+        <section aria-labelledby="trust">
+          <h3 id="trust"><ShieldCheck/>完整性与授权</h3>
+          <dl>
+            <div><dt>Wintun 0.14.1</dt><dd>{{ view.digest }}</dd></div>
+            <div><dt>Windows 签名</dt><dd :class="{ positive: view.signed }">{{ view.signature }}</dd></div>
+            <div><dt>监控上报授权</dt><dd><CircleHelp v-if="!monitor || monitor.registration === '未核验'"/>{{ monitor?.registration || '未核验' }}</dd></div>
+            <div><dt>桌面版本</dt><dd>{{ view.desktop }}</dd></div>
+            <div><dt>发行清单</dt><dd title="本页不对安装包进行验签"><FileCheck2/>本页未验签</dd></div>
+            <div><dt>本机升级状态</dt><dd>{{ view.upgrade }}</dd></div>
+          </dl>
+        </section>
+      </div>
+      <HelpPage v-else-if="section === 'help'" :managed="managed" :tray="data?.tray === true" :unattended="controls?.unattended"/>
+      <section v-else class="unavailable">
+        <div class="signal"><Shield/><Info/></div>
+        <h2>{{ title }}暂不可用</h2>
+        <p v-if="error">未能读取本机状态，请刷新重试。</p>
+        <p v-else-if="!data">正在读取本机状态。</p>
+        <p v-else-if="!controls">请核对 Windows Full 的系统服务、驱动、登录状态和操作权限。核验通过前，桌面保持只读。</p>
+        <p v-else-if="!view.connected">请先在本机概览中连接 VPN。</p>
+        <p v-else>当前服务或账号未提供此功能。请核对本机版本和权限。</p>
+        <button @click="navigate('diagnostics')"><Stethoscope/>查看本机诊断</button>
       </section>
     </div>
-    <details>
-      <summary><ChevronRight/><Fingerprint/>如何判读检查结果</summary>
-      <p>服务运行与 VPN 连接分别检查。可见和活跃数量来自本机状态，未确认的数值显示为横线。失联或过期不会被当作零延迟或离线。</p>
-      <p>活跃链路按本机核心报告或明确的端点分类，排除密钥已过期的设备。只看到首选 DERP 区域时，路径仍未确认。数量不代表历史连接时长或流量。</p>
-      <p>启动方式来自 Windows 服务配置。自动启动不代表账号已开启无人值守，注销或重启后能否继续连接需另行验证。</p>
-      <p>核心版本由本机服务报告。升级状态只反映本机条件，未联网查询新版本。如需更新桌面组件，请用已验签的完整安装包检查。</p>
-      <p>只校验程序目录中的驱动文件。缓存签名检查不代表驱动已加载。上报权限和实际到达时间请在私网 Observer 看板确认。</p>
-      <p v-if="!controls">请核对 Windows Full 的系统服务、驱动、登录状态和操作权限。核验通过前，桌面保持只读。</p>
-      <p v-if="monitor">监控采集只跟踪本窗口启动的任务。隐藏到托盘后继续采集，退出程序时结束本轮采集。上报授权显示本轮最后一次核实的状态，回执时间按本机收到确认的时间显示。</p>
-      <p>托盘可用时关闭窗口会隐藏到托盘，采集继续运行。右键点击 Tailnet Observer 图标可检查连接、配置监控或退出桌面程序。退出将停止本窗口的采集，系统 VPN 继续运行。</p>
-    </details>
   </main>
 </template>

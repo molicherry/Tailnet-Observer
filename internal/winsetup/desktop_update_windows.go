@@ -15,7 +15,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-func archiveRevisions() []string { return []string{"21h", "22b", "22d"} }
+func archiveRevisions() []string { return []string{"21h", "22b", "22d", "22e", "23a", "23b"} }
 
 func previousDesktop(ctx context.Context, dir string) (string, error) {
 	var lock windowsfull.TrialLock
@@ -23,8 +23,8 @@ func previousDesktop(ctx context.Context, dir string) (string, error) {
 	return revision, errors.Join(err, lock.Close())
 }
 
-// A running mapped image prevents an exclusive write handle. Do not stop a
-// process or modify either file. Ask the user to exit the old desktop first.
+// An exclusive write handle is still mandatory after the normal exit
+// request. A closing window alone says nothing about mapped executables.
 func idleDesktop(dir string) error {
 	for _, name := range []string{desktopExe, "observer-agent-full.exe"} {
 		path, err := windows.UTF16PtrFromString(filepath.Join(dir, name))
@@ -104,13 +104,20 @@ func exchangeDesktop(ctx context.Context, src, live, revision string, validate f
 func updateDesktop(ctx context.Context, live string, files fs.FS) error {
 	revision, err := previousDesktop(ctx, live)
 	if err != nil || windowsfull.TrialLocation(ctx, live+".previous-"+revision, true) != "missing" ||
-		windowsfull.TrialLocation(ctx, live+".unverified", true) != "missing" || idleDesktop(live) != nil {
+		windowsfull.TrialLocation(ctx, live+".unverified", true) != "missing" {
 		return errDesktop
 	}
 	return withStage(ctx, filepath.Dir(live), func(stage string) error {
 		src := filepath.Join(stage, "Desktop")
-		if newDir(ctx, src, true) != nil || CopyPart(ctx, files, src) != nil {
+		if newDir(ctx, src, true) != nil || CopyPart(ctx, files, src) != nil || pinDesktop(ctx, src, files) != nil {
 			return errDesktop
+		}
+		// Do not disturb a running client until the entire replacement
+		// has been staged and verified. Never signal an archival fixture.
+		if idleDesktop(live) != nil {
+			if err := closePriorDesktop(ctx, live, revision); err != nil {
+				return err
+			}
 		}
 		return exchangeDesktop(ctx, src, live, revision, func(c context.Context, path string, old bool) error {
 			if old {

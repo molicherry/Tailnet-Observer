@@ -28,6 +28,7 @@ import (
 	"github.com/molicherry/Tailnet-Observer/internal/windowsfull"
 	"github.com/molicherry/Tailnet-Observer/internal/winsetup"
 	"github.com/molicherry/Tailnet-Observer/scripts/internal/pinned"
+	"github.com/molicherry/Tailnet-Observer/scripts/internal/winmsi"
 	"golang.org/x/sys/windows"
 )
 
@@ -141,6 +142,9 @@ func (o options) materialize(ctx context.Context, work string) (string, error) {
 		return "", err
 	}
 	if o.installer != "" && o.migration != "" {
+		if err := winmsi.BuildOwnership(ctx, filepath.Join(base, "Full"), filepath.Join(base, "Ownership")); err != nil {
+			return "", fmt.Errorf("build independent ownership: %w", err)
+		}
 		if err := embedDesktop(ctx, work); err != nil {
 			return "", err
 		}
@@ -363,6 +367,11 @@ func build(parent context.Context, o options) (err error) {
 			if err := desktopRecord(ctx, work, &notes); err != nil {
 				return err
 			}
+			msi, err := os.ReadFile(filepath.Join(base, "Ownership", release.WindowsOwnerMSI))
+			if err != nil || len(msi) == 0 || len(msi) > 2<<20 {
+				return release.ErrInvalid
+			}
+			fmt.Fprintf(&notes, "Ownership/%s SHA-256 %x\n", release.WindowsOwnerMSI, sha256.Sum256(msi))
 		}
 		for _, part := range []string{"Clean", "Full", "Recovery", "PreviousFull", "PreviousRecovery", "StableFull", "StableRecovery"} {
 			if strings.HasPrefix(part, "Previous") && o.previous == "" || strings.HasPrefix(part, "Stable") && o.stable == "" {

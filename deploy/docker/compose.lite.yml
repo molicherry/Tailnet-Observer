@@ -1,0 +1,21 @@
+# An existing kernel-mode Tailscale container must own tailscale0 and the
+# LocalAPI volume. A read-only filesystem mount does not limit socket verbs.
+services:
+  lite:
+    image: ${OBSERVER_LITE_IMAGE:?provide the verified multi-platform Lite reference}
+    network_mode: container:${TAILSCALE_CONTAINER:?select the kernel-mode Tailscale container}
+    user: "10003:10003"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    volumes:
+      - local-api:/run/tailscale:ro
+      - lite-state:/var/lib/observer-lite
+    stop_grace_period: 45s
+    restart: unless-stopped
+
+volumes:
+  local-api:
+    external: true
+    name: ${TAILSCALE_API_VOLUME:?select the matching LocalAPI directory volume}
+  lite-state: {}

@@ -121,6 +121,18 @@ func TestWailsLocalBinding(t *testing.T) {
        if (!logo || !logo.src || !new URL(logo.src).pathname.endsWith('.svg')) return;
        await logo.decode();
        if (logo.naturalWidth <= 0) return;
+       const items = document.querySelectorAll('nav button');
+       const visit = async (i, name) => {
+         items[i].click();
+         await new Promise(resolve => setTimeout(resolve, 0));
+         return document.querySelectorAll('[data-page]').length === 1 &&
+           document.querySelector('[data-page]').dataset.page === name &&
+           items[i].getAttribute('aria-current') === 'page';
+       };
+       if (items.length !== 8 || !await visit(7, 'help') || !document.querySelector('.tray-info') ||
+           !document.querySelector('.help-topics') || document.querySelector('.network') ||
+           !await visit(0, 'overview') || !document.querySelector('.network') ||
+           document.querySelector('.tray-info, .help-topics')) return;
        step = 'binding';
        const api = window.go?.main?.Desktop;
        if (Object.keys(api).sort().join() !== 'Control,Inspect' || typeof api.Inspect !== 'function' || typeof api.Control !== 'function') return;
@@ -135,7 +147,7 @@ func TestWailsLocalBinding(t *testing.T) {
              !exact(report.service, 'location,startup,state') ||
              !exact(report.versions, 'base,core,desktop,kind') ||
              !exact(report.network, report.network?.peers === null ?
-               'active,expired,peers,state' : 'active,expired,paths,peers,state')) return;
+               'active,expired,offline,online,peers,state' : 'active,expired,offline,online,paths,peers,state')) return;
          step = 'timestamp';
          if (typeof report.at !== 'string' || !Number.isFinite(Date.parse(report.at))) return;
          step = 'platform';
@@ -166,9 +178,10 @@ func TestWailsLocalBinding(t *testing.T) {
          const n = report.network;
          if (!['unknown','NeedsLogin','NeedsMachineAuth','Starting','Stopped','NoState','Running','expired'].includes(n.state) ||
              (s.state !== 'running' && n.state !== 'unknown')) return;
-         const counts = [n.peers,n.active,n.expired];
+         const counts = [n.peers,n.active,n.expired,n.online,n.offline];
          if (!counts.every(v => v === null) && !(n.state === 'Running' &&
-             counts.every(v => Number.isSafeInteger(v) && v >= 0) && n.active + n.expired <= n.peers)) return;
+             counts.every(v => Number.isSafeInteger(v) && v >= 0) && n.active + n.expired <= n.peers &&
+             n.online + n.offline + n.expired === n.peers)) return;
          step = 'paths';
          if (n.peers !== null) {
            if (!exact(n.paths, 'direct4,direct6,peerRelay,unknown')) return;

@@ -30,6 +30,8 @@
 
 ### Git Tag 与发布分支规则
 
+- [打标签与交付清单](RELEASING.md)列出两个入口的触发条件、每种文件的用途、双语日志示例和两份附注模板。一个标签只代表一个项目版本。当前 CI 成功后只有预检计划，没有自动发布的安装包。
+- 表中的 Alpha、RC 是可用的内部版本形式。当前发布预检只接受 `vX.Y.Z-beta.N`（N 从 1 开始）和 `vX.Y.Z`。前者新建时触发，后者仅手动启动。两个渠道都支持从 `main` 手动选择已有标签。
 - [CI 验收与发布预检](CI.md)将 Beta 和正式版分开处理。Beta 预览标为 Pre-release，正式版需独立签名的验收清单。
   两条工作流都只读，输出计划供复核。归档要求见 [ADR-0062](adr/0062-ci-release-acceptance.md)。
 - 正式与预发布 Tag（`vX.Y.Z*`）必须为 **annotated tag**（`git tag -a vX.Y.Z`），且**只能打在经过完整 CI 与验收验证的 `main` 分支提交上**。
@@ -61,7 +63,8 @@
 
 | 产物 / 清单 | 发布与校验要求 |
 |---|---|
-| 二进制与镜像 | `observer-server`、`observer-agent-lite`、`observer-agent-full`、`observer-derp-manager`、`observer-derp-runner`（附同 revision `derper` 及验证 `tailscaled`）、`observer-cli`（覆盖支持平台矩阵） |
+| 原生程序 | `observer-server`、`observer-agent-lite`、`observer-agent-full`、`observer-derp-manager`、`observer-derp-runner`（附同 revision `derper` 及验证 `tailscaled`）、`observer-cli`（覆盖支持平台矩阵） |
+| 多架构镜像 | 遵循 [ADR-0063](adr/0063-container-platforms.md) 与[镜像计数规则](RELEASING.md#docker-怎么计数)。按组件使用相同项目版本，分别锁定 Linux amd64、arm64 两个平台和父索引的摘要。Full 核心和采集器同版交付。正式首版仍需要 Manager |
 | Windows 客户端 | `Observer-Setup-vX.Y.Z-x64.exe` / MSI（应用层允许未签名；**驱动层复用合规上游微软 WHQL 签名 `wintun.dll`**；不得要求关闭安全防护） |
 | Android 客户端 | `FlClash-Observer-vX.Y.Z-arm64-v8a.apk`（使用项目独立 Release Keystore 签名；签名密钥与普通 CI 凭据物理隔离） |
 | 校验与签名清单 | 全部制品的 `SHA256SUMS` + **独立签名发布清单（`RELEASE_MANIFEST.txt.sig`）+ 可信验证公钥** + 构建溯源（不得将 SHA-256 哈希宣称为发布者身份认证） |

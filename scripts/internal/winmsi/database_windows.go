@@ -62,7 +62,11 @@ func open(path string, create bool) (handle, error) {
 	return db, check(code, "open database")
 }
 
-func summary(db handle) (err error) {
+func summary(db handle) error {
+	return summaryFor(db, packageCode(), "Tailnet Observer Full (development)", 2)
+}
+
+func summaryFor(db handle, identity, title string, source uintptr) (err error) {
 	var h handle
 	code, _, _ := msiGetSummary.Call(uintptr(db), 0, 16, uintptr(unsafe.Pointer(&h)))
 	if err := check(code, "open summary"); err != nil {
@@ -73,8 +77,8 @@ func summary(db handle) (err error) {
 		key, kind, n uintptr
 		value        string
 	}{
-		{1, 2, 1252, ""}, {2, 30, 0, "Installation Database"}, {3, 30, 0, "Tailnet Observer Full (development)"},
-		{4, 30, 0, "Tailnet Observer"}, {7, 30, 0, "x64;1033"}, {9, 30, 0, packageCode()}, {14, 3, 500, ""}, {15, 3, 2, ""},
+		{1, 2, 1252, ""}, {2, 30, 0, "Installation Database"}, {3, 30, 0, title},
+		{4, 30, 0, "Tailnet Observer"}, {7, 30, 0, "x64;1033"}, {9, 30, 0, identity}, {14, 3, 500, ""}, {15, 3, source, ""},
 		{18, 30, 0, "Observer Windows development builder"}, {19, 3, 2, ""},
 	} {
 		var v *uint16
@@ -155,12 +159,23 @@ func addCabinet(db handle, dir string) (err error) {
 }
 
 func writeDatabase(ctx context.Context, dir, path string, plan []table) (err error) {
+	return writePlan(ctx, dir, path, plan, "")
+}
+
+// An adoption plan claims verified, existing files. Never embed a cabinet
+// or accept a caller-selected file source for that plan.
+func writePlan(ctx context.Context, dir, path string, plan []table, owner string) (err error) {
 	db, err := open(path, true)
 	if err != nil {
 		return err
 	}
 	defer db.close(&err)
-	if err := summary(db); err != nil {
+	if owner != "" {
+		err = summaryFor(db, owner, "Tailnet Observer Full", 0)
+	} else {
+		err = summary(db)
+	}
+	if err != nil {
 		return err
 	}
 	folder, err := windows.UTF16PtrFromString(dir)
@@ -188,8 +203,10 @@ func writeDatabase(ctx context.Context, dir, path string, plan []table) (err err
 			return err
 		}
 	}
-	if err := addCabinet(db, dir); err != nil {
-		return err
+	if owner == "" {
+		if err := addCabinet(db, dir); err != nil {
+			return err
+		}
 	}
 	if err := ctx.Err(); err != nil {
 		return err

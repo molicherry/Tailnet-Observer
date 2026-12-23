@@ -176,6 +176,21 @@ func (l *TrialLock) PinOriginal(ctx context.Context, p TrialPaths) error {
 	return ctx.Err()
 }
 
+// PinOwnershipPackage protects the single freshly staged MSI and its
+// directory while the launcher compares it with the signed payload.
+func (l *TrialLock) PinOwnershipPackage(ctx context.Context, dir string, admin *windows.SID) error {
+	if l == nil || !TrialDirectory(ctx, admin, dir, false) {
+		return errTrial
+	}
+	if e := l.pin(ctx, dir, []string{release.WindowsOwnerMSI}); e != nil {
+		return e
+	}
+	if !TrialDirectory(ctx, admin, dir, false) {
+		return errTrial
+	}
+	return ctx.Err()
+}
+
 // Require the dedicated tag in addition to signed bytes. A signed clean
 // installer is never eligible to open the original identity store.
 func (l *TrialLock) VerifyTrial(ctx context.Context, p TrialPaths, key ed25519.PublicKey) (string, error) {
@@ -194,8 +209,7 @@ func (l *TrialLock) verify(ctx context.Context, p TrialPaths, key ed25519.Public
 		return "", "", errTrial
 	}
 	if l.full == "" {
-		names := append(append([]string{}, trialPayload...), release.Manifest, release.Signature, release.Sums)
-		if err := l.pin(ctx, p.FullDir, names); err != nil {
+		if err := l.pin(ctx, p.FullDir, OwnershipFiles()); err != nil {
 			return "", "", errTrial
 		}
 		l.full = p.FullDir
@@ -262,10 +276,31 @@ func (p TrialPaths) SharedStateFile(ctx context.Context) (*os.File, error) {
 
 // Keep one handle across version, cached trust and content measurements.
 func (p TrialPaths) VerifyOriginal(ctx context.Context) (version, digest string, err error) {
-	if originalLocation(ctx, p.Original, false) != "present" {
+	return verifyOriginalImage(ctx, p.Original)
+}
+
+// VerifiedStockRemoval checks the specific original service and the GUI
+// image invoked by the stock MSI during driver removal. Do not keep those
+// files locked across removal or attempt to run either program here.
+func (p TrialPaths) VerifiedStockRemoval(ctx context.Context) bool {
+	actual, e := LocalTrialPaths()
+	if e != nil || actual.Original != p.Original {
+		return false
+	}
+	v, hash, e := p.VerifyOriginal(ctx)
+	if e != nil || v != release.WindowsCoreBase || hash != release.WindowsStock1066Service {
+		return false
+	}
+	gui := filepath.Join(filepath.Dir(p.Original), "tailscale-ipn.exe")
+	v, hash, e = verifyOriginalImage(ctx, gui)
+	return e == nil && v == release.WindowsCoreBase && hash == release.WindowsStock1066GUI && ctx.Err() == nil
+}
+
+func verifyOriginalImage(ctx context.Context, image string) (version, digest string, err error) {
+	if originalLocation(ctx, image, false) != "present" {
 		return "", "", errTrial
 	}
-	f, err := openTrialFile(p.Original)
+	f, err := openTrialFile(image)
 	if err != nil {
 		return "", "", errTrial
 	}
@@ -274,11 +309,11 @@ func (p TrialPaths) VerifyOriginal(ctx context.Context) (version, digest string,
 			version, digest, err = "", "", errTrial
 		}
 	}()
-	name, err := windows.UTF16PtrFromString(p.Original)
+	name, err := windows.UTF16PtrFromString(image)
 	if err != nil || authenticode(name, windows.Handle(f.Fd())) != "verified_cached" {
 		return "", "", errTrial
 	}
-	version = readVersion(p.Original)
+	version = readVersion(image)
 	if version == "" {
 		return "", "", errTrial
 	}

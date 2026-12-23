@@ -29,6 +29,7 @@ func main() {
 		os.Exit(1)
 	}
 	app := newDesktop()
+	app.startup = &monitorStartup{run: installedMonitor}
 	app.setup = len(os.Args) == 2 && os.Args[1] == "--setup-monitor"
 	startInTray := len(os.Args) == 2 && os.Args[1] == "--tray"
 	var quitting atomic.Bool

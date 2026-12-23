@@ -28,6 +28,19 @@ test('missing, stale, contradictory and invalid counts are never reported as zer
   assert.equal(summarize({ ...sample, network: { state: 'constructor' } }).network, '未知')
 })
 
+test('device presence is an optional partition, independent of traffic', () => {
+  const withCounts = { ...sample.network, online: 3, offline: 0, active: 0 }
+  const presence = (extra) => summarize({ ...sample, network: { ...withCounts, ...extra } }).presence
+  assert.deepEqual(presence({}), [3, 0, 1])
+  assert.deepEqual(presence({ online: 0, offline: 3, active: 2 }), [0, 3, 1])
+  assert.deepEqual(presence({ peers: 0, online: 0, expired: 0 }), [0, 0, 0])
+  assert.equal(summarize(sample).presence, null)
+  for (const change of [{ offline: null }, { online: '3' }, { online: 1 }, { online: 1.5, offline: 1.5 },
+    { offline: -1, online: 4 }, { state: 'Stopped' }, { active: 4 }, { expired: 0 }]) {
+    assert.equal(presence(change), null)
+  }
+})
+
 test('the action list only accepts the installed core and consistent settings', () => {
   const report = { ...sample, platform: { ...sample.platform, windows_10_11_x64_target: true },
     service: { state: 'running', location: 'adjacent' },
@@ -107,6 +120,20 @@ test('monitor starts only on managed service, stops independently, and stays hon
   assert.equal(monitorView({ ...verified, monitor: { ...start, revision: 'other' } }), undefined)
   assert.equal(monitorView({ ...verified, monitor: { ...start, action: 'disconnect' } }), undefined)
   const view = changes => monitorView({ ...verified, monitor: { ...active, ...changes } })
+  for (const startup of ['ask', 'on', 'off', 'checking', 'unavailable']) {
+    assert.equal(view({ startup }).startup, startup)
+    assert.equal(monitorView({ ...verified, monitor: { ...start, startup } }).startup, startup)
+  }
+  const introduction = { ...start, startup: 'setup', configure: true }
+  assert.equal(monitorView({ ...verified, monitor: introduction }).startup, 'setup')
+  assert.equal(monitorView({ ...verified, monitor: { ...introduction, configure: false } }).startup, undefined)
+  for (const change of [
+    { state: 'waiting', registration: 'pending' }, { state: 'detached' }, { state: 'starting' },
+    { state: 'paused', registration: 'rejected' }, { state: 'buffering' }, { registration: 'unknown' },
+    { startup: 'setup' }, { startup: 'malformed-value' }, { startup: 'toString' },
+    { revision: 'ZZZZZZZZZZZZZZZZZZZZZZZZZZ' },
+  ]) assert.equal(view({ startup: 'ask', ...change })?.startup, undefined)
+  assert.equal(monitorView({ ...verified, monitor: { ...start, state: 'expired', startup: 'on' } }).startup, undefined)
   assert.equal(view({}).label, '停止采集')
   assert.ok(view({}).receipt)
   assert.equal(view({ receipt: '2027-11-11T00:00:00Z' }).receipt, '')

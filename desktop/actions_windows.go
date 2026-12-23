@@ -48,21 +48,23 @@ func settings(p *ipn.Prefs) preferenceState {
 }
 
 type controlState struct {
-	service windowsfull.Installation
-	profile ipn.ProfileID
-	node    tailcfg.StableNodeID
-	state   string
-	prefs   preferenceState
-	exits   []exitChoice
-	peers   []exitChoice // native menus only
-	devices []deviceLine
-	user    ipn.WindowsUserID
-	owner   tailcfg.UserID
-	links   *linkSample
-	sharing int
+	service   windowsfull.Installation
+	profile   ipn.ProfileID
+	node      tailcfg.StableNodeID
+	localName string // display only, never an identity or authorization check
+	state     string
+	prefs     preferenceState
+	exits     []exitChoice
+	peers     []exitChoice // native menus only
+	devices   []deviceLine
+	user      ipn.WindowsUserID
+	owner     tailcfg.UserID
+	links     *linkSample
+	sharing   int
 }
 
 type observation struct {
+	startup      startupChoice
 	monitor      *monitorChild
 	canStart     bool
 	canConfigure bool
@@ -269,7 +271,18 @@ func (d *Desktop) Control(action, revision string) string {
 	if d.actions == nil || selection == nil || selection.revision != revision || revision == "" || time.Since(selection.at) > observationLifetime {
 		return "refresh"
 	}
+	if d.startup != nil {
+		switch action {
+		case "monitor-start", "monitor-stop", "monitor-configure", "monitor-startup-on", "monitor-startup-off",
+			"login", "logout", "account-switch", "disconnect":
+			d.startup.manual.Store(true)
+			if action == "monitor-configure" || action == "monitor-start" || action == "account-switch" || action == "logout" {
+				d.startup.readAt = time.Time{}
+			}
+		}
+	}
 	if action == "monitor-start" || action == "monitor-stop" || action == "monitor-configure" || action == "monitor-compare" ||
+		action == "monitor-startup-on" || action == "monitor-startup-off" ||
 		action == "monitor-probe" || action == "monitor-passive" {
 		return d.controlMonitor(ctx, selection, action)
 	}

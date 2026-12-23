@@ -66,6 +66,44 @@ func TestNewClientDoesNotRequestLegacyShortcut(t *testing.T) {
 	}
 }
 
+func TestIndependentTrayNeverRestoresOfficialLauncher(t *testing.T) {
+	for _, archived := range []bool{true, false} {
+		p := loginPaths(t.TempDir(), t.TempDir())
+		h := trayHashes{client: sha256.Sum256([]byte("client")), stock: sha256.Sum256([]byte("stock"))}
+		if err := os.WriteFile(p.held, []byte("client"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if archived {
+			if err := os.WriteFile(p.old, []byte("stock"), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, enable := range []bool{true, false, true, false} {
+			if err := p.changeFor(t.Context(), h, enable, true); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Lstat(p.stock); !os.IsNotExist(err) {
+				t.Fatal("uninstalled client restored")
+			}
+			on, between, err := p.currentFor(h, true)
+			if err != nil || on != enable || between {
+				t.Fatal("wrong startup state")
+			}
+		}
+		if archived {
+			if data, err := os.ReadFile(p.old); err != nil || string(data) != "stock" {
+				t.Fatal("archive modified")
+			}
+		}
+		if err := os.WriteFile(p.stock, []byte("stock"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if p.changeFor(t.Context(), h, true, true) == nil {
+			t.Fatal("unexpected competing client")
+		}
+	}
+}
+
 func TestClientStartupMovesOnlyExactFilesInTemporaryDirectories(t *testing.T) {
 	for _, which := range []string{"clean", "migrated", "interrupted", "occupied", "corrupt", "canceled", "changed-record", "hardlink"} {
 		t.Run(which, func(t *testing.T) {

@@ -15,11 +15,12 @@ func TestAggregateOnly(t *testing.T) {
 	past := now.Add(-time.Minute)
 	st := &ipnstate.Status{BackendState: "Running", HaveNodeKey: true, AuthURL: "no-export", Self: &ipnstate.PeerStatus{ID: "self"}, Peer: map[key.NodePublic]*ipnstate.PeerStatus{
 		key.NewNode().Public(): {ID: "active", Active: true, DNSName: "no-export", HostName: "no-export"},
-		key.NewNode().Public(): {ID: "expired", Active: true, KeyExpiry: &past},
+		key.NewNode().Public(): {ID: "expired", Active: true, Online: true, KeyExpiry: &past},
 		key.NewNode().Public(): {ID: "idle", Online: true},
 	}}
 	n := summarize(st, now)
-	if n.State != "Running" || n.Peers == nil || *n.Peers != 3 || *n.Active != 1 || *n.Expired != 1 {
+	if n.State != "Running" || n.Peers == nil || *n.Peers != 3 || *n.Active != 1 || *n.Expired != 1 ||
+		n.Online == nil || *n.Online != 1 || n.Offline == nil || *n.Offline != 1 {
 		t.Fatal("layer counts")
 	}
 	b, err := json.Marshal(n)
@@ -61,12 +62,12 @@ func TestOnlyCompleteNetworkEvidenceHasCounts(t *testing.T) {
 	assert := func(st *ipnstate.Status, state string, counts string) {
 		t.Helper()
 		n := summarize(st, now)
-		b, err := json.Marshal([]*int{n.Peers, n.Active, n.Expired})
+		b, err := json.Marshal([]*int{n.Peers, n.Active, n.Expired, n.Online, n.Offline})
 		if err != nil || n.State != state || string(b) != counts {
 			t.Fatalf("want state %s with counts %s", state, counts)
 		}
 	}
-	const unknown = "[null,null,null]"
+	const unknown = "[null,null,null,null,null]"
 	assert(nil, "unknown", unknown)
 	for _, state := range []string{"NeedsLogin", "NeedsMachineAuth", "Starting", "NoState", "Stopped"} {
 		st := status()
@@ -89,14 +90,16 @@ func TestOnlyCompleteNetworkEvidenceHasCounts(t *testing.T) {
 	}
 	st := status()
 	st.Peer[peer].KeyExpiry = &later
-	assert(st, "Running", "[1,1,0]")
+	assert(st, "Running", "[1,1,0,0,1]")
+	st.Peer[peer].Online = true
+	assert(st, "Running", "[1,1,0,1,0]")
 	st.Peer[peer].Expired = true
-	assert(st, "Running", "[1,0,1]")
+	assert(st, "Running", "[1,0,1,0,0]")
 	st.Peer[peer].Expired = false
 	st.Peer[peer].KeyExpiry = &now
-	assert(st, "Running", "[1,0,1]")
+	assert(st, "Running", "[1,0,1,0,0]")
 	delete(st.Peer, peer)
-	assert(st, "Running", "[0,0,0]")
+	assert(st, "Running", "[0,0,0,0,0]")
 	st.Peer = nil
 	assert(st, "Running", unknown)
 	st.Self.KeyExpiry = &now

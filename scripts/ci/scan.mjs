@@ -7,8 +7,11 @@ import { join } from 'node:path'
 
 export const targets = {
   'private-dashboard': ['build/dashboard/observer-server'],
-  'linux-full': ['tailscale', 'tailscaled', 'observer-agent-full', 'observer-migrate']
-    .map(name => 'build/full-check/bin/' + name),
+  'linux-full': [
+    ...['tailscale', 'tailscaled', 'observer-agent-full', 'observer-migrate'].map(name => 'build/full-check/bin/' + name),
+    ...['amd64', 'arm64'].flatMap(arch => ['tailscale', 'tailscaled', 'observer-agent-full', 'observer-server']
+      .map(name => 'build/image-input/' + arch + '/' + name)),
+  ],
   embedded: ['windows-amd64.exe', 'linux-amd64', 'linux-arm64']
     .map(arch => 'build/embedded-ci/mihomo-observer-' + arch),
   'windows-full': ['x64', 'arm64'].flatMap(arch =>

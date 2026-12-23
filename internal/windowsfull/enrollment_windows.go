@@ -13,11 +13,41 @@ import (
 // MonitorTarget exists only in native code and on the inherited input pipe.
 // Domain selects Scheme C and never participates in name resolution.
 type MonitorTarget struct {
+	Startup     MonitorStartup
 	Focus       string
 	EchoResults bool
 	IP          netip.Addr
 	Domain      string
 	Renew       bool
+}
+
+// MonitorStartup is a private, fixed-size request between the desktop and
+// its verified collector. Account binds a Windows user and Tailscale profile.
+// Only the collector can resolve Grant to an exact selected writer.
+type MonitorStartup struct {
+	Mode    byte
+	Account [32]byte
+	Grant   [32]byte
+}
+
+const (
+	StartupQuery byte = iota + 1
+	StartupEnable
+	StartupDisable
+	StartupResume
+)
+
+// Preference replies contain a fixed status and an opaque grant digest.
+// They are consumed by the native process, never by the WebView.
+const (
+	StartupAsk byte = '?'
+	StartupOn  byte = '+'
+	StartupOff byte = '-'
+)
+
+func (s MonitorStartup) Valid() bool {
+	return s.Mode >= StartupQuery && s.Mode <= StartupResume && s.Account != [32]byte{} &&
+		(s.Mode == StartupQuery) == (s.Grant == [32]byte{})
 }
 
 const (
@@ -33,6 +63,9 @@ const (
 )
 
 func (t MonitorTarget) Valid() bool {
+	if t.Startup != (MonitorStartup{}) {
+		return t == (MonitorTarget{Startup: t.Startup}) && t.Startup.Valid()
+	}
 	// A focus request may only resume the already approved writer. A new
 	// enrollment can never inherit an active measurement policy.
 	if t.Focus != "" {
@@ -98,7 +131,8 @@ var errMonitorFrame = errors.New("invalid private monitor request")
 // TOF1 is the original resume-only binding. TOF2 adds one fixed-size
 // extension. TOF3 resumes one local focus and TOF4 also requests a local
 // preview of its results. IP length and zero padding are checked for one wire
-// representation for each request. No path, secret, port or command.
+// representation for each request. TOF5 carries a local preference operation
+// or a passive resume. It never permits an address, renewal or focus.
 const monitorExtension = 3 + 16 + 253
 
 func MonitorRequest(hello MonitorHello, target MonitorTarget) ([]byte, error) {
@@ -110,6 +144,12 @@ func MonitorRequest(hello MonitorHello, target MonitorTarget) ([]byte, error) {
 	}
 	if !target.Valid() {
 		return nil, errMonitorFrame
+	}
+	if s := target.Startup; s.Mode != 0 {
+		hello[3] = '5'
+		frame := append(hello[:], s.Mode)
+		frame = append(frame, s.Account[:]...)
+		return append(frame, s.Grant[:]...), nil
 	}
 	if target.Focus != "" {
 		hello[3] = '3'
@@ -142,6 +182,19 @@ func ReadMonitorRequest(input io.Reader) (MonitorHello, MonitorTarget, error) {
 		return hello, t, nil
 	case "TOF2":
 		hello[3] = '1'
+	case "TOF5":
+		hello[3] = '1'
+		var b [65]byte
+		if _, err := io.ReadFull(input, b[:]); err != nil {
+			return MonitorHello{}, MonitorTarget{}, errMonitorFrame
+		}
+		t.Startup.Mode = b[0]
+		copy(t.Startup.Account[:], b[1:33])
+		copy(t.Startup.Grant[:], b[33:])
+		if !t.Valid() {
+			return MonitorHello{}, MonitorTarget{}, errMonitorFrame
+		}
+		return hello, t, nil
 	case "TOF3", "TOF4":
 		t.EchoResults = hello[3] == '4'
 		hello[3] = '1'

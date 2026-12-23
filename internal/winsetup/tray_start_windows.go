@@ -145,6 +145,10 @@ func (p trayPaths) load() (trayHashes, error) {
 }
 
 func (p trayPaths) current(h trayHashes) (enabled bool, between bool, err error) {
+	return p.currentFor(h, false)
+}
+
+func (p trayPaths) currentFor(h trayHashes, independent bool) (enabled bool, between bool, err error) {
 	exists := func(path string, want [32]byte) (bool, error) {
 		b, e := trayFile(path)
 		if errors.Is(e, windows.ERROR_FILE_NOT_FOUND) {
@@ -160,6 +164,14 @@ func (p trayPaths) current(h trayHashes) (enabled bool, between bool, err error)
 	original, e3 := exists(p.stock, h.stock)
 	saved, e4 := exists(p.old, h.stock)
 	hadStock := h.stock != [32]byte{}
+	if independent {
+		// MSI may have removed its startup link, or it may already be
+		// archived. Never resurrect a link to an uninstalled program.
+		if errors.Join(e1, e2, e3, e4) != nil || on == off || original || (saved && !hadStock) {
+			return false, false, errDesktop
+		}
+		return on, false, nil
+	}
 	if errors.Join(e1, e2, e3, e4) != nil || on == off || original && saved || (original || saved) != hadStock || original && on {
 		return false, false, errDesktop
 	}
@@ -167,11 +179,29 @@ func (p trayPaths) current(h trayHashes) (enabled bool, between bool, err error)
 }
 
 func (p trayPaths) change(ctx context.Context, h trayHashes, enable bool) error {
-	on, between, err := p.current(h)
+	return p.changeFor(ctx, h, enable, false)
+}
+
+func (p trayPaths) changeFor(ctx context.Context, h trayHashes, enable, independent bool) error {
+	on, between, err := p.currentFor(h, independent)
 	if err != nil || ctx.Err() != nil {
 		return errDesktop
 	}
 	if on == enable && !between {
+		return nil
+	}
+	if independent {
+		from, to := p.held, p.client
+		if !enable {
+			from, to = to, from
+		}
+		if ctx.Err() != nil || moveNew(from, to) != nil {
+			return errDesktop
+		}
+		active, _, e := p.currentFor(h, true)
+		if e != nil || active != enable {
+			return errDesktop
+		}
 		return nil
 	}
 	from, to := p.held, p.client
@@ -265,7 +295,7 @@ func offerLoginTray(ctx context.Context, h desktopHost, files fs.FS, allowUndo b
 		}
 		if windowsfull.TrialLocation(ctx, p.stock, false) != "missing" {
 			b, e := trayFile(p.stock)
-			if !h.migrated || e != nil || !knownTrayLink(b, official, "--autostart") {
+			if h.independent || !h.migrated || e != nil || !knownTrayLink(b, official, "--autostart") {
 				return errDesktop
 			}
 			inventory.stock = sha256.Sum256(b)
@@ -279,7 +309,7 @@ func offerLoginTray(ctx context.Context, h desktopHost, files fs.FS, allowUndo b
 		if e != nil {
 			return e
 		}
-		on, _, e = p.current(inventory)
+		on, _, e = p.currentFor(inventory, h.independent)
 		if e != nil {
 			return e
 		}
@@ -288,7 +318,7 @@ func offerLoginTray(ctx context.Context, h desktopHost, files fs.FS, allowUndo b
 		}
 	}
 	question := "允许这台电脑的所有用户在下次登录 Windows 时自动启动 Tailnet Observer 托盘？"
-	if inventory.stock != [32]byte{} {
+	if inventory.stock != [32]byte{} && !h.independent {
 		if !h.migrated {
 			return errDesktop
 		}
@@ -296,6 +326,9 @@ func offerLoginTray(ctx context.Context, h desktopHost, files fs.FS, allowUndo b
 	}
 	if on {
 		question = "已设置登录时启动 Tailnet Observer。要关闭所有用户的托盘自启动，并还原之前的官方启动快捷方式（如有）吗？"
+		if h.independent {
+			question = "要关闭所有用户的 Tailnet Observer 托盘自启动吗？不会恢复旧版启动项。"
+		}
 	}
 	question += "\n\n不改变系统 VPN、登录身份或监控权限。选“否”保留现状。"
 	answer, e := Dialog(question, windows.MB_YESNO|windows.MB_DEFBUTTON2|windows.MB_ICONQUESTION)
@@ -317,5 +350,5 @@ func offerLoginTray(ctx context.Context, h desktopHost, files fs.FS, allowUndo b
 			return e
 		}
 	}
-	return p.change(ctx, inventory, !on)
+	return p.changeFor(ctx, inventory, !on, h.independent)
 }

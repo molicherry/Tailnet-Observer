@@ -32,10 +32,12 @@ var (
 type logSource func(context.Context) diagnosticView
 
 type logWindow struct {
-	ctx     context.Context
-	read    logSource
-	waiting <-chan diagnosticView
-	err     error
+	ctx      context.Context
+	read     logSource
+	waiting  <-chan diagnosticView
+	err      error
+	contrast bool
+	font     uintptr
 }
 
 func (d *logWindow) start(hwnd uintptr) bool {
@@ -99,14 +101,24 @@ func (d *logWindow) copyAll(hwnd uintptr) bool {
 	return setControl(hwnd, logMessageID, "已全选。若未复制，请按 Ctrl+C。", true, true)
 }
 
-func logWindowProc(hwnd, msg, wParam, _ uintptr) uintptr {
+func logWindowProc(hwnd, msg, wParam, lParam uintptr) uintptr {
 	d := activeLog.Load()
 	if d == nil {
 		return 0
 	}
+	if reply, handled := d.draw(hwnd, msg, wParam, lParam); handled {
+		return reply
+	}
 	ok := true
 	switch msg {
 	case 0x110: // WM_INITDIALOG
+		d.contrast = highContrast()
+		d.font = dialogFont(hwnd, 13)
+		if d.font != 0 {
+			sendControl.Call(control(hwnd, logTitleID), 0x30, d.font, 1)
+		}
+		gap := uintptr(units(hwnd, box{0, 0, 6, 0}).right)
+		sendControl.Call(control(hwnd, logBodyID), 0xd3, 3, gap|gap<<16) // EM_SETMARGINS
 		setSetupIcon(hwnd)
 		timer, _, _ := setTimer.Call(hwnd, 1, 120, 0)
 		ok = timer != 0 && textControl(hwnd, "Tailnet Observer · Windows Full 诊断日志") && d.start(hwnd)
@@ -114,6 +126,14 @@ func logWindowProc(hwnd, msg, wParam, _ uintptr) uintptr {
 			setFocus.Call(control(hwnd, cancelID))
 			return 0
 		}
+	case 0x82: // WM_NCDESTROY. The edit and title controls have closed.
+		if d.font != 0 {
+			if result, _, _ := deleteObject.Call(d.font); result == 0 {
+				d.err = errDialog
+			}
+			d.font = 0
+		}
+		return 0
 	case 0x113: // WM_TIMER
 		if d.ctx.Err() == nil {
 			ok = d.tick(hwnd)

@@ -15,7 +15,9 @@
 
 ## 1. 部署组合与 Docker Compose Profile
 
-参考配置模板见 [deploy/docker/compose.example.yml](../deploy/docker/compose.example.yml)。
+Server、Lite、Full 的私网配置及双架构构建验证见 [Docker 指南](../deploy/docker/README.md)。生产部署前须有经过签名和实机验收的镜像。Linux Full 开发 ZIP 仍为 amd64。
+
+下表为规划中的组合，来自[架构示例](../deploy/docker/compose.example.yml)。Manager 仍为占位，不能按下表直接启用。已实现的可选公网入口另按[独立部署说明](TUNNEL.md)授权。
 
 | 部署组合 | 启动命令示意 | 说明 |
 |---|---|---|
@@ -90,6 +92,6 @@ proxies:
 2. **Server Web 交互式添加向导**：
    - 在 **Agents → 添加设备** 选择目标设备类型（Linux/Docker/Windows/Android FlClash/独立 Mihomo）与接入意图（保留原版 Tailscale → 推荐 `observer-agent-lite`；替换为增强核心 → `observer-agent-full` / `Observer-Setup-x64.exe`），系统直接给出**唯一对应下载链接、SHA-256 校验命令及带 `server_node_id` 的最小配置**；
    - 在 **DERP → 添加候选 VPS** 仅在需要自建中继时提供 `observer-derp-runner` 引导命令。
-3. **场景分组 Release 页面**：所有正式 GitHub Release 统一采用 [.github/release-template.md](../.github/release-template.md) 顶部速查表与分组清单，显式标明 `observer-derp-runner` 仅用于 DERP VPS。
+3. **场景分组 Release 页面**按[模板](../.github/release-template.md)列出四类常用下载和 Docker 入口，其他工具、校验与源码在折叠区域。发布前核对[已签名清单驱动的草稿](RELEASING.md#如何检查发布页)，`observer-derp-runner` 仅用于受管中继主机。
 4. **安装器与 `doctor` 冲突预检**：在已运行原版 `tailscaled` 的主机安装或启动 `observer-agent-full` 时，预检机制检测到已有核心即中止自动覆盖，明确提示「无侵入监控请改用 `observer-agent-lite`，或按 `T22` 安全迁移流程备份停旧后再切换」。
 

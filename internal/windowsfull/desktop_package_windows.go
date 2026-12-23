@@ -106,6 +106,35 @@ func Desktop22d() map[string]string {
 	return files
 }
 
+// Desktop22e pins the ten entries of the signed 22e desktop inventory.
+func Desktop22e() map[string]string {
+	files := Desktop22d()
+	files[desktopName] = "88f4dd9085abcf1780f5a53f94cafefd1a0d53679dad46b66bd29277fc0ece34"
+	files[monitorName] = "38300e2792e6783f8f3337f40a84f69fa55c013c11f7af82e7b0c413e8944404"
+	files["BUILD.txt"] = "f3f7dc8794dd80cbfa7241a8882f6edfb313ae67cc870dbddab6abe69b44b54b"
+	return files
+}
+
+// Desktop23a is the signed paged desktop. Keep all three changed hashes
+// together. A partial or reconstructed historical package is not trusted.
+func Desktop23a() map[string]string {
+	files := Desktop22e()
+	files[desktopName] = "148e755083daf6c17bcdf65c13f2e48dad2ef4056864d72c574b7261eea4d6fd"
+	files[monitorName] = "166e6251e800e6e5e731f09e710a428b1b520b243da2ff865b75ebe5d9d945b1"
+	files["BUILD.txt"] = "97a971cd669f0f446a671d12328d2d6295fd327ea5265e16869f3c1f7e8d170f"
+	return files
+}
+
+// Desktop23b is the independently signed desktop with the machine label.
+// Its collector and build record must match the same release as the UI.
+func Desktop23b() map[string]string {
+	files := Desktop23a()
+	files[desktopName] = "58a6b2e15e30a5a24c2d2b74ba15f976dd93476ac06093695c84f618ae75ef50"
+	files[monitorName] = "9480b8ffa7473c97e535ccd83ac636d48649fad429fbbfa8124e2ecfb1409721"
+	files["BUILD.txt"] = "89ec94591d9af2541730fbc76c5759c7887ddc29173b77abbfd3994679c5ab65"
+	return files
+}
+
 func desktopRelease(files map[string]string) (string, error) {
 	switch {
 	case maps.Equal(files, Desktop21h()):
@@ -114,6 +143,12 @@ func desktopRelease(files map[string]string) (string, error) {
 		return "22b", nil
 	case maps.Equal(files, Desktop22d()):
 		return "22d", nil
+	case maps.Equal(files, Desktop22e()):
+		return "22e", nil
+	case maps.Equal(files, Desktop23a()):
+		return "23a", nil
+	case maps.Equal(files, Desktop23b()):
+		return "23b", nil
 	default:
 		return "", errTrial
 	}

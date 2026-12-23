@@ -35,16 +35,26 @@ Tailnet Observer 是一个面向公众发布的开源、自托管、Tailnet 原�
 
 ## 计划发布的制品
 
-首次部署只需先启动 **1 台 `observer-server`**，后续其余客户端与 DERP 节点均由 Server Web 后台的「添加设备 / 添加 VPS」向导直接给出精准下载链接与配置（详见 [.github/release-template.md](../../.github/release-template.md) 与 [docs/DEPLOYMENT.md](../DEPLOYMENT.md)）：
+一个标签对应**一个版本**。按用途选产品，再选平台。新建 Beta 标签会自动预检，正式标签需要在 `main` 手动预检。两者都只生成计划。详见[发版指南](../RELEASING.md)和[发布页模板](../../.github/release-template.md)。
 
-| 你的使用场景 / 设备 | 对应产物 | 说明 |
+| 我要做什么 | 选择产品 | 如何选包 |
 |---|---|---|
-| **中控后台（必装，1 台）** | `docker compose`（`observer-server`） | 核心监控、诊断与 Web 后台；需要自动管 DERP 加 `--profile derp` |
-| **已装原版 Tailscale，不想动原有 VPN** | `observer-agent-lite` | 轻量只读采集，不替换原客户端（`Linux` / `Docker` / `Windows`） |
-| **想替代原版 Tailscale、获取逐链路精确流量** | `Observer-Setup-x64.exe`（Windows）<br>`observer-agent-full`（Linux/Docker） | 内置增强核心；Windows 版复用官方微软 WHQL 签名 `wintun.dll` |
-| **通过 FlClash / Mihomo 接入 Tailnet** | `FlClash-Observer-arm64.apk`（Android）<br>`mihomo-observer`（Linux/Windows/Docker） | 复用原有出站 `tsnet`，FlClash 原 UI 完全不改（`D07`） |
-| **自建 DERP 中继 VPS（可选）** | `observer-derp-runner` | **仅装在受管 DERP VPS 上**，普通设备切勿下载安装 |
-| **独立命令行与 `doctor` 自检** | `observer-cli` | 随套件分发或独立下载使用（`T75`） |
+| 让 Windows 设备入网，查看每个对端的收发字节和包数 | [Windows Full](../../desktop/README.md) | x64 EXE 支持全新安装和迁移 |
+| 在 Linux 使用增强 VPN 核心 | Linux Full | 根据随包提供的兼容矩阵选择 Linux amd64 或 arm64 |
+| 在手机上沿用 FlClash 界面 | FlClash Observer | Android arm64-v8a APK |
+| 部署全网监控面板 | Observer Server | 选一台 Linux 主机作为接收端，已内置 Web 界面 |
+
+**Docker** · [容器构建流程](../../deploy/docker/README.md)为每个镜像提供同一标签下的 Linux amd64 和 arm64 两个平台。Full 的核心和采集器分开运行。安装前请核对[部署要求](../DEPLOYMENT.md)和签名清单。CI 不发布镜像或安装包。
+
+<details>
+<summary>保留现有 VPN、使用其他工具或验证下载文件</summary>
+
+- **Lite** 在 Linux、Docker 或 Windows 上只读采集已有 Tailscale 的状态。独立 Windows **MSI** 仅适合全新安装 Full。
+- **Mihomo** 复用原有出站 `tsnet`。**CLI** 提供查询、诊断和自检。
+- **DERP Manager** 和 **Runner** 用于规划中的独立授权中继管理。Runner 仅适用于受管中继主机。
+- 根据对应版本的签名清单、摘要、许可证声明、软件物料清单和对应源码核对交付内容。
+
+</details>
 
 ---
 
@@ -58,6 +68,7 @@ Tailnet Observer 是一个面向公众发布的开源、自托管、Tailnet 原�
 | [SECURITY.md](SECURITY.md)（[English](../../SECURITY.md)） | 安全信任边界、A/C 与 Origin 隔离、订阅信任边界及 24h/7d SLA |
 | [CHANGELOG.md](CHANGELOG.md)（[English](../../CHANGELOG.md)） | 版本与基线变更日志 |
 | [docs/VERSIONING.md](../VERSIONING.md) | SemVer、多组件/协议/数据库兼容矩阵、签名发布清单与回滚规范 |
+| [docs/RELEASING.md](../RELEASING.md) | Beta 与正式渠道、文件数量、附注标签模板和变更日志示例 |
 | [docs/DOCS.md](../DOCS.md) | 双语文档维护规范、需求编号引用与断链校验 |
 | [docs/ARCHITECTURE.md](../ARCHITECTURE.md) | 系统拓扑、Go 包边界、A/C 拨号设计、存储与会话矩阵 |
 | [docs/PROTOCOL.md](../PROTOCOL.md) | 遥测 Envelope（`schema_version`）、`T77` 时钟估计、`T78` 仲裁去重 |

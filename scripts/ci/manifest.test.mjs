@@ -9,7 +9,7 @@ import {
   sums, validateManifest, verifyManifest,
 } from './manifest.mjs'
 import { plan } from './release.mjs'
-import { bytes, context, results, scratch } from './fixtures.mjs'
+import { bytes, context, imageIndex, results, scratch } from './fixtures.mjs'
 
 const tag = 'v1.2.3'
 const target = { ...context, tag, channel: 'stable', date: '2026-03-20', ciSHA256: hash(bytes()) }
@@ -17,11 +17,12 @@ const proofs = () => Object.fromEntries(ids.map(id => [id, p0.includes(id) ? has
 const keypair = generateKeyPairSync('ed25519')
 const publicKey = keypair.publicKey.export({ type: 'spki', format: 'pem' })
 const signBytes = data => sign(null, data, keypair.privateKey)
-const content = name => name === 'RELEASE_PUBLIC_KEY.pem' ? publicKey : 'synthetic file ' + name + '\n'
+const content = (name, version = tag) => name === 'RELEASE_PUBLIC_KEY.pem' ? publicKey
+  : name === 'IMAGES.json' ? canonical(imageIndex(version)) : 'synthetic file ' + name + '\n'
 
 function make(tgt = target) {
   const names = [...publicationDocs, ...products(tgt.tag)].sort()
-  const files = names.map(name => ({ name, bytes: Buffer.byteLength(content(name)), sha256: hash(content(name)) }))
+  const files = names.map(name => ({ name, bytes: Buffer.byteLength(content(name, tgt.tag)), sha256: hash(content(name, tgt.tag)) }))
   return {
     schema: 'observer-release-v1', tag: tgt.tag, repository: tgt.repository, commit: tgt.commit,
     ciSHA256: tgt.ciSHA256, acceptance: proofs(), files, sumsSHA256: hash(sums(files)),
@@ -32,6 +33,88 @@ function signed(m = make()) {
   const manifest = Buffer.from(canonical(m))
   return { manifest, signature: signBytes(manifest), publicKey, checksums: Buffer.from(sums(m.files)) }
 }
+
+test('the download template and release guide cover the entire allowed inventory', () => {
+  const guide = readFileSync(new URL('../../docs/RELEASING.md', import.meta.url), 'utf8')
+  const template = readFileSync(new URL('../../.github/release-template.md', import.meta.url), 'utf8')
+  for (const file of publicationDocs) assert.ok(guide.includes('`' + file + '`'), file)
+  for (const release of [tag, 'v0.8.0-beta.1']) {
+    const filenames = [...template.matchAll(/`([^`\n]+<tag>[^`\n]+|IMAGES\.json)`/g)]
+      .flatMap(([, file]) => file.includes('<arch>') ? ['amd64', 'arm64'].map(a => file.replace('<arch>', a)) : file)
+      .map(file => file.replace('<tag>', release))
+    assert.deepEqual(filenames.sort(), products(release).sort())
+  }
+})
+
+test('signed inventory counts the supplied products once, excluding metadata, sources and image indexes', () => {
+  function subset(tgt, keep) {
+    const m = make(tgt)
+    m.files = m.files.filter(f => publicationDocs.includes(f.name) || keep(f.name))
+    m.sumsSHA256 = hash(sums(m.files))
+    return plan(tgt, bytes(), signed(m)).signedInventory
+  }
+  const ga = { linux: 14, windows: 4, android: 1, documents: 11, sources: 1, imageIndexes: 1, products: 19, total: 32 }
+  for (const suffix of ['.exe', '.msi']) assert.deepEqual(subset(target, n => !n.endsWith(suffix)), ga)
+  assert.deepEqual(subset(target, () => true), { ...ga, windows: 5, products: 20, total: 33 })
+  for (const tgt of [
+    { ...target, tag: 'v0.7.1' }, { ...target, tag: 'v1.2.3-beta.1', channel: 'beta' },
+  ]) {
+    assert.deepEqual(subset(tgt, n => n === 'observer-server_' + tgt.tag + '_linux_arm64.tar.gz'), {
+      linux: 1, windows: 0, android: 0, documents: 11, sources: 0, imageIndexes: 0, products: 1, total: 12,
+    })
+  }
+})
+
+test('release notes put four common choices first, separating signed advanced and verification downloads', () => {
+  const { releaseNotesMarkdown: md } = plan(target, bytes(), signed())
+  const [quick, advanced, verification] = md.split('<details>')
+  assert.deepEqual([...quick.matchAll(/^\| \*\*(.+?)\*\* \|/gm)].map(m => m[1]),
+    ['Windows Full', 'Linux Full', 'Android', 'Observer Server'])
+  assert.match(quick, /Linux amd64/)
+  assert.match(quick, /Linux arm64/)
+  assert.match(quick, /Windows x64 · EXE/)
+  assert.match(quick, /arm64-v8a · APK/)
+  assert.doesNotMatch(quick, /\.msi\)|observer-derp-|observer-cli_|observer-agent-lite_/)
+  for (const text of ['Windows x64 · MSI', 'observer-derp-manager_', 'observer-derp-runner_', 'observer-cli_', 'mihomo-observer_', 'observer-agent-lite_']) {
+    assert.ok(advanced.includes(text), text)
+  }
+  for (const text of ['SHA256SUMS', 'RELEASE_MANIFEST.txt.sig', 'IMAGES.json', 'gpl-source-']) assert.ok(verification.includes(text))
+  assert.doesNotMatch(md, /<tag>|<arch>|\{\{|<!--|[`]{3}/)
+  const href = 'https://github.com/' + target.repository + '/releases/download/' + tag + '/'
+  const downloads = [...md.matchAll(/\]\(([^)]+)\)/g)].map(m => m[1]).filter(x => x.startsWith(href))
+  assert.deepEqual(new Set(downloads.map(x => x.slice(href.length))),
+    new Set([...make().files.map(f => f.name), 'RELEASE_MANIFEST.txt', 'RELEASE_MANIFEST.txt.sig', 'SHA256SUMS']))
+})
+
+test('a partial Beta draft never links unverified builds or sends a migration user to an MSI', () => {
+  const tgt = { ...target, channel: 'beta', tag: 'v0.8.0-beta.3' }
+  assert.equal(plan(tgt, bytes()).releaseNotesMarkdown, null)
+  for (const suffix of ['-x64.msi', '_linux_arm64.tar.gz']) {
+    const m = make(tgt)
+    const file = suffix.includes('msi') ? 'Observer-Setup-' + tgt.tag + suffix : 'observer-server_' + tgt.tag + suffix
+    m.files = m.files.filter(f => f.name === file || publicationDocs.includes(f.name))
+    m.sumsSHA256 = hash(sums(m.files))
+    const md = plan(tgt, bytes(), signed(m)).releaseNotesMarkdown
+    assert.ok(md.includes('/releases/download/' + tgt.tag + '/' + file + ')'))
+    assert.doesNotMatch(md, /\.exe\)|_linux_amd64|\.apk\)|IMAGES.json|支持全新安装或迁移|高级下载|\*\*Lite\*\*/)
+    assert.equal(md.split('本次未提供 |').length - 1, 3)
+    if (file.endsWith('.msi')) {
+      assert.match(md, /仅提供干净安装/)
+      assert.equal(md.split(file).length - 1, 1)
+    }
+  }
+})
+
+test('the advanced heading and architecture tips reflect only this Beta inventory', () => {
+  const tgt = { ...target, channel: 'beta', tag: 'v0.8.0-beta.3' }
+  const m = make(tgt)
+  m.files = m.files.filter(f => publicationDocs.includes(f.name) || f.name.startsWith('observer-agent-lite_') && f.name.endsWith('.zip'))
+  m.sumsSHA256 = hash(sums(m.files))
+  const md = plan(tgt, bytes(), signed(m)).releaseNotesMarkdown
+  assert.match(md, /高级下载 · Lite<\/strong>/)
+  assert.match(md, /\*\*Lite\*\*/)
+  assert.doesNotMatch(md, /MSI|Mihomo|DERP|CLI|uname -m|\{\{/)
+})
 
 test('stable plan requires signed P0 evidence and does not publish or claim physical verification', () => {
   const e = signed()
@@ -162,6 +245,25 @@ test('prepare a physical inventory, sign only in test memory, verify disk bytes 
   await assert.rejects(s.verify(), /Physical assets/)
   writeFileSync(join(s.metadata, 'extra'), 'unexpected')
   assert.throws(() => readEvidence(s.metadata, publicKey), /Expected only/)
+})
+
+test('physical GA checks require dual-platform images, including a real Manager inventory entry', async t => {
+  const s = stage(t)
+  for (const mutate of [
+    x => x.images.pop(), x => delete x.images[0].platforms['linux/arm64'],
+    x => { x.images[1].digest = 'latest' }, x => { x.tag = 'v1.2.4' },
+    x => { x.namespace = 'https://example.invalid/observer' },
+    x => { x.images[1].platforms = { ...x.images[0].platforms, 'linux/386': 'sha256:' + hash('unsupported') } },
+    x => { x.images[0].platforms['linux/arm64'] = x.images[0].platforms['linux/amd64'] },
+    x => { x.images[1].platforms['linux/arm64'] = x.images[0].platforms['linux/arm64'] },
+    x => { x.images[1].digest = x.images[0].digest },
+  ]) {
+    const index = imageIndex(tag)
+    mutate(index)
+    writeFileSync(join(s.assets, 'IMAGES.json'), canonical(index))
+    await assert.rejects(s.prepare())
+    assert.deepEqual(readdirSync(s.metadata), [])
+  }
 })
 
 test('reject extra files, linked data, empty assets, private test directories and unclean stable runs', async t => {

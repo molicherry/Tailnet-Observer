@@ -50,6 +50,16 @@ func desktopWriter(ctx context.Context, store desktopStore, lc *local.Client, in
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
+	startup := input.Startup
+	if startup != (windowsfull.MonitorStartup{}) {
+		if !input.Valid() || samples != nil {
+			return errProfile
+		}
+		if startup.Mode != windowsfull.StartupResume {
+			return desktopPreference(ctx, store, instance, hello, startup, notify)
+		}
+		input.Startup = windowsfull.MonitorStartup{}
+	}
 	focus := input.Focus
 	if input.EchoResults != (samples != nil) || input.EchoResults && focus == "" {
 		return errProfile
@@ -67,7 +77,7 @@ func desktopWriter(ctx context.Context, store desktopStore, lc *local.Client, in
 			return errProfile
 		}
 	}
-	if checkLiteDir(store.base, true) != nil {
+	if checkLiteDir(store.base, startup.Mode == 0) != nil {
 		return errDesktopStore
 	}
 	// Also serialize changing the selected destination across desktop
@@ -125,6 +135,10 @@ func desktopWriter(ctx context.Context, store desktopStore, lc *local.Client, in
 	if !configure {
 		if !saved.matches(src) {
 			return errIdentity
+		}
+		if startup.Mode == windowsfull.StartupResume {
+			cancel()
+			return resumeDesktop(ctx, store, lc, choice, saved, startup, withApplication(saved.AgentID))
 		}
 		// The approved destination is known only to the protected child.
 		// Do not disclose its ID to the UI or lose passive reporting if

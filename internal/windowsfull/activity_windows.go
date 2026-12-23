@@ -9,6 +9,23 @@ import (
 	"golang.org/x/sys/windows/svc/mgr"
 )
 
+// RunningFullOwner binds a local API transport to the measured supervisor
+// and child. Require automatic startup before handing over MSI ownership.
+func (p TrialPaths) RunningFullOwner(ctx context.Context) (Installation, error) {
+	first, err := readService(ctx)
+	if err != nil || first.State != "running" || first.pid == 0 || first.config == nil ||
+		first.config.StartType != windows.SERVICE_AUTO_START || !p.RunningFull(ctx) {
+		return Installation{}, errTrial
+	}
+	owner, _, err := p.Processes(ctx, first.pid, true)
+	last, e := readService(ctx)
+	if err != nil || e != nil || last.pid != first.pid || last.State != "running" || last.config == nil ||
+		last.config.StartType != first.config.StartType || last.config.BinaryPathName != first.config.BinaryPathName || ctx.Err() != nil {
+		return Installation{}, errTrial
+	}
+	return owner, nil
+}
+
 // RunningFull only attests the current process location. A record, business
 // confirmation and independent release verification are separate facts.
 func (p TrialPaths) RunningFull(ctx context.Context) bool {

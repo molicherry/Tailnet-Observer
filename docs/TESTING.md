@@ -3,20 +3,48 @@
 [CI 验收与发布预检](CI.md)列出自动检查、覆盖率摘要、主干验收回执和两条版本流程。
 AT01–AT35 的矩阵校验只验证编号、完整性和优先级。真实环境、长测、签名与分发证据仍按本文件逐项核对。
 
+## 多架构与发布页
+
+按 [ADR-0063](adr/0063-container-platforms.md) 与 [PRD](../PRD.md) 第 11.3 节、T40、T55–T57、A05 检查[镜像构建](../deploy/docker/README.md)及[发布页草稿](RELEASING.md#如何检查发布页)。
+使用 `node --test scripts/ci/*.test.mjs` 覆盖完整清单、部分 Beta、独立 MSI、无签名归档，以及缺架构、重复平台、错装程序、损坏层和 Full 少一组件。合成 OCI 只用于测试检查器。
+GitHub CI 在运行器本地构建并回读实际镜像，分别检查 Compose 配置和程序 SBOM。发布前仍要在两种架构的真实主机核对启动、配对、权限、断报恢复和状态持久化，按组件记录证据。
+
 ## 统一客户端、私网设置和拓扑
 
 参阅[统一客户端与通信质量回归](../test/phase3/UNIFIED-2026-12-22.md)。
 按 [ADR-0056](adr/0056-private-settings-and-client.md) 分别核对全新安装、迁移、打开已有客户端、
 私网权限、目标与实际周期、连续流量计数和有效测量分母。保留隔离验证与真实部署的验收边界。
 
+### Windows Full 桌面更新与独立安装
+
+依 [ADR-0065](adr/0065-windows-independent-install.md) 核对 [PRD](../PRD.md) T22、T28、T30、T40、T42、T56、AT11、AT12、AT28。
+Windows x64 上先编译前端，再按[安装向导说明](../deploy/full/WINDOWS-MIGRATION.md)生成只读预览。
+
+```powershell
+go test -race -count=1 ./internal/winsetup ./internal/windowsfull ./scripts/internal/winmsi ./scripts/build-windows-setup
+go test -count=1 -tags integration,msisearchfixture ./scripts/internal/winmsi -run '^TestOwner'
+go test -race -count=1 -tags integration,observer_setup_ui ./internal/winsetup -args -setup-resource $AbsolutePreviewPath
+go -C desktop test -race -count=100 -run '^Test(DriveCloseDuringConnect|DriveAcceptKeepsFailures|ShareStopsOnAccountOrVPNChange|DriveConcurrentStop)$' .
+```
+
+- 安装资源以数据文件方式载入。核对高对比度、焦点、取消、转换前确认与只读日志。模拟不同账号和设备名，检查刷新、退出登录、侧栏折叠与诊断导出。
+- 用已签发的旧客户端副本核对文件占用、托盘正常退出、同用户重新打开、归档、损坏、占用和发布失败回退。检查其他会话及交互弹窗保持不动。共享管道取消测试不得创建外网监听。
+- 合成安装表、原生条件计算、模拟事务和真实原版的只读登记检查各自记录。签发后应从最终文件复核安装资源、桌面清单和内嵌维护 MSI。维护 MSI 不单独分发。
+- **真实验收**只在授权的可恢复目标上进行。验证空机安装、现有直接 MSI 保留身份迁移、未确认回退、确认后转独立、故障回滚、重启、登录自启、RDP、收发与系统卸载。核对不同服务或账号不会被接管，原版注册及启动项无冲突。只读检查和隔离结果不得代替该项。
+
 ### 全网概览与桌面外观
 
 依 [ADR-0058](adr/0058-overview-and-local-ui.md) 和 PRD T11、T18、T28、T37、T40、T67 核对以下行为。
 
+按 [ADR-0061](adr/0061-windows-connections-and-sharing.md) 核对 Windows Full 本机收发。用同一身份连续采样，分别重放仅发、仅收、多路径、已确认零增量与缺失计数。
+核对列表、合计和展开明细的方向、实际秒数和发包数 / 收包数，筛选不改变合计。用 131 个合成对端检查 128 行上限以外的计数只汇总一次，额外短名不进入桌面。
+重置、过期、身份变化和超出安全整数范围的值不得计为零或跨区间累加。未配置采集时仍可查看，导出不得包含对端明细或原始计数。
+
 - 在 `web` 运行 `npm run build`、`npm test`，回仓库根运行 `go test -count=1 -tags=integration,observer_web -timeout=240s -run TestBrowser ./web`。使用独立浏览器与回环 SQLite 实例。检查私网首页不显示采集视角、单机选择不改变全网计数、切回首页时的并发请求、同向冲突、失联和过期。公网只读页不得取得全网数据。
 - 在 `desktop/frontend` 运行 `npm run build`、`npm test` 和 `npx --no-install playwright test`。在 `desktop` 分别运行 `go test -race -count=1 -tags=integration,observer_setup_ui,desktoplab .` 与 `go test -count=1 -tags=desktop,production,ts_omit_logtail,integration,wailslab -run TestWailsLocalBinding .`。前者使用本机合成窗口与内存复制接收器，后者只读核对本机服务与真实 WebView2 的字段边界和图标加载。
 - 若更改 `web/public/observer.svg`，先安装 `web` 的锁定依赖和测试浏览器，在根目录运行 `node web/icons.mjs`、`go test ./internal/branding`。同步提交生成的 ICO 和校验文件。图形入口打包时会核验生产前端的 SVG 及桌面和安装器两份 PE 资源中 16 至 256 像素的图标。
-- 在已验签的 21h、22b 和 22d 成品上分别运行 `TestPriorDesktopInventory`，指定 `-previous-desktop-version`、`-delivery`、`-delivery-pub` 和 `-customer-setup`。使用构建标签 `integration,observer_setup_release,observer_previous_desktop`。验证完整清单、混装拒绝、已有备份保护和目录换入中断恢复。不得在生产安装目录制作故障。
+- 在已验签的 21h、22b、22d 和 22e 成品上分别运行 `TestPriorDesktopInventory`，指定 `-previous-desktop-version`、`-delivery`、`-delivery-pub` 和 `-customer-setup`。使用构建标签 `integration,observer_setup_release,observer_previous_desktop`。验证完整清单、混装拒绝、已有备份保护和目录换入中断恢复。不得在生产安装目录制作故障。
+- 按 [ADR-0064](adr/0064-windows-desktop-pages.md) 核对八个独立页面。常规窗口、最小窗口和窄视口均只挂载当前页，只有帮助显示退出和判读说明。切换页面不得触发控制调用。轮询需保留焦点、搜索和展开项。检查无权限时不提供操作、无有效快照时不显示旧设备状态。
 
 ### Windows 上游客户端能力评估
 

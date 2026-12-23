@@ -5,6 +5,11 @@ export const pathNames = {
 }
 export type Path = keyof typeof pathNames
 export interface Traffic { sent: number; received: number }
+interface Subtotal {
+  peers: number
+  bytes?: Traffic
+  packets?: Traffic
+}
 export interface Row {
   slot: string
   name: string
@@ -25,12 +30,20 @@ export interface Connections {
   measured: boolean
   seconds?: number
   more?: number
+  unlisted?: Subtotal
   measuring?: string
 }
 
 const count = (n: unknown): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0
 const numbers = (v?: Traffic): v is Traffic => !!v && count(v.sent) && count(v.received)
 const label = (s: unknown) => typeof s === 'string' && /^[a-z0-9][a-z0-9_-]{0,62}$/i.test(s) && !/^tskey-/i.test(s)
+
+// Never retain a name across an account change or include it in exports.
+export function machineLabel(report: Report | undefined, verified: boolean) {
+  const name = report?.localName
+  return verified && report && ['Running', 'Stopped', 'expired'].includes(report.network.state) &&
+    typeof name === 'string' && label(name) && !/tskey-/i.test(name) ? name : '本机'
+}
 const path = (s: unknown): s is Path => typeof s === 'string' && Object.hasOwn(pathNames, s)
 
 function date(s: unknown, at: number) {
@@ -64,6 +77,15 @@ function validRow(row: Row, v: Connections, at: number) {
   return row.delta.sent === sent && row.delta.received === received
 }
 
+function validUnlisted(v: Connections) {
+  const part = v.unlisted
+  if (part === undefined) return true
+  if (!part || !v.more || !v.seconds || !count(part.peers) || part.peers > v.more) return false
+  if (!part.peers) return part.bytes === undefined && part.packets === undefined
+  return (part.bytes === undefined || numbers(part.bytes)) &&
+    (part.packets === undefined || numbers(part.packets))
+}
+
 // Accept only the recent, bounded view from an independently verified Full
 // session. No display text is used as an identifier for a native command.
 export function connectionView(data: Report | undefined, managed: boolean) {
@@ -74,10 +96,32 @@ export function connectionView(data: Report | undefined, managed: boolean) {
       !count(data.network.peers) || !count(data.network.active) || !count(data.network.expired) ||
       (v.more !== undefined && (!count(v.more) || v.rows.length !== 128)) ||
       (v.seconds !== undefined && (!v.measured || !Number.isFinite(v.seconds) || v.seconds < 1 || v.seconds > 75)) ||
+      !validUnlisted(v) ||
       (v.measuring !== undefined && !label(v.measuring)) ||
       v.rows.length + (v.more ?? 0) + data.network.expired > data.network.peers ||
       !v.rows.every(row => validRow(row, v, at)) || new Set(v.rows.map(row => row.slot)).size !== v.rows.length || v.rows.filter(r => r.active).length > data.network.active) return
   return v
+}
+
+// One sampling interval, independent of the search, selected filter and
+// expansion state. Do not turn a missing or unsafe count into a partial sum.
+export function intervalSummary(v: Connections): Subtotal | undefined {
+  if (!v.measured || !v.seconds || (v.more && !v.unlisted)) return
+  const samples = v.rows.filter(row => row.delta !== undefined)
+  const peers = samples.length + (v.unlisted?.peers ?? 0)
+  if (!peers) return
+  function sum(key: 'bytes' | 'packets') {
+    const values = samples.map(row => key === 'bytes' ? row.delta : row.packets)
+    if (v.unlisted?.peers) values.push(v.unlisted[key])
+    const result = { sent: 0, received: 0 }
+    for (const part of values) {
+      if (!numbers(part)) return
+      result.sent += part.sent
+      result.received += part.received
+    }
+    return numbers(result) ? result : undefined
+  }
+  return { peers, bytes: sum('bytes'), packets: sum('packets') }
 }
 
 export function bytes(n?: number) {
@@ -94,7 +138,8 @@ export function rate(n?: number, seconds?: number) {
 }
 
 export function moving(row: Row) {
-  return !!row.delta && (row.delta.sent > 0 || row.delta.received > 0)
+  return !!row.delta && (row.delta.sent > 0 || row.delta.received > 0 ||
+    (row.packets?.sent ?? 0) > 0 || (row.packets?.received ?? 0) > 0)
 }
 
 const clock = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' })

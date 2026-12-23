@@ -22,6 +22,16 @@ test.beforeEach(async ({ page }) => {
   })
 })
 
+async function openPage(page, name) {
+  const nav = page.getByRole('navigation', { name: '本机功能' })
+  const item = nav.getByRole('button', { name, exact: true })
+  await item.click()
+  await expect(item).toHaveAttribute('aria-current', 'page')
+  await expect(nav.locator('[aria-current="page"]')).toHaveCount(1)
+  await expect(page.getByRole('heading', { level: 1, name, exact: true })).toBeVisible()
+  await expect(page.locator('[data-page]')).toHaveCount(1)
+}
+
 test('Server 2025 displays the target but never offers control of an existing stock service', async ({ page }) => {
   const host = { ...sample,
     platform: { ...sample.platform, windows_10_11_x64_target: false, windows_server_x64_target: true,
@@ -33,9 +43,10 @@ test('Server 2025 displays the target but never offers control of an existing st
     window.go = { main: { Desktop: { Inspect: async () => value } } }
   }, host)
   await page.goto('http://desktop.invalid')
+  await expect(page.getByRole('button', { name: '断开连接' })).toHaveCount(0)
+  await openPage(page, '诊断与版本')
   await expect(page.getByText('Windows Server 2025 · 26100')).toBeVisible()
   await expect(page.getByText('需单独迁移')).toBeVisible()
-  await expect(page.getByRole('button', { name: '断开连接' })).toHaveCount(0)
   await page.setViewportSize({ width: 580, height: 730 })
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
 })
@@ -49,7 +60,9 @@ test('fresh local service, responsive layout, private report and forced refresh 
   await page.goto('http://desktop.invalid')
   await expect(page.getByRole('heading', { name: '已连接' })).toBeVisible()
   await expect(page.locator('.metrics strong')).toHaveText(['7', '3', '1'])
+  await openPage(page, '诊断与版本')
   await expect(page.getByText('其他目录的服务')).toBeVisible()
+  await openPage(page, '本机概览')
   await expect(page.locator('.tray-info')).toHaveCount(0)
   await expect(page.locator('.network')).not.toContainText('官方托盘')
   await expect(page.locator('body')).not.toContainText('must-never-appear')
@@ -58,8 +71,10 @@ test('fresh local service, responsive layout, private report and forced refresh 
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
     if (process.env.OBSERVER_DESKTOP_PREVIEW === '1') await page.screenshot({ path: resolve('../../build/desktop-' + width + '.png'), fullPage: true })
   }
-  await page.locator('summary').click()
-  await expect(page.getByText(/只校验程序目录/)).toBeVisible()
+  await openPage(page, '帮助')
+  await page.locator('summary').filter({ hasText: '版本、签名' }).click()
+  await expect(page.getByText(/本机检查只核对程序目录中的驱动文件/)).toBeVisible()
+  await openPage(page, '本机概览')
   const download = page.waitForEvent('download')
   await page.getByRole('button', { name: '导出脱敏摘要' }).click()
   const file = await download
@@ -194,6 +209,90 @@ const managed = {
   },
 }
 
+test('rail shows the current machine only and drops stale names and titles', async ({ page }) => {
+  const name = 'laptop-' + 'x'.repeat(56)
+  await page.addInitScript(value => {
+    window.snapshot = value
+    window.go = { main: { Desktop: { Inspect: async () => {
+      if (!window.snapshot) throw new Error('fixture unavailable')
+      return structuredClone(window.snapshot)
+    } } } }
+  }, { ...managed, localName: name })
+  await page.goto('http://desktop.invalid')
+  const rail = page.locator('.rail-foot')
+  const label = rail.locator('bdi')
+  const refresh = () => page.getByRole('button', { name: '刷新', exact: true }).click()
+  await expect(label).toHaveText(name)
+  await expect(rail).toHaveAttribute('title', name + ' · 本机控制')
+  expect(await label.evaluate(n => n.scrollWidth > n.clientWidth && getComputedStyle(n).textOverflow === 'ellipsis')).toBe(true)
+  await page.getByRole('button', { name: '折叠侧边栏' }).click()
+  await expect(rail).toHaveAttribute('title', name + ' · 本机控制')
+  await page.getByRole('button', { name: '展开侧边栏' }).click()
+  await page.evaluate(() => { window.snapshot.localName = 'new-device' })
+  await refresh()
+  await expect(label).toHaveText('new-device')
+  if (process.env.OBSERVER_DESKTOP_PREVIEW === '1') {
+    await page.screenshot({ path: resolve('../../build/desktop-local-name.png'), animations: 'disabled' })
+  }
+  await openPage(page, '诊断与版本')
+  const download = page.waitForEvent('download')
+  await page.getByRole('button', { name: /导出/ }).click()
+  const artifact = await download
+  const body = await readFile(await artifact.path(), 'utf8')
+  expect(body).not.toContain('new-device')
+  expect(body).toContain('系统架构')
+  await page.evaluate(() => { delete window.snapshot.controls })
+  await refresh()
+  await expect(rail).toHaveAttribute('title', '本机 · 只读检查')
+  await page.evaluate(() => { window.snapshot = undefined })
+  await refresh()
+  await expect(label).toHaveText('本机')
+})
+
+test.describe('compact Windows display', () => {
+  test.use({ viewport: { width: 730, height: 600 }, deviceScaleFactor: 1.5, forcedColors: 'active' })
+
+  test('the folded rail follows the active device across background refreshes without moving focus', async ({ page }) => {
+    await page.clock.install()
+    await page.clock.pauseAt(new Date(Date.now() + 60000))
+    const name = 'lab-' + 'a'.repeat(59)
+    await page.addInitScript(value => {
+      window.current = value
+      window.commands = 0
+      window.go = { main: { Desktop: {
+        Inspect: async () => structuredClone(window.current),
+        Control: async () => { window.commands++ },
+      } } }
+    }, { ...managed, localName: name })
+    await page.goto('http://desktop.invalid')
+    const group = page.locator('.rail-foot [role=group]')
+    const title = async value => {
+      await expect(group).toHaveAccessibleName(value)
+      await expect(page.locator('.rail-foot')).toHaveAttribute('title', value)
+    }
+    await title(name + ' · 本机控制')
+    const expand = page.getByRole('button', { name: '展开侧边栏' })
+    await expand.focus()
+    await page.keyboard.press('Enter')
+    const label = group.locator('bdi')
+    await expect(label).toHaveText(name)
+    await expect(label).toBeInViewport({ ratio: 1 })
+    expect(await label.evaluate(el => el.scrollWidth > el.clientWidth && getComputedStyle(el).textOverflow === 'ellipsis')).toBe(true)
+    await page.keyboard.press('Enter')
+    await expect(expand).toBeFocused()
+    await expect(label).toBeHidden()
+    await page.evaluate(() => { window.current.localName = 'studio-pc' })
+    await page.clock.runFor(30100)
+    await title('studio-pc · 本机控制')
+    await page.evaluate(() => { delete window.current.controls })
+    await page.clock.runFor(30100)
+    await title('本机 · 只读检查')
+    await expect(expand).toBeFocused()
+    await expect(page.locator('.rail-foot')).not.toContainText('studio-pc')
+    expect(await page.evaluate(() => window.commands)).toBe(0)
+  })
+})
+
 test('verified local controls, tray status and shared mark are visible at normal and compact window sizes', async ({ page }) => {
   await page.addInitScript(value => {
     value.controls.actions.push('devices', 'shields-on')
@@ -215,9 +314,19 @@ test('verified local controls, tray status and shared mark are visible at normal
   await page.goto('http://desktop.invalid')
   await expect(page.locator('.brand img')).toHaveJSProperty('complete', true)
   expect(await page.locator('.brand img').evaluate(e => e.naturalWidth)).toBeGreaterThan(0)
-  await expect(page.locator('.network')).toContainText('官方托盘菜单选 Exit')
+  await expect(page.locator('.network')).not.toContainText('官方托盘菜单选 Exit')
+  await openPage(page, '帮助')
+  await expect(page.locator('.tray-info')).toContainText('官方托盘菜单选 Exit')
+  await expect(page.locator('.tray-info')).toContainText('请勿手动卸载原版')
+  const setupHelp = page.locator('summary').filter({ hasText: '怎样更新客户端' })
+  await setupHelp.click()
+  await expect(page.getByText(/向导先核对文件/)).toBeVisible()
+  await expect(page.getByText(/仅在确认转换后/)).toBeVisible()
+  await setupHelp.click()
   await expect(page.locator('.tray-info')).toContainText('托盘已就绪')
+  await openPage(page, '监控采集')
   await expect(page.locator('.monitor .tag')).toHaveClass(/good/)
+  await openPage(page, '本机概览')
   await expect(page.locator('.paths .bar')).toBeVisible()
   const colors = await page.locator('.paths i.p0').evaluateAll(elements => elements.map(e => getComputedStyle(e).backgroundColor))
   expect(colors.length).toBe(2)
@@ -237,6 +346,7 @@ test('verified local controls, tray status and shared mark are visible at normal
   await capture('desktop-compact')
   await page.evaluate(() => window.toggleTray())
   await page.getByRole('button', { name: '刷新', exact: true }).click()
+  await openPage(page, '帮助')
   await expect(page.locator('.tray-info')).toContainText('暂未检测到托盘')
   expect(await page.evaluate(() => window.actions)).toEqual([])
 })
@@ -279,6 +389,7 @@ test('tray navigation, local settings and session-only measurements use fresh vi
   expect(await page.evaluate(() => window.actions)).toEqual([])
   await page.evaluate(() => window.selectTray('devices'))
   await expect.poll(() => page.evaluate(() => window.actions)).toEqual(['devices'])
+  await openPage(page, '监控采集')
   await button('选择测量对端').click()
   await expect(button('恢复被动采集')).toBeVisible()
   await page.setViewportSize({ width: 1080, height: 770 })
@@ -316,7 +427,7 @@ test('installed controls require an explicit click and fresh status after each r
   const disconnect = page.getByRole('button', { name: '断开连接' })
   await expect(disconnect).toBeEnabled()
   expect(await page.evaluate(() => window.actions)).toEqual([])
-  await page.locator('summary').filter({ hasText: '本机 VPN 设置' }).click()
+  await openPage(page, 'VPN 设置')
   const dns = page.getByRole('switch', { name: '使用 Tailnet DNS' })
   await expect(dns).toHaveAttribute('aria-checked', 'true')
   for (const width of [1080, 730]) {
@@ -334,10 +445,13 @@ test('installed controls require an explicit click and fresh status after each r
   await page.getByRole('button', { name: '退出账号' }).click()
   await expect(page.getByRole('status')).toContainText('未能确认')
   await expect(page.locator('body')).not.toContainText('never-show-backend-error')
+  await openPage(page, '本机概览')
   await disconnect.click()
   await expect(disconnect).toBeDisabled()
   await expect(page.getByRole('button', { name: '刷新' })).toBeDisabled()
+  await openPage(page, 'VPN 设置')
   await expect(dns).toBeDisabled()
+  await openPage(page, '本机概览')
   await page.evaluate(() => window.release())
   await expect(disconnect).toBeEnabled()
   await expect(page.getByRole('heading', { name: '已连接' })).toBeVisible()
@@ -381,9 +495,13 @@ test('another service stays read-only even if a control object is supplied', asy
     window.go = { main: { Desktop: { Inspect: async () => value } } }
   }, { ...managed, service: sample.service })
   await page.goto('http://desktop.invalid')
+  await openPage(page, '诊断与版本')
   await expect(page.getByText('其他目录的服务')).toBeVisible()
+  await openPage(page, '本机概览')
   await expect(page.getByRole('button', { name: '断开连接' })).toHaveCount(0)
+  await openPage(page, 'VPN 设置')
   await expect(page.locator('.preferences')).toHaveCount(0)
+  await expect(page.locator('.unavailable')).toContainText('只读')
 })
 
 test('current path counts, unknowns, stale refresh and local text export', async ({ page }) => {
@@ -448,6 +566,7 @@ test('a private writer stays independent of VPN control, including after the ser
     }
   }, managed)
   await page.goto('http://desktop.invalid')
+  await openPage(page, '监控采集')
   const area = page.getByRole('region', { name: '本窗口监控采集' })
   const refresh = page.getByRole('button', { name: '刷新' })
   await expect(area).toContainText('未启动')
@@ -480,7 +599,9 @@ test('a private writer stays independent of VPN control, including after the ser
   await refresh.click()
   await expect(area).toContainText('连接状态已变化')
   await expect(area).toContainText('最近批次回执 未确认')
+  await openPage(page, '本机概览')
   await expect(page.getByRole('button', { name: '断开连接' })).toHaveCount(0)
+  await openPage(page, '监控采集')
   await area.getByRole('button', { name: '停止采集' }).click()
   await expect(area).toHaveCount(0)
   expect(await page.evaluate(() => window.actions)).toEqual([
@@ -538,6 +659,7 @@ for (const setup of [true, false]) test('native enrollment stays local and appro
     await page.evaluate(() => window.connected())
     await page.clock.runFor(5000)
   } else {
+    await openPage(page, '监控采集')
     await expect(area.getByRole('button', { name: '配置监控' })).toBeVisible()
     expect(await page.evaluate(() => window.actions)).toEqual([])
     await checkLayout('configure')
@@ -593,6 +715,7 @@ test('monitor transitions poll briefly without replay, stale banners or backgrou
     }
   }, managed)
   await page.goto('http://desktop.invalid')
+  await openPage(page, '监控采集')
   const area = page.getByRole('region', { name: '本窗口监控采集' })
   await area.getByRole('button', { name: '启动采集' }).click()
   await expect(area).toContainText('正在检查')
@@ -627,6 +750,7 @@ test('versions, startup and upgrade status stay local, current and sanitized', a
     window.go = { main: { Desktop: { Inspect: async () => structuredClone(window.current) } } }
   }, report)
   await page.goto('http://desktop.invalid')
+  await openPage(page, '诊断与版本')
   const panels = page.locator('.panels')
   const row = label => panels.locator('dl div').filter({ has: page.getByText(label, { exact: true }) }).locator('dd')
   const refresh = () => page.getByRole('button', { name: '刷新' }).click()
@@ -634,7 +758,9 @@ test('versions, startup and upgrade status stay local, current and sanitized', a
   await expect(row('本机升级状态')).toHaveText('需单独迁移')
   await expect(row('服务启动方式')).toHaveText('自动（延迟启动）')
   await expect(row('核心报告版本')).toHaveText('1.106.6')
+  await openPage(page, 'VPN 设置')
   await expect(page.getByRole('switch', { name: '无人值守' })).toHaveCount(0)
+  await openPage(page, '诊断与版本')
   await page.evaluate(() => {
     window.current.service.location = 'adjacent'
     window.current.versions.kind = 'unstamped'
@@ -693,7 +819,7 @@ const extensionSample = () => {
     ...sample, tray: true, at: '2026-12-01T07:16:33Z',
     service: { state: 'running', location: 'companion', startup: 'automatic' },
     platform: { ...sample.platform, wintun_0_14_1_sha256: 'match', wintun_signature: 'verified_cached' },
-    network: { state: 'Running', peers: 18, active: 3, expired: 1, paths: { direct4: 1, direct6: 1, peerRelay: 0, derp: 1, unknown: 0 } },
+    network: { state: 'Running', peers: 18, online: 12, offline: 5, active: 3, expired: 1, paths: { direct4: 1, direct6: 1, peerRelay: 0, derp: 1, unknown: 0 } },
     versions: { desktop: 'v0.0.0-dev', base: '1.106.6', core: '1.106.6', kind: 'observer-dev' },
     controls: { revision, dns: true, routes: true, shields: false, unattended: true, usingExit: false, advertising: false,
       actions: ['disconnect', 'logout', 'devices', 'dns-off', 'routes-off', 'unattended-off', 'shields-on', 'account-switch',
@@ -714,6 +840,85 @@ const extensionSample = () => {
   }
 }
 
+test('monitor introduction is optional and can never grant consent', async ({ page }) => {
+  const current = extensionSample()
+  current.monitor = { revision: current.controls.revision, action: 'monitor-start', state: 'stopped',
+    registration: 'unknown', configure: true, startup: 'setup' }
+  await page.addInitScript(value => {
+    window.log = []
+    window.go = { main: { Desktop: {
+      Inspect: async () => value,
+      Control: async (...args) => { window.log.push(args); return 'cancelled' },
+    } } }
+  }, current)
+  await page.goto('http://desktop.invalid')
+  const intro = page.getByRole('region', { name: '要开启本机监控采集吗？' })
+  await expect(intro).toBeVisible()
+  await intro.getByRole('button', { name: '配置监控' }).click()
+  await expect(page.getByRole('heading', { level: 1, name: '监控采集' })).toBeVisible()
+  expect(await page.evaluate(() => window.log)).toEqual([['monitor-configure', current.controls.revision]])
+  await openPage(page, '本机概览')
+  await intro.getByRole('button', { name: '暂不开启' }).click()
+  await expect(intro).toHaveCount(0)
+  await page.reload()
+  await expect(page.getByRole('heading', { name: '已连接' })).toBeVisible()
+  await expect(intro).toHaveCount(0)
+  await openPage(page, '监控采集')
+  await expect(page.getByRole('button', { name: '配置监控' })).toBeVisible()
+  await expect(page.getByRole('switch', { name: '随客户端启动采集' })).toHaveCount(0)
+  expect(await page.evaluate(() => window.log)).toEqual([])
+})
+
+test('approved startup choice and switch reflect only the native state', async ({ page }, info) => {
+  const host = extensionSample()
+  host.monitor.startup = 'ask'
+  await page.addInitScript(value => {
+    window.log = []
+    window.current = value
+    window.reject = true
+    window.localStorage.setItem('observer.monitor.intro-dismissed', '1')
+    window.go = { main: { Desktop: {
+      Inspect: async () => structuredClone(window.current),
+      Control: async (...args) => {
+        window.log.push(args)
+        if (window.reject) return 'cancelled'
+        if (args[0] === 'monitor-startup-on') { window.current.monitor.startup = 'on'; return 'startup-on' }
+        if (args[0] === 'monitor-startup-off') { window.current.monitor.startup = 'off'; return 'startup-off' }
+        return 'unavailable'
+      },
+    } } }
+  }, host)
+  await page.goto('http://desktop.invalid')
+  const ask = page.getByRole('region', { name: '打开客户端时自动采集吗？' })
+  await expect(ask).toBeVisible()
+  await page.setViewportSize({ width: 730, height: 630 })
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+  if (process.env.OBSERVER_STARTUP_PREVIEW === '1') await page.screenshot({ path: info.outputPath('prompt.png'), fullPage: true })
+  await ask.getByRole('button', { name: '开启自动采集' }).click()
+  await expect(page.getByText('操作已取消。')).toBeVisible()
+  await expect(ask).toBeVisible()
+  await page.evaluate(() => { window.reject = false })
+  await openPage(page, '监控采集')
+  await ask.getByRole('button', { name: '保持手动' }).click()
+  const toggle = page.getByRole('switch', { name: '随客户端启动采集' })
+  await expect(toggle).toHaveAttribute('aria-checked', 'false')
+  await expect(ask).toHaveCount(0)
+  await toggle.click()
+  await expect(toggle).toHaveAttribute('aria-checked', 'true')
+  await expect(page.getByRole('button', { name: '停止采集' })).toBeVisible()
+  await page.setViewportSize({ width: 1080, height: 740 })
+  if (process.env.OBSERVER_STARTUP_PREVIEW === '1') await page.screenshot({ path: info.outputPath('toggle.png'), fullPage: true, animations: 'disabled' })
+  await toggle.click()
+  await expect(toggle).toHaveAttribute('aria-checked', 'false')
+  await page.getByRole('button', { name: '刷新' }).click()
+  await expect(toggle).toHaveAttribute('aria-checked', 'false')
+  await expect(page.getByRole('button', { name: '停止采集' })).toBeVisible()
+  await openPage(page, '本机概览')
+  await expect(ask).toHaveCount(0)
+  expect(await page.evaluate(() => window.log)).toEqual(['on', 'off', 'on', 'off'].map(v => ['monitor-startup-' + v, host.controls.revision]))
+  expect(await page.evaluate(() => Object.keys(localStorage))).toEqual(['observer.monitor.intro-dismissed'])
+})
+
 const installExtension = async page => {
   await page.addInitScript(value => {
     window.current = value
@@ -733,8 +938,82 @@ const installExtension = async page => {
     } } }
   }, extensionSample())
   await page.goto('http://desktop.invalid')
+  await openPage(page, '对端连接')
   await expect(page.locator('.link-row')).toHaveCount(4)
 }
+
+test('connection navigation stays available while unverified and stale peer details are withheld', async ({ page }, info) => {
+  await installExtension(page)
+  const nav = page.getByRole('button', { name: '对端连接', exact: true })
+  const panel = page.getByRole('region', { name: '本机对端连接' })
+  const refresh = () => page.getByRole('button', { name: '刷新', exact: true }).click()
+  const verifyHidden = async reason => {
+    await refresh()
+    await expect(nav).toBeVisible()
+    await nav.click()
+    await expect(page.getByRole('heading', { level: 1, name: '对端连接' })).toBeFocused()
+    await expect(panel).toContainText(reason)
+    await expect(panel.locator('.link-row')).toHaveCount(0)
+    await expect(panel.getByRole('group', { name: '本机区间收发' })).toHaveCount(0)
+    await expect(page.locator('body')).not.toContainText('home-nas')
+  }
+  await page.evaluate(() => { window.current.network.state = 'Stopped' })
+  await verifyHidden('本机 VPN 已停止')
+  await page.evaluate(() => { window.current.network.state = 'NeedsLogin' })
+  await verifyHidden('请先在本机登录')
+  await page.evaluate(() => {
+    window.current.network.state = 'Running'
+    window.current.service.location = 'separate'
+  })
+  await verifyHidden('服务位于其他目录')
+  await page.evaluate(() => {
+    window.current.service.location = 'companion'
+    window.current.platform.wintun_signature = 'untrusted'
+  })
+  await verifyHidden('尚未核实本机驱动')
+  await page.evaluate(() => {
+    window.current.platform.wintun_signature = 'verified_cached'
+    window.current.connections.rows[0].name = 'not-a-label.example.invalid'
+  })
+  await verifyHidden('未能核实对端明细')
+  await expect(panel).not.toContainText('not-a-label.example.invalid')
+  await page.setViewportSize({ width: 360, height: 720 })
+  await expect(panel.getByRole('button', { name: '查看本机诊断' })).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  if (process.env.OBSERVER_DESKTOP_PREVIEW === '1') {
+    await panel.screenshot({ path: info.outputPath('unverified.png'), animations: 'disabled' })
+  }
+  await panel.getByRole('button', { name: '查看本机诊断' }).click()
+  await expect(page.getByRole('heading', { level: 1, name: '诊断与版本' })).toBeFocused()
+  await expect(page.locator('.panels')).toBeVisible()
+  await openPage(page, '对端连接')
+  await page.evaluate(() => { window.current.connections.rows = [] })
+  await refresh()
+  await expect(panel).toContainText('暂无可核实的近期通信')
+  await page.evaluate(value => { window.current = value }, extensionSample())
+  await refresh()
+  await expect(panel.locator('.link-row')).toHaveCount(4)
+  await expect(panel).toContainText('home-nas')
+  expect(await page.evaluate(() => window.log)).toEqual([])
+})
+
+test('recent connections link to the authorized device list using the current operation revision', async ({ page }) => {
+  await installExtension(page)
+  const panel = page.getByRole('region', { name: '本机对端连接' })
+  const all = panel.getByRole('button', { name: '查看全部设备' })
+  await expect(panel.locator('.total')).toHaveText('近期 4')
+  await page.getByRole('textbox', { name: '搜索连接设备' }).fill('no-match')
+  await expect(panel.locator('.link-row')).toHaveCount(0)
+  await all.click()
+  await expect.poll(() => page.evaluate(() => window.log)).toEqual([['devices', extensionSample().controls.revision]])
+  await page.evaluate(() => {
+    window.current.controls.actions = window.current.controls.actions.filter(action => action !== 'devices')
+  })
+  await page.getByRole('button', { name: '刷新', exact: true }).click()
+  await expect(all).toHaveCount(0)
+  await expect(panel.locator('.total')).toHaveText('近期 4')
+  expect(await page.evaluate(() => window.log.length)).toBe(1)
+})
 
 test('recent connections use measured paths, visible counters and a collapsible rail without exporting peer labels', async ({ page }) => {
   await installExtension(page)
@@ -747,6 +1026,7 @@ test('recent connections use measured paths, visible counters and a collapsible 
   await expect(rows.nth(2)).toContainText('0 B/s')
   await expect(rows.nth(3)).toContainText('离线')
   await expect(rows.nth(3)).not.toContainText('0 B/s')
+  await openPage(page, '本机概览')
   await expect(page.locator('.paths .legend b')).toHaveText(['1', '1', '0', '0', '1'])
   const shot = async name => {
     if (process.env.OBSERVER_DESKTOP_PREVIEW === '1') await page.screenshot({ path: resolve('../../build/desktop-connections/' + name + '.png'), animations:'disabled' })
@@ -755,6 +1035,7 @@ test('recent connections use measured paths, visible counters and a collapsible 
   await button('折叠侧边栏').click()
   await expect(button('展开侧边栏')).toHaveAttribute('aria-expanded', 'false')
   await expect(button('网络设备')).toBeVisible()
+  await openPage(page, '对端连接')
   await rows.first().click()
   await expect(page.locator('.transfer')).toHaveCount(2)
   await expect(page.locator('.transfer').last()).toContainText('1000 B')
@@ -769,6 +1050,7 @@ test('recent connections use measured paths, visible counters and a collapsible 
   await shot('sharing')
   await button('本机概览').click()
   await button('展开侧边栏').click()
+  await openPage(page, '对端连接')
   for (const [width, height] of [[730, 600], [580, 720], [360, 740], [1080, 770]]) {
     await page.setViewportSize({ width, height })
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
@@ -799,6 +1081,75 @@ test('recent connections use measured paths, visible counters and a collapsible 
   await expect(page.locator('body')).not.toContainText('private.example.invalid')
 })
 
+test('local traffic shows interval bytes and packets per peer, independent of monitoring, search and row expansion', async ({ page }, info) => {
+  await installExtension(page)
+  const totals = page.getByRole('group', { name: '本机区间收发' })
+  const first = page.locator('.link-row').first()
+  const refresh = () => page.getByRole('button', { name: '刷新', exact: true }).click()
+  await expect(totals).toContainText('已计入 3 / 4 个对端')
+  await expect(totals.locator('.pair strong')).toHaveText('—')
+  await expect(first.locator('.pair [aria-hidden]')).toHaveText('2184 / 7825 包')
+  await expect(first.locator('.pair .sr-only')).toHaveText('发送 2,184 包，接收 7,825 包')
+  await expect(first.locator('.up')).toContainText('3 MiB')
+  await expect(first.locator('.up')).toContainText('102 KiB/s')
+  await expect(page.locator('.inspection')).toHaveCount(0)
+  await page.evaluate(() => {
+    delete window.current.monitor
+    const v = window.current.connections
+    const [a, b, c] = v.rows
+    v.seconds = 30
+    a.delta = { sent: 1331, received: 2048 }
+    a.transfers = [{ path: 'direct_ipv4', bytes: a.delta }]
+    a.packets = { sent: 17, received: 17 }
+    b.delta = { sent: 2048, received: 0 }
+    b.transfers = [{ path: 'direct_ipv6', bytes: b.delta }]
+    b.packets = { sent: 4, received: 0 }
+    c.packets = { sent: 0, received: 0 }
+  })
+  await refresh()
+  await expect(page.locator('.period')).toContainText('最近 30 秒')
+  await expect(first.locator('.up')).toContainText('1.3 KiB')
+  await expect(first.locator('.down')).toContainText('2 KiB')
+  await expect(first.locator('.pair [aria-hidden]')).toHaveText('17 / 17 包')
+  await expect(totals.locator('.up strong')).toHaveText('3.3 KiB')
+  await expect(totals.locator('.down strong')).toHaveText('2 KiB')
+  await expect(totals.locator('.pair strong')).toHaveText('21 / 17 包')
+  await expect(page.locator('.link-row').nth(2).locator('.pair [aria-hidden]')).toHaveText('0 / 0 包')
+  await expect(page.locator('.link-row').last().locator('.pair [aria-hidden]')).toHaveText('—')
+  await openPage(page, '本机概览')
+  await expect(page.locator('.traffic-summary strong')).toHaveText(['3.3 KiB', '2 KiB'])
+  await expect(page.locator('.traffic-summary small')).toHaveText(['21 包', '17 包'])
+  await expect(page.locator('.traffic-summary')).toContainText('已计入 3 / 4 个对端')
+  await page.getByRole('button', { name: '对端连接', exact: true }).click()
+  for (const width of [1080, 830, 730, 580, 360, 320]) {
+    await page.setViewportSize({ width, height: 800 })
+    const panel = page.getByRole('region', { name: '本机对端连接' })
+    expect(await panel.evaluate(el => [el, ...el.querySelectorAll('.interval,.entries,.link-row,.volume,.pair')]
+      .every(item => item.scrollWidth <= item.clientWidth + 1))).toBe(true)
+    if (process.env.OBSERVER_DESKTOP_PREVIEW === '1' && [1080, 360].includes(width)) {
+      await panel.screenshot({ path: info.outputPath('traffic-' + width + '.png'), animations: 'disabled' })
+    }
+  }
+  await page.getByRole('textbox', { name: '搜索连接设备' }).fill('studio')
+  await expect(page.locator('.link-row')).toHaveCount(1)
+  await expect(totals.locator('.pair strong')).toHaveText('21 / 17 包')
+  await page.evaluate(() => {
+    const v = window.current.connections
+    delete v.seconds
+    for (const row of v.rows) {
+      delete row.transfers
+      delete row.delta
+      delete row.packets
+    }
+  })
+  await refresh()
+  await expect(totals).toContainText('等待连续计数')
+  await expect(totals).not.toContainText('0 B')
+  await expect(first.locator('.pair [aria-hidden]')).toHaveText('—')
+  await expect(first).not.toContainText('17 / 17')
+  expect(await page.evaluate(() => window.log)).toEqual([])
+})
+
 test('automatic inspection holds the expanded row, focus, brightness and scroll position without replaying a click', async ({ page }) => {
   await page.clock.install({ time: new Date('2026-12-01T00:00:00Z') })
   await page.clock.pauseAt(new Date('2026-12-01T00:01:00Z'))
@@ -827,7 +1178,7 @@ test('automatic inspection holds the expanded row, focus, brightness and scroll 
   await expect(page.locator('.inspection')).toContainText('106 MiB')
   expect(await snapshot()).toEqual(previous)
   await page.clock.runFor(30000)
-  await page.getByRole('button', { name: '断开连接' }).click()
+  await page.getByRole('button', { name: '查看全部设备' }).click()
   await expect(page.getByRole('status')).toContainText('暂未执行')
   await page.evaluate(() => { window.current.connections.rows = []; window.finish() })
   await expect(page.locator('.link-row')).toHaveCount(0)
@@ -849,6 +1200,7 @@ test('explicit file, share, account and measurement controls use only a local op
     ['切换账号', 'account-switch', 'profile-busy', '未切换账号'],
   ]
   for (const [label, command, reply, message] of commands) {
+    await openPage(page, command.startsWith('monitor-') ? '监控采集' : command === 'account-switch' ? 'VPN 设置' : '文件与共享')
     await page.evaluate(v => { window.reply = v }, reply)
     await page.getByRole('button', { name: label, exact: true }).click()
     await expect(page.getByRole('status')).toContainText(message)
@@ -861,6 +1213,7 @@ test('explicit file, share, account and measurement controls use only a local op
 
 test('local echo history uses recent, scoped ICMP results and never confuses skipped checks with loss', async ({ page }) => {
   await installExtension(page)
+  await openPage(page, '监控采集')
   const refresh = page.getByRole('button', { name: '刷新', exact: true })
   const results = page.getByRole('region', { name: '本机 ICMP 测量结果' })
   await expect(results).toHaveCount(0)
@@ -929,4 +1282,111 @@ test('same display name keeps the appropriate expanded link across ranking chang
   await refresh.click()
   await expect(page.locator('.inspection')).toHaveCount(0)
   await expect(rows.first()).toContainText('lab-tablet')
+})
+
+test('independent pages isolate controls, help and device presence with a folded or expanded rail', async ({ page }, info) => {
+  await page.setViewportSize({ width: 1080, height: 770 })
+  await installExtension(page)
+  const pages = [
+    ['本机概览', 'overview', '.network'],
+    ['对端连接', 'connections', '.connections'],
+    ['网络设备', 'devices', '.device-summary'],
+    ['监控采集', 'monitor', '.monitor'],
+    ['文件与共享', 'files', '.tools'],
+    ['VPN 设置', 'settings', '.preferences'],
+    ['诊断与版本', 'diagnostics', '.panels'],
+    ['帮助', 'help', '.help-topics'],
+  ]
+  const content = page.locator('main [data-page]')
+  const preview = async (width, key) => {
+    if (process.env.OBSERVER_PAGES_PREVIEW === '1') {
+      await page.screenshot({ path: info.outputPath(key + '-' + width + '.png'), animations: 'disabled' })
+    }
+  }
+  for (const [width, height] of [[1080, 770], [730, 600], [360, 720]]) {
+    await page.setViewportSize({ width, height })
+    for (const [label, key, selector] of pages) {
+      await openPage(page, label)
+      await expect(content).toHaveAttribute('data-page', key)
+      await expect(content.locator(pages.map(p => p[2]).join(','))).toHaveCount(1)
+      await expect(content.locator(selector)).toBeVisible()
+      await expect(page.getByRole('heading', { level: 1 })).toBeFocused()
+      expect(await page.evaluate(() => scrollY)).toBe(0)
+      for (const name of ['关闭窗口与退出', '如何判读检查结果']) {
+        await expect(page.getByText(name, { exact: true })).toHaveCount(key === 'help' ? 1 : 0)
+      }
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+      if (key === 'devices') await expect(content.locator('.presence strong')).toHaveText(['12', '5', '1'])
+      if (key !== 'connections') await expect(content).not.toContainText('home-nas')
+      if (key === 'overview') await expect(content.locator('.traffic-summary small')).toHaveText(['— 包', '— 包'])
+      if (width >= 730 && ['overview', 'settings'].includes(key)) {
+        expect(await content.locator('button').evaluateAll(buttons => buttons.every(b => b.getBoundingClientRect().bottom <= innerHeight))).toBe(true)
+      }
+      await preview(width, key)
+    }
+  }
+  expect(await page.evaluate(() => [window.calls, window.log])).toEqual([1, []])
+  await openPage(page, '网络设备')
+  const directory = page.getByRole('button', { name: '打开设备清单' })
+  await directory.click()
+  await expect.poll(() => page.evaluate(() => window.log)).toEqual([['devices', 'ABCDEFGHIJKLMNOPQRSTUVWXYZ']])
+  await page.evaluate(() => {
+    window.current.network.online++
+    window.current.controls.actions = window.current.controls.actions.filter(action => action !== 'devices')
+  })
+  await page.getByRole('button', { name: '刷新', exact: true }).click()
+  await expect(directory).toHaveCount(0)
+  await expect(content.locator('.presence strong')).toHaveText(['—', '—', '—'])
+  await page.getByRole('button', { name: '查看近期通信和路径' }).click()
+  await expect(content).toHaveAttribute('data-page', 'connections')
+})
+
+test('overview shortcuts only navigate, while unverified pages stay read-only', async ({ page }) => {
+  await installExtension(page)
+  for (const [label, title] of [['可见对端', '网络设备'], ['活跃对端', '对端连接'], ['密钥过期', '网络设备']]) {
+    await openPage(page, '本机概览')
+    await page.locator('.metrics').getByRole('button', { name: new RegExp(label) }).click()
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText(title)
+  }
+  await page.evaluate(() => {
+    delete window.current.controls
+    delete window.current.monitor
+  })
+  await page.getByRole('button', { name: '刷新', exact: true }).click()
+  await expect(page.getByRole('button', { name: '打开设备清单' })).toHaveCount(0)
+  for (const name of ['监控采集', 'VPN 设置', '文件与共享']) {
+    await openPage(page, name)
+    await expect(page.locator('.unavailable')).toContainText('只读')
+    await expect(page.locator('[data-page] button')).toHaveCount(1)
+    await expect(page.getByRole('button', { name: '查看本机诊断' })).toBeVisible()
+  }
+  await openPage(page, '帮助')
+  await expect(page.locator('.tray-info')).toContainText('暂未核实无人值守')
+  await expect(page.locator('.tray-info')).not.toContainText('官方托盘菜单选 Exit')
+  expect(await page.evaluate(() => window.log)).toEqual([])
+})
+
+test('page state survives polling, without a stale view or a second command', async ({ page }) => {
+  await page.clock.install()
+  await page.clock.pauseAt(new Date(Date.now() + 60000))
+  await installExtension(page)
+  await openPage(page, '帮助')
+  const topic = page.locator('.help-topics details').last()
+  await topic.locator('summary').click()
+  await page.evaluate(() => { window.current.tray = false })
+  await page.clock.runFor(30100)
+  await expect(page.locator('.tray-info')).toContainText('暂未检测到托盘')
+  await expect(topic).toHaveJSProperty('open', true)
+  await expect(topic.locator('summary')).toBeFocused()
+  await openPage(page, '对端连接')
+  const search = page.getByRole('textbox', { name: '搜索连接设备' })
+  await search.fill('studio')
+  await page.clock.runFor(30100)
+  await expect(search).toHaveValue('studio')
+  await expect(search).toBeFocused()
+  await expect(page.locator('.link-row')).toHaveCount(1)
+  await openPage(page, '帮助')
+  await expect(search).toHaveCount(0)
+  await expect(page.locator('body')).not.toContainText('studio-pc')
+  expect(await page.evaluate(() => [window.calls, window.log])).toEqual([3, []])
 })

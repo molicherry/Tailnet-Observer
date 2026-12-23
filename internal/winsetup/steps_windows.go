@@ -18,19 +18,25 @@ const (
 	reviewStep
 	completeStep
 	desktopStep
+	ownershipStep
+	progressStep
 )
 
 type setupSteps struct {
-	page      setupStep
-	eligible  route
-	viewing   route
-	chosen    route
-	prepared  bool
-	preview   bool
-	finding   string
-	completed string
-	migrated  bool
-	installed bool
+	page         setupStep
+	eligible     route
+	viewing      route
+	chosen       route
+	prepared     bool
+	preview      bool
+	finding      string
+	completed    string
+	migrated     bool
+	installed    bool
+	updating     bool
+	independent  bool
+	canAdopt     bool
+	acknowledged bool
 }
 
 func newSetupSteps(r Report, preview bool, unavailable string) setupSteps {
@@ -130,6 +136,13 @@ func (s *setupSteps) next() (route, bool) {
 		return s.chosen, true
 	case completeStep:
 		return "", true
+	case ownershipStep:
+		if s.availableConversion() && s.acknowledged {
+			return takeOwnership, true
+		}
+		return "", !s.availableConversion()
+	case progressStep:
+		return "", false
 	case desktopStep:
 		if !s.preview && s.eligible == configure {
 			return configure, true
@@ -139,8 +152,51 @@ func (s *setupSteps) next() (route, bool) {
 	return "", false
 }
 
+func (s setupSteps) availableConversion() bool {
+	return s.page == ownershipStep && s.eligible == takeOwnership && s.migrated &&
+		s.canAdopt && !s.independent && !s.preview
+}
+
+func (s setupSteps) canReviewConversion() bool {
+	return s.page == desktopStep && s.eligible == configure && s.migrated &&
+		!s.independent && !s.preview
+}
+
 type pageText struct {
 	title, heading, step, description, body, footer, next string
+}
+
+type setupPanel struct{ title, note, symbol string }
+
+func (s setupSteps) panels() []setupPanel {
+	switch s.page {
+	case welcomeStep:
+		return []setupPanel{
+			{"全新安装", "直接安装独立网络服务、驱动和桌面客户端。无需预装 Tailscale。", "computer"},
+			{"迁移已有设备", "保留当前节点和设置。确认迁移后，可再选择转为独立安装。", "switch"},
+			{"继续或恢复", "找回上次的迁移进度，核对备份和自动回退时间。", "shield"},
+		}
+	case ownershipStep:
+		if s.availableConversion() {
+			return []setupPanel{
+				{"移除官方安装，保留本机身份", "由 Observer 管理服务和驱动文件。提交前再次核对节点、地址和网络设置。", "switch"},
+				{"准备独立控制台和可还原的系统快照", "转换后不能再通过迁移向导恢复原版。请先保存工作，确认可以临时中断网络。", "shield"},
+			}
+		}
+	case desktopStep:
+		first := setupPanel{"桌面客户端", "首次打开时会安装桌面组件。可管理连接、查看设备和流量统计。", "computer"}
+		if s.installed {
+			first = setupPanel{"桌面客户端已就绪", "打开后可管理连接和查看流量。首次使用请登录，迁移设备沿用原身份。", "computer"}
+		}
+		monitor := setupPanel{"监控上报", "填写服务器地址发起申请，接收端批准后自动开始采集。", "chart"}
+		if s.updating {
+			first = setupPanel{"更新桌面客户端", "自动关闭旧版、备份并打开新版。请先完成文件传输和弹窗操作。系统 VPN 保持连接。", "switch"}
+			monitor.title = "采集与共享"
+			monitor.note = "本轮任务会停止。更新后可在客户端重新启动。“配置监控”也会更新客户端。"
+		}
+		return []setupPanel{first, monitor}
+	}
+	return nil
 }
 
 func (s setupSteps) text() pageText {
@@ -153,7 +209,7 @@ func (s setupSteps) text() pageText {
 	case welcomeStep:
 		p.heading, p.step = "欢迎使用 Windows Full 安装向导", "1 / 3"
 		p.description = "适用于 Windows x64 · 版本 " + release.WindowsCoreBase
-		p.body = "第一次使用？\r\n直接安装网络服务、驱动、桌面客户端和采集程序。安装完成后，使用自己的账号登录。\r\n\r\n已有 Tailscale？\r\n向导会检查能否保留当前节点身份，并在切换前准备回退。\r\n\r\n如果上次迁移还未完成，可以继续处理原有记录。"
+
 		p.footer = "下一步查看本机可用的安装方式。现在不会更改服务或网络。"
 		if s.canCheck() {
 			p.footer = "下一步查看安装方式。遇到问题可直接打开“诊断日志”，不会安装程序或切换 VPN。"
@@ -200,15 +256,33 @@ func (s setupSteps) text() pageText {
 		p.footer = "采集器需要单独注册。登录 VPN 不会自动开通监控上报。"
 	case desktopStep:
 		p.heading, p.next = "Windows Full 已在运行", "配置监控(&M)"
-		p.description = "Tailnet Observer · 桌面客户端与可选监控"
-		p.body = "请选择“打开客户端”或“配置监控”。两项都会安装或更新桌面客户端。请先从托盘退出旧版 Observer。已核验的旧版会独立备份，保留 VPN、身份和恢复记录。\r\n\r\n打开客户端即可管理连接与设置。配置监控将另行询问服务器地址，接收端批准后自动开始采集。"
-		if s.installed {
-			p.body = "Tailnet Observer Desktop 已就绪。\r\n\r\n选择“打开客户端”管理网络。新设备请先登录 Tailscale，保留身份迁移的设备无需重复登录。\r\n\r\n需要上报时选择“配置监控”，填写服务器私网地址。接收端批准后自动开始采集。"
+		p.description = "网络服务已就绪   /   Windows x64"
+		if s.independent {
+			p.description = "独立安装   /   网络服务由 Tailnet Observer 管理"
+		} else if s.migrated {
+			p.description = "保留身份迁移   /   原版安装仍保留"
 		}
-		p.footer = "跳过不会断开 VPN 或提交申请。以后可打开 Tailnet Observer Desktop，点击“配置监控”。"
-		if !s.installed {
-			p.footer = "选择“打开客户端”可另行设置或还原登录时的托盘启动项。跳过不会改动任何组件。"
+		p.footer = "跳过后仍会保持当前网络连接。登录时是否启动托盘，可在此单独设置。"
+		if s.updating {
+			p.footer = "原有监控配置和授权保留。更新桌面不会切换 VPN 或更改托盘启动设置。"
 		}
+		if s.migrated && !s.independent {
+			p.footer = "请勿手动卸载原版。“转为独立安装”会先检查条件，确认前不会切换服务。"
+		}
+	case ownershipStep:
+		p.heading, p.description = "转为独立安装", "保留当前节点身份，交由 Tailnet Observer 管理网络服务"
+		p.next = "确认转换(&I)"
+		p.footer = "VPN 和远程桌面可能断开。失败时将请求系统回滚，驱动异常可能需要从快照恢复。"
+		if !s.availableConversion() {
+			p.heading, p.next = "暂时无法转为独立安装", "返回(&B)"
+			p.description = "已保留现有安装，未更改 VPN"
+			p.body = s.finding
+			p.footer = "可以继续使用当前 Full 客户端。请勿自行卸载 Tailscale 或删除恢复目录。"
+		}
+	case progressStep:
+		p.heading, p.description = s.completed, "Windows Full   /   正在处理"
+		p.step = "00:00"
+		p.body, p.footer = s.finding, "请保持电脑开启，等待向导完成核验。"
 	}
 	if s.preview {
 		p.description = "只读预览 · 不会安装、迁移或切换 VPN。"

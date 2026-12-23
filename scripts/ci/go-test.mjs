@@ -9,14 +9,18 @@ export const suites = {
     'SQLiteWALBatchedRetentionVacuumCheckpoint', 'SQLiteDiskBudgetGuard'],
   offline: ['FullOfflineBlockedTransportAndEviction', 'FullOfflineLoad', 'FullOfflineRecovery'],
   envelope: ['ReadbackEnvelope'],
-  msi: ['MSINativeSearch', 'MSINativeMaintenance', 'MSINativePlatform'],
+  msi: ['MSINativeSearch', 'MSINativeMaintenance', 'MSINativePlatform', 'OwnerNativeConditions', 'OwnerDatabaseReadback'],
+  setup: ['SetupDialogResource', 'DiagnosticResource', 'MaintenanceViews', 'CloseOnlyVerifiedWindowPair',
+    'NoImplicitServiceOwnership', 'IndependentDiagnosticsDoNotOfferOriginalRecovery', 'OwnershipTransactionOutcomes',
+    'OwnershipEvidence', 'OwnershipBackupEvidence', 'OwnerPayloadAndDiagnostics'],
   recovery: ['WindowsMigrationInterrupt', 'WindowsMigrationFailureBoundaries', 'WinHandoffInterruptedProcess', 'WinTrialCLI'],
   telemetry: ['PassiveSmoke', 'RecoveryPipeline'],
   windows: ['ReadFullCore', 'FullHistoryFilter', 'WindowsFullCLI', 'DesktopFullCannotRunDirectly',
     'DesktopMonitorOnlyPairedFull', 'DesktopMonitorPipeLifecycle', 'CollectorJoinAndPinnedReadback',
     'CollectorProfileIsolation', 'AttendedPage', 'AttendedPageDirectory', 'AttendedPagePreflight',
     'LiteAutoProtectsExistingProfile', 'LiteDPAPIAndWriterLock'],
-  desktop: ['WindowsClientContracts'],
+  desktop: ['WindowsClientContracts', 'DriveCloseDuringConnect', 'DriveAcceptKeepsFailures',
+    'ManagedProfileConsistency', 'LocalMachineLabel'],
 }
 
 export function verifyTests(suite, output) {
