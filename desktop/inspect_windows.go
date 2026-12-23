@@ -22,6 +22,8 @@ type Desktop struct {
 	ctx      context.Context
 	cancel   context.CancelFunc
 	busy     bool
+	closing  bool         // protected by mu, disallow new children once quit starts
+	panel    *devicePanel // d.mu guards attachment. Its message loop owns all native controls.
 	actions  *localActions
 	last     *observation  // accessed exclusively while busy
 	previous *linkBaseline // local counters only, never sent across the bridge
@@ -145,6 +147,7 @@ func (d *Desktop) start(ctx context.Context) {
 	}
 }
 func (d *Desktop) stop(context.Context) {
+	d.hideDirectory()
 	d.mu.Lock()
 	cancel := d.cancel
 	var startupDone <-chan struct{}
@@ -181,6 +184,7 @@ func (d *Desktop) Inspect() (Overview, error) {
 		return Overview{}, err
 	}
 	defer finish()
+	defer d.refreshDirectory()
 	d.last = nil
 	platform, err := windowsfull.Inspect(ctx)
 	if err != nil {
@@ -213,6 +217,8 @@ func (d *Desktop) Inspect() (Overview, error) {
 		out.Connections, d.previous = linkView(d.last.state, d.previous)
 		if out.Connections != nil {
 			out.Network.Paths = &out.Connections.paths
+			s := &d.last.state
+			s.devices = directoryConnections(s.devices, s.links.links, d.previous.peers)
 		}
 	} else {
 		d.previous = nil
@@ -223,7 +229,7 @@ func (d *Desktop) Inspect() (Overview, error) {
 	out.Monitor = d.monitorView()
 	d.showStartup(ctx, out.Monitor)
 	if out.Connections != nil {
-		out.Connections.Measuring = d.measuring()
+		out.Connections.Measuring, out.Connections.SecondMeasuring = d.measuring()
 	}
 	out.Setup = d.setup
 	out.Tray = d.attached.Load()

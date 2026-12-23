@@ -77,3 +77,6 @@
 - [0064-windows-desktop-pages.md](0064-windows-desktop-pages.md) — Windows 本机分页、设备状态与帮助
 - [0065-windows-independent-install.md](0065-windows-independent-install.md) — Windows Full 独立安装、桌面交接与维护
 - [0066-windows-monitor-startup.md](0066-windows-monitor-startup.md) — Windows 桌面按用户和接收端记住被动采集选择
+- [0067-inline-device-directory.md](0067-inline-device-directory.md) — Windows 主窗口内的网络设备清单
+- [0068-paired-focus-and-quality.md](0068-paired-focus-and-quality.md) — Windows 两个重点对端与方向性测量趋势
+- [0069-private-event-evidence.md](0069-private-event-evidence.md) — 私网事件与本机路径记录

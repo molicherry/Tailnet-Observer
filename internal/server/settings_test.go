@@ -67,6 +67,7 @@ func TestPrivateSettingsAndAccountRoles(t *testing.T) {
 	f.request(t, reader, route, nil, 403)
 	requestSyntheticWriter(t, f, "pending-peer", time.Now())
 	f.request(t, reader, webPrefix+"topology", nil, 200)
+	f.request(t, reader, webPrefix+"events", nil, 200)
 	check := func(b *browserTest, want bool) {
 		t.Helper()
 		result := f.request(t, b, webPrefix+"snapshot", nil, 200)

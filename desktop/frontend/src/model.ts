@@ -5,7 +5,7 @@ export interface Report {
   tray?: boolean
   controls?: Controls
   connections?: import('./links').Connections
-  monitor?: { state: string; registration: string; receipt?: string; samples?: import('./links').EchoSample[]; action?: MonitorAction; revision?: string; configure?: boolean; compare?: boolean; retrying?: boolean; canProbe?: boolean; probing?: boolean; canPassive?: boolean; probeExcluded?: boolean; startup?: string }
+  monitor?: { state: string; registration: string; receipt?: string; samples?: import('./links').EchoSample[]; secondSamples?: import('./links').EchoSample[]; paired?: boolean; canPair?: boolean; action?: MonitorAction; revision?: string; configure?: boolean; compare?: boolean; retrying?: boolean; canProbe?: boolean; probing?: boolean; canPassive?: boolean; probeExcluded?: boolean; startup?: string }
   platform: {
     windows_build: number
     native_arch: string
@@ -27,7 +27,12 @@ export interface Report {
 declare global {
   interface Window {
     runtime?: { EventsOn?(name: string, callback: (value: unknown) => void): () => void }
-    go?: { main?: { Desktop?: { Inspect(): Promise<Report>; Control(action: LocalAction | MonitorAction, revision: string): Promise<string> } } }
+    go?: { main?: { Desktop?: {
+      Inspect(): Promise<Report>
+      Control(action: LocalAction | MonitorAction, revision: string): Promise<string>
+      Directory?(revision: string, left: number, top: number, width: number, height: number,
+        viewportWidth: number, viewportHeight: number): Promise<string>
+    } } }
   }
 }
 
@@ -224,7 +229,7 @@ const monitoring: Record<string, [string, string]> = {
 const registrations: Record<string, string> = {
   unknown: '未核验', pending: '等待批准', approved: '已确认', rejected: '已拒绝',
 }
-export type MonitorAction = 'monitor-start' | 'monitor-stop' | 'monitor-configure' | 'monitor-compare' | 'monitor-probe' | 'monitor-passive' | 'monitor-startup-on' | 'monitor-startup-off'
+export type MonitorAction = 'monitor-start' | 'monitor-stop' | 'monitor-configure' | 'monitor-compare' | 'monitor-probe' | 'monitor-pair' | 'monitor-passive' | 'monitor-startup-on' | 'monitor-startup-off'
 
 export function monitorView(data?: Report) {
   if (!data) return
@@ -268,6 +273,8 @@ export function monitorView(data?: Report) {
     probing: ready && m.probing === true,
     excluded: ready && m.probeExcluded === true && !m.probing,
     canProbe: ready && m.canProbe === true && !m.probing && !m.canPassive,
+    canPair: ready && m.probing === true && m.canPassive === true && m.canPair === true && !m.paired && !m.canProbe,
+    paired: ready && m.probing === true && m.canPassive === true && m.paired === true && !m.canPair && !m.canProbe,
     canPassive: ready && m.probing === true && m.canPassive === true && !m.canProbe,
     configure: starting && m.configure === true,
     compare: pending && stopping && m.compare === true && controlView(data)?.revision === m.revision,
@@ -275,10 +282,11 @@ export function monitorView(data?: Report) {
 }
 
 const responses: Record<string, string> = {
-  viewed: '设备列表已关闭。',
   'probe-picker': '无法打开测量设备列表。请回到客户端前台并重试，原采集保持不变。',
   'probe-skipped': '未选择设备，继续被动采集。',
   'probe-review': '未能确认测量目标，仍在被动采集。请在本机重新选择。',
+  'pair-skipped': '未添加对端，保留原有测量。',
+  'pair-review': '未能确认第二台设备，保留原有测量。',
   'tool-window': '无法打开或核实本机窗口。请回到桌面客户端重试。',
   'profile-busy': '采集或共享尚未安全停止，未切换账号。',
   'profile-halted': '已停止本窗口的采集和共享。账号状态发生变化，未继续切换。',

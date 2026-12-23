@@ -7,9 +7,11 @@ import (
 	"github.com/molicherry/Tailnet-Observer/internal/ingest"
 )
 
-// MonitorEcho is only sent in reply to a TOF4 request. The event has no
-// variable length payload and cannot be used to forward error messages.
+// TOF4 receives only MonitorEcho. TOF6 also receives MonitorSecondEcho
+// for the second chosen peer. Both frames are fixed-size and contain no
+// names, identifiers or error strings.
 const MonitorEcho byte = 'Q'
+const MonitorSecondEcho byte = 'q'
 const EchoFrameSize = 1 + 1 + 8 + 4
 
 type EchoResult struct {

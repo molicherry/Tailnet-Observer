@@ -33,7 +33,7 @@ func (d *Desktop) trayItems() []menuItem {
 			}
 			for _, item := range []menuItem{
 				{trayLogin, "登录网络…"}, {trayConnect, "连接…"}, {trayDisconnect, "断开连接…"},
-				{trayDevices, "网络设备和地址…"}, {trayChooseExit, "选择出口节点…"},
+				{trayDevices, "网络设备和地址"}, {trayChooseExit, "选择出口节点…"},
 				{trayClearExit, "停止使用出口节点…"}, {trayAccountSwitch, "切换账号…"}, {trayLogout, "退出网络账号…"},
 			} {
 				if slices.Contains(view.control.Actions, trayDestination(item.act)) {
@@ -91,10 +91,31 @@ func trayDestination(a trayAction) string {
 	return ""
 }
 
-// Keep network addresses confined to the local native dialog. Never serialize
+// Keep network addresses confined to the local native pane. Never serialize
 // this representation into the Wails bridge, enrollment form or diagnostics.
 type deviceLine struct {
+	id                     string // native selection across refresh, independent of duplicate labels
 	name, state, addresses string
+	activePath             protocol.PathType
+}
+
+// Join inside the current inspection, before the first native frame is
+// published. Never join by label, IP or position in the sorted recent list.
+func directoryConnections(devices []deviceLine, links []observedLink, verified map[string]protocol.CorePeer) []deviceLine {
+	paths := make(map[string]protocol.PathType)
+	for _, link := range links {
+		if path := link.activePath(verified); path != "" && link.id != "" {
+			paths[link.id] = path
+		}
+	}
+	rows := slices.Clone(devices)
+	for i, row := range rows {
+		rows[i].activePath = ""
+		if i > 0 && (row.state == "在线" || row.state == "离线") {
+			rows[i].activePath = paths[row.id]
+		}
+	}
+	return rows
 }
 
 func deviceLines(st *ipnstate.Status, now time.Time) []deviceLine {
@@ -102,12 +123,12 @@ func deviceLines(st *ipnstate.Status, now time.Time) []deviceLine {
 		return nil
 	}
 	line := func(p *ipnstate.PeerStatus) deviceLine {
-		v := deviceLine{name: "未命名设备", state: "离线", addresses: "—"}
+		v := deviceLine{id: string(p.ID), name: "未命名设备", state: "离线", addresses: "—"}
 		label, _, _ := strings.Cut(p.DNSName, ".")
 		if label == "" {
 			label = p.HostName
 		}
-		if deviceLabel.MatchString(label) {
+		if safeShortName(label) {
 			v.name = label
 		}
 		switch {
@@ -130,13 +151,22 @@ func deviceLines(st *ipnstate.Status, now time.Time) []deviceLine {
 		return v
 	}
 	all := []deviceLine{line(st.Self)}
+	ids := make(map[string]bool, len(st.Peer))
 	for _, p := range st.Peer {
 		if p != nil && p.ID != "" && p.ID != st.Self.ID {
+			if ids[string(p.ID)] {
+				// Never carry a selected row across ambiguous identities.
+				return nil
+			}
+			ids[string(p.ID)] = true
 			all = append(all, line(p))
 		}
 	}
 	slices.SortFunc(all[1:], func(a, b deviceLine) int {
 		if a.name == b.name {
+			if a.addresses == b.addresses {
+				return strings.Compare(a.id, b.id)
+			}
 			return strings.Compare(a.addresses, b.addresses)
 		}
 		return strings.Compare(a.name, b.name)

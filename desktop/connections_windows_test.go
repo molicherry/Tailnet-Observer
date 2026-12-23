@@ -48,6 +48,43 @@ func findRow(t *testing.T, v *ConnectionView, name string) ConnectionRow {
 	return ConnectionRow{}
 }
 
+func TestDirectoryActivityMatchesVerifiedConnection(t *testing.T) {
+	s := connectionFixture(time.Now())
+	_, baseline := linkView(s, nil)
+	devices := []deviceLine{
+		{id: "internal-self", name: "self", state: "本机"},
+		{id: "silent", name: "studio", state: "在线"},
+		{id: "internal-id", name: "studio", state: "在线"},
+		{id: "expired", name: "office", state: "密钥过期"},
+		{id: "active-bad-name", name: "未命名设备", state: "离线"},
+	}
+	view := directoryConnections(devices, s.links.links, baseline.peers)
+	if devices[2].activePath != "" || view[2].activityLabel() != "活跃 · DERP 中继" || view[4].activityLabel() != "活跃 · 路径未确认" || view[4].state != "离线" {
+		t.Fatal("wrong active path, mutated input or confused presence")
+	}
+	for _, i := range []int{0, 1, 3} {
+		if view[i].activityLabel() != "" {
+			t.Fatal("inferred activity for local, idle or expired peer")
+		}
+	}
+	d := &deviceDirectory{devices: view, filter: slices.Index(deviceFilters[:], "活跃")}
+	if !slices.Equal(d.filterRows(""), []int{2, 4}) || !slices.Equal(d.filterRows("DeRp"), []int{2}) ||
+		!slices.Equal(d.filterRows("STUDIO"), []int{2}) || len(d.filterRows("直连")) != 0 {
+		t.Fatal("active filter confused names or guessed a path")
+	}
+	// A lost core snapshot discards previous evidence. Only an independently
+	// observed endpoint can still establish the selected path.
+	next := directoryConnections(view, s.links.links, nil)
+	if next[2].activityLabel() != "活跃 · IPv4 直连" || view[2].activePath != protocol.PathTypeDERP {
+		t.Fatal("stale relay or changed previous frame")
+	}
+	for _, row := range directoryConnections(next, nil, baseline.peers) {
+		if row.activePath != "" {
+			t.Fatal("retained activity without current local evidence")
+		}
+	}
+}
+
 func TestLinkViewUsesActualCountersAndNoAddressBook(t *testing.T) {
 	now := time.Now()
 	s := connectionFixture(now)

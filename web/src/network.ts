@@ -18,7 +18,7 @@ interface Reading {
 export interface NetworkSnapshot {
   server_time: string
   managed: boolean
-  sources: (Source & { links: Reading[]; presence?: Presence })[]
+  sources: (Source & { links: Reading[]; presence?: Presence; events?: { items: import('./activity').Evidence[]; limited: boolean } })[]
 }
 export interface Vertex {
   connection: 'online' | 'offline' | 'unknown' | 'conflict'

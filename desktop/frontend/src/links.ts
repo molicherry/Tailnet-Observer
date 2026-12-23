@@ -1,3 +1,5 @@
+import { probeTrend, utcNanos } from '../../../ui/measurement.ts'
+import { transition, type Change } from '../../../ui/transition.ts'
 import type { Report } from './model'
 
 export const pathNames = {
@@ -32,6 +34,39 @@ export interface Connections {
   more?: number
   unlisted?: Subtotal
   measuring?: string
+  secondMeasuring?: string
+}
+
+interface LinkEvent {
+  slot: string
+  label: string
+  at: string
+  stamp: bigint
+  kind: Change
+  from: Path
+  to: Path
+  repeats: number
+}
+
+// Rebuild from this snapshot only. Labels may collide or change between
+// inspections and a disappearing peer must not leave any cached evidence.
+export function recentLinkEvents(items: readonly { row: Row; label: string }[], asOf: string) {
+  const end = utcNanos(asOf)
+  if (end === undefined) return []
+  const records = new Map<string, LinkEvent>()
+  for (const { row, label } of items) {
+    for (const { at, from, to } of row.changes ?? []) {
+      const stamp = utcNanos(at)
+      const kind = transition(from, to)
+      if (!kind || from === 'unknown' || to === 'unknown' || stamp === undefined ||
+          stamp > end || end - stamp > 900_000_000_000n) continue
+      const key = [row.slot, stamp, from, to].join('/')
+      const previous = records.get(key)
+      if (previous) previous.repeats++
+      else records.set(key, { slot: row.slot, at, label, stamp, from, to, kind, repeats: 1 })
+    }
+  }
+  return [...records.values()].sort((a, b) => a.stamp === b.stamp ? 0 : a.stamp > b.stamp ? -1 : 1)
 }
 
 const count = (n: unknown): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0
@@ -98,6 +133,8 @@ export function connectionView(data: Report | undefined, managed: boolean) {
       (v.seconds !== undefined && (!v.measured || !Number.isFinite(v.seconds) || v.seconds < 1 || v.seconds > 75)) ||
       !validUnlisted(v) ||
       (v.measuring !== undefined && !label(v.measuring)) ||
+      (v.secondMeasuring !== undefined && (!label(v.secondMeasuring) || !data.monitor?.paired ||
+        v.secondMeasuring.toLowerCase() === v.measuring?.toLowerCase())) ||
       v.rows.length + (v.more ?? 0) + data.network.expired > data.network.peers ||
       !v.rows.every(row => validRow(row, v, at)) || new Set(v.rows.map(row => row.slot)).size !== v.rows.length || v.rows.filter(r => r.active).length > data.network.active) return
   return v
@@ -161,9 +198,10 @@ function delay(ms: number) {
 
 // Only the locally validated, recent frames for this authorized focus.
 // Keep the denominator explicit, never treat a skipped check as a lost packet.
-export function echoView(data?: Report) {
+export function echoView(data?: Report, second = false) {
   const m = data?.monitor
-  const samples = m?.samples
+  if (second && m?.paired !== true || m?.paired && (m.paired !== true || m.canPair)) return
+  const samples = second ? m?.secondSamples : m?.samples
   if (!data || data.network.state !== 'Running' || m?.registration !== 'approved' || m.action !== 'monitor-stop' ||
       !['running', 'gap', 'delayed'].includes(m.state) || m.revision !== data.controls?.revision ||
       !m.revision || !m.probing || !m.canPassive || m.canProbe || !Array.isArray(samples) ||
@@ -186,6 +224,8 @@ export function echoView(data?: Report) {
     id: s.at, at: moment(data.at, s.at), outcome: s.outcome, label: outcomes[s.outcome],
     value: s.rttMs !== undefined ? delay(s.rttMs) : outcomes[s.outcome],
   }))
-  return { rows, last: rows[rows.length - 1]!, valid, received, timeouts, unavailable, canceled,
+  const trend = probeTrend(samples.map(s => ({ at: s.at, method: 'icmp', path: 'unknown', outcome: s.outcome, rtt_ms: s.rttMs ?? null })), data.at)
+  if (!trend) return
+  return { rows, trend, last: rows[rows.length - 1]!, valid, received, timeouts, unavailable, canceled,
     loss: valid > 0 ? Number((timeouts * 100 / valid).toFixed(1)) + '%' : '暂无有效样本' }
 }

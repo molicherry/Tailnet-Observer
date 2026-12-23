@@ -98,10 +98,14 @@ func (d *diagnostics) attach(b *protocol.TelemetryBatch, captured time.Time) {
 // The optional UI may fall behind without interfering with the outbox.
 func (d *diagnostics) previewEcho(r probeReading) {
 	c := &d.config
-	if c.EchoSamples == nil || !c.FullEcho || len(c.Focus) != 1 || r.id != c.Focus[0] {
+	if c.EchoSamples == nil || !c.FullEcho || (!c.PairedEcho && len(c.Focus) != 1) || (c.PairedEcho && len(c.Focus) != 2) {
 		return
 	}
-	s := EchoSample{At: r.at.UTC(), Outcome: r.outcome}
+	index := slices.Index(c.Focus, r.id)
+	if index < 0 {
+		return
+	}
+	s := EchoSample{At: r.at.UTC(), Outcome: r.outcome, Second: index == 1}
 	if r.outcome == ingest.ProbeReceived {
 		s.RTT = r.rtt
 	}

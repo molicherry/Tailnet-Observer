@@ -71,6 +71,7 @@ type observation struct {
 	canCompare   bool
 	canRenew     bool
 	canProbe     bool
+	canPair      bool
 	canPassive   bool
 	revision     string
 	at           time.Time
@@ -84,7 +85,6 @@ type localActions struct {
 	read    func(context.Context) (controlState, controlAPI, error)
 	confirm func(context.Context, string) (bool, error)
 	choose  func(context.Context, []exitChoice, string) (int, error)
-	devices func(context.Context, []deviceLine) error
 }
 
 type controlAPI interface {
@@ -257,6 +257,11 @@ func (d *Desktop) preview(ctx context.Context, network Network) *ControlView {
 // authority to control the service: the native prompt and SCM/IPC checks
 // are mandatory even when a caller knows the current revision.
 func (d *Desktop) Control(action, revision string) string {
+	// A directory is a page. Stale clients must never open an old modal
+	// or consume a live control revision while trying to navigate to it.
+	if action == "devices" {
+		return "unavailable"
+	}
 	timeout := 2 * time.Minute
 	if action == "file-send" || action == "file-receive" {
 		timeout = 15 * time.Minute
@@ -266,6 +271,7 @@ func (d *Desktop) Control(action, revision string) string {
 		return "unavailable"
 	}
 	defer finish()
+	d.hideDirectory()
 	selection := d.last
 	d.last = nil
 	if d.actions == nil || selection == nil || selection.revision != revision || revision == "" || time.Since(selection.at) > observationLifetime {
@@ -283,7 +289,7 @@ func (d *Desktop) Control(action, revision string) string {
 	}
 	if action == "monitor-start" || action == "monitor-stop" || action == "monitor-configure" || action == "monitor-compare" ||
 		action == "monitor-startup-on" || action == "monitor-startup-off" ||
-		action == "monitor-probe" || action == "monitor-passive" {
+		action == "monitor-probe" || action == "monitor-pair" || action == "monitor-passive" {
 		return d.controlMonitor(ctx, selection, action)
 	}
 	v := selection.state.view()
@@ -293,18 +299,6 @@ func (d *Desktop) Control(action, revision string) string {
 	switch action {
 	case "account-switch", "file-send", "file-receive", "drive-list", "drive-share", "drive-unshare", "drive-start", "drive-stop":
 		return d.runTool(ctx, selection, action)
-	}
-	if action == "devices" {
-		check, stop := context.WithTimeout(ctx, 8*time.Second)
-		fresh, api, err := d.actions.read(check)
-		stop()
-		if err != nil || api == nil || !fresh.same(selection.state) || time.Since(selection.at) > observationLifetime {
-			return "refresh"
-		}
-		if d.actions.devices == nil || d.actions.devices(ctx, fresh.devices) != nil {
-			return "unavailable"
-		}
-		return "viewed"
 	}
 	var exit exitChoice
 	if action == "exit-choose" {

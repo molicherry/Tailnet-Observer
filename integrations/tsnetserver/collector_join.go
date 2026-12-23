@@ -321,8 +321,7 @@ func startAdditional(ctx context.Context, root, command string, browserDNS bool,
 // The desktop child uses the very same lock, private proof and approval
 // loop as the console. Its output is restricted to status events.
 func runWriter(ctx context.Context, root string, lc *local.Client, c liteCredential, fallback string, match bool, notify func(string), target echoTarget) (err error) {
-	focus := target.peer
-	if focus != "" && (!ingest.FullCollector(c.AgentID) || !ingest.ValidID(focus) || focus == c.Namespace.ServerNodeID || focus == c.Namespace.LocalNodeID || match || fallback != "") {
+	if !target.valid(c, match, fallback, windowsFullBuild && notify != nil) {
 		return errProfile
 	}
 	if notify != nil && (!windowsFullBuild || !ingest.FullCollector(c.AgentID) || fallback != "" || match) {

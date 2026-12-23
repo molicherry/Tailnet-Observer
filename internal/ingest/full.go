@@ -160,14 +160,7 @@ func validFullBatch(b *protocol.TelemetryBatch, n protocol.NodeSnapshot) bool {
 			}
 			continue
 		}
-		if e.Path == nil || e.Path.DERPRegionID != 0 || e.Path.Previous == e.Path.Current ||
-			!validSelection(e.Path.Previous) || !validSelection(e.Path.Current) ||
-			e.Source != protocol.SourceObserved || e.Confidence != protocol.ConfidenceHigh ||
-			e.Attributes != nil || e.RTTMs != nil || e.ReasonCode != "unknown" {
-			return false
-		}
-		event, severity := protocol.SelectionChange(e.Path.Previous, e.Path.Current, e.Event == protocol.EventPathSelected)
-		if e.Event != event || e.Severity != severity {
+		if !ValidSelectionEvent(e) {
 			return false
 		}
 	}
@@ -175,3 +168,17 @@ func validFullBatch(b *protocol.TelemetryBatch, n protocol.NodeSnapshot) bool {
 }
 
 func validSelection(p protocol.PathType) bool { return p.IsCorePath() || p == protocol.PathTypeUnknown }
+
+// ValidSelectionEvent checks the selection-specific evidence on both ingest
+// and readback. Mixed traffic is possible but can never be a selected path.
+// Callers separately bind the event to its source, frame and time range.
+func ValidSelectionEvent(e protocol.Event) bool {
+	if e.Path == nil || e.Path.DERPRegionID != 0 || e.Path.Previous == e.Path.Current ||
+		!validSelection(e.Path.Previous) || !validSelection(e.Path.Current) ||
+		e.Source != protocol.SourceObserved || e.Confidence != protocol.ConfidenceHigh ||
+		e.Attributes != nil || e.RTTMs != nil || e.ReasonCode != "unknown" {
+		return false
+	}
+	event, severity := protocol.SelectionChange(e.Path.Previous, e.Path.Current, e.Event == protocol.EventPathSelected)
+	return e.Event == event && e.Severity == severity
+}

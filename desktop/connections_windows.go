@@ -23,34 +23,41 @@ import (
 // transient presentation of recent communication, not an address book. The
 // short label is display-only. No command accepts it as an identifier.
 type ConnectionView struct {
-	paths     Paths
-	Measuring string          `json:"measuring,omitempty"`
-	Rows      []ConnectionRow `json:"rows"`
-	Measured  bool            `json:"measured"`
-	Seconds   float64         `json:"seconds,omitempty"`
-	More      int             `json:"more,omitempty"`
-	Unlisted  *LinkSubtotal   `json:"unlisted,omitempty"`
+	paths           Paths
+	Measuring       string          `json:"measuring,omitempty"`
+	SecondMeasuring string          `json:"secondMeasuring,omitempty"`
+	Rows            []ConnectionRow `json:"rows"`
+	Measured        bool            `json:"measured"`
+	Seconds         float64         `json:"seconds,omitempty"`
+	More            int             `json:"more,omitempty"`
+	Unlisted        *LinkSubtotal   `json:"unlisted,omitempty"`
 }
 
 // The selection belongs to one active collector and must resolve to a
 // currently eligible label. Never display an ID or retain it across a stop.
-func (d *Desktop) measuring() string {
+func (d *Desktop) measuring() (first, second string) {
 	if d.monitor == nil || d.last == nil {
-		return ""
+		return "", ""
 	}
 	m := d.monitor
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	c := m.child
 	if c == nil || c != d.last.monitor || !c.probing || !d.last.canPassive || !sameOwner(c.owner, d.last.state) {
-		return ""
+		return "", ""
 	}
 	for _, p := range d.last.state.peers {
-		if string(p.id) == c.focus && safeShortName(p.label) {
-			return p.label
+		if p.id == "" || !safeShortName(p.label) {
+			continue
+		}
+		switch string(p.id) {
+		case c.focus:
+			first = p.label
+		case c.second:
+			second = p.label
 		}
 	}
-	return ""
+	return first, second
 }
 
 type ConnectionRow struct {
@@ -130,6 +137,22 @@ type observedLink struct {
 	id  string
 	row ConnectionRow
 }
+
+// Both local views must make the same selection. Empty means that we have
+// no active signal, unknown means that activity has no evidenced path.
+func (peer observedLink) activePath(verified map[string]protocol.CorePeer) protocol.PathType {
+	if !peer.row.Active {
+		return ""
+	}
+	if path := verified[peer.id].Selected; path.IsCorePath() {
+		return path
+	}
+	if peer.row.Path.IsCorePath() {
+		return peer.row.Path
+	}
+	return protocol.PathTypeUnknown
+}
+
 type linkSample struct {
 	at      time.Time
 	network Network
@@ -358,9 +381,9 @@ func linkView(s controlState, prev *linkBaseline) (*ConnectionView, *linkBaselin
 				r.Packets = intervalPackets(p, prior[peer.id])
 			}
 			r.Changes = changes[peer.id]
-			if r.Active && p.Selected.IsCorePath() {
+			if selected := peer.activePath(next.peers); selected != "" && selected != r.Path {
 				adjustPath(&v.paths, r.Path, -1)
-				r.Path = p.Selected
+				r.Path = selected
 				adjustPath(&v.paths, r.Path, 1)
 			}
 		}

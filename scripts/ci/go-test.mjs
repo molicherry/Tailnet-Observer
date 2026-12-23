@@ -16,11 +16,15 @@ export const suites = {
   recovery: ['WindowsMigrationInterrupt', 'WindowsMigrationFailureBoundaries', 'WinHandoffInterruptedProcess', 'WinTrialCLI'],
   telemetry: ['PassiveSmoke', 'RecoveryPipeline'],
   windows: ['ReadFullCore', 'FullHistoryFilter', 'WindowsFullCLI', 'DesktopFullCannotRunDirectly',
-    'DesktopMonitorOnlyPairedFull', 'DesktopMonitorPipeLifecycle', 'CollectorJoinAndPinnedReadback',
+    'DesktopMonitorOnlyPairedFull', 'DesktopMonitorPipeLifecycle', 'DesktopEchoStatusHasPriority',
+    'DesktopPairedEchoExclusions', 'DesktopEchoNegotiation', 'CollectorJoinAndPinnedReadback',
     'CollectorProfileIsolation', 'AttendedPage', 'AttendedPageDirectory', 'AttendedPagePreflight',
     'LiteAutoProtectsExistingProfile', 'LiteDPAPIAndWriterLock'],
   desktop: ['WindowsClientContracts', 'DriveCloseDuringConnect', 'DriveAcceptKeepsFailures',
-    'ManagedProfileConsistency', 'LocalMachineLabel'],
+    'ManagedProfileConsistency', 'LocalMachineLabel', 'DirectoryRectangle', 'DirectoryObservationLifetime',
+    'DirectoryNavigationDoesNotConsumeActions', 'DirectoryConcurrentRefreshAndHide', 'DirectoryCloseWhileVisible',
+    'DirectoryActivityMatchesVerifiedConnection', 'DeviceDirectoryNative',
+    'DesktopPairedEchoConsent', 'DesktopPairedEchoFrameSeparation'],
 }
 
 export function verifyTests(suite, output) {

@@ -40,10 +40,18 @@ go -C desktop test -race -count=100 -run '^Test(DriveCloseDuringConnect|DriveAcc
 核对列表、合计和展开明细的方向、实际秒数和发包数 / 收包数，筛选不改变合计。用 131 个合成对端检查 128 行上限以外的计数只汇总一次，额外短名不进入桌面。
 重置、过期、身份变化和超出安全整数范围的值不得计为零或跨区间累加。未配置采集时仍可查看，导出不得包含对端明细或原始计数。
 
+按 [ADR-0069](adr/0069-private-event-evidence.md) 核对选路和探测事件。根目录运行 `go test -race -count=1 ./internal/ingest ./internal/storage ./internal/server`。检查同名、同向重传、首次选路、已发送超时、隔离帧、查询窗口边缘、截断、篡改的证据与查询期间授权撤销。未登录、来源不符和公网入口均不得返回事件。
+在下面两套界面测试中检查过滤结果、同名设备重排后键盘定位、无效记录消失、双向隔离、撤销后刷新、窄屏、中英文和深浅主题。客户端展示与服务端查询不应触发主动测量。授权变更、数据缺口和事件缺失均不得判定为业务中断。
+
+按 [ADR-0068](adr/0068-paired-focus-and-quality.md) 核对双对端测量。根目录运行 `go test -race -count=1 -run '^Test(PairedEcho|Echo|Monitor)' ./internal/lite ./internal/windowsfull`。
+在 Windows 的 `integrations/tsnetserver` 运行 `go test -race -count=1 -tags=ts_omit_logtail,observer_windows_full -run '^TestDesktop(Echo|PairedEcho)' .`，在 `desktop` 运行 `go test -race -count=1 -run '^TestDesktopPairedEcho' .`。
+使用模拟时钟、临时预算库和私有管道，分别核对追加授权、取消、采集进程重启、两台设备共享预算、被动回退和不同目标的独立入库。保留旧协议的单目标限制，不得用两台设备合并后的统计替代逐方向核对。
+在下面两套界面测试中复查无样本、超时、混合路径、无效结果、窄屏和键盘时间选择。真实 ICMP 发送和生产升级另行记录。
+
 - 在 `web` 运行 `npm run build`、`npm test`，回仓库根运行 `go test -count=1 -tags=integration,observer_web -timeout=240s -run TestBrowser ./web`。使用独立浏览器与回环 SQLite 实例。检查私网首页不显示采集视角、单机选择不改变全网计数、切回首页时的并发请求、同向冲突、失联和过期。公网只读页不得取得全网数据。
-- 在 `desktop/frontend` 运行 `npm run build`、`npm test` 和 `npx --no-install playwright test`。在 `desktop` 分别运行 `go test -race -count=1 -tags=integration,observer_setup_ui,desktoplab .` 与 `go test -count=1 -tags=desktop,production,ts_omit_logtail,integration,wailslab -run TestWailsLocalBinding .`。前者使用本机合成窗口与内存复制接收器，后者只读核对本机服务与真实 WebView2 的字段边界和图标加载。
+- 在 `desktop/frontend` 运行 `npm run build`、`npm test` 和 `npx --no-install playwright test`。在 `desktop` 分别运行 `go test -race -count=1 -tags=integration,observer_setup_ui,desktoplab .` 与 `go test -count=1 -tags=desktop,production,ts_omit_logtail,integration,wailslab -run TestWailsLocalBinding .`。前者使用本机合成窗口与内存复制接收器，后者只读核对本机服务与真实 WebView2 的字段边界和图标加载。按 [ADR-0067](adr/0067-inline-device-directory.md) 另开测试进程运行下文的 `TestWailsInlineDirectory`。它在屏幕外将合成数据绑定到测试进程自己的窗口，检查子控件层级、首屏滚动到最后一台、折叠侧栏、切页销毁和清单仍可见时直接退出。另行确认后台窗口无法通过前台核验。重复测试需每轮单独启动进程，覆盖初次创建和关闭。
 - 若更改 `web/public/observer.svg`，先安装 `web` 的锁定依赖和测试浏览器，在根目录运行 `node web/icons.mjs`、`go test ./internal/branding`。同步提交生成的 ICO 和校验文件。图形入口打包时会核验生产前端的 SVG 及桌面和安装器两份 PE 资源中 16 至 256 像素的图标。
-- 在已验签的 21h、22b、22d 和 22e 成品上分别运行 `TestPriorDesktopInventory`，指定 `-previous-desktop-version`、`-delivery`、`-delivery-pub` 和 `-customer-setup`。使用构建标签 `integration,observer_setup_release,observer_previous_desktop`。验证完整清单、混装拒绝、已有备份保护和目录换入中断恢复。不得在生产安装目录制作故障。
+- 在已验签的 21h、22b、22d、22e、23a、23b 和 23c 成品上分别运行 `TestPriorDesktopInventory`，指定 `-previous-desktop-version`、`-delivery`、`-delivery-pub` 和 `-customer-setup`。使用构建标签 `integration,observer_setup_release,observer_previous_desktop`。该用例核对签名、成品和完整桌面清单。另在仓库根运行 `go test -race -count=1 -run '^TestDesktop(Exchange|Release)' ./internal/windowsfull ./internal/winsetup`，核对混装拒绝、已有备份保护和目录换入中断恢复。不得在生产安装目录制作故障。
 - 按 [ADR-0064](adr/0064-windows-desktop-pages.md) 核对八个独立页面。常规窗口、最小窗口和窄视口均只挂载当前页，只有帮助显示退出和判读说明。切换页面不得触发控制调用。轮询需保留焦点、搜索和展开项。检查无权限时不提供操作、无有效快照时不显示旧设备状态。
 
 ### Windows 上游客户端能力评估
@@ -672,6 +680,7 @@ Windows 采集器测试使用独立的管道、受限目录与合成配置，核
 Set-Location desktop
 go test -race -count=1 -mod=readonly '-tags=desktop,production,ts_omit_logtail,integration,desktoplab' -run '^(TestLocalReadOnly|TestTrayWindowLifecycle)$' .
 go test -count=1 -timeout 75s -mod=readonly '-tags=desktop,production,ts_omit_logtail,integration,wailslab' -run '^TestWailsLocalBinding$' .
+go test -count=1 -timeout 75s -mod=readonly '-tags=desktop,production,ts_omit_logtail,integration,wailslab,directorylab' -run '^TestWailsInlineDirectory$' .
 Set-Location ..
 go test -count=1 -mod=readonly '-tags=integration,msilab' -run '^TestOfflineMSI$' ./scripts/internal/winmsi -args -kit "$PWD\build\win-full-x64" -archive "$PWD\build\wintun-0.14.1.zip"
 ```

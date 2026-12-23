@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
 import {
-  Activity, ArrowDown, ArrowDownToLine, ArrowUp, ArrowUpRight, Check, ChevronRight,
+  Activity, ArrowDown, ArrowDownToLine, ArrowUp, Check, ChevronRight,
   CircleAlert, CircleHelp, Clock3, Cpu, FileCheck2, Fingerprint, FolderOpen, FolderPlus,
   HardDrive, Inbox, Info, KeyRound, LayoutDashboard, LoaderCircle, Monitor, Network,
   PanelLeftClose, PanelLeftOpen, Power, Radio, RefreshCw, Send, Server, Shield, ShieldCheck,
@@ -10,6 +10,8 @@ import {
 import { controlView, monitorView, responseText, summarize, type LocalAction, type MonitorAction, type Report } from './model'
 import ConnectionPanel from './ConnectionPanel.vue'
 import HelpPage from './HelpPage.vue'
+import DeviceDirectory from './DeviceDirectory.vue'
+import ProbeTrend from '../../../ui/ProbeTrend.vue'
 import { bytes, connectionView, echoView, intervalSummary, machineLabel } from './links'
 import observerLogo from '../../../web/public/observer.svg?no-inline'
 
@@ -35,9 +37,14 @@ function setupMonitor() {
   void control('monitor-configure')
 }
 const echo = computed(() => monitor.value?.canPassive ? echoView(data.value) : undefined)
+const secondEcho = computed(() => monitor.value?.paired ? echoView(data.value, true) : undefined)
 // Only verified control of a running managed service permits showing local links.
 const managed = computed(() => !!controls.value && view.value.connected)
 const links = computed(() => connectionView(data.value, managed.value))
+const previews = computed(() => {
+  const first = { name: links.value?.measuring || '第一台设备', data: echo.value }
+  return monitor.value?.paired ? [first, { name: links.value?.secondMeasuring || '第二台设备', data: secondEcho.value }] : [first]
+})
 // Keep navigation available even when the entire snapshot must be withheld.
 // Only render fixed explanations here. Never fall back to raw peer data.
 const connectionHint = computed(() => {
@@ -117,9 +124,9 @@ async function dispatchTray() {
   await nextTick()
   if (document.hidden || !current || busy.value) return
   const page = pages.find(p => p.key === action)
-  // The native tray's Devices command opens the protected directory. Sidebar
-  // navigation itself never dispatches a command.
-  if (page && page.key !== 'devices') return navigate(page.key)
+  // Page shortcuts only navigate. In particular the native directory is
+  // embedded in the device page and never consumes a control revision.
+  if (page) return navigate(page.key)
   // A command must still be available on the new view. Never turn a stale
   // "connect" into "disconnect", even if the connection changed meanwhile.
   if (!document.hasFocus() || !controls.value || !data.value?.controls?.actions.includes(action)) {
@@ -307,7 +314,7 @@ function exportReport() {
     </header>
     <p v-if="pending || message" class="notice toast" role="status" aria-live="polite">
       <LoaderCircle v-if="pending" class="spin"/><Info v-else/>
-      {{ pending === 'devices' ? '请在网络设备窗口查看和搜索。' : pending ? '请在 Windows 本机确认操作。' : message }}
+      {{ pending ? '请在 Windows 本机确认操作。' : message }}
       <button v-if="!pending" aria-label="关闭提示" @click="message = ''"><X/></button>
     </p>
     <div class="page" :data-page="section">
@@ -403,8 +410,8 @@ function exportReport() {
       </template>
       <section v-else-if="section === 'connections'" class="connections" aria-label="本机对端连接">
         <ConnectionPanel v-if="links && data" :links="links" :at="data.at">
-          <button v-if="controls?.devices" class="device-directory" :disabled="busy" @click="control('devices')"
-            title="打开网络设备，查看本机可见的设备、地址和密钥状态">查看全部设备<ArrowUpRight/></button>
+          <button v-if="controls?.devices" class="device-directory" @click="navigate('devices')"
+            title="打开网络设备，查看本机可见的设备、地址和密钥状态">查看全部设备<ChevronRight/></button>
         </ConnectionPanel>
         <div v-else class="connection-hint">
           <div>
@@ -417,26 +424,27 @@ function exportReport() {
       <template v-else-if="section === 'devices'">
         <section class="device-summary">
           <div class="card-head">
-            <h3><Monitor/>可见设备</h3>
-            <span>不含本机</span>
+            <h3><Monitor/>可见对端</h3>
+            <button class="page-link" @click="navigate('connections')">查看近期通信和路径<ChevronRight/></button>
           </div>
           <div class="presence">
             <div v-for="(name, i) in presenceLabels" :key="name">
               <span><i/>{{ name }}</span><strong>{{ view.presence?.[i] ?? '—' }}</strong>
             </div>
           </div>
-          <p v-if="view.presence">密钥已过期的设备单独计数。在线设备可能没有在传输数据。</p>
-          <p v-else role="status">暂时无法确认设备的在线状态。</p>
+          <p v-if="!view.presence" role="status">暂时无法确认设备的在线状态。</p>
         </section>
-        <section class="directory">
-          <div>
+        <section class="directory" aria-label="网络设备清单">
+          <div class="card-head">
             <h3><UsersRound/>设备清单</h3>
-            <p>{{ controls?.devices ? '在本机窗口搜索设备、查看地址或复制 IP。' : '核实本机 Full 服务、驱动和登录状态后才能打开清单。' }}</p>
+            <span v-if="controls?.devices">含本机 · 选中设备可复制地址</span>
           </div>
-          <button v-if="controls?.devices" class="primary" :disabled="busy" @click="control('devices')">打开设备清单<ArrowUpRight/></button>
-          <button v-else @click="navigate('diagnostics')"><Stethoscope/>查看本机诊断</button>
+          <DeviceDirectory v-if="controls?.devices" :revision="controls.revision" @inspect="inspect()"/>
+          <div v-else class="directory-hint">
+            <p>核实本机 Full 服务、驱动和登录状态后将显示设备清单。</p>
+            <button @click="navigate('diagnostics')"><Stethoscope/>查看本机诊断</button>
+          </div>
         </section>
-        <button class="page-link" @click="navigate('connections')">查看近期通信和路径<ChevronRight/></button>
       </template>
       <section v-else-if="section === 'monitor' && monitor" class="monitor" aria-label="本窗口监控采集">
         <div class="card-head">
@@ -475,35 +483,44 @@ function exportReport() {
             <h3><Activity/>链路测量</h3>
             <p v-if="monitor.excluded">不能测量本机或监控接收端。仍在被动采集，请选择其他在线设备。</p>
             <p v-else-if="monitor.canProbe">被动采集中。选择一台在线设备可加测延迟和探测丢包率。</p>
-            <p v-if="monitor.probing">正在低频测量{{ links?.measuring ? ' ' + links.measuring : '所选设备' }}。{{ echo ? '服务端链路详情可查看已送达的记录。' : '等待本机 ICMP 结果。仅在满足授权、在线和频率限制时测量。' }}</p>
+            <p v-if="monitor.paired">轮换测量两台设备，共享每小时 12 次上限。已送达的记录可在服务端分别查看。</p>
+            <p v-else-if="monitor.probing">正在低频测量{{ links?.measuring ? ' ' + links.measuring : '所选设备' }}。{{ echo ? '服务端链路详情可查看已送达的记录。' : '等待本机 ICMP 结果。仅在满足授权、在线和频率限制时测量。' }}</p>
           </div>
           <div class="inline-actions">
             <button v-if="monitor.canProbe" class="primary" :disabled="busy" @click="control('monitor-probe')">选择测量对端</button>
+            <button v-if="monitor.canPair" :disabled="busy" @click="control('monitor-pair')">添加第二台设备</button>
             <button v-if="monitor.canPassive" :disabled="busy" @click="control('monitor-passive')">恢复被动采集</button>
           </div>
         </div>
-        <div v-if="echo" class="echo" role="region" aria-label="本机 ICMP 测量结果">
-          <div class="echo-metrics">
-            <div><small>最近一次 · {{ echo.last.at }}</small><strong>{{ echo.last.value }}</strong></div>
-            <div><small>探测丢包率</small><strong>{{ echo.loss }}</strong></div>
-            <div><small>有效探测 {{ echo.valid }} 次</small><span>回包 {{ echo.received }}　超时 {{ echo.timeouts }}</span></div>
-            <div><small>未计入丢包</small><span>无法核实 {{ echo.unavailable }}　取消 {{ echo.canceled }}</span></div>
+        <template v-for="({ name, data: result }, slot) in previews" :key="slot">
+          <div v-if="result || monitor.paired" class="echo" role="region" :aria-label="monitor.paired ? name + ' · 本机 ICMP 测量结果' : '本机 ICMP 测量结果'">
+            <h3 v-if="monitor.paired"><Monitor/>{{ name }}</h3>
+            <p v-if="!result">等待本机 ICMP 结果。仅在满足授权、在线和频率限制时测量。</p>
+            <template v-else>
+              <div class="echo-metrics">
+                <div><small>最近一次 · {{ result.last.at }}</small><strong>{{ result.last.value }}</strong></div>
+                <div><small>探测丢包率</small><strong :class="{ 'has-timeouts': result.timeouts > 0 }">{{ result.loss }}</strong></div>
+                <div><small>有效探测 {{ result.valid }} 次</small><span>回包 {{ result.received }}　超时 {{ result.timeouts }}</span></div>
+                <div><small>未计入丢包</small><span>无法核实 {{ result.unavailable }}　取消 {{ result.canceled }}</span></div>
+              </div>
+              <ProbeTrend v-if="result.valid" :trend="result.trend"/>
+              <details>
+                <summary>
+                  <span><ChevronRight/>本机明细 · 近 1 小时 {{ result.rows.length }} 次</span>
+                  <span class="echo-sequence" aria-hidden="true">
+                    <i v-for="(item, i) in result.rows" :key="i" :class="item.outcome" :title="item.at + ' · ' + item.value"></i>
+                  </span>
+                </summary>
+                <p>本轮最多保留 12 条。探测丢包率按 ICMP 超时数除以有效探测数计算，业务丢包需另行判断。</p>
+                <ol class="echo-rows" aria-label="从新到旧">
+                  <li v-for="row in result.rows.slice().reverse()" :key="row.id">
+                    <span>{{ row.at }}</span><span>{{ row.label }}</span><b>{{ row.outcome === 'received' ? row.value : '—' }}</b>
+                  </li>
+                </ol>
+              </details>
+            </template>
           </div>
-          <details>
-            <summary>
-              <span><ChevronRight/>本机明细 · 近 1 小时 {{ echo.rows.length }} 次</span>
-              <span class="echo-sequence" aria-hidden="true">
-                <i v-for="(item, i) in echo.rows" :key="i" :class="item.outcome" :title="item.at + ' · ' + item.value"></i>
-              </span>
-            </summary>
-            <p>本轮最多保留 12 条。探测丢包率按 ICMP 超时数除以有效探测数计算，业务丢包需另行判断。</p>
-            <ol class="echo-rows" aria-label="从新到旧">
-              <li v-for="row in echo.rows.slice().reverse()" :key="row.id">
-                <span>{{ row.at }}</span><span>{{ row.label }}</span><b>{{ row.outcome === 'received' ? row.value : '—' }}</b>
-              </li>
-            </ol>
-          </details>
-        </div>
+        </template>
       </section>
       <section v-else-if="section === 'files' && (controls?.files || controls?.drive)" class="tools" aria-label="文件与共享">
         <div v-if="controls.files" class="tool">

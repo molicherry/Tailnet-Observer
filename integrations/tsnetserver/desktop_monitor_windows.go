@@ -140,7 +140,7 @@ func monitorFrame(message string) []byte {
 
 // A single writer serializes complete frames. Prefer queued state transitions.
 // A slow desktop drops previews rather than consuming status queue space.
-func nextMonitorOutput(queue <-chan []byte, samples <-chan lite.EchoSample) ([]byte, bool) {
+func nextMonitorOutput(queue <-chan []byte, samples <-chan lite.EchoSample, paired bool) ([]byte, bool) {
 	for {
 		select {
 		case event, ok := <-queue:
@@ -155,7 +155,15 @@ func nextMonitorOutput(queue <-chan []byte, samples <-chan lite.EchoSample) ([]b
 				event, more := <-queue
 				return event, more
 			}
+			if s.Second && !paired {
+				// Only a validated TOF6 request can opt in to a second
+				// preview stream. Never relabel it as the first peer.
+				continue
+			}
 			if frame, valid := (windowsfull.EchoResult{At: s.At, Outcome: s.Outcome, RTT: s.RTT}).Frame(); valid {
+				if s.Second {
+					frame[0] = windowsfull.MonitorSecondEcho
+				}
 				return frame, true
 			}
 		}
@@ -216,7 +224,7 @@ func monitorSession(parent context.Context, input io.ReadCloser, output io.Write
 	sent := make(chan error, 1)
 	go func() {
 		for {
-			event, ok := nextMonitorOutput(queue, samples)
+			event, ok := nextMonitorOutput(queue, samples, req.target.SecondFocus != "")
 			if !ok {
 				break
 			}

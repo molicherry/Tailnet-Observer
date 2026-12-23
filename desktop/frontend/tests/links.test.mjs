@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { echoView, connectionView, intervalSummary, moving, rate, bytes, machineLabel } from '../src/links.ts'
+import { echoView, connectionView, intervalSummary, moving, rate, bytes, machineLabel, recentLinkEvents } from '../src/links.ts'
 import { controlView, responseText, summarize } from '../src/model.ts'
 
 function report() {
@@ -17,6 +17,29 @@ function report() {
     ] },
   }
 }
+
+test('recent path evidence is scoped to this frame, exact slot, transitions and nanoseconds', () => {
+  const view = report()
+  const first = view.connections.rows[0]
+  const sample = { at: '2026-12-01T00:00:58Z', from: 'direct_ipv4', to: 'derp' }
+  const second = { ...first, slot: 'BBBBBBBBBBBBBBBB', changes: [sample, { ...sample, at: '2026-12-01T00:00:58.000000001Z', from: 'derp', to: 'direct_ipv6' }] }
+  first.changes = [sample, { ...sample, at: '2026-12-01T00:00:58.000Z' },
+    { ...sample, at: '2026-11-30T23:46:00Z', to: 'direct_ipv6' }]
+  const items = [first, second].map(row => ({ row, label: row.name }))
+  const events = recentLinkEvents(items, view.at)
+  assert.deepEqual(events.map(e => [e.slot, e.repeats, e.kind]), [
+    [second.slot, 1, 'path.recovered'], [first.slot, 2, 'path.degraded'], [second.slot, 1, 'path.degraded'], [first.slot, 1, 'path.changed'],
+  ])
+  assert.deepEqual(recentLinkEvents([], view.at), [])
+  assert.deepEqual(recentLinkEvents(items, 'bad-time'), [])
+  assert.equal(recentLinkEvents(items, '2026-12-01T00:01:00.000000001Z').length, 3)
+  assert.equal(recentLinkEvents(items, sample.at).length, 3)
+  for (const patch of [{ from: 'unknown' }, { to: 'direct_ipv4' }, { to: 'unverified' },
+    { at: '2026-11-31T23:59:10Z' }, { at: '2026-12-01T00:01:00.000000001Z' }]) {
+    first.changes = [{ ...sample, ...patch }]
+    assert.deepEqual(recentLinkEvents(items.slice(0, 1), view.at), [])
+  }
+})
 
 test('local label requires a verified session and a safe short name', () => {
   const base = { ...report(), localName: 'lab-desktop' }
@@ -140,6 +163,28 @@ test('tool actions are a closed set, disabled on partial or inconsistent capabil
   assert.doesNotMatch(responseText('probe-picker'), /取消/)
   assert.doesNotMatch(responseText('probe-skipped'), /失败/)
   assert.doesNotMatch(responseText('illustrative-sensitive-data'), /sensitive/)
+})
+
+test('paired previews keep their own denominator and require a current matching authorization', () => {
+  const d = report()
+  const first = [{at:'2026-11-30T23:59:20Z',outcome:'received',rttMs:10}]
+  const other = [{at:first[0].at,outcome:'timeout'}]
+  d.monitor = {registration:'approved', state:'running', action:'monitor-stop', probing:true, canPassive:true,
+    revision:d.controls.revision, samples:first, secondSamples:other}
+  assert.equal(echoView(d,true),undefined)
+  d.monitor.paired = true
+  assert.equal(echoView(d).loss,'0%')
+  assert.equal(echoView(d,true).loss,'100%')
+  assert.equal(echoView(d,true).trend.series.length,0)
+  d.monitor.canPair = true
+  assert.equal(echoView(d,true),undefined)
+  d.monitor.canPair = false
+  d.connections.measuring='desk'
+  d.connections.secondMeasuring='DESK'
+  assert.equal(connectionView(d,true),undefined)
+  d.monitor.revision='changed'
+  assert.equal(echoView(d,true),undefined)
+  assert.equal(echoView(d),undefined)
 })
 
 test('local echo preview rejects mismatched grants and shows a loss denominator only for valid probes', () => {

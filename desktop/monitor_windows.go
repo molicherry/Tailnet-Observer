@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -22,8 +23,11 @@ import (
 type MonitorView struct {
 	Startup       string     `json:"startup,omitempty"`
 	CanProbe      bool       `json:"canProbe,omitempty"`
+	CanPair       bool       `json:"canPair,omitempty"`
+	Paired        bool       `json:"paired,omitempty"`
 	Probing       bool       `json:"probing,omitempty"`
 	Samples       []EchoView `json:"samples,omitempty"`
+	SecondSamples []EchoView `json:"secondSamples,omitempty"`
 	ProbeExcluded bool       `json:"probeExcluded,omitempty"`
 	CanPassive    bool       `json:"canPassive,omitempty"`
 	Configure     bool       `json:"configure,omitempty"`
@@ -38,8 +42,10 @@ type MonitorView struct {
 
 type monitorChild struct {
 	echo        echoWindow
+	other       echoWindow
 	probing     bool
 	focus       string
+	second      string
 	cancel      context.CancelFunc
 	done        chan struct{}
 	owner       controlState
@@ -97,9 +103,18 @@ func (d *Desktop) monitorView() *MonitorView {
 				v.CanProbe = !v.Probing && len(d.last.state.peers) > 0
 				v.CanPassive = v.Probing
 				if v.Probing {
-					v.Samples = m.child.echo.snapshot(time.Now().UTC())
+					now := time.Now().UTC()
+					v.Samples = m.child.echo.snapshot(now)
+					v.Paired = m.child.second != ""
+					if v.Paired {
+						v.SecondSamples = m.child.other.snapshot(now)
+					} else {
+						_, choices := pairChoices(d.last.state, m.child.focus)
+						v.CanPair = len(choices) > 0
+					}
 				}
 			}
+			d.last.canPair = v.CanPair
 			d.last.canProbe, d.last.canPassive = v.CanProbe, v.CanPassive
 		}
 	} else if d.last != nil && d.last.state.state == "Running" && d.last.state.node != "" && d.last.state.profile != "" {
@@ -131,6 +146,14 @@ func (m *desktopMonitor) event(child *monitorChild, b byte) bool {
 		child.application[child.received-1] = b
 		child.received++
 		return true
+	}
+	// Once a frame has started all remaining bytes belong to that frame,
+	// even when a timestamp contains the other frame's marker.
+	if child.other.pos != 0 || child.echo.pos == 0 && b == windowsfull.MonitorSecondEcho {
+		if child.other.pos == 0 {
+			b = windowsfull.MonitorEcho
+		}
+		return child.probing && child.second != "" && child.other.accept(b, v, time.Now().UTC())
 	}
 	if child.echo.pos != 0 || b == windowsfull.MonitorEcho {
 		return child.probing && child.focus != "" && child.echo.accept(b, v, time.Now().UTC())
@@ -220,7 +243,7 @@ func (m *desktopMonitor) launch(parent context.Context, s controlState, target w
 	}
 	ctx, cancel := context.WithCancel(parent)
 	m.lastOwner = controlState{node: s.node, profile: s.profile, service: s.service, user: s.user}
-	child := &monitorChild{cancel: cancel, done: make(chan struct{}), owner: m.lastOwner, probing: target.Focus != "", focus: target.Focus}
+	child := &monitorChild{cancel: cancel, done: make(chan struct{}), owner: m.lastOwner, probing: target.Focus != "", focus: target.Focus, second: target.SecondFocus}
 	m.child = child
 	m.status = MonitorView{State: "starting", Registration: "unknown"}
 	go func() {
@@ -280,7 +303,7 @@ func (d *Desktop) controlMonitor(ctx context.Context, selection *observation, ac
 	switch action {
 	case "monitor-startup-on", "monitor-startup-off":
 		return d.changeStartup(ctx, selection, action)
-	case "monitor-probe", "monitor-passive":
+	case "monitor-probe", "monitor-pair", "monitor-passive":
 		return d.changeProbe(ctx, selection, action)
 	case "monitor-compare":
 		m := d.monitor
@@ -370,44 +393,94 @@ func (d *Desktop) controlMonitor(ctx context.Context, selection *observation, ac
 
 var errMonitor = errors.New("local collector unavailable")
 
+// Both the existing focus and the new choice must still be independently
+// identifiable in the current native menu. The web page supplies neither.
+func pairChoices(s controlState, focus string) (exitChoice, []exitChoice) {
+	var current exitChoice
+	if focus == "" || focus == string(s.node) {
+		return current, nil
+	}
+	for _, p := range s.peers {
+		if string(p.id) != focus {
+			continue
+		}
+		if current.id != "" || !safeShortName(p.label) {
+			return exitChoice{}, nil
+		}
+		current = p
+	}
+	if current.id == "" {
+		return current, nil
+	}
+	var choices []exitChoice
+	for _, p := range s.peers {
+		if p.id == current.id || p.id == s.node || p.id == "" || !safeShortName(p.label) {
+			continue
+		}
+		if strings.EqualFold(p.label, current.label) {
+			return exitChoice{}, nil
+		}
+		choices = append(choices, p)
+	}
+	return current, choices
+}
+
 // changeProbe never restarts the VPN or re-enrolls a writer. An approved
 // parent owns a single child. Drain that exact run and release its local
 // queue before resuming. Any change of account, service or selected peer
 // invalidates the request, including during shutdown.
 func (d *Desktop) changeProbe(ctx context.Context, o *observation, action string) string {
-	adding := action == "monitor-probe"
-	if o.monitor == nil || (adding && (!o.canProbe || d.actions.choose == nil)) || (!adding && !o.canPassive) {
+	pairing := action == "monitor-pair"
+	adding := action == "monitor-probe" || pairing
+	if o.monitor == nil || (adding && d.actions.choose == nil) || (pairing && (!o.canPair || !o.canPassive || o.monitor.second != "")) ||
+		(action == "monitor-probe" && !o.canProbe) || (!adding && !o.canPassive) {
 		return "refresh"
 	}
-	var choice exitChoice
+	var choice, existing exitChoice
 	var target windowsfull.MonitorTarget
+	skipped, review := "probe-skipped", "probe-review"
 	if adding {
-		idx, err := d.actions.choose(ctx, o.state.peers, action)
+		options := o.state.peers
+		if pairing {
+			skipped, review = "pair-skipped", "pair-review"
+			existing, options = pairChoices(o.state, o.monitor.focus)
+			if len(options) == 0 {
+				return "refresh"
+			}
+		}
+		idx, err := d.actions.choose(ctx, options, action)
 		if err != nil {
 			return "probe-picker"
 		}
 		if idx == -1 {
-			return "probe-skipped"
+			return skipped
 		}
-		if idx < 0 || idx >= len(o.state.peers) {
+		if idx < 0 || idx >= len(options) {
 			return "probe-picker"
 		}
-		choice = o.state.peers[idx]
+		choice = options[idx]
 		target.Focus = string(choice.id)
+		if pairing {
+			target.Focus, target.SecondFocus, target.EchoResults = string(existing.id), string(choice.id), true
+		}
 		if !target.Valid() || choice.id == o.state.node || !safeShortName(choice.label) {
 			return "unavailable"
 		}
 	}
-	ok, err := d.actions.confirm(ctx, prompt(action, choice.label))
+	text := prompt(action, choice.label)
+	if pairing {
+		text = "本轮轮换测量 “" + existing.label + "” 和 “" + choice.label + "”？\n\n将重启本窗口的采集器并清空本机预览，已上报的历史仍可查看。两台设备共享每小时 12 次上限，每台每 5 分钟最多一次 ICMP 回显。可能维持 NAT 映射或影响选路。\n\n恢复被动采集或退出桌面后清除两个选择。"
+	}
+	ok, err := d.actions.confirm(ctx, text)
 	if err != nil {
 		if !adding {
 			return "tool-window"
 		}
-		return "probe-review"
+		return review
 	}
 	if !ok {
 		if adding {
-			return "probe-skipped"
+			return skipped
 		}
 		return "cancelled"
 	}
@@ -415,6 +488,12 @@ func (d *Desktop) changeProbe(ctx context.Context, o *observation, action string
 		check, cancel := context.WithTimeout(ctx, 8*time.Second)
 		defer cancel()
 		now, api, err := d.actions.read(check)
+		if pairing {
+			first, choices := pairChoices(now, target.Focus)
+			if existing != first || !slices.Contains(choices, choice) {
+				return false
+			}
+		}
 		return err == nil && api != nil && check.Err() == nil && now.state == "Running" &&
 			now.same(o.state) && sameOwner(o.monitor.owner, now) && (!adding || slices.Contains(now.peers, choice)) &&
 			time.Since(o.at) <= observationLifetime
@@ -521,6 +600,7 @@ func followMonitor(cmd *exec.Cmd, binding windowsfull.MonitorHello, target windo
 }
 
 func (d *Desktop) withoutService(message string) (Overview, error) {
+	d.hideDirectory()
 	d.stopSharing()
 	d.tray.Store(nil)
 	d.last = nil

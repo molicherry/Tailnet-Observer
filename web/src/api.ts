@@ -26,7 +26,7 @@ export function historyWaitSeconds(): number {
 
 export type Decision = 'approve' | 'deny' | 'revoke'
 type ViewRoute = 'snapshot' | `links/${string}/history` | `links/${string}/history/7d` | `links/${string}/history/range/${number}/${number}`
-type Route = 'session' | 'login' | 'setup' | 'logout' | 'topology' | 'settings' | 'accounts' | ViewRoute | `collectors/${string}/${ViewRoute}` | `collectors/${Decision}`
+type Route = 'session' | 'login' | 'setup' | 'logout' | 'topology' | 'events' | 'settings' | 'accounts' | ViewRoute | `collectors/${string}/${ViewRoute}` | `collectors/${Decision}`
 
 export function sourceRoute(agent: string, path: ViewRoute): Route {
   if (!agent) return path

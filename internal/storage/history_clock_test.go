@@ -76,6 +76,35 @@ func TestCoreHistoryUsesReportedWindow(t *testing.T) {
 				}
 			})
 			last := start.Add(30 * time.Second)
+			t.Run("private-events", func(t *testing.T) {
+				wanted := 1
+				if mode == protocol.AgentModeEmbedded {
+					wanted++
+				}
+				for _, tc := range []struct {
+					end   time.Time
+					count int
+				}{
+					{last, 0}, {last.Add(time.Nanosecond), wanted}, {last.Add(time.Hour), wanted}, {last.Add(time.Hour + time.Nanosecond), 0},
+				} {
+					group, err := s.ActivityForVisiblePeers(t.Context(), ns, id, []string{peer}, last, tc.end)
+					if err != nil || group == nil || group.Limited || len(group.Items) != tc.count {
+						t.Fatalf("incorrect event coverage for %v: %+v %v", tc, group, err)
+					}
+					for i, v := range group.Items {
+						if v.Target != peer || !v.At.Equal(last) || v.Severity != protocol.SeverityInfo {
+							t.Fatal("wrong event evidence")
+						}
+						if i == tc.count-1 {
+							if v.Event != protocol.EventPathRecovered || v.Previous != protocol.PathTypeDERP || v.Current != protocol.PathTypeDirectIPv4 || v.Outcome != "" {
+								t.Fatal("lost path")
+							}
+						} else if v.Event != protocol.EventProbeCompleted || v.Method != "disco" || v.Outcome != ingest.ProbeTimeout || v.Current != "" || v.Previous != "" {
+							t.Fatal("lost independent probe")
+						}
+					}
+				}
+			})
 			t.Run("snapshot-quality", func(t *testing.T) {
 				q, err := s.RecentQuality(t.Context(), ns, id, last, last.Add(time.Second))
 				if err != nil {

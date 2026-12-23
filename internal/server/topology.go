@@ -19,8 +19,9 @@ type networkTopology struct {
 
 type topologySource struct {
 	CollectorSummary
-	Presence *dashboardPresence `json:"presence,omitempty"`
-	Links    []topologyLink     `json:"links"`
+	Presence *dashboardPresence      `json:"presence,omitempty"`
+	Links    []topologyLink          `json:"links"`
+	Events   *storage.RecentActivity `json:"events,omitempty"`
 }
 
 type topologyLink struct {
@@ -45,6 +46,10 @@ func topologyPresence(p dashboardPresence) *dashboardPresence {
 }
 
 func (a *dashboardAPI) topology(ctx context.Context) (networkTopology, error) {
+	return a.networkView(ctx, false)
+}
+
+func (a *dashboardAPI) networkView(ctx context.Context, events bool) (networkTopology, error) {
 	if a.public {
 		return networkTopology{}, storage.ErrLinkUnavailable
 	}
@@ -91,6 +96,23 @@ func (a *dashboardAPI) topology(ctx context.Context) (networkTopology, error) {
 	now := a.now().UTC()
 	for i := range result.Sources {
 		source := &result.Sources[i]
+		if events {
+			if source.Registered && source.SampledAt != nil {
+				ns := active[i].Namespace
+				peers := make([]string, 0, len(source.Links))
+				for _, l := range source.Links {
+					if !l.ObserverServer && l.Target != ns.ServerNodeID && l.Target != ns.LocalNodeID {
+						peers = append(peers, l.Target)
+					}
+				}
+				source.Events, err = a.db.ActivityForVisiblePeers(ctx, ns, source.AgentID, peers, *source.SampledAt, now)
+				if err != nil {
+					return networkTopology{}, err
+				}
+			}
+			// This view does not need the extra counters and percentile queries.
+			continue
+		}
 		if source.SampledAt == nil || source.FreshUntil == nil || !now.Before(*source.FreshUntil) || len(source.Links) == 0 {
 			continue
 		}

@@ -313,7 +313,7 @@ jobs:
         run: node scripts/ci/go-test.mjs telemetry '-tags=integration,resourcelab,soaklab' -run '^Test(PassiveSmoke|RecoveryPipeline)$' ./test/phase3
       - name: Check Windows Full entry points
         working-directory: integrations/tsnetserver
-        run: node ../../scripts/ci/go-test.mjs windows '-tags=ts_omit_logtail,observer_windows_full' -run '^Test(ReadFullCore|FullHistoryFilter|WindowsFullCLI|DesktopFull|DesktopMonitor|CollectorJoinAndPinnedReadback|CollectorProfileIsolation|AttendedPage|LiteAutoProtectsExistingProfile|LiteDPAPIAndWriterLock)' .
+        run: node ../../scripts/ci/go-test.mjs windows '-tags=ts_omit_logtail,observer_windows_full' -run '^Test(ReadFullCore|FullHistoryFilter|WindowsFullCLI|DesktopFull|DesktopMonitor|DesktopEcho|DesktopPairedEcho|CollectorJoinAndPinnedReadback|CollectorProfileIsolation|AttendedPage|LiteAutoProtectsExistingProfile|LiteDPAPIAndWriterLock)' .
       - name: Build and test desktop assets
         working-directory: desktop/frontend
         run: |

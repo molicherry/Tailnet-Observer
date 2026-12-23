@@ -68,13 +68,17 @@ func TestNetworkDevicesStayNative(t *testing.T) {
 		}
 	}
 	d, api, _ := testDesktop(t, "Running", ipn.Prefs{WantRunning: true})
+	devices[0].id = string(api.state.node)
 	api.state.devices, api.state.peers = devices, list
-	called := false
-	d.actions.devices = func(_ context.Context, lines []deviceLine) error { called = slices.Equal(devices, lines); return nil }
 	c := d.preview(t.Context(), Network{State: "Running"})
 	b, err := json.Marshal(c)
-	if err != nil || strings.Contains(string(b), "verified") || strings.Contains(string(b), "100.64.") || d.Control("devices", c.Revision) != "viewed" || !called || api.writes != 0 {
+	if err != nil || strings.Contains(string(b), "verified") || strings.Contains(string(b), "100.64.") ||
+		!slices.Contains(c.Actions, "devices") || d.Control("devices", c.Revision) != "unavailable" || d.last == nil || d.last.revision != c.Revision || api.writes != 0 {
 		t.Fatal("device disclosure or unexpected setting")
+	}
+	add("one", "other.test.", true, false)
+	if deviceLines(st, now) != nil {
+		t.Fatal("ambiguous identity selected for restoration")
 	}
 }
 

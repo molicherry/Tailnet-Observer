@@ -33,5 +33,5 @@ h3 { font-size: 14px; overflow-wrap: anywhere }
 ul { list-style: none; padding: 0; margin: 10px 0 }
 li { padding-block: 5px; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums }
 li b { min-width: 34px; color: var(--ink) }
-li > span:first-of-type { min-width: 80px; color: var(--deep) }
+li > span:first-of-type { min-width: 80px; color: var(--ink) }
 </style>

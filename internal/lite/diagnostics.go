@@ -20,6 +20,7 @@ var ErrEchoTimeout = errors.New("sent echo timed out")
 // EchoSample is a local preview of an accepted Full measurement, not a
 // delivery acknowledgement. It never carries the target or the probe error.
 type EchoSample struct {
+	Second  bool // only meaningful inside the current explicitly paired session
 	At      time.Time
 	Outcome string
 	RTT     time.Duration
@@ -28,10 +29,11 @@ type EchoSample struct {
 // EmbeddedDiagnostics can only name a peer. It cannot specify a URL, IP,
 // probe payload, route, transport implementation or remote command.
 type EmbeddedDiagnostics struct {
-	// Optional, single-target Full only. The caller owns the bounded sink
+	// Optional, Full only. The caller owns the bounded sink
 	// for the entire run and must not close it while sampling.
 	EchoSamples chan<- EchoSample
 	FullEcho    bool
+	PairedEcho  bool
 	Ledger      string
 	Focus       []string
 	DERPAfter   time.Duration
@@ -42,8 +44,15 @@ func (p *EmbeddedDiagnostics) valid(ns protocol.NamespaceBinding, agent string) 
 	if p == nil {
 		return true
 	}
+	if p.PairedEcho {
+		if !p.FullEcho || len(p.Focus) != 2 || p.EchoSamples == nil {
+			return false
+		}
+	} else if p.FullEcho && len(p.Focus) != 1 {
+		return false
+	}
 	return (p.EchoSamples == nil || p.FullEcho) &&
-		p.FullEcho == ingest.FullCollector(agent) && (!p.FullEcho || len(p.Focus) == 1) &&
+		p.FullEcho == ingest.FullCollector(agent) &&
 		p.Ping != nil && p.Ledger != "" && ValidDiagnosticTargets(ns.LocalNodeID, ns.ServerNodeID, p.Focus, p.DERPAfter)
 }
 
@@ -274,7 +283,7 @@ func (d *diagnostics) observe(ctx context.Context, b *protocol.TelemetryBatch, n
 		case d.config.FullEcho:
 			// A Full focus grant never authorizes anomaly probes, other
 			// peers, retries, or a path assertion based on previous data.
-			if id == d.config.Focus[0] && peer.Presence.Online != nil && *peer.Presence.Online {
+			if slices.Contains(d.config.Focus, id) && peer.Presence.Online != nil && *peer.Presence.Online {
 				item.reason = ingest.ProbeReasonFocus
 				focus = append(focus, item)
 			}
@@ -290,7 +299,17 @@ func (d *diagnostics) observe(ctx context.Context, b *protocol.TelemetryBatch, n
 		}
 		d.tracks[id] = cur
 	}
-	if len(focus) > 0 {
+	if d.config.PairedEcho {
+		// Full accepts at most one result per batch, including on older
+		// servers. A worker publishes its result before releasing its slot.
+		// Do not schedule another until that result has been drained.
+		if len(d.busy) != 0 || len(d.results) != 0 {
+			return
+		}
+		if len(focus) == 2 && focus[0].id != d.config.Focus[d.next] {
+			focus[0], focus[1] = focus[1], focus[0]
+		}
+	} else if len(focus) > 0 {
 		i := d.next % len(focus)
 		focus = append(focus[i:], focus[:i]...)
 		d.next = (i + probeSlots) % len(focus)
@@ -318,6 +337,13 @@ func (d *diagnostics) observe(ctx context.Context, b *protocol.TelemetryBatch, n
 				cur.delay.consecutive = 0
 			}
 			d.tracks[item.id] = cur
+			if d.config.PairedEcho {
+				d.next = 0
+				if item.id == d.config.Focus[0] {
+					d.next = 1
+				}
+				break
+			}
 		}
 	}
 }

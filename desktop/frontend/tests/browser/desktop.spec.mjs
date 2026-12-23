@@ -365,11 +365,12 @@ test('tray navigation, local settings and session-only measurements use fresh vi
     } }
     window.go = { main: { Desktop: {
       Inspect: async () => structuredClone(value),
+      Directory: async (revision) => revision === controls.revision ? 'ready' : 'hidden',
       Control: async (name, revision) => {
         if (revision !== controls.revision) throw new Error('stale revision')
         window.actions.push(name)
         if (name === 'monitor-probe' || name === 'monitor-passive') {
-          value.monitor.probeExcluded = name === 'monitor-probe' && window.actions.length > 3
+          value.monitor.probeExcluded = name === 'monitor-probe' && window.actions.filter(x => x === 'monitor-probe').length > 1
           value.monitor.probing = name === 'monitor-probe' && !value.monitor.probeExcluded
           value.monitor.canPassive = value.monitor.probing
           value.monitor.canProbe = !value.monitor.probing
@@ -388,7 +389,8 @@ test('tray navigation, local settings and session-only measurements use fresh vi
   await expect(page.getByRole('status')).toContainText('当前状态已变化')
   expect(await page.evaluate(() => window.actions)).toEqual([])
   await page.evaluate(() => window.selectTray('devices'))
-  await expect.poll(() => page.evaluate(() => window.actions)).toEqual(['devices'])
+  await expect(page.locator('[data-page="devices"] .native-directory')).toHaveAttribute('data-state', 'ready')
+  expect(await page.evaluate(() => window.actions)).toEqual([])
   await openPage(page, '监控采集')
   await button('选择测量对端').click()
   await expect(button('恢复被动采集')).toBeVisible()
@@ -397,7 +399,7 @@ test('tray navigation, local settings and session-only measurements use fresh vi
   await button('恢复被动采集').click()
   await expect(button('选择测量对端')).toBeVisible()
   await page.evaluate(() => window.selectTray('not-a-command'))
-  expect(await page.evaluate(() => window.actions)).toEqual(['devices','monitor-probe','monitor-passive'])
+  expect(await page.evaluate(() => window.actions)).toEqual(['monitor-probe','monitor-passive'])
   await button('选择测量对端').click()
   await expect(page.getByText(/不能测量本机或监控接收端/)).toBeVisible()
   await expect(button('恢复被动采集')).toHaveCount(0)
@@ -922,6 +924,7 @@ test('approved startup choice and switch reflect only the native state', async (
 const installExtension = async page => {
   await page.addInitScript(value => {
     window.current = value
+    window.placements = []
     window.log = []
     window.held = false
     window.calls = 0
@@ -930,6 +933,12 @@ const installExtension = async page => {
         window.calls++
         if (window.held) await new Promise(resolve => { window.finish = resolve })
         return structuredClone(window.current)
+      },
+      Directory: async (...args) => {
+        window.placements.push(args)
+        if (!args[0]) return 'hidden'
+        if (window.waitForDirectory) await new Promise(resolve => { window.finishDirectory = resolve })
+        return window.directoryResult ?? 'ready'
       },
       Control: async (...args) => {
         window.log.push(args)
@@ -997,7 +1006,56 @@ test('connection navigation stays available while unverified and stale peer deta
   expect(await page.evaluate(() => window.log)).toEqual([])
 })
 
-test('recent connections link to the authorized device list using the current operation revision', async ({ page }) => {
+test('local events open the matching connection inline, even with duplicate names, and expire on refresh', async ({ page }, info) => {
+  await installExtension(page)
+  const button = name => page.getByRole('button', { name, exact: true })
+  const search = page.getByRole('textbox', { name: '搜索连接设备' })
+  const events = page.locator('.event-row')
+  await page.evaluate(() => {
+    const [a,b,c] = window.current.connections.rows
+    b.name = a.name
+    b.changes = [{ at: '2026-12-01T07:15:33Z', from: 'direct_ipv4', to: 'direct_ipv6' }]
+    c.changes = [{ at: '2026-12-01T07:14:27Z', from: 'direct_ipv6', to: 'derp' }]
+    c.changes.push({ ...c.changes[0] })
+  })
+  await button('刷新').click()
+  await button('路径事件').click()
+  await expect(events).toHaveCount(3)
+  await expect(events.locator('strong')).toHaveText(['studio-pc · 1','studio-pc · 2','travel-laptop'])
+  await expect(events.locator('.event-kind')).toHaveText(['恢复直连','路径变化','转为中继 ×2'])
+  await expect(events.first().locator('.route')).toHaveText(['DERP 中继', 'IPv4 直连'])
+  for (const width of [360, 595, 1024]) {
+    await page.setViewportSize({ width, height: 740 })
+    await expect(events.first()).toBeVisible()
+    expect(await events.evaluateAll(list => list.every(r => r.scrollWidth <= r.clientWidth))).toBe(true)
+    if (process.env.OBSERVER_PAGES_PREVIEW === '1') {
+      await page.screenshot({ path: info.outputPath('local-events-' + width + '.png'), animations: 'disabled' })
+    }
+  }
+  await search.fill('absent')
+  await expect(events).toHaveCount(0)
+  await expect(page.getByText('符合搜索条件的设备没有近期路径记录。')).toBeVisible()
+  await search.fill('STUDIO')
+  await expect(events).toHaveCount(2)
+  await events.last().press('Enter')
+  await expect(button('全部')).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.locator('.link-row').nth(1)).toBeFocused()
+  await expect(page.locator('.inspection h4')).toHaveText('studio-pc · 2')
+  await expect(page.locator('.changes .route')).toHaveText(['IPv4 直连', 'IPv6 直连'])
+  await page.evaluate(() => { window.current.connections.rows.reverse() })
+  await button('刷新').click()
+  await expect(page.locator('.inspection .changes .route')).toHaveText(['IPv4 直连', 'IPv6 直连'])
+  await button('路径事件').click()
+  await search.fill('')
+  await page.evaluate(() => { window.current.at = '2026-12-01T07:31:13Z' })
+  await button('刷新').click()
+  await expect(page.getByText('本机近期没有可核实的路径切换记录。')).toBeVisible()
+  await expect(events).toHaveCount(0)
+  expect(await page.evaluate(() => window.log)).toEqual([])
+  expect(await page.locator('body').innerText()).not.toMatch(/[A-D]{16}/)
+})
+
+test('recent connections open the native directory inline without consuming a control action', async ({ page }) => {
   await installExtension(page)
   const panel = page.getByRole('region', { name: '本机对端连接' })
   const all = panel.getByRole('button', { name: '查看全部设备' })
@@ -1005,14 +1063,82 @@ test('recent connections link to the authorized device list using the current op
   await page.getByRole('textbox', { name: '搜索连接设备' }).fill('no-match')
   await expect(panel.locator('.link-row')).toHaveCount(0)
   await all.click()
-  await expect.poll(() => page.evaluate(() => window.log)).toEqual([['devices', extensionSample().controls.revision]])
+  await expect(page.locator('[data-page="devices"] .native-directory')).toHaveAttribute('data-state', 'ready')
+  const placed = await page.evaluate(() => window.placements.at(-1))
+  expect(placed[0]).toBe(extensionSample().controls.revision)
+  expect(placed).toHaveLength(7)
+  expect(placed.slice(1).every(Number.isInteger)).toBe(true)
+  expect(await page.evaluate(() => window.log)).toEqual([])
   await page.evaluate(() => {
     window.current.controls.actions = window.current.controls.actions.filter(action => action !== 'devices')
   })
   await page.getByRole('button', { name: '刷新', exact: true }).click()
+  await expect(page.locator('.native-directory')).toHaveCount(0)
+  await expect.poll(() => page.evaluate(() => window.placements.at(-1))).toEqual(['', 0, 0, 0, 0, 0, 0])
+  await openPage(page, '对端连接')
   await expect(all).toHaveCount(0)
   await expect(panel.locator('.total')).toHaveText('近期 4')
-  expect(await page.evaluate(() => window.log.length)).toBe(1)
+  expect(await page.evaluate(() => window.log.length)).toBe(0)
+})
+
+test('device card follows main-window geometry and refresh, and a delayed attach cannot cover the next page', async ({ page }) => {
+  await installExtension(page)
+  await openPage(page, '网络设备')
+  const host = page.locator('.native-directory')
+  await expect(host).toHaveAttribute('data-state', 'ready')
+  const check = async () => {
+    await expect.poll(() => page.evaluate(() => {
+      const last = window.placements.at(-1)
+      if (!last?.[0]) return false
+      const [, x, y, w, h, vw, vh] = last
+      const box = document.querySelector('.native-directory').getBoundingClientRect()
+      const header = document.querySelector('main > header').getBoundingClientRect()
+      return x >= box.left && x < box.left + 1 && y >= header.bottom && y >= box.top && y < box.top + 1 &&
+        w >= 290 && h >= 184 && x + w <= box.right && y + h <= box.bottom &&
+        x + w <= innerWidth && y + h <= innerHeight && innerWidth === vw && innerHeight === vh
+    })).toBe(true)
+  }
+  await check()
+  const count = await page.evaluate(() => window.placements.length)
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await expect.poll(() => page.evaluate(() => window.placements.length)).toBeGreaterThan(count)
+  await expect(host).toHaveAttribute('data-state', 'ready')
+  await check()
+  const before = await host.boundingBox()
+  await page.getByRole('button', { name: '折叠侧边栏' }).click()
+  await check()
+  expect((await host.boundingBox()).width).toBeGreaterThan(before.width)
+  for (const [width, height] of [[730, 600], [360, 720], [1180, 825]]) {
+    await page.setViewportSize({ width, height })
+    await check()
+  }
+  await page.evaluate(() => {
+    window.waitForDirectory = true
+    window.current.controls.revision = 'B'.repeat(26)
+    window.card = document.querySelector('.native-directory')
+  })
+  await page.getByRole('button', { name: '刷新', exact: true }).click()
+  await expect.poll(() => page.evaluate(() => typeof window.finishDirectory)).toBe('function')
+  expect(await page.evaluate(() => window.card === document.querySelector('.native-directory'))).toBe(true)
+  await openPage(page, '帮助')
+  await page.evaluate(() => { window.waitForDirectory = false; window.finishDirectory() })
+  await expect.poll(() => page.evaluate(() => window.placements.at(-1))).toEqual(['', 0, 0, 0, 0, 0, 0])
+  await expect(host).toHaveCount(0)
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  expect(await page.evaluate(() => [window.log, window.placements.every(p => p.length === 7 &&
+    ['', 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'B'.repeat(26)].includes(p[0]) && p.slice(1).every(Number.isInteger))])).toEqual([[], true])
+})
+
+test('an unavailable device surface stays in place with a safe retry and no modal fallback', async ({ page }) => {
+  await installExtension(page)
+  await page.evaluate(() => { window.directoryResult = 'untrusted-host-detail' })
+  await openPage(page, '网络设备')
+  await expect(page.locator('.native-directory')).toHaveAttribute('data-state', 'unavailable')
+  await expect(page.locator('body')).not.toContainText('untrusted-host-detail')
+  await page.evaluate(() => { window.directoryResult = 'ready'; window.current.controls.revision = 'C'.repeat(26) })
+  await page.getByRole('button', { name: '重新检查' }).click()
+  await expect(page.locator('.native-directory')).toHaveAttribute('data-state', 'ready')
+  expect(await page.evaluate(() => window.log)).toEqual([])
 })
 
 test('recent connections use measured paths, visible counters and a collapsible rail without exporting peer labels', async ({ page }) => {
@@ -1179,8 +1305,10 @@ test('automatic inspection holds the expanded row, focus, brightness and scroll 
   expect(await snapshot()).toEqual(previous)
   await page.clock.runFor(30000)
   await page.getByRole('button', { name: '查看全部设备' }).click()
-  await expect(page.getByRole('status')).toContainText('暂未执行')
+  await expect(page.locator('[data-page="devices"]')).toBeVisible()
+  await expect(page.locator('.toast')).toHaveCount(0)
   await page.evaluate(() => { window.current.connections.rows = []; window.finish() })
+  await openPage(page, '对端连接')
   await expect(page.locator('.link-row')).toHaveCount(0)
   expect(await page.evaluate(() => window.log)).toEqual([])
 })
@@ -1263,6 +1391,61 @@ test('local echo history uses recent, scoped ICMP results and never confuses ski
   await expect(page.getByText(/正在低频测量/)).toHaveCount(0)
 })
 
+test('explicit pair separates measured peers and trends without any extra command', async ({page}) => {
+  await installExtension(page)
+  await openPage(page,'监控采集')
+  const refresh = page.getByRole('button',{name:'刷新', exact:true})
+  await page.evaluate(() => {
+    window.current.connections.measuring='studio'
+    window.reply='pair-skipped'
+    Object.assign(window.current.monitor,{ probing:true, canProbe:false, canPair:true, canPassive:true,
+      samples:[{at:'2026-12-01T06:56:00Z',outcome:'received',rttMs:12},{at:'2026-12-01T07:06:00Z',outcome:'received',rttMs:20}] })
+  })
+  await refresh.click()
+  const pair = page.getByRole('button',{name:'添加第二台设备'})
+  await pair.click()
+  await expect(page.getByRole('status')).toContainText('保留原有测量')
+  await page.evaluate(()=>{
+    window.current.connections.secondMeasuring='office'
+    Object.assign(window.current.monitor,{paired:true,canPair:false,secondSamples:[
+      {at:'2026-12-01T06:56:00Z',outcome:'timeout'}, {at:'2026-12-01T07:06:00Z',outcome:'canceled'},
+    ]})
+  })
+  await refresh.click()
+  await expect(pair).toHaveCount(0)
+  const first = page.getByRole('region',{name:'studio · 本机 ICMP 测量结果'})
+  const second = page.getByRole('region',{name:'office · 本机 ICMP 测量结果'})
+  await expect(first).toContainText('P50 12 ms')
+  await expect(first).toContainText('P95 20 ms')
+  await expect(first).toContainText('抖动 8 ms')
+  await expect(first.locator('.level')).toHaveCount(2)
+  await expect(second.locator('.level')).toHaveCount(0)
+  await expect(second).toContainText('100%')
+  await expect(second).toContainText('无有效回应')
+  await first.getByRole('button',{name:'抖动'}).click()
+  await expect(first.locator('.level')).toHaveCount(1)
+  await second.getByRole('button',{name:'探测丢包率'}).click()
+  await expect(second.locator('.level')).toHaveCount(1)
+  await expect(second.getByRole('slider')).toHaveAttribute('aria-valuetext', /超时 1 \/ 1/)
+  await second.getByRole('slider').press('Home')
+  await expect(second.getByRole('slider')).toHaveAttribute('aria-valuetext',/无有效请求/)
+  if (process.env.OBSERVER_PAGES_PREVIEW==='1') {
+    await page.setViewportSize({width:1080,height:1520})
+    await second.getByRole('slider').press('End')
+    await page.mouse.move(2,2)
+    await page.locator('.monitor').screenshot({path:resolve('../../build/inline-23d/paired.png'),animations:'disabled'})
+  }
+  for (const width of [740,540,360,1080]) {
+    await page.setViewportSize({width,height:740})
+    await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
+  }
+  await page.evaluate(()=>{window.current.monitor.registration='rejected'})
+  await refresh.click()
+  await expect(first).toHaveCount(0)
+  await expect(second).toHaveCount(0)
+  expect(await page.evaluate(()=>window.log)).toEqual([['monitor-pair',extensionSample().controls.revision]])
+})
+
 test('same display name keeps the appropriate expanded link across ranking changes and resets with a new owner', async ({ page }) => {
   await installExtension(page)
   const refresh = page.getByRole('button', { name: '刷新', exact: true })
@@ -1327,9 +1510,11 @@ test('independent pages isolate controls, help and device presence with a folded
   }
   expect(await page.evaluate(() => [window.calls, window.log])).toEqual([1, []])
   await openPage(page, '网络设备')
-  const directory = page.getByRole('button', { name: '打开设备清单' })
-  await directory.click()
-  await expect.poll(() => page.evaluate(() => window.log)).toEqual([['devices', 'ABCDEFGHIJKLMNOPQRSTUVWXYZ']])
+  const directory = page.locator('.native-directory')
+  await expect(directory).toHaveAttribute('data-state', 'ready')
+  expect(await page.evaluate(() => window.placements.at(-1)[0])).toBe('ABCDEFGHIJKLMNOPQRSTUVWXYZ')
+  expect(await page.evaluate(() => window.log)).toEqual([])
+  await expect(page.getByRole('button', { name: '打开设备清单' })).toHaveCount(0)
   await page.evaluate(() => {
     window.current.network.online++
     window.current.controls.actions = window.current.controls.actions.filter(action => action !== 'devices')

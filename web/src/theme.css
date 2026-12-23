@@ -77,6 +77,7 @@
 }
 @media(max-width:680px) {
   .rail nav:has(a[href="#settings"]) { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px }
+  .rail nav:has(a[href="#events"]):has(a[href="#collectors"]) { grid-template-columns: repeat(3, minmax(0, 1fr)) }
   .rail nav:has(a[href="#settings"]) a { text-align: center; white-space: normal; padding: 7px 1px; min-width: 0; font-size: 12px; line-height: 1.25 }
   .rail nav:has(a[href="#settings"]) a svg, .rail nav .rail-count { display: none }
   :lang(en) .rail nav a { overflow-wrap: anywhere }

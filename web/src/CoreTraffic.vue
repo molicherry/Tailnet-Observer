@@ -64,10 +64,10 @@ p { margin-top: 8px; line-height: 1.65 }
 em, small, time { color: var(--muted); font-size: 12px; font-weight: 400; font-style: normal }
 em { display: block; margin-top: 4px }
 small { display: none }
-.core-warning { color: #8c4a0f }
+.core-warning { color: var(--warn) }
 .no-core { background: var(--soft); padding: 14px; border-radius: 8px }
 .core-events { margin-top: 16px }
-summary { cursor: pointer; color: var(--deep); font-weight: 600 }
+summary { cursor: pointer; color: var(--ink); font-weight: 600 }
 ol { padding: 0; max-height: 290px; overflow: auto; margin-top: 12px }
 li { padding: 10px 0; border-top: 1px solid var(--line) }
 @media(max-width: 680px) {

@@ -6,7 +6,11 @@ import (
 )
 
 func TestDesktopReleaseMatchesWholeInventory(t *testing.T) {
-	for revision, files := range map[string]map[string]string{"21h": Desktop21h(), "22b": Desktop22b(), "22d": Desktop22d(), "22e": Desktop22e(), "23a": Desktop23a(), "23b": Desktop23b()} {
+	inventory := map[string]map[string]string{
+		"21h": Desktop21h(), "22b": Desktop22b(), "22d": Desktop22d(), "22e": Desktop22e(),
+		"23a": Desktop23a(), "23b": Desktop23b(), "23c": Desktop23c(),
+	}
+	for revision, files := range inventory {
 		got, err := desktopRelease(files)
 		if err != nil || got != revision || len(files) != len(DesktopFiles()) {
 			t.Fatal("unrecognized desktop release", revision)
@@ -18,14 +22,15 @@ func TestDesktopReleaseMatchesWholeInventory(t *testing.T) {
 				t.Fatal("accepted partial release", revision, name)
 			}
 		}
-		files["extra"] = files["BUILD.txt"]
-		if _, err := desktopRelease(files); err == nil {
+		extra := maps.Clone(files)
+		extra["extra"] = files["BUILD.txt"]
+		if _, err := desktopRelease(extra); err == nil {
 			t.Fatal("accepted extended release")
 		}
 	}
 	for _, name := range []string{desktopName, monitorName, "BUILD.txt"} {
-		for _, a := range []map[string]string{Desktop21h(), Desktop22b(), Desktop22d(), Desktop22e(), Desktop23a(), Desktop23b()} {
-			for _, b := range []map[string]string{Desktop21h(), Desktop22b(), Desktop22d(), Desktop22e(), Desktop23a(), Desktop23b()} {
+		for _, a := range inventory {
+			for _, b := range inventory {
 				if maps.Equal(a, b) {
 					continue
 				}

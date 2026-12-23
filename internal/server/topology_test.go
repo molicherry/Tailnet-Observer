@@ -52,6 +52,7 @@ func TestNetworkTopologyConcurrentRead(t *testing.T) {
 		t.Fatal("topology read stalled")
 	}
 	f.request(t, b, path, nil, http.StatusServiceUnavailable)
+	f.request(t, b, webPrefix+"events", nil, http.StatusServiceUnavailable)
 	f.request(t, b, webPrefix+"snapshot", nil, http.StatusOK)
 	release()
 	if w.Code != http.StatusOK {
@@ -60,10 +61,48 @@ func TestNetworkTopologyConcurrentRead(t *testing.T) {
 	f.request(t, b, path, nil, http.StatusOK)
 }
 
+func TestNetworkTopologyEventGrantRevokedDuringRead(t *testing.T) {
+	f, _ := collectorFixture(t, false)
+	ctx, now := t.Context(), time.Now().UTC()
+	w := requestSyntheticWriter(t, f, "rotating", now)
+	if err := f.cfg.Collectors.Decide(ctx, w.agent, "approve", now); err != nil {
+		t.Fatal(err)
+	}
+	_, batch := collectorSample(w.ns, w.agent, "100.64.0.5", "shared", protocol.PathTypePeerRelay, now)
+	if err := w.publish(ctx, f, batch); err != nil {
+		t.Fatal(err)
+	}
+	api := &dashboardAPI{cfg: f.cfg, db: f.db, now: func() time.Time { return now }}
+	if initial, err := api.networkView(ctx, true); err != nil || len(initial.Sources) != 2 || !initial.Sources[1].Registered {
+		t.Fatal("missing approved writer before read", err)
+	}
+	calls := 0
+	api.now = func() time.Time {
+		calls++
+		if calls == 2 {
+			if err := f.cfg.Collectors.Decide(ctx, w.agent, "revoke", now); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return now
+	}
+	if result, err := api.networkView(ctx, true); !errors.Is(err, storage.ErrConflict) || len(result.Sources) != 0 {
+		t.Fatal("a grant withdrawn while reading events returned a partial or stale view", err)
+	}
+	if next, err := api.networkView(ctx, true); err != nil || len(next.Sources) != 1 || next.Sources[0].AgentID != f.cfg.AgentID {
+		t.Fatal("withdrawn writer in subsequent event feed", err)
+	}
+}
+
 func TestNetworkTopologyRead(t *testing.T) {
 	f, b := collectorFixture(t, false)
 	ctx, now := t.Context(), time.Now().UTC()
 	const route = webPrefix + "topology"
+	const events = webPrefix + "events"
+	f.request(t, new(browserTest), events, nil, 401)
+	f.request(t, b, events, []byte("{}"), 404)
+	f.request(t, b, events+"?peer=any", nil, 403)
+	f.request(t, b, events, nil, 403, func(r *http.Request) { r.RemoteAddr = "100.64.0.5:1234" })
 	f.request(t, new(browserTest), route, nil, 401)
 	f.request(t, b, route, []byte("{}"), 404)
 	f.request(t, b, route+"?all=true", nil, 403)
@@ -75,6 +114,7 @@ func TestNetworkTopologyRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.request(t, b, webPrefix+"collectors/"+w.agent+"/topology", nil, 404)
+	f.request(t, b, webPrefix+"collectors/"+w.agent+"/events", nil, 404)
 	read := func() networkTopology {
 		t.Helper()
 		r := f.request(t, b, route, nil, 200)
@@ -103,6 +143,11 @@ func TestNetworkTopologyRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	graph := read()
+	visible := f.request(t, b, events, nil, 200)
+	var all networkTopology
+	if err := json.Unmarshal(visible.Body.Bytes(), &all); err != nil || len(all.Sources) != 2 || all.Sources[0].Events != nil || all.Sources[1].Events != nil || strings.Contains(visible.Body.String(), pending.agent) {
+		t.Fatal("unapproved source or made-up Lite history", err)
+	}
 	if len(graph.Sources) != 2 || !graph.Sources[0].Primary || graph.Sources[1].AgentID != w.agent ||
 		len(graph.Sources[0].Links) != 2 || len(graph.Sources[1].Links) != 2 || !graph.Sources[0].Links[0].ObserverServer ||
 		graph.Sources[0].Links[1].Path != protocol.PathTypeDirectIPv4 || graph.Sources[1].Links[1].Path != protocol.PathTypePeerRelay {
@@ -129,6 +174,9 @@ func TestNetworkTopologyRead(t *testing.T) {
 	}
 	if len(read().Sources) != 1 {
 		t.Fatal("removed source still visible")
+	}
+	if strings.Contains(f.request(t, b, events, nil, 200).Body.String(), w.agent) {
+		t.Fatal("revoked history still visible")
 	}
 	api.cfg.Collectors = nil
 	if view, err := api.topology(ctx); err != nil || view.Managed || len(view.Sources) != 1 || !view.Sources[0].Primary || len(view.Sources[0].Links) != 2 {

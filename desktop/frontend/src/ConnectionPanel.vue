@@ -1,16 +1,18 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
-import { ArrowDown, ArrowRight, ArrowUp, ChevronDown, CircleHelp, Clock3, Laptop, Network, Search, X } from '@lucide/vue'
-import { bytes, intervalSummary, moment, moving, pathNames, rate, type Connections, type Traffic } from './links'
+import { ArrowDown, ArrowRight, ArrowUp, ChevronDown, ChevronRight, CircleHelp, Clock3, Laptop, Network, Search, X } from '@lucide/vue'
+import { bytes, intervalSummary, moment, moving, pathNames, rate, recentLinkEvents, type Connections, type Traffic } from './links'
 
 const props = defineProps<{ links: Connections; at: string }>()
 const query = ref('')
-const which = ref<'recent' | 'active' | 'flow'>('recent')
+const which = ref<'recent' | 'active' | 'flow' | 'events'>('recent')
+const entries = ref<HTMLElement>()
 const expanded = ref('')
 const guidance = ref(false)
 const pinnedOrder = ref<string[]>([])
 const filters = [
   { id: 'recent', label: '全部' }, { id: 'active', label: '活跃' }, { id: 'flow', label: '有收发' },
+  { id: 'events', label: '路径事件' },
 ] as const
 const rows = computed(() => {
   const ordered = props.links.rows.slice()
@@ -30,9 +32,23 @@ const rows = computed(() => {
 })
 const visible = computed(() => {
   const term = query.value.trim().toLowerCase()
-  return rows.value.filter(({ row, label }) => (which.value === 'recent' || (which.value === 'active' ? row.active : moving(row))) &&
+  return rows.value.filter(({ row, label }) => (which.value === 'recent' || which.value === 'events' || (which.value === 'active' ? row.active : moving(row))) &&
     label.toLowerCase().includes(term))
 })
+const events = computed(() => recentLinkEvents(visible.value, props.at))
+const eventTitles = { 'path.degraded': '转为中继', 'path.recovered': '恢复直连', 'path.changed': '路径变化', 'path.selected': '路径选择' }
+async function showConnection(slot: string) {
+  if (!visible.value.some(item => item.key === slot)) return
+  pinnedOrder.value = rows.value.map(item => item.key)
+  expanded.value = slot
+  which.value = 'recent'
+  await nextTick()
+  if (expanded.value !== slot || which.value !== 'recent') return
+  const index = visible.value.findIndex(item => item.key === slot)
+  const button = entries.value?.querySelectorAll<HTMLButtonElement>('.link-row')[index]
+  button?.focus({ preventScroll: true })
+  button?.closest('article')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+}
 watch(visible, list => {
   if (expanded.value && !list.some(item => item.key === expanded.value)) {
     expanded.value = ''
@@ -108,11 +124,32 @@ function amountDetail(label: string, n?: number) {
       <button v-if="query" aria-label="清空搜索" @click="query = ''"><X/></button>
     </div>
   </div>
+  <template v-if="which === 'events'">
+    <p class="event-scope">近 15 分钟 · 每台设备最多 3 条。选择一条记录查看连接详情。路径切换不代表业务中断。</p>
+    <div v-if="events.length" class="entries" role="group" aria-label="本机近期路径事件">
+      <button v-for="event in events" :key="[event.slot,event.stamp,event.from,event.to].join('/')"
+        class="event-row" @click="showConnection(event.slot)">
+        <time :datetime="event.at" :title="event.at">{{ moment(at, event.at) }}</time>
+        <strong :title="event.label">{{ event.label }}</strong>
+        <span class="event-kind" :class="{ worse: event.kind === 'path.degraded', better: event.kind === 'path.recovered' }">
+          {{ eventTitles[event.kind] }}<span v-if="event.repeats > 1"> ×{{ event.repeats }}</span>
+        </span>
+        <span class="event-route">
+          <span class="route" :class="event.from">{{ pathNames[event.from] }}</span>
+          <ArrowRight aria-label="切换为"/>
+          <span class="route" :class="event.to">{{ pathNames[event.to] }}</span>
+        </span>
+        <ChevronRight class="expand" aria-hidden="true"/>
+      </button>
+    </div>
+    <p v-else class="empty">{{ query ? '符合搜索条件的设备没有近期路径记录。' : '本机近期没有可核实的路径切换记录。' }}</p>
+  </template>
+  <template v-else>
   <div class="columns caption" aria-hidden="true">
     <span>设备 / 状态</span><span>当前路径</span><span class="speed up"><ArrowUp/>发送</span><span class="speed down"><ArrowDown/>接收</span>
     <span>包数 · 发 / 收</span><span class="last">最近握手</span>
   </div>
-  <div v-if="visible.length" class="entries">
+  <div v-if="visible.length" ref="entries" class="entries">
     <article v-for="{ row, key, label } in visible" :key="key">
       <button class="columns link-row" :aria-expanded="expanded === key" @click="toggle(key, $event)">
         <span class="device">
@@ -168,6 +205,7 @@ function amountDetail(label: string, n?: number) {
   <p class="empty" v-else-if="which === 'flow'">{{ seconds ? '本次没有确认发生收发的设备。' : '尚无两次可比采样，无法判断区间流量。' }}</p>
   <p class="empty" v-else-if="which === 'active'">当前列表中没有活跃对端。</p>
   <p class="empty" v-else>本机暂无可核实的近期通信。这里显示活跃、有区间收发或最近 15 分钟内有握手或发送记录的对端。</p>
+  </template>
   <p v-if="links.more" class="limited">另有 {{ links.more }} 条连接未展示，筛选只适用于当前列表。</p>
 </template>
 
@@ -206,6 +244,20 @@ function amountDetail(label: string, n?: number) {
 input { border: 0; min-width: 0; flex: 1; font: inherit; font-size: 13px; color: inherit; background: transparent; outline: none; }
 input::placeholder { color: #667a84; }
 .entries { max-height: 358px; overflow-y: auto; scrollbar-width: thin; }
+.event-scope { font-size: 12px; margin: 0 0 9px; color: var(--muted); }
+.event-row {
+  display: grid; grid-template-columns: 68px minmax(0, 1fr) 88px minmax(195px, 1.2fr) 15px;
+  align-items: center; gap: 10px; width: 100%; padding: 12px 10px; text-align: left;
+  color: #203d49; border: 0; border-top: 1px solid #eaf0f2; border-radius: 0; font-size: 12px;
+}
+.event-row:hover { background: #f2f8f7; }
+.event-row:focus-visible { outline-offset: -3px; }
+.event-row time, .event-route svg { color: var(--muted); font-weight: 500; }
+.event-kind { color: #445f70; }
+.event-kind.worse { color: #93530b; }
+.event-kind.better { color: #036b53; }
+.event-route { display: flex; align-items: center; gap: 7px; }
+.event-route svg { width: 14px; height: 14px; }
 article { border-top: 1px solid #eaf0f2; }
 .columns { display: grid; grid-template-columns: minmax(140px, 1.9fr) minmax(90px, 1.1fr) repeat(2, minmax(80px, 1fr)) minmax(105px, 1.2fr) minmax(65px, .9fr) 15px; align-items: center; column-gap: 9px; }
 .caption { font-size: 12px; color: var(--muted); padding: 7px 10px; background: #f5f8f9; border-radius: 6px; }
@@ -261,6 +313,11 @@ h4 { overflow-wrap: anywhere; margin: 0 0 8px; font-size: 13px; }
   .facts { grid-template-columns: repeat(2, 1fr); }
 }
 @container (max-width: 528px) {
+  .event-row { grid-template-columns: minmax(0,1fr) auto 15px; gap: 6px; padding: 10px 5px; }
+  .event-row time { grid-area: 1 / 2; }
+  .event-kind { grid-area: 2 / 2; }
+  .event-row .expand { grid-area: 1 / 3 / 3 / 4; }
+  .event-route { grid-area: 2 / 1; gap: 4px; }
   .interval { grid-template-columns: repeat(2,minmax(0,1fr)) minmax(95px,1.25fr); padding-top: 8px; }
   .interval .coverage { grid-column: 1/-1; display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 6px; }
   .interval > div { padding: 0 7px; }
@@ -283,6 +340,8 @@ h4 { overflow-wrap: anywhere; margin: 0 0 8px; font-size: 13px; }
 }
 @container (max-width: 330px) {
   .pills { flex: 1 0 100%; }
-  .pills button { flex: 1; }
+  .pills button { flex: 1 1 auto; padding-inline: 3px; }
+  .event-route { grid-area: 3 / 1 / 4 / 4; }
+  .event-kind { grid-area: 2 / 1 / 3 / 3; }
 }
 </style>

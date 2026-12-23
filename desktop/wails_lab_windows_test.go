@@ -135,7 +135,10 @@ func TestWailsLocalBinding(t *testing.T) {
            document.querySelector('.tray-info, .help-topics')) return;
        step = 'binding';
        const api = window.go?.main?.Desktop;
-       if (Object.keys(api).sort().join() !== 'Control,Inspect' || typeof api.Inspect !== 'function' || typeof api.Control !== 'function') return;
+       if (Object.keys(api).sort().join() !== 'Control,Directory,Inspect' || typeof api.Inspect !== 'function' ||
+           typeof api.Control !== 'function' || typeof api.Directory !== 'function') return;
+       if (await api.Directory('', 0, 0, 0, 0, 0, 0) !== 'hidden' ||
+           await api.Directory('unverified', 100, 100, 560, 300, 900, 660) !== 'unavailable') return;
        if (await api.Control('unsupported', '') !== 'refresh') return;
        const exact = (o, keys) => o && Object.keys(o).sort().join() === keys;
        for (let attempt = 0; attempt < 2; attempt++) {

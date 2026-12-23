@@ -166,7 +166,8 @@ onUnmounted(() => {
         </div>
       </dl>
       <CoreTraffic v-if="report.traffic" :key="report.start" :mode="mode" :traffic="report.traffic" :monitor="link.observer_server"/>
-      <ProbeHistory v-if="link.core && !link.observer_server && !report.aggregated" :full="mode === 'Full'" :stats="report.probe_stats" :samples="report.probes ?? []" :limited="report.probes_limited"/>
+      <ProbeHistory v-if="link.core && !link.observer_server && !report.aggregated" :full="mode === 'Full'" :stats="report.probe_stats"
+        :start="report.start" :end="report.end" :samples="report.probes ?? []" :limited="report.probes_limited"/>
       <p v-else-if="link.core && report.aggregated" class="history-message">{{ ui('小时汇总只保留选路时长。查看分路径流量和核心事件，请选择最近 7 天内的原始记录。') }}</p>
       <div class="history-events">
         <div class="event-head">

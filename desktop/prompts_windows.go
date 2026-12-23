@@ -99,6 +99,9 @@ func choosePeer(ctx context.Context, choices []exitChoice, purpose string) (int,
 	case "monitor-probe":
 		request.title = "选择测量对端"
 		request.intro = "选择一台在线设备，下一步核对延迟和探测丢包率测量。"
+	case "monitor-pair":
+		request.title = "添加第二台测量对端"
+		request.intro = "选择另一台在线设备，下一步将同时核对两台设备。"
 	default:
 		return -1, errControl
 	}
@@ -114,6 +117,6 @@ func choosePeer(ctx context.Context, choices []exitChoice, purpose string) (int,
 func newDesktop() *Desktop {
 	return &Desktop{
 		monitor: &desktopMonitor{start: installedMonitor, configure: promptEnrollment, compare: compareEnrollment},
-		actions: &localActions{read: readManaged, confirm: confirmLocal, choose: choosePeer, devices: showDevices, tools: nativeTools()},
+		actions: &localActions{read: readManaged, confirm: confirmLocal, choose: choosePeer, tools: nativeTools()},
 	}
 }

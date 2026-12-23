@@ -156,9 +156,34 @@ section,.tool {
 .device-directory { font-size:12px; min-height:28px }
 .device-directory svg { width:14px; height:14px }
 .connections { container-type:inline-size }
-.directory,.connection-hint { display:flex; align-items:center; flex-wrap:wrap; justify-content:space-between; gap:16px }
-.connection-hint > div,.directory > div { flex:1 1 280px }
-.directory p,.connection-hint p,.tool p,.monitor p { margin-top:8px }
+.connection-hint { display:flex; align-items:center; flex-wrap:wrap; justify-content:space-between; gap:16px }
+.connection-hint > div { flex:1 1 280px }
+.connection-hint p,.tool p,.monitor p { margin-top:8px }
+.page[data-page="devices"] {
+  height:calc(100dvh - 72px); padding-block:clamp(12px,2.45vh,24px); gap:14px;
+  grid-template-rows:auto minmax(250px,1fr);
+}
+.device-summary,.directory { padding:15px 20px }
+.device-summary .page-link { font-size:13px; min-height:26px }
+.device-summary .presence { padding:12px 0; margin:12px 0 0 }
+.device-summary .presence > div { display:flex; justify-content:space-between; gap:6px; align-items:center; padding:0 clamp(10px,2.3cqi,30px) }
+.device-summary .presence strong { font-size:21px; margin:0 }
+.device-summary p { margin-top:8px }
+.directory { display:flex; flex-direction:column; gap:14px; min-height:0 }
+.native-directory,.directory-hint { min-height:0; flex:1; display:grid; align-content:stretch }
+.directory-hint { place-content:center; justify-items:center; text-align:center; gap:12px; background:#f6f9fa; border-radius:10px }
+.directory-hint > svg { width:26px; height:26px; color:var(--muted) }
+@container (max-width:540px) {
+  .page[data-page="devices"] { gap:10px; padding-block:10px }
+  .page .device-summary,.page .directory { padding:10px 12px }
+  .device-summary .presence > div { padding-inline:6px; flex-direction:column; gap:3px }
+  .device-summary .presence span { font-size:12px }
+  .device-summary .presence { margin-top:8px; padding:7px 0 }
+  .directory .card-head > span { display:none }
+}
+@media (max-width:700px) {
+  .page[data-page="devices"] { height:calc(100dvh - 172px) }
+}
 .unavailable { text-align:center; padding-block:48px }
 .unavailable .signal { margin:0 auto 14px; color:#798f98 }
 .unavailable h2 { font-size:19px; margin-bottom:5px }
@@ -219,6 +244,9 @@ details p { margin-bottom:10px; max-width:86ch }
 }
 .toast button { border:none; background:none; color:inherit; min-height:26px; padding:4px }
 .echo { margin-top:22px; padding:16px 18px 12px; border-radius:12px; background:#f2f8f7; min-width:0 }
+.echo > h3 { margin-bottom:12px; overflow-wrap:anywhere }
+.echo > h3 svg { width:17px; height:17px }
+.echo-metrics strong.has-timeouts { color:#994709 }
 .echo-metrics { display:grid; gap:12px; grid-template-columns:1.22fr 1fr 1fr 1.3fr; align-items:start }
 .echo-metrics div { display:grid; align-items:center; gap:3px; min-height:53px }
 .echo-metrics small { color:#516b6c; font-size:12px }

@@ -52,8 +52,10 @@ func main() {
 		},
 		OnBeforeClose: func(ctx context.Context) bool {
 			if !app.attached.Load() || quitting.Load() {
-				return false
+				quitting.Store(true)
+				return app.deferDirectoryClose(ctx, runtime.Quit)
 			}
+			app.hideDirectory()
 			runtime.WindowHide(ctx)
 			return true
 		},
@@ -124,6 +126,7 @@ func desktopNotifications(app, ctx context.Context, owner *Desktop, raise <-chan
 				show()
 				runtime.EventsEmit(app, "observer:tray", "overview")
 			case trayHide:
+				owner.hideDirectory()
 				runtime.WindowHide(app)
 			case trayExit:
 				quitting.Store(true)

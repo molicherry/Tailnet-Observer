@@ -74,6 +74,32 @@ func TestFullQualityAgreesAcrossLiveAndHistory(t *testing.T) {
 		}
 	}
 	now := last.Add(2 * time.Second)
+	t.Run("private-timeouts", func(t *testing.T) {
+		group, err := s.ActivityForVisiblePeers(t.Context(), ns, id, []string{peer}, last, now)
+		if err != nil || group == nil || len(group.Items) != 1 || group.Limited {
+			t.Fatal("replay or unsupported measurements in private events", err)
+		}
+		e := group.Items[0]
+		if e.Target != peer || e.Event != protocol.EventProbeCompleted || e.Method != "icmp" || e.Outcome != ingest.ProbeTimeout ||
+			!e.At.Equal(start.Add(5*time.Minute-time.Second)) || e.Current != "" || e.Previous != "" {
+			t.Fatal("incorrect ICMP event")
+		}
+		for _, peers := range [][]string{nil, {"removed"}} {
+			if r, err := s.ActivityForVisiblePeers(t.Context(), ns, id, peers, last, now); err != nil || r == nil || len(r.Items) != 0 || r.Limited {
+				t.Fatal("invisible evidence returned")
+			}
+		}
+		for _, peers := range [][]string{{peer, peer}, {ns.ServerNodeID}, {ns.LocalNodeID}, {"bad/peer"}} {
+			if r, err := s.ActivityForVisiblePeers(t.Context(), ns, id, peers, last, now); err == nil || r != nil {
+				t.Fatal("ineligible audience")
+			}
+		}
+		other := ns
+		other.InstanceID = "new-instance"
+		if r, err := s.ActivityForVisiblePeers(t.Context(), other, id, []string{peer}, last, now); err != nil || r == nil || len(r.Items) > 0 {
+			t.Fatal("wrong namespace")
+		}
+	})
 	latest, err := s.RecentQuality(ctx, ns, id, last, now)
 	if err != nil {
 		t.Fatal(err)

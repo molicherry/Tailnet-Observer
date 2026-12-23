@@ -80,16 +80,11 @@ func loadCoreEvents(ctx context.Context, tx *sql.Tx, namespace, agent, peer stri
 			return nil, fmt.Errorf("read core event: %w", err)
 		}
 		var e protocol.Event
-		if json.Unmarshal(raw, &e) != nil || e.Path == nil || e.AgentID != agent || e.TargetNodeID != peer ||
-			!e.Path.Current.IsValid() || !e.Path.Previous.IsValid() {
+		if json.Unmarshal(raw, &e) != nil || e.AgentID != agent || e.TargetNodeID != peer || !ingest.ValidSelectionEvent(e) {
 			return nil, ErrInvalid
 		}
 		if e.ObservedAt.Before(start) || e.ObservedAt.After(end) {
 			continue
-		}
-		kind, _ := protocol.SelectionChange(e.Path.Previous, e.Path.Current, e.Event == protocol.EventPathSelected)
-		if kind != e.Event {
-			return nil, ErrInvalid
 		}
 		out = append(out, history.CoreChange{At: e.ObservedAt, Previous: e.Path.Previous, Current: e.Path.Current, Event: e.Event})
 	}

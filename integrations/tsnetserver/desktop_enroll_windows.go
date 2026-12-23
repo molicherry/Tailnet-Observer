@@ -60,11 +60,12 @@ func desktopWriter(ctx context.Context, store desktopStore, lc *local.Client, in
 		}
 		input.Startup = windowsfull.MonitorStartup{}
 	}
-	focus := input.Focus
-	if input.EchoResults != (samples != nil) || input.EchoResults && focus == "" {
+	focus, second := input.Focus, input.SecondFocus
+	if input.EchoResults != (samples != nil) || input.EchoResults && focus == "" ||
+		(focus != "" || second != "") && !input.Valid() {
 		return errProfile
 	}
-	input.Focus, input.EchoResults = "", false
+	input.Focus, input.SecondFocus, input.EchoResults = "", "", false
 	configure := input != (windowsfull.MonitorTarget{})
 	if focus != "" && configure {
 		return errProfile
@@ -143,12 +144,9 @@ func desktopWriter(ctx context.Context, store desktopStore, lc *local.Client, in
 		// The approved destination is known only to the protected child.
 		// Do not disclose its ID to the UI or lose passive reporting if
 		// the user happened to pick that device in the native menu.
-		focus = eligibleDesktopFocus(focus, saved, notify)
+		selection := desktopFocus(focus, second, saved, notify, samples)
 		cancel()
-		if focus == "" {
-			samples = nil
-		}
-		return runWriter(ctx, choice.root, lc, saved, "", false, withApplication(saved.AgentID), echoTarget{peer: focus, samples: samples})
+		return runWriter(ctx, choice.root, lc, saved, "", false, withApplication(saved.AgentID), selection)
 	}
 	target, err := desktopDestination(check, lc, src, input)
 	if err != nil {
@@ -190,6 +188,15 @@ func desktopWriter(ctx context.Context, store desktopStore, lc *local.Client, in
 	}, func(live context.Context) error {
 		return streamWriter(live, choice.root, lc, c, policy, "", "", false, notify, echoTarget{})
 	}, withApplication(c.AgentID), interval)
+}
+
+func desktopFocus(first, second string, c liteCredential, notify func(string), samples chan<- lite.EchoSample) echoTarget {
+	// An excluded peer invalidates the entire pair. Do not silently start
+	// a different subset, or fall through to a new enrollment.
+	if eligibleDesktopFocus(first, c, notify) == "" || (second != "" && eligibleDesktopFocus(second, c, notify) == "") {
+		return echoTarget{}
+	}
+	return echoTarget{peer: first, second: second, samples: samples}
 }
 
 func eligibleDesktopFocus(focus string, c liteCredential, notify func(string)) string {

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -22,8 +23,13 @@ import (
 // copy destination in these tests is an in-memory function.
 func makeLocalDialog(t *testing.T, b []uint16, proc uintptr) uintptr {
 	t.Helper()
+	return makeDialogIn(t, b, proc, 0)
+}
+
+func makeDialogIn(t *testing.T, b []uint16, proc, parent uintptr) uintptr {
+	t.Helper()
 	instance, _, _ := getModule.Call(0)
-	h, _, e := user32.NewProc("CreateDialogIndirectParamW").Call(instance, uintptr(unsafe.Pointer(&b[0])), 0, proc, 0)
+	h, _, e := user32.NewProc("CreateDialogIndirectParamW").Call(instance, uintptr(unsafe.Pointer(&b[0])), parent, proc, 0)
 	runtime.KeepAlive(b)
 	if h == 0 {
 		t.Fatalf("create synthetic dialog: %v", e)
@@ -41,7 +47,7 @@ func TestDeviceDirectoryNative(t *testing.T) {
 	t.Cleanup(runtime.UnlockOSThread)
 	devices := make([]deviceLine, 36)
 	for i := range devices {
-		devices[i] = deviceLine{fmt.Sprintf("studio-%02d", i+1), "在线", fmt.Sprintf("100.64.0.%d    fd7a:115c:a1e0::%x", i+1, i+1)}
+		devices[i] = deviceLine{id: fmt.Sprintf("node-%d", i), name: fmt.Sprintf("studio-%02d", i+1), state: "在线", addresses: fmt.Sprintf("100.64.0.%d    fd7a:115c:a1e0::%x", i+1, i+1)}
 	}
 	devices[0].state = "本机"
 	for i, v := range []string{"aurora", "book-air", "lab-server", "office-nas", "pixel", "desktop", "studio", "linux-dev"} {
@@ -49,6 +55,8 @@ func TestDeviceDirectoryNative(t *testing.T) {
 	}
 	devices[3].state = "离线"
 	devices[5].state = "密钥过期"
+	devices[1].activePath, devices[2].activePath = "direct_ipv4", "peer_relay"
+	devices[4].activePath, devices[6].activePath = "derp", "unknown"
 	devices[34].name, devices[35].name = "shared", "shared"
 	devices[34].state = "离线"
 	copied := ""
@@ -57,8 +65,53 @@ func TestDeviceDirectoryNative(t *testing.T) {
 		t.Fatal("busy")
 	}
 	t.Cleanup(func() { activeDirectory.Store(nil) })
-	h := makeLocalDialog(t, directoryTemplate(devices, time.Date(2026, 6, 1, 14, 26, 30, 0, time.Local)), directoryProc)
+	parent := makeLocalDialog(t, newTemplate("Synthetic directory host"), 0)
+	h := makeDialogIn(t, directoryTemplate(), directoryProc, parent)
+	if ancestor, _, _ := user32.NewProc("GetAncestor").Call(h, 2); ancestor != parent || !d.initialized {
+		t.Fatal("directory must be a real child of the main window")
+	}
+	layout := func(w, height int) {
+		t.Helper()
+		widthPx, heightPx := d.skin.px(w), d.skin.px(height)
+		if ok, _, _ := positionWindow.Call(h, 0, 0, 0, uintptr(widthPx), uintptr(heightPx), 0x50); ok == 0 || !d.layout(widthPx, heightPx) {
+			t.Fatal("invalid inline layout", w, height)
+		}
+	}
+	layout(740, 568)
 	list := child(h, devicesRows)
+	for _, size := range [][2]int{{740, 568}, {290, 184}, {340, 310}, {584, 332}, {585, 360}, {639, 260}, {640, 310}, {851, 470}, {740, 568}} {
+		layout(size[0], size[1])
+		var edge bounds
+		if ok, _, _ := user32.NewProc("GetWindowRect").Call(child(h, devicesFilter+5), uintptr(unsafe.Pointer(&edge))); ok == 0 {
+			t.Fatal("missing activity filter")
+		}
+		var corner = point{X: edge.r, Y: edge.b}
+		if ok, _, _ := user32.NewProc("ScreenToClient").Call(h, uintptr(unsafe.Pointer(&corner))); ok == 0 || corner.X > d.skin.px(size[0])+1 || corner.Y > d.skin.px(size[1]) {
+			t.Fatal("filter outside client rectangle", size)
+		}
+		var area bounds
+		row, _, _ := nativeSend.Call(list, 0x1a1, 0, 0) // LB_GETITEMHEIGHT
+		if ok, _, _ := clientBounds.Call(list, uintptr(unsafe.Pointer(&area))); ok == 0 || int32(row) < d.skin.px(52) || area.b < int32(row) || area.b%int32(row) != 0 {
+			t.Fatalf("partial row at %v, list %v, row %d, dpi %d", size, area, int32(row), d.skin.dpi)
+		}
+		page := int(area.b) / int(row)
+		var scroll struct {
+			size, mask uint32
+			min, max   int32
+			page       uint32
+			pos, track int32
+		}
+		scroll.size, scroll.mask = uint32(unsafe.Sizeof(scroll)), 7
+		if ok, _, _ := user32.NewProc("GetScrollInfo").Call(list, 1, uintptr(unsafe.Pointer(&scroll))); ok == 0 ||
+			int(scroll.page) != page || int(scroll.max)+1 != len(devices) || scroll.min != 0 {
+			t.Fatalf("wrong initial scroll range at %v, page=%d range=%d..%d, want page=%d count=%d", size, scroll.page, scroll.min, scroll.max, page, len(devices))
+		}
+		nativeSend.Call(list, 0x115, 7, 0) // WM_VSCROLL, SB_BOTTOM
+		if top, _, _ := nativeSend.Call(list, 0x18e, 0, 0); int(top)+page != len(devices) {
+			t.Fatalf("cannot reach last peer at %v", size)
+		}
+		nativeSend.Call(list, 0x115, 6, 0) // WM_VSCROLL, SB_TOP
+	}
 	check := func(want, selected int) {
 		t.Helper()
 		n, _, _ := nativeSend.Call(list, 0x18b, 0, 0) // LB_GETCOUNT
@@ -74,6 +127,14 @@ func TestDeviceDirectoryNative(t *testing.T) {
 	}
 	check(36, 0)
 	nativePreview(t, h, "devices")
+	click(devicesFilter + 5)
+	check(4, 1)
+	fill("DERP")
+	check(1, 4)
+	fill("路径未确认")
+	check(1, 6)
+	fill("")
+	click(devicesFilter)
 	fill("ShArEd")
 	check(2, 34)
 	nativeSend.Call(list, listSelect, 1, 0)
@@ -124,6 +185,66 @@ func TestDeviceDirectoryNative(t *testing.T) {
 	check(36, 35)
 	click(devicesFilter + 2)
 	check(32, 35)
+	// A status change can reorder the list without touching the user's
+	// search, scroll position or selection. A removed peer must not leave a
+	// same-name peer implicitly selected for copying.
+	click(devicesFilter)
+	nativeSend.Call(list, listTop, 11, 0)
+	before, anchor := d.anchors()
+	refresh := func(rows []deviceLine) {
+		t.Helper()
+		selected, top := d.anchors()
+		d.devices = rows
+		if !d.populate(selected, top, false) {
+			t.Fatal("refresh")
+		}
+	}
+	change := slices.Clone(devices)
+	change[34], change[35] = change[35], change[34]
+	change[11], change[12] = change[12], change[11]
+	refresh(change)
+	check(36, 34)
+	if name, top := d.anchors(); name != before || top != anchor || top != "node-11" {
+		t.Fatal("selection/scroll lost")
+	}
+	d.copying = func(h uintptr, ip string) bool {
+		if h != parent {
+			t.Fatal("wrong root")
+		}
+		copied = ip
+		return true
+	}
+	p := &devicePanel{ctx: t.Context(), parent: parent}
+	p.hwnd.Store(h)
+	d.panel = p
+	copied = ""
+	p.view.Store(&directoryFrame{rows: devices, until: time.Now().Add(time.Minute)})
+	click(devicesIPv4)
+	if copied != "" {
+		t.Fatal("copied from stale frame")
+	}
+	p.view.Store(&directoryFrame{rows: change, until: time.Now().Add(-time.Second)})
+	click(devicesIPv4)
+	if copied != "" {
+		t.Fatal("copied from expired frame")
+	}
+	p.view.Store(&directoryFrame{rows: change, until: time.Now().Add(time.Minute)})
+	click(devicesIPv4)
+	if copied != "100.64.0.36" {
+		t.Fatal("copied different same-name device")
+	}
+	copied = ""
+	refresh(slices.Delete(slices.Clone(change), 34, 35))
+	check(35, -1)
+	refresh(devices)
+	check(36, -1)
+	click(devicesIPv4)
+	if copied != "" {
+		t.Fatal("implicit selection after disappearance")
+	}
+	d.panel = nil
+	fill("100.64.0.36")
+	check(1, 35)
 	ctx, cancel := context.WithCancel(t.Context())
 	d.ctx = ctx
 	cancel()
@@ -195,12 +316,23 @@ func nativePreview(t *testing.T, h uintptr, name string) {
 	// Standard EDIT skips WM_PRINT while an ancestor is hidden. Render
 	// the test window off-screen, without activation or a desktop capture.
 	const offscreen = ^uintptr(29999)
-	moved, _, _ := positionWindow.Call(h, 0, offscreen, offscreen, 0, 0, 0x55)
+	root, _, _ := user32.NewProc("GetAncestor").Call(h, 2) // GA_ROOT
+	if root == 0 {
+		t.Fatal("missing preview root")
+	}
+	var moved uintptr
+	if root == h {
+		moved, _, _ = positionWindow.Call(h, 0, offscreen, offscreen, 0, 0, 0x55)
+	} else {
+		// The inline card uses client-relative coordinates. Only move the
+		// synthetic top-level host and keep every child inside its bounds.
+		moved, _, _ = positionWindow.Call(root, 0, offscreen, offscreen, uintptr(w+140), uintptr(ht+160), 0x54)
+	}
 	if moved == 0 {
 		t.Fatal("position preview")
 	}
 	rendered, _, _ := user32.NewProc("PrintWindow").Call(h, memory, 1)
-	enrollShow.Call(h, 0)
+	enrollShow.Call(root, 0)
 	if rendered == 0 {
 		t.Fatal("render synthetic window")
 	}

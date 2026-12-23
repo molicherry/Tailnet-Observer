@@ -2,6 +2,8 @@ import { ui } from './locale.ts'
 import { display } from './preferences.ts'
 import type { Link, PathKind } from './model'
 import { validStats, type ProbeStats } from './quality.ts'
+import { nanosPerMs, utcNanos } from '../../ui/measurement.ts'
+import { transition } from '../../ui/transition.ts'
 
 export const series = [
   { key: 'direct_ipv4', get label() { return ui('直连 IPv4') }, color: '#159668' },
@@ -66,19 +68,6 @@ export function rttText(ms: number | null) {
   return ms < 0.1 ? '<0.1 ms' : +(ms.toFixed(1)) + ' ms'
 }
 
-const nanosPerMs = 1_000_000n
-
-// Parse whole UTC seconds with Date and keep Go's fractional seconds intact.
-// Date.parse alone collapses distinct instants near the ends of a window.
-function utcNanos(value: string): bigint | undefined {
-  if (typeof value !== 'string') return
-  const parts = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d{1,9}))?(?:Z|[+-]00:00)$/.exec(value)
-  if (!parts) return
-  const ms = Date.parse(parts[1] + 'Z')
-  if (!Number.isFinite(ms) || new Date(ms).toISOString().slice(0, 19) !== parts[1]) return
-  return BigInt(ms) * nanosPerMs + BigInt((parts[2] ?? '').padEnd(9, '0'))
-}
-
 function validProbes(r: HistoryReport, embedded: boolean, start: bigint, end: bigint) {
   if (r.probes === undefined) return r.probes_limited === undefined && r.probe_stats === undefined
   if (r.observer_server || r.aggregated || !r.traffic ||
@@ -117,19 +106,14 @@ function validTraffic(t: Traffic, start: bigint, end: bigint, limit: number) {
     !Array.isArray(t.events) || t.events.length > 100) return false
   if (!t.paths.every((p, i) => p && p.path === transports[i] &&
     [p.tx_bytes, p.rx_bytes, p.tx_packets, p.rx_packets].every(validCount))) return false
-  const path = (p: PathKind) => p === 'unknown' || transports.includes(p)
-  const direct = (p: PathKind) => p === 'direct_ipv4' || p === 'direct_ipv6'
-  const relay = (p: PathKind) => p === 'peer_relay' || p === 'derp'
   let last = start
   return t.events.every(e => {
-    if (!e || !path(e.previous) || !path(e.current) || e.previous === e.current || typeof e.at !== 'string') return false
+    if (!e || typeof e.at !== 'string') return false
     const at = utcNanos(e.at)
     if (at === undefined || at < last || at > end) return false
     last = at
-    if (e.event === 'path.selected') return e.previous === 'unknown'
-    if (direct(e.previous) && relay(e.current)) return e.event === 'path.degraded'
-    if (relay(e.previous) && direct(e.current)) return e.event === 'path.recovered'
-    return e.event === 'path.changed'
+    const kind = transition(e.previous, e.current, e.event === 'path.selected')
+    return kind !== undefined && kind === e.event
   })
 }
 

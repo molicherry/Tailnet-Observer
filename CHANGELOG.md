@@ -19,6 +19,12 @@ Format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Full clients and private dashboard
 
+- The Windows [device directory](docs/adr/0067-inline-device-directory.md) now opens inside the main window. Filter active peers and see their current paths next to their online status. Search, filtering and copying stay in native controls. Refreshes preserve a selection by identity and clear it if the device disappears. Setup can verify and archive the complete signed 23c desktop.
+
+- Windows Full can [alternate probes between two approved peers](docs/adr/0068-paired-focus-and-quality.md) within one shared hourly budget. The desktop and private dashboard show per-direction RTT, jitter and probe loss trends. Gaps stay visible. Passive collection remains the default.
+
+- The private [event view](docs/adr/0069-private-event-evidence.md) lists reported path changes and confirmed probe timeouts from the last hour, grouped by source and direction. Selecting a local path event in Windows Full opens the peer's connection details in the same window. Historical observations do not establish an outage.
+
 - Windows Full can [remember a monitoring choice](docs/adr/0066-windows-monitor-startup.md) for each local user, Tailscale profile, receiver and grant. On launch it checks current authorization before collecting passively. Stopping a session leaves the startup choice intact. The installer now recognizes the signed 23b desktop.
 
 - The Windows sidebar shows the verified local Tailscale device name and keeps it out of diagnostic exports. [Windows setup](docs/adr/0065-windows-independent-install.md) can ask a verified older desktop, including 23a, to exit before updating it. A separate maintenance action checks whether a confirmed migration from the official 1.106.6 x64 MSI can switch to independent installation. Live conversion and recovery still need disposable-host testing.

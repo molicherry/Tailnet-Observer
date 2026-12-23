@@ -15,6 +15,7 @@ import (
 type MonitorTarget struct {
 	Startup     MonitorStartup
 	Focus       string
+	SecondFocus string
 	EchoResults bool
 	IP          netip.Addr
 	Domain      string
@@ -68,8 +69,10 @@ func (t MonitorTarget) Valid() bool {
 	}
 	// A focus request may only resume the already approved writer. A new
 	// enrollment can never inherit an active measurement policy.
-	if t.Focus != "" {
-		return t == (MonitorTarget{Focus: t.Focus, EchoResults: t.EchoResults}) && ingest.ValidID(t.Focus)
+	if t.Focus != "" || t.SecondFocus != "" {
+		return t == (MonitorTarget{Focus: t.Focus, SecondFocus: t.SecondFocus, EchoResults: t.EchoResults}) &&
+			ingest.ValidID(t.Focus) && (t.SecondFocus == "" ||
+			t.EchoResults && t.SecondFocus != t.Focus && ingest.ValidID(t.SecondFocus))
 	}
 	if t.EchoResults || !protocol.IsTailnetIP(t.IP) || t.IP.Is4In6() {
 		return false
@@ -133,6 +136,7 @@ var errMonitorFrame = errors.New("invalid private monitor request")
 // preview of its results. IP length and zero padding are checked for one wire
 // representation for each request. TOF5 carries a local preference operation
 // or a passive resume. It never permits an address, renewal or focus.
+// TOF6 carries exactly two explicitly chosen local targets with previews.
 const monitorExtension = 3 + 16 + 253
 
 func MonitorRequest(hello MonitorHello, target MonitorTarget) ([]byte, error) {
@@ -152,6 +156,11 @@ func MonitorRequest(hello MonitorHello, target MonitorTarget) ([]byte, error) {
 		return append(frame, s.Grant[:]...), nil
 	}
 	if target.Focus != "" {
+		if target.SecondFocus != "" {
+			hello[3] = '6'
+			frame := append(append(hello[:], byte(len(target.Focus))), target.Focus...)
+			return append(append(frame, byte(len(target.SecondFocus))), target.SecondFocus...), nil
+		}
 		hello[3] = '3'
 		if target.EchoResults {
 			hello[3] = '4'
@@ -195,19 +204,23 @@ func ReadMonitorRequest(input io.Reader) (MonitorHello, MonitorTarget, error) {
 			return MonitorHello{}, MonitorTarget{}, errMonitorFrame
 		}
 		return hello, t, nil
-	case "TOF3", "TOF4":
-		t.EchoResults = hello[3] == '4'
+	case "TOF3", "TOF4", "TOF6":
+		pair := hello[3] == '6'
+		t.EchoResults = hello[3] != '3'
 		hello[3] = '1'
-		var n [1]byte
-		if _, err := io.ReadFull(input, n[:]); err != nil || n[0] == 0 || n[0] > 128 {
-			return MonitorHello{}, t, errMonitorFrame
+		readFocus := func(dst *string) bool {
+			var n [1]byte
+			if _, err := io.ReadFull(input, n[:]); err != nil || n[0] == 0 || n[0] > 128 {
+				return false
+			}
+			b := make([]byte, int(n[0]))
+			if _, err := io.ReadFull(input, b); err != nil {
+				return false
+			}
+			*dst = string(b)
+			return true
 		}
-		b := make([]byte, int(n[0]))
-		if _, err := io.ReadFull(input, b); err != nil {
-			return MonitorHello{}, t, errMonitorFrame
-		}
-		t.Focus = string(b)
-		if !t.Valid() {
+		if !readFocus(&t.Focus) || pair && !readFocus(&t.SecondFocus) || !t.Valid() {
 			return MonitorHello{}, MonitorTarget{}, errMonitorFrame
 		}
 		return hello, t, nil

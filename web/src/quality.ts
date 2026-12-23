@@ -1,5 +1,6 @@
 import type { PathKind } from './model'
 import type { Probe } from './history'
+import { latencyStats } from '../../ui/measurement.ts'
 
 export interface ProbeStats {
   method: 'icmp' | 'disco'
@@ -42,14 +43,9 @@ export function validStats(s: ProbeStats, method: Probe['method'], samples?: Pro
       typeof p.jitter_ms !== 'number' || !Number.isFinite(p.jitter_ms) || p.jitter_ms < 0 || p.jitter_ms >= 3000)) return false
     if (samples) {
       const values = samples.filter(r => r.path === p.path && r.outcome === 'received').map(r => r.rtt_ms!)
-      if (p.jitter_ms != null) {
-        let total = 0
-        for (let i = 1; i < values.length; i++) total += Math.abs(values[i] - values[i - 1])
-        if (Math.abs(p.jitter_ms - total / (values.length - 1)) > 1e-7) return false
-      }
-      values.sort((a, b) => a - b)
-      const rank = (q: number) => values[Math.ceil(q * values.length / 100) - 1]
-      if (values.length !== p.count || p.p50_ms !== rank(50) || p.p95_ms !== rank(95) || p.p99_ms !== rank(99)) return false
+      const stats = latencyStats(values)
+      if (!stats || stats.count !== p.count || p.p50_ms !== stats.p50 || p.p95_ms !== stats.p95 || p.p99_ms !== stats.p99) return false
+      if (p.jitter_ms != null && (stats.jitter === null || Math.abs(p.jitter_ms - stats.jitter) > 1e-7)) return false
     }
     count += p.count
   }

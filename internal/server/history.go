@@ -115,7 +115,8 @@ func (a *dashboardAPI) read(w http.ResponseWriter, r *http.Request, now time.Tim
 	}
 	peer, window, historyRequest := historyPath(path, now)
 	topology := !a.public && r.URL.Path == webPrefix+"topology"
-	if r.Method != http.MethodGet || (!historyRequest && !topology && path != webPrefix+"snapshot") {
+	events := !a.public && r.URL.Path == webPrefix+"events"
+	if r.Method != http.MethodGet || (!historyRequest && !topology && !events && path != webPrefix+"snapshot") {
 		http.NotFound(w, r)
 		return
 	}
@@ -136,13 +137,13 @@ func (a *dashboardAPI) read(w http.ResponseWriter, r *http.Request, now time.Tim
 		if err == nil {
 			data, err = rangedHistory(r.Context(), a.db, cfg, peer, now, window)
 		}
-	} else if topology {
+	} else if topology || events {
 		if !a.topologyRead.TryLock() {
 			http.Error(w, "topology busy", http.StatusServiceUnavailable)
 			return
 		}
 		defer a.topologyRead.Unlock()
-		data, err = a.topology(r.Context())
+		data, err = a.networkView(r.Context(), events)
 	} else {
 		var v dashboardView
 		v, err = sourceSnapshot(r.Context(), a.db, a.cfg, agent, a.now, !a.public && !session.viewer)

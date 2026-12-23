@@ -15,7 +15,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-func archiveRevisions() []string { return []string{"21h", "22b", "22d", "22e", "23a", "23b"} }
+func archiveRevisions() []string { return []string{"21h", "22b", "22d", "22e", "23a", "23b", "23c"} }
 
 func previousDesktop(ctx context.Context, dir string) (string, error) {
 	var lock windowsfull.TrialLock

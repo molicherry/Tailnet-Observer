@@ -135,6 +135,16 @@ func Desktop23b() map[string]string {
 	return files
 }
 
+// Desktop23c pins the signed package with per-user monitoring preferences.
+// A prior installation must match the entire set before it can be archived.
+func Desktop23c() map[string]string {
+	files := Desktop23b()
+	files[desktopName] = "47bc46cdde5297e055a9362f67fa3815e0d594af4559fd244ef7d5400614585b"
+	files[monitorName] = "449152ce06c2cc04b1cccded7a8233cbba61d40f211f09ae53d80414b8a77801"
+	files["BUILD.txt"] = "23c408e98c407e500e2c9376a292e8e9a54e6cc2a6340ed3ecce1ca40a7ef1d7"
+	return files
+}
+
 func desktopRelease(files map[string]string) (string, error) {
 	switch {
 	case maps.Equal(files, Desktop21h()):
@@ -149,6 +159,8 @@ func desktopRelease(files map[string]string) (string, error) {
 		return "23a", nil
 	case maps.Equal(files, Desktop23b()):
 		return "23b", nil
+	case maps.Equal(files, Desktop23c()):
+		return "23c", nil
 	default:
 		return "", errTrial
 	}

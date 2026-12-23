@@ -55,8 +55,7 @@ func streamLite(ctx context.Context, root string, client *local.Client, c liteCr
 }
 
 func streamWriter(ctx context.Context, root string, client *local.Client, c liteCredential, policy sdk.DialPolicyConfig, proofTailnet, fallback string, match bool, notify func(string), target echoTarget) error {
-	focus := target.peer
-	if focus != "" && (!ingest.FullCollector(c.AgentID) || !ingest.ValidID(focus) || focus == c.Namespace.ServerNodeID || focus == c.Namespace.LocalNodeID || match || fallback != "") {
+	if !target.valid(c, match, fallback, windowsFullBuild && notify != nil) {
 		return errProfile
 	}
 	if ingest.FullCollector(c.AgentID) || match {
@@ -87,7 +86,7 @@ func streamWriter(ctx context.Context, root string, client *local.Client, c lite
 		Notify: notify,
 	}
 	c.Token = ""
-	if focus != "" {
+	if target.peer != "" {
 		cfg.Diagnostics = echoDiagnostics(root, client, c, proofTailnet, target)
 	}
 	if ingest.FullCollector(c.AgentID) || match {

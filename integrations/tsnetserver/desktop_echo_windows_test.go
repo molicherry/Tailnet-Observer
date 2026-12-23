@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"strings"
 	"testing"
 	"time"
 
@@ -16,29 +17,70 @@ import (
 )
 
 func TestDesktopEchoStatusHasPriority(t *testing.T) {
-	s := make(chan lite.EchoSample, 3)
+	s := make(chan lite.EchoSample, 4)
 	q := make(chan []byte, 1)
 	s <- lite.EchoSample{At: time.Now(), Outcome: "raw rejection"}
 	s <- lite.EchoSample{At: time.Now(), Outcome: ingest.ProbeReceived}
+	s <- lite.EchoSample{At: time.Now(), Outcome: ingest.ProbeReceived, RTT: 2 * time.Millisecond, Second: true}
 	s <- lite.EchoSample{At: time.Now(), Outcome: ingest.ProbeReceived, RTT: time.Millisecond}
 	q <- monitorFrame("active")
-	if f, ok := nextMonitorOutput(q, s); !ok || !bytes.Equal(f, []byte{windowsfull.MonitorApproved}) {
+	if f, ok := nextMonitorOutput(q, s, false); !ok || !bytes.Equal(f, []byte{windowsfull.MonitorApproved}) {
 		t.Fatal("preview overtook authorization")
 	}
-	f, ok := nextMonitorOutput(q, s)
+	f, ok := nextMonitorOutput(q, s, false)
 	got, valid := windowsfull.ReadEchoFrame(f)
 	if !ok || !valid || got.RTT != time.Millisecond {
 		t.Fatal("unsafe numeric output")
 	}
 	s <- lite.EchoSample{At: time.Now(), Outcome: ingest.ProbeTimeout}
 	close(q)
-	if _, ok := nextMonitorOutput(q, s); ok {
+	if _, ok := nextMonitorOutput(q, s, false); ok {
 		t.Fatal("preview after shutdown")
 	}
 }
 
+func TestDesktopPairedEchoExclusions(t *testing.T) {
+	var c liteCredential
+	c.Namespace.LocalNodeID, c.Namespace.ServerNodeID = "local", "receiver"
+	c.AgentID = "fc-" + strings.Repeat("a", 32)
+	samples := make(chan lite.EchoSample, 1)
+	for _, selection := range [][2]string{{"local", "peer"}, {"receiver", "peer"}, {"peer", "local"}, {"peer", "receiver"}, {"local", "receiver"}} {
+		calls := 0
+		got := desktopFocus(selection[0], selection[1], c, func(s string) {
+			if s != "probe-excluded" {
+				t.Fatal("unexpected status")
+			}
+			calls++
+		}, samples)
+		if calls != 1 || got.peer != "" || got.second != "" || got.samples != nil || !got.valid(c, false, "", true) {
+			t.Fatal("unsafe partial fallback")
+		}
+	}
+	got := desktopFocus("peer", "another", c, func(string) { t.Fatal("unexpected rejection") }, samples)
+	if !got.valid(c, false, "", true) || got.valid(c, false, "", false) || got.valid(c, true, "", true) || got.valid(c, false, "public.invalid", true) {
+		t.Fatal("invalid desktop scope")
+	}
+	for _, second := range []string{"local", "receiver", "peer", "invalid/"} {
+		bad := got
+		bad.second = second
+		if bad.valid(c, false, "", true) {
+			t.Fatal("unsafe scope accepted")
+		}
+	}
+	cfg := echoDiagnostics(t.TempDir(), nil, c, "", got)
+	if !cfg.FullEcho || !cfg.PairedEcho || len(cfg.Focus) != 2 || cfg.Focus[0] != "peer" || cfg.Focus[1] != "another" || cfg.EchoSamples != samples {
+		t.Fatal("lost binding")
+	}
+	for _, id := range []string{"", "receiver", "other"} {
+		if _, _, err := cfg.Ping(t.Context(), id); !errors.Is(err, errIdentity) {
+			t.Fatal("unselected target got through")
+		}
+	}
+}
+
 func TestDesktopEchoNegotiation(t *testing.T) {
-	for _, preview := range []bool{false, true} {
+	for _, mode := range []string{"legacy", "single", "pair"} {
+		preview := mode != "legacy"
 		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 		r, w := io.Pipe()
 		read, out := io.Pipe()
@@ -55,6 +97,9 @@ func TestDesktopEchoNegotiation(t *testing.T) {
 		done := make(chan error, 1)
 		h := windowsfull.MonitorHello{'T', 'O', 'F', '1', 1}
 		target := windowsfull.MonitorTarget{Focus: "private-target", EchoResults: preview}
+		if mode == "pair" {
+			target.SecondFocus = "private-second"
+		}
 		at := time.Now().UTC().Truncate(time.Millisecond)
 		go func() {
 			err := monitorSession(ctx, r, out, func(live context.Context, hello windowsfull.MonitorHello, input windowsfull.MonitorTarget, notify func(string), samples chan<- lite.EchoSample) error {
@@ -64,6 +109,9 @@ func TestDesktopEchoNegotiation(t *testing.T) {
 				notify("active")
 				if preview {
 					samples <- lite.EchoSample{At: at, Outcome: ingest.ProbeTimeout}
+					if mode == "pair" {
+						samples <- lite.EchoSample{At: at, Outcome: ingest.ProbeReceived, RTT: time.Millisecond, Second: true}
+					}
 				}
 				<-live.Done()
 				return live.Err()
@@ -81,13 +129,29 @@ func TestDesktopEchoNegotiation(t *testing.T) {
 		if preview {
 			length += windowsfull.EchoFrameSize
 		}
+		if mode == "pair" {
+			length += windowsfull.EchoFrameSize
+		}
 		buf := make([]byte, length)
 		if _, err := io.ReadFull(read, buf); err != nil || buf[0] != windowsfull.MonitorApproved {
 			t.Fatal("missing authorization")
 		}
 		if preview {
-			if got, ok := windowsfull.ReadEchoFrame(buf[1:]); !ok || got.At != at || got.Outcome != ingest.ProbeTimeout || got.RTT != 0 {
+			if got, ok := windowsfull.ReadEchoFrame(buf[1 : 1+windowsfull.EchoFrameSize]); !ok || got.At != at || got.Outcome != ingest.ProbeTimeout || got.RTT != 0 {
 				t.Fatal("bad result")
+			}
+			if mode == "pair" {
+				second := buf[1+windowsfull.EchoFrameSize:]
+				if second[0] != windowsfull.MonitorSecondEcho {
+					t.Fatal("missing secondary flag")
+				}
+				if _, ok := windowsfull.ReadEchoFrame(second); ok {
+					t.Fatal("legacy child could accept paired data")
+				}
+				second[0] = windowsfull.MonitorEcho
+				if r, ok := windowsfull.ReadEchoFrame(second); !ok || r.At != at || r.Outcome != ingest.ProbeReceived || r.RTT != time.Millisecond {
+					t.Fatal("wrong secondary result")
+				}
 			}
 		}
 		if err := w.Close(); err != nil {

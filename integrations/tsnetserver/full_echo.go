@@ -84,8 +84,29 @@ func verifyEchoPair(ctx context.Context, lc *local.Client, c liteCredential, pro
 
 type echoTarget struct {
 	peer    string
+	second  string
 	permit  func(context.Context) bool
 	samples chan<- lite.EchoSample
+}
+
+func (t echoTarget) valid(c liteCredential, match bool, fallback string, desktop bool) bool {
+	if t.peer == "" {
+		return t.second == "" && t.samples == nil && t.permit == nil
+	}
+	if !ingest.FullCollector(c.AgentID) || match || fallback != "" {
+		return false
+	}
+	if t.second != "" && (!desktop || t.samples == nil || t.permit != nil) {
+		return false
+	}
+	return lite.ValidDiagnosticTargets(c.Namespace.LocalNodeID, c.Namespace.ServerNodeID, t.targets(), time.Minute)
+}
+
+func (t echoTarget) targets() []string {
+	if t.second == "" {
+		return []string{t.peer}
+	}
+	return []string{t.peer, t.second}
 }
 
 func (t echoTarget) allowed(ctx context.Context) bool {
@@ -93,13 +114,12 @@ func (t echoTarget) allowed(ctx context.Context) bool {
 }
 
 func echoDiagnostics(root string, lc *local.Client, c liteCredential, proof string, target echoTarget) *lite.EmbeddedDiagnostics {
-	focus := target.peer
 	// No credentials are needed by the echo worker.
 	c.Token = ""
-	return &lite.EmbeddedDiagnostics{FullEcho: true, EchoSamples: target.samples, Focus: []string{focus}, Ledger: filepath.Join(root, "echo.sqlite"), DERPAfter: time.Minute,
-		Ping: func(ctx context.Context, id string) (protocol.PathType, time.Duration, error) {
+	return &lite.EmbeddedDiagnostics{FullEcho: true, PairedEcho: target.second != "", EchoSamples: target.samples, Focus: target.targets(), Ledger: filepath.Join(root, "echo.sqlite"), DERPAfter: time.Minute,
+		Ping: func(ctx context.Context, focus string) (protocol.PathType, time.Duration, error) {
 			const path = protocol.PathTypeUnknown
-			if focus != id || !target.allowed(ctx) {
+			if focus == "" || (focus != target.peer && focus != target.second) || !target.allowed(ctx) {
 				return path, 0, errIdentity
 			}
 			pair, err := verifyEchoPair(ctx, lc, c, proof, focus)
