@@ -1,7 +1,7 @@
 [Unit]
 Description=Tailnet Observer private snapshot server
 Wants=network-online.target
-After=network-online.target
+After=network-online.target tailscaled.service observer-tailscaled.service
 StartLimitIntervalSec=900
 StartLimitBurst=6
 
@@ -17,8 +17,8 @@ RestartSec=30s
 TimeoutStopSec=45s
 LimitCORE=0
 
-# The embedded tsnet instance uses userspace networking. Keep host network
-# access for its control connection, but give it no TUN or admin privileges.
+# Host mode uses a read-only LocalAPI adapter and an interface-bound socket.
+# Standalone tsnet needs no host daemon. Neither mode needs TUN access or capabilities.
 NoNewPrivileges=yes
 CapabilityBoundingSet=
 AmbientCapabilities=

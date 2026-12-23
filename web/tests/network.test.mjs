@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { expirations, filterNetwork, networkURL, projectNetwork } from '../src/network.ts'
+import { expirations, filterNetwork, networkURL, projectNetwork, vertexRole } from '../src/network.ts'
 import { networkOverview } from '../src/networkOverview.ts'
 import { layout } from '../src/networkLayout.ts'
 
@@ -36,6 +36,20 @@ test('shared target and multiple reporters are different from a reverse observat
   assert.equal(networkURL(data.sources[0], 'peer'), '#topology/primary/peer')
   assert.equal(g.edges.find(e => e.id === 'a/b').path, 'unknown')
   assert.equal(g.edges.filter(e => e.to.monitor).length, 1)
+})
+test('a shared host is one real receiver and its mixed traffic is excluded from application totals', () => {
+  const receiver = { ...link('host'), observer_server: true, machine_name: 'same-name' }
+  const sources = [source('a', [receiver, link('b')]), source('b', [receiver])]
+  for (const mode of ['host', 'standalone', undefined]) {
+    const graph = projectNetwork({ receiver_mode: mode, server_time: iso(0), sources }, now)
+    const nodes = graph.nodes.filter(v => v.monitor)
+    assert.equal(nodes.length, 1)
+    assert.equal(nodes[0].id, 'host')
+    assert.equal(nodes[0].collectors.length, 0)
+    assert.equal(vertexRole(nodes[0]), mode === 'host' ? '宿主机兼接收端' : '监控服务')
+    assert.deepEqual(graph.edges.filter(e => e.to === nodes[0]).map(e => e.id).sort(), ['a/host', 'b/host'])
+    assert.deepEqual(networkOverview(graph, now).active.map(e => e.id), ['a/b'])
+  }
 })
 test('each source and path expires separately during a pause, without inferring idle', () => {
   assert.deepEqual(expirations(data), [now + 50000, now + 20000, now + 10000, now])

@@ -28,7 +28,7 @@ func (v dashboardView) diagnose() diagnostics.Report {
 		s.Source = diagnostics.Presence{Node: c.NodeID, Expired: c.KeyExpired}
 		s.Captured, s.Received, s.FreshUntil, s.ReportingUntil = c.SampledAt, c.ReceivedAt, c.FreshUntil, c.ReportingUntil
 		for _, l := range v.Links {
-			s.Peers = append(s.Peers, diagnostics.Presence{Node: l.Target, Expired: l.KeyExpired, Monitor: l.ObserverServer})
+			s.Peers = append(s.Peers, diagnostics.Presence{Node: l.Target, Expired: l.KeyExpired, Monitor: l.ObserverServer || l.Purpose == "mixed"})
 		}
 	}
 	return diagnostics.Evaluate(s, v.ServerTime)
@@ -70,6 +70,8 @@ type dashboardLink struct {
 	Target         string                    `json:"target"`
 	IPs            []string                  `json:"ips"`
 	ObserverServer bool                      `json:"observer_server"`
+	Purpose        string                    `json:"traffic_purpose"`
+	HostReceiver   bool                      `json:"host_receiver,omitempty"`
 	Activity       protocol.ActivityState    `json:"activity"`
 	Path           protocol.PathType         `json:"path"`
 	Source         protocol.EvidenceSource   `json:"source"`
@@ -164,7 +166,9 @@ func projectSnapshot(nodes []storage.Node, cfg PrivateConfig, now time.Time) (da
 				Core:              s.Core != nil,
 				dashboardPresence: projectPresence(p.Presence, fresh),
 				ObserverServer:    p.PeerNodeID == ns.ServerNodeID, Activity: protocol.ActivityUnknown,
-				Path: protocol.PathTypeUnknown, Source: protocol.SourceUnknown, Confidence: protocol.ConfidenceUnknown}
+				HostReceiver: cfg.HostServer && p.PeerNodeID == ns.ServerNodeID,
+				Purpose:      cfg.trafficPurpose(p.PeerNodeID),
+				Path:         protocol.PathTypeUnknown, Source: protocol.SourceUnknown, Confidence: protocol.ConfidenceUnknown}
 			if fresh {
 				l.Activity = p.Activity
 				sample := protocol.CollectorSample{AgentID: n.AgentID, Mode: s.AgentMode, Source: p.Source,

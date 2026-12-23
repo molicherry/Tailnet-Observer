@@ -15,6 +15,13 @@ import (
 )
 
 func initLite(ctx context.Context, root string, opts fieldOptions) error {
+	if !publicClientRoot(root) {
+		return errProfile
+	}
+	return pairReceiver(ctx, root, opts, receiverProfile{}, nil)
+}
+
+func pairReceiver(ctx context.Context, root string, opts fieldOptions, previous receiverProfile, staged func(receiverProfile) error) error {
 	in, err := fieldInput(ctx)
 	if err != nil {
 		return err
@@ -35,8 +42,19 @@ func initLite(ctx context.Context, root string, opts fieldOptions) error {
 		if err != nil {
 			return err
 		}
+		candidate := receiverProfile{writer: p.credential("writer"), reader: p.credential("reader")}
+		if previous.paired() && (!previous.canMoveTo(candidate) || staged == nil) {
+			return errInvalidMove
+		}
 		if err := save(p); err != nil {
 			return err
+		}
+		// Publish the protected candidate before the server can receive its
+		// receipt. A restart immediately after printing it must be resumable.
+		if staged != nil {
+			if err := staged(candidate); err != nil {
+				return err
+			}
 		}
 		if _, err := fmt.Fprintln(t.out, "Profile saved. Paste this receipt into server-init\nTOP1OK."+serviceProof(p, "client")); err != nil {
 			return errors.Join(errPairIncomplete, errors.New("cannot display pairing receipt"))
@@ -46,6 +64,9 @@ func initLite(ctx context.Context, root string, opts fieldOptions) error {
 }
 
 func initLiteAuto(ctx context.Context, root, plugin string, target []string) error {
+	if !publicClientRoot(root) {
+		return errProfile
+	}
 	err := withNewLite(ctx, root, false, func(src liveNode, save func(fieldPair) error) error {
 		fmt.Println("Windows client verified. Checking the installed service and private SSH terminal.")
 		return pairLiteAuto(ctx, src, approveObserver, save, func(exchange func(fieldBridge) error) error {
@@ -245,6 +266,9 @@ func runLite(ctx context.Context, root, command, argument, source string, filter
 			err = errors.Join(err, errProfile)
 		}
 	}()
+	if err := originalReceiver(ctx, root); err != nil {
+		return err
+	}
 	return streamLite(ctx, root, client, c, policy, "", argument)
 }
 

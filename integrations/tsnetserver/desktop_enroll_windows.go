@@ -180,14 +180,40 @@ func desktopWriter(ctx context.Context, store desktopStore, lc *local.Client, in
 	// Keep the same writer lock until streaming ends. An explicit enrollment
 	// cannot fall back to offline sampling, even if an older outbox exists.
 	const interval = 15 * time.Second
-	request := desktopApproval(func(poll context.Context) (string, error) {
+	request := desktopApproval(verifiedApplication(store, choice, func(poll context.Context) (string, error) {
 		return requestCollector(poll, policy, c)
-	}, notify, interval)
+	}, func(poll context.Context) error {
+		return confirmReceiver(poll, policy, c)
+	}), notify, interval)
 	return enrollAndStream(ctx, c.AgentID, request, func(save context.Context) error {
-		return store.remember(save, choice)
+		return store.stageApplication(save, choice)
 	}, func(live context.Context) error {
 		return streamWriter(live, choice.root, lc, c, policy, "", "", false, notify, echoTarget{})
 	}, withApplication(c.AgentID), interval)
+}
+
+// Approval and private registration must both succeed before changing
+// current. Do not tell the UI "active" on a rejected or lost registration.
+func verifiedApplication(store desktopStore, choice desktopChoice, request func(context.Context) (string, error), register func(context.Context) error) func(context.Context) (string, error) {
+	return func(ctx context.Context) (string, error) {
+		state, err := request(ctx)
+		if err != nil || state != "active" {
+			return state, err
+		}
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		if err := register(ctx); err != nil {
+			return "", errJoin
+		}
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		if err := store.remember(ctx, choice); err != nil {
+			return "", errDesktopStore
+		}
+		return state, nil
+	}
 }
 
 func desktopFocus(first, second string, c liteCredential, notify func(string), samples chan<- lite.EchoSample) echoTarget {

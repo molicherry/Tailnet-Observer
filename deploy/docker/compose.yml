@@ -1,0 +1,39 @@
+# Default private deployment. Set the two GHCR digest references from the
+# same build, start only core first, then pair the receiver (see README).
+services:
+  core:
+    image: ${OBSERVER_FULL_CORE_IMAGE:?provide the verified multi-platform core reference}
+    # The daemon needs a visible, non-init PID for Unix peer credentials.
+    init: true
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    cap_drop: [ALL]
+    cap_add: [NET_ADMIN, NET_RAW]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - vpn-state:/var/lib/observer-tailscaled
+      - local-api:/run/tailscale
+    stop_grace_period: 45s
+    restart: unless-stopped
+
+  server:
+    image: ${OBSERVER_SERVER_IMAGE:?provide the verified multi-platform server reference}
+    depends_on: [core]
+    network_mode: service:core
+    pid: service:core
+    user: "10002:10002"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,mode=1777,size=32m
+    volumes:
+      - local-api:/run/tailscale:ro
+      - server-state:/var/lib/observer-server
+    stop_grace_period: 45s
+    restart: unless-stopped
+
+volumes:
+  vpn-state: {}
+  local-api: {}
+  server-state: {}

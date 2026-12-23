@@ -42,6 +42,10 @@ func (p *samplePeriods) remember(agent, instance string, d *protocol.DiagnosticS
 	default:
 		return
 	}
+	p.record(agent, instance, d, seconds, now)
+}
+
+func (p *samplePeriods) record(agent, instance string, d *protocol.DiagnosticSnapshot, seconds int, now time.Time) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.byWriter == nil {

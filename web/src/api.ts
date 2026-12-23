@@ -26,7 +26,7 @@ export function historyWaitSeconds(): number {
 
 export type Decision = 'approve' | 'deny' | 'revoke'
 type ViewRoute = 'snapshot' | `links/${string}/history` | `links/${string}/history/7d` | `links/${string}/history/range/${number}/${number}`
-type Route = 'session' | 'login' | 'setup' | 'logout' | 'topology' | 'events' | 'settings' | 'accounts' | ViewRoute | `collectors/${string}/${ViewRoute}` | `collectors/${Decision}`
+type Route = 'session' | 'login' | 'setup' | 'logout' | 'topology' | 'events' | 'settings' | 'accounts' | 'local-full' | 'host-collector' | ViewRoute | `collectors/${string}/${ViewRoute}` | `collectors/${Decision}`
 
 export function sourceRoute(agent: string, path: ViewRoute): Route {
   if (!agent) return path
@@ -62,6 +62,10 @@ export async function request<T>(route: Route,
       }
     }
     if (!response.ok) throw new ApiError(response.status)
+    if ((route === 'local-full' || route === 'host-collector') && body) {
+      if (response.status !== 202) throw new ApiError(502)
+      return undefined as T
+    }
     return response.status === 204 ? undefined as T : await response.json()
   } finally {
     clearTimeout(timeout)

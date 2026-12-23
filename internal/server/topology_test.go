@@ -94,6 +94,48 @@ func TestNetworkTopologyEventGrantRevokedDuringRead(t *testing.T) {
 	}
 }
 
+// A host may receive both monitoring and application traffic. Keep the actual
+// stable node as the link target for all sources without creating a writer.
+func TestReceiverIdentityAcrossCollectors(t *testing.T) {
+	f, _ := collectorFixture(t, false)
+	ctx, now := t.Context(), time.Now().UTC()
+	extra := requestSyntheticWriter(t, f, "additional", now)
+	if err := f.cfg.Collectors.Decide(ctx, extra.agent, "approve", now); err != nil {
+		t.Fatal(err)
+	}
+	primary := syntheticWriter{agent: f.cfg.AgentID, ns: f.cfg.Namespace}
+	for i, writer := range []syntheticWriter{primary, extra} {
+		ip := []string{"100.64.0.4", "100.64.0.5"}[i]
+		_, batch := collectorSample(writer.ns, writer.agent, ip, "business", protocol.PathTypeDirectIPv4, now)
+		batch.Node.Peers[0].PeerNodeID = f.cfg.Namespace.ServerNodeID
+		if err := writer.publish(ctx, f, batch); err != nil {
+			t.Fatal(err)
+		}
+	}
+	api := &dashboardAPI{cfg: f.cfg, db: f.db, now: func() time.Time { return now }}
+	for _, mode := range []string{"standalone", "host"} {
+		api.cfg.HostServer = mode == "host"
+		view, err := api.topology(ctx)
+		if err != nil || view.ReceiverMode != mode || len(view.Sources) != 2 {
+			t.Fatalf("%s: receiver was treated as a collector or mode lost: %v", mode, err)
+		}
+		for _, source := range view.Sources {
+			if len(source.Links) != 2 || source.Links[0].Target != f.cfg.Namespace.ServerNodeID ||
+				!source.Links[0].ObserverServer || source.Links[1].ObserverServer || source.Links[1].Target != "business" {
+				t.Fatalf("%s: receiver or business link misclassified", mode)
+			}
+			snap, err := sourceSnapshot(ctx, f.db, api.cfg, source.AgentID, api.now, true)
+			if err != nil || len(snap.Links) != 2 || !snap.Links[0].ObserverServer ||
+				snap.Links[0].HostReceiver != api.cfg.HostServer || snap.Links[1].HostReceiver {
+				t.Fatalf("%s: receiver role lost in source details: %v", mode, err)
+			}
+		}
+	}
+	if !errors.Is((OriginConfig{}).Validate(api.cfg), ErrOrigin) {
+		t.Fatal("host receiver accepted origin configuration")
+	}
+}
+
 func TestNetworkTopologyRead(t *testing.T) {
 	f, b := collectorFixture(t, false)
 	ctx, now := t.Context(), time.Now().UTC()

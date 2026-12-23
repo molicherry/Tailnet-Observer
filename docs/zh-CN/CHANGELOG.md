@@ -9,7 +9,17 @@
 
 ## [Unreleased]
 
+### Linux 接收端
+
+- 加强 Linux 监听与守护进程身份核验。管理员可单独授权[接收端本机采集](../PRIVATE-RUNTIME.md#接收端本机采集)。面板区分业务、监控专用和混合流量。采集客户端更换目标时先核验新注册，保留旧配置与队列以供回退。
+
+- 原生 Linux x86_64 新机默认[合装 Server 和 Full](../SYSTEMD.md)，可显式仅装 Server。私网设置支持由本机管理员一次授权后加装 Full。已准备但尚未启动的 Full 在首次初始化时仍按宿主模式处理。
+
+- 原生新装优先复用通过验证的宿主节点，保留独立 tsnet 部署。支持重启时[切换已配对的身份](../SERVER-MODES.md)并在启动检查失败时保留上次选择。私网面板显示当前模式，标明宿主混合流量。
+
 ### CI 与发布检查
+
+- 新增 Full 与 Server 合装 Compose 和[手动 GHCR 开发镜像流程](../../.github/workflows/ghcr.yml)。只有该流程的发布作业可推送四个已核对索引的提交标签。
 
 - 发布页草稿按用途分组，根据验签清单生成平台链接和可选下载项。尚未归档的 Beta 不生成下载草稿。
 - 新增 Server、Lite 和 Full 两个组件的 [Linux 多架构镜像流程](../../deploy/docker/README.md)。CI 在运行器内核对 amd64 和 arm64，不推送镜像。正式首版仍需补齐 DERP Manager。

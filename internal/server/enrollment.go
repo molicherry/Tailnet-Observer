@@ -21,6 +21,7 @@ import (
 
 type privateWriter struct {
 	periods       *samplePeriods
+	reports       *reportMeter
 	reportSeconds func(context.Context) (int, error)
 	ns            protocol.NamespaceBinding
 	agent         string

@@ -11,7 +11,7 @@ const props = defineProps<{ view: View; matrix: boolean }>()
 const filters = reactive(initialFilters())
 const page = ref(1)
 const highlight = ref('')
-const scopes: Record<Scope, string> = { all: ui('全部业务'), active: ui('活跃'), idle: ui('空闲'), unknown: ui('活动未知') }
+const scopes = computed<Record<Scope, string>>(() => ({ all: ui(props.view.local ? '全部混合链路' : '全部业务'), active: ui('活跃'), idle: ui('空闲'), unknown: ui('活动未知') }))
 const result = computed(() => linkPage(props.view, filters, page.value))
 const rows = computed(() => result.value.rows)
 const monitor = computed(() => result.value.monitor)
@@ -46,13 +46,13 @@ function curve(index: number) {
       <span class="caption"><Clock3/>{{ ui('最近采样') }} {{ timeText(view.c?.sampled_at) }}</span>
     </header>
     <template v-if="source && view.c?.sampled_at">
-      <div class="link-scopes" role="group" :aria-label="ui('业务链路活动')">
+      <div class="link-scopes" role="group" :aria-label="ui(view.local ? '混合链路活动' : '业务链路活动')">
         <button v-for="(label, key) in scopes" :key="key" :aria-pressed="result.scope === key"
           @click="filters.scope = key">{{ label }}<span>{{ !hasActivity && (key === 'active' || key === 'idle') ? '—' : result.counts[key] }}</span></button>
       </div>
       <div class="link-search">
         <label class="input-shell">
-          <Search/><input v-model="filters.query" :aria-label="ui('搜索业务对端')" :placeholder="ui('搜索对端名称、ID 或 IP')">
+          <Search/><input v-model="filters.query" :aria-label="ui(view.local ? '搜索混合链路对端' : '搜索业务对端')" :placeholder="ui('搜索对端名称、ID 或 IP')">
           <button v-if="filters.query" class="icon-button" :aria-label="ui('清空搜索')" @click="filters.query = ''"><X/></button>
         </label>
         <label class="select"><select v-model="filters.status" :aria-label="ui('对端状态')">
@@ -68,7 +68,7 @@ function curve(index: number) {
         <button class="text-link" @click="reset">{{ ui('清除筛选') }}</button>
       </div>
       <div class="link-results">
-        <span aria-live="polite">{{ ui('业务方向') }} <strong>{{ result.total ? (result.offset + 1) + '–' + (result.offset + rows.length) : 0 }}</strong> / {{ result.total }}</span>
+        <span aria-live="polite">{{ ui(view.local ? '混合方向' : '业务方向') }} <strong>{{ result.total ? (result.offset + 1) + '–' + (result.offset + rows.length) : 0 }}</strong> / {{ result.total }}</span>
         <div class="link-pager" v-if="result.pages > 1">
           <button class="icon-button" :disabled="result.index === 1" :aria-label="ui('上一页')" @click="page = result.index - 1"><ChevronLeft/></button>
           <span>{{ result.index }} / {{ result.pages }}</span>
@@ -76,10 +76,10 @@ function curve(index: number) {
         </div>
       </div>
       <div v-if="!rows.length" class="empty link-empty">
-        <Waypoints/>{{ result.counts.all ? ui('没有符合筛选条件的业务方向') : ui('当前快照没有可见的业务对端') }}
-        <button v-if="result.counts.all" class="text-link" @click="reset">{{ ui('查看全部业务链路') }}<ArrowRight/></button>
+        <Waypoints/>{{ result.counts.all ? ui(view.local ? '没有符合筛选条件的混合方向' : '没有符合筛选条件的业务方向') : ui(view.local ? '当前快照没有可见的混合链路' : '当前快照没有可见的业务对端') }}
+        <button v-if="result.counts.all" class="text-link" @click="reset">{{ ui(view.local ? '查看全部混合链路' : '查看全部业务链路') }}<ArrowRight/></button>
       </div>
-      <div v-else-if="!matrix" class="link-map" role="group" :aria-label="ui('从采集端到业务对端')">
+      <div v-else-if="!matrix" class="link-map" role="group" :aria-label="ui(view.local ? '从采集端到混合链路对端' : '从采集端到业务对端')">
         <a class="link-source" :href="nodeUrl(source.id)">
           <span><Laptop/>{{ view.mode }} {{ ui('采集端') }}</span>
           <strong class="truncate" :title="source.name">{{ source.name }}</strong>
@@ -112,7 +112,7 @@ function curve(index: number) {
       <div v-else class="link-matrix">
         <a class="matrix-source" :href="nodeUrl(source.id)"><Laptop/>{{ ui('采集端') }} <strong class="truncate" :title="source.name">{{ source.name }}</strong></a>
         <div class="matrix-grid matrix-head" aria-hidden="true">
-          <span>{{ ui('业务对端') }}</span><span>{{ ui('链路活动') }}</span><span>{{ ui('采集端 → 对端') }}</span><span>{{ ui('对端 → 采集端') }}</span>
+          <span>{{ ui(view.local ? '混合链路对端' : '业务对端') }}</span><span>{{ ui('链路活动') }}</span><span>{{ ui('采集端 → 对端') }}</span><span>{{ ui('对端 → 采集端') }}</span>
         </div>
         <a class="matrix-grid matrix-row" v-for="peer in rows" :key="peer.id" :href="detail(peer)">
           <span class="link-peer">
@@ -146,7 +146,7 @@ function curve(index: number) {
     <div v-else class="empty"><Network/>{{ ui('等待首份链路快照') }}</div>
   </section>
   <section v-if="monitor" class="panel link-monitor">
-    <div><h2>{{ ui('监控链路') }}</h2><span class="caption">{{ ui('不计入业务统计') }}</span></div>
+    <div><h2>{{ monitor.link?.host_receiver ? ui('宿主机链路') : ui('监控链路') }}</h2><span class="caption">{{ monitor.link?.host_receiver ? ui('上报和业务可能共用此链路，不计入纯业务统计。') : ui('不计入业务统计') }}</span></div>
     <a :href="detail(monitor)">
       <Server/><span class="truncate" :title="monitor.name">{{ monitor.name }}</span>
       <PathBadge :link="monitor.link" :fresh="view.fresh"/><ChevronRight/>

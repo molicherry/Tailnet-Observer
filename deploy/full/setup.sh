@@ -10,6 +10,7 @@ fail() { printf '%s\n' "$1" >&2; exit 1; }
 usage() {
   printf '%s\n' 'Tailnet Observer · Linux Full x86_64' \
     'sh ./setup.sh check     只读检查（默认）' \
+    'sh ./setup.sh check-clean         仅检查能否全新安装，不检查或尝试迁移' \
     'sh ./setup.sh prepare             全新安装，准备程序、账号和单元' \
     'sh ./setup.sh prepare-migration   已有同版原版，准备保留配置的迁移' \
     'sh ./setup.sh prepare-relogin     已有兼容原版，明确选择新身份' \
@@ -18,7 +19,7 @@ usage() {
 [ "$#" -le 1 ] || { usage >&2; exit 2; }
 action=${1-check}
 case "$action" in
-  check|prepare|prepare-migration|prepare-relogin) ;;
+  check|check-clean|prepare|prepare-migration|prepare-relogin) ;;
   -h|--help) usage; exit 0 ;;
   *) usage >&2; exit 2 ;;
 esac
@@ -93,7 +94,9 @@ if command -v tailscale >/dev/null || command -v tailscaled >/dev/null; then exi
 for u in tailscaled.service tailscaled.socket; do check_unit "$u" || existing=yes; done
 install_units="$core $writer"
 if [ "$existing" = yes ]; then
-  [ "$action" != prepare ] || fail '检测到原版或已有状态。不能全新安装。请用 sh ./setup.sh check 查看可用的迁移方式。'
+  case "$action" in
+    prepare|check-clean) fail '检测到原版或已有状态。不能全新安装。请用 sh ./setup.sh check 查看可用的迁移方式。' ;;
+  esac
   printf '%s\n' '发现原版程序、服务或状态。保留原程序并只读检查，不会自动切换。'
   if [ "$action" = check ]; then
     if ./bin/observer-migrate check-original --preserve; then
@@ -120,7 +123,7 @@ for db in passwd group; do
     [ "$?" = 2 ] || fail '无法检查本机账号和组。'
   fi
 done
-if [ "$action" = check ]; then
+if [ "$action" = check ] || [ "$action" = check-clean ]; then
   if [ "$existing" = no ]; then printf '%s\n' '可全新安装。执行 sh ./setup.sh prepare 准备。'; fi
   printf '%s\n' '只读检查通过，尚未安装或切换。'
   exit 0

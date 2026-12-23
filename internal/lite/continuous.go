@@ -117,8 +117,7 @@ func (s *sampler) batch(q *outbox, node protocol.NodeSnapshot, now time.Time) *p
 	}
 }
 
-func (s *sampler) sample(ctx context.Context, q *outbox, cfg *ContinuousConfig) error {
-	s.lastBatch = ""
+func (s *sampler) capture(ctx context.Context, q *outbox, cfg *ContinuousConfig) (*protocol.TelemetryBatch, time.Time, error) {
 	attempt, stop := context.WithTimeout(ctx, 20*time.Second)
 	// Bracket status with a stable daemon identity. An intervening restart
 	// must not associate paths or traffic with another running core.
@@ -140,7 +139,7 @@ func (s *sampler) sample(ctx context.Context, q *outbox, cfg *ContinuousConfig) 
 	}
 	stop()
 	if ctx.Err() != nil {
-		return ctx.Err()
+		return nil, time.Time{}, ctx.Err()
 	}
 	now := time.Now()
 	var b *protocol.TelemetryBatch
@@ -152,7 +151,6 @@ func (s *sampler) sample(ctx context.Context, q *outbox, cfg *ContinuousConfig) 
 			b.Node.LatestDiagnostic.OfflineCacheStatus = protocol.OfflineCacheEmpty
 			if err := s.core.AttachAt(b, frame, now); err != nil {
 				b = nil
-				valid = false
 			} else {
 				if s.probes != nil {
 					s.probes.attach(b, now)
@@ -161,6 +159,16 @@ func (s *sampler) sample(ctx context.Context, q *outbox, cfg *ContinuousConfig) 
 			}
 		}
 	}
+	return b, now, nil
+}
+
+func (s *sampler) sample(ctx context.Context, q *outbox, cfg *ContinuousConfig) error {
+	s.lastBatch = ""
+	b, now, err := s.capture(ctx, q, cfg)
+	if err != nil {
+		return err
+	}
+	valid := b != nil
 	gap, err := q.record(ctx, now, b)
 	if err != nil {
 		return err

@@ -4,7 +4,7 @@ import { strict as assert } from 'node:assert'
 import { spawnSync } from 'node:child_process'
 
 export const suites = {
-  dashboard: ['Browser', 'BrowserPreferences'],
+  dashboard: ['Browser', 'BrowserPreferences', 'BrowserLocalFull', 'BrowserHostCollector'],
   sqlite: ['SQLiteWALConcurrentWriteAndLongRead', 'SQLiteWALOnlineBackupVACUUMInto',
     'SQLiteWALBatchedRetentionVacuumCheckpoint', 'SQLiteDiskBudgetGuard'],
   offline: ['FullOfflineBlockedTransportAndEviction', 'FullOfflineLoad', 'FullOfflineRecovery'],
@@ -15,11 +15,13 @@ export const suites = {
     'OwnershipEvidence', 'OwnershipBackupEvidence', 'OwnerPayloadAndDiagnostics'],
   recovery: ['WindowsMigrationInterrupt', 'WindowsMigrationFailureBoundaries', 'WinHandoffInterruptedProcess', 'WinTrialCLI'],
   telemetry: ['PassiveSmoke', 'RecoveryPipeline'],
+  rebind: ['ReceiverPairedWindows', 'ReceiverMoveGuards', 'ReceiverRebindAndRollback', 'ReceiverHostRoster'],
   windows: ['ReadFullCore', 'FullHistoryFilter', 'WindowsFullCLI', 'DesktopFullCannotRunDirectly',
     'DesktopMonitorOnlyPairedFull', 'DesktopMonitorPipeLifecycle', 'DesktopEchoStatusHasPriority',
     'DesktopPairedEchoExclusions', 'DesktopEchoNegotiation', 'CollectorJoinAndPinnedReadback',
     'CollectorProfileIsolation', 'AttendedPage', 'AttendedPageDirectory', 'AttendedPagePreflight',
-    'LiteAutoProtectsExistingProfile', 'LiteDPAPIAndWriterLock'],
+    'LiteAutoProtectsExistingProfile', 'LiteDPAPIAndWriterLock', 'DesktopReceiverRegistrationBarrier',
+    'ReceiverPairedWindows', 'ReceiverMoveGuards', 'ReceiverRebindAndRollback', 'ReceiverHostRoster'],
   desktop: ['WindowsClientContracts', 'DriveCloseDuringConnect', 'DriveAcceptKeepsFailures',
     'ManagedProfileConsistency', 'LocalMachineLabel', 'DirectoryRectangle', 'DirectoryObservationLifetime',
     'DirectoryNavigationDoesNotConsumeActions', 'DirectoryConcurrentRefreshAndHide', 'DirectoryCloseWhileVisible',

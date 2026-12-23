@@ -3,7 +3,7 @@ import { ui } from './locale'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { ArrowDownLeft, ArrowRight, ArrowUpRight, Monitor, Server, X } from '@lucide/vue'
 import { activities, modeName, paths } from './model'
-import type { Edge, Vertex } from './network'
+import { vertexRole, type Edge, type Vertex } from './network'
 import LinkMetrics from './LinkMetrics.vue'
 
 const props = defineProps<{ node: Vertex; edges: Edge[]; keyboard: boolean }>()
@@ -34,7 +34,7 @@ onUnmounted(() => {
     <header>
       <span class="peek-device"><component :is="node.monitor ? Server : Monitor"/></span>
       <div><h3 id="peek-title" class="truncate" :title="node.name">{{ node.name }}</h3>
-        <small><i :class="node.status"/>{{ status[node.status] }} · {{ node.collectors.length ? node.collectors.length + ui(' 个采集器') : node.monitor ? ui('监控服务') : ui('仅对端') }}</small>
+        <small><i :class="node.status"/>{{ status[node.status] }} · {{ vertexRole(node) }}</small>
       </div>
       <button class="icon-button" :aria-label="ui('关闭连接概况')" @click="emit('close', true)"><X/></button>
     </header>
@@ -46,7 +46,7 @@ onUnmounted(() => {
         <div class="peek-pair">
           <ArrowUpRight v-if="e.from === node" :aria-label="ui('本机观测')"/><ArrowDownLeft v-else :aria-label="ui('其他节点观测')"/>
           <b class="truncate">{{ e.from === node ? e.to.name : e.from.name }}</b>
-          <span v-if="e.to.monitor" class="hint">{{ ui('监控') }}</span>
+          <span v-if="e.purpose !== 'business'" class="hint">{{ e.purpose === 'mixed' ? ui('宿主机链路') + ' · ' + ui('混合链路') : ui('监控') }}</span>
         </div>
         <div class="peek-reading" v-for="r in e.reports" :key="r.source.agent_id">
           <span>{{ modeName(r.source) }} · {{ r.fresh ? activities[r.activity] : ui('采样已过期') }}</span>

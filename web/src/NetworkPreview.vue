@@ -8,6 +8,7 @@ import { modeName, sourceState, samplingPeriod, percent, age } from './model'
 import { networkOverview } from './networkOverview'
 const PathChart = defineAsyncComponent(() => import('./PathChart.vue'))
 import LinkMetrics from './LinkMetrics.vue'
+import TrafficUsage from './TrafficUsage.vue'
 import { layout } from './networkLayout'
 
 const props = defineProps<{ snapshot?: NetworkSnapshot; now: number; error: boolean; admin: boolean }>()
@@ -38,7 +39,7 @@ const measurements = computed(() => graph.value?.edges.flatMap(e => e.from.monit
     return [{ e, r, quality: r.quality, rate, loss: r.quality.probes?.loss_percent ?? 0 }]
   })).sort((a, b) => b.loss - a.loss || b.rate - a.rate).slice(0, 4) ?? [])
 function tone(e: Edge) {
-  return 'net-' + (e.to.monitor ? 'monitor' : e.different ? 'different' : e.active ? e.path : 'quiet')
+  return 'net-' + (e.purpose !== 'business' ? 'monitor' : e.different ? 'different' : e.active ? e.path : 'quiet')
 }
 </script>
 
@@ -57,7 +58,7 @@ function tone(e: Edge) {
     <div class="preview-plot" aria-hidden="true">
       <svg v-if="plot?.points.length" :viewBox="[-plot.width / 2, -plot.height / 2, plot.width, plot.height].join(' ')">
         <path v-for="{edge, d} in plot.lines" :key="edge.id" :d="d" :class="tone(edge)" stroke="currentColor" fill="none"
-          :stroke-width="edge.active ? 3.5 : 1.7" :stroke-dasharray="edge.active && !edge.to.monitor ? undefined : '6 5'"/>
+          :stroke-width="edge.active ? 3.5 : 1.7" :stroke-dasharray="edge.active && edge.purpose === 'business' ? undefined : '6 5'"/>
         <g v-for="{node, radius, x, y, side} in plot.points" :key="node.id" :transform="'translate(' + x + ' ' + y + ')'"
           :class="{ reporter: node.collectors.length, receiver: node.monitor }">
           <circle v-if="node.collectors.length" :r="radius + 10" fill="currentColor" opacity=".13"/>
@@ -122,7 +123,7 @@ function tone(e: Edge) {
           </li>
         </ul>
       </div>
-      <div class="chart-note"><CircleHelp/>{{ ui('同一方向只计一次。反向单独统计，监控链路不计入业务。') }}</div>
+      <div class="chart-note"><CircleHelp/>{{ snapshot?.receiver_mode === 'host' ? ui('接收端复用宿主机。与宿主机的混合链路不计入业务统计。') : ui('同一方向只计一次。反向单独统计，监控链路不计入业务。') }}</div>
     </section>
     <section class="panel collector fleet">
       <div class="panel-head">
@@ -145,6 +146,7 @@ function tone(e: Edge) {
       <a class="text-link drill" href="#source">{{ ui('单机概览') }}<ArrowRight/></a>
     </section>
   </div>
+  <TrafficUsage v-if="snapshot && graph" :snapshot="snapshot" :now="now"/>
   <section v-if="measurements.length" class="panel observation-highlights">
     <div class="panel-head">
       <h2><ChartNoAxesCombined/>{{ ui('通信质量') }}</h2>

@@ -1,0 +1,25 @@
+[Unit]
+Description=Prepare the locally authorized Observer Full kit
+ConditionPathExists=!/run/observer-full-install/claimed
+
+[Service]
+Type=exec
+User=root
+Group=root
+UMask=0077
+WorkingDirectory=/run/observer-full-install
+ExecStart=/bin/sh /run/observer-full-install/install-local-full.sh receive
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+RuntimeMaxSec=120
+LimitCORE=0
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+RestrictNamespaces=yes
+LockPersonality=yes

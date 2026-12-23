@@ -1,0 +1,155 @@
+name: GHCR development images
+
+on:
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: ghcr-development-${{ github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build verified development images
+    if: github.repository == 'molicherry/Tailnet-Observer' && github.ref == 'refs/heads/main' && github.ref_protected
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    outputs:
+      run: ${{ steps.select.outputs.run }}
+      attempt: ${{ steps.select.outputs.attempt }}
+      digest: ${{ steps.layouts.outputs.digest }}
+      artifact: ${{ steps.save.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Resolve the latest protected main CI attempt
+        id: select
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/ci/ghcr.mjs resolve
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.select.outputs.run }}
+          name: ci-acceptance-${{ steps.select.outputs.run }}-${{ steps.select.outputs.attempt }}
+          path: ${{ runner.temp }}/verified-ci
+          digest-mismatch: error
+      - name: Verify the CI receipt before building
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CI_RUN: ${{ steps.select.outputs.run }}
+          CI_ATTEMPT: ${{ steps.select.outputs.attempt }}
+        run: node scripts/ci/ghcr.mjs check
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: integrations/tsnetserver/go.mod
+          cache: false
+      - name: Stage only public binaries and licenses
+        run: |
+          npm --prefix web ci --ignore-scripts --no-audit
+          npm --prefix web run build
+          go run -mod=readonly ./scripts/build-linux-full -docker-dir image-input
+          go build -mod=readonly -o build/phase3-bom ./scripts/phase3-bom
+          for arch in amd64 arm64; do
+            (cd "build/image-input/$arch" && sha256sum --strict -c SHA256SUMS)
+            for bin in observer-server observer-agent-full tailscale tailscaled; do
+              flags=()
+              if [[ "$bin" == observer-server ]]; then flags=(-web-root web); fi
+              build/phase3-bom -in "build/image-input/$arch/$bin" "${flags[@]}" -out "build/image-$arch-$bin.cdx.json"
+              build/phase3-bom -in "build/image-input/$arch/$bin" "${flags[@]}" -check "build/image-$arch-$bin.cdx.json"
+            done
+          done
+      - name: Build and verify four OCI indexes without registry credentials
+        id: layouts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CI_RUN: ${{ steps.select.outputs.run }}
+          CI_ATTEMPT: ${{ steps.select.outputs.attempt }}
+        run: |
+          docker buildx create --name observer-ghcr --driver docker-container \
+            --driver-opt image=moby/buildkit:buildx-stable-1@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+          trap 'docker buildx rm observer-ghcr' EXIT
+          export BUILDX_BUILDER=observer-ghcr
+          docker buildx inspect --bootstrap observer-ghcr
+          node scripts/ci/ghcr.mjs build
+      - name: Hand verified layouts to the protected job
+        id: save
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: development-layouts-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            build/image-input
+            build/image-output
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    name: Publish GHCR commit indexes
+    needs: build
+    if: github.repository == 'molicherry/Tailnet-Observer' && github.ref == 'refs/heads/main' && github.ref_protected
+    environment: ghcr-development
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      actions: read
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.build.outputs.run }}
+          name: ci-acceptance-${{ needs.build.outputs.run }}-${{ needs.build.outputs.attempt }}
+          path: ${{ runner.temp }}/verified-ci
+          digest-mismatch: error
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact }}
+          path: build
+          merge-multiple: true
+          digest-mismatch: error
+      - name: Prepare the registry transport
+        run: |
+          if ! command -v skopeo >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends skopeo
+          fi
+          skopeo --version
+      - name: Recheck the same main receipt and exact layouts, copy and verify GHCR indexes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CI_RUN: ${{ needs.build.outputs.run }}
+          CI_ATTEMPT: ${{ needs.build.outputs.attempt }}
+          IMAGE_SET_SHA256: ${{ needs.build.outputs.digest }}
+        run: |
+          umask 077
+          auth="$RUNNER_TEMP/observer-ghcr/auth.json"
+          mkdir -m 0700 "$RUNNER_TEMP/observer-ghcr"
+          trap 'rm -f -- "$auth"' EXIT
+          printf '%s' "$GH_TOKEN" | skopeo login --authfile "$auth" --username "$GITHUB_ACTOR" --password-stdin ghcr.io
+          node scripts/ci/ghcr.mjs publish
+      - name: Save only verified development references
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ghcr-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            build/image-output/IMAGES.json
+            build/image-output/images.env
+          if-no-files-found: error
+          retention-days: 30

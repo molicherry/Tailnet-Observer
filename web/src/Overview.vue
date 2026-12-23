@@ -9,7 +9,7 @@ import NodeStatus from './NodeStatus.vue'
 const PathChart = defineAsyncComponent(() => import('./PathChart.vue'))
 const props = defineProps<{ view: View; error: boolean }>()
 const v = computed(() => props.view)
-const activityAvailable = computed(() => v.value.fresh && v.value.business.some(l => l.activity !== 'unknown'))
+const activityAvailable = computed(() => v.value.fresh && v.value.directions.some(l => l.activity !== 'unknown'))
 const activeLabel = computed(() => activityAvailable.value ? v.value.active.length : '—')
 const report = computed(() => ({ healthy: ui('上报正常'), unavailable: ui('采集器失联'), unknown: ui('等待上报') })[v.value.reporting])
 const monitor = computed(() => v.value.nodes.find(n => n.link?.observer_server))
@@ -29,7 +29,7 @@ const monitor = computed(() => v.value.nodes.find(n => n.link?.observer_server))
     <a class="metric panel" href="#links">
       <div><span class="icon-tile blue"><Activity/></span>{{ ui('活跃链路') }}<ArrowUpRight class="end-icon"/></div>
       <strong>{{ activeLabel }}</strong>
-      <p>{{ v.fresh ? ui('业务方向共 ') + v.business.length + ui(' 条') : ui('缺少当前观测') }}</p>
+      <p>{{ v.fresh ? ui(v.local ? '混合方向共 ' : '业务方向共 ') + v.directions.length + ui(' 条') : ui('缺少当前观测') }}</p>
     </a>
     <section class="metric panel">
       <div><span class="icon-tile violet"><Route/></span>{{ ui('已知路径比例') }}</div>
@@ -61,7 +61,9 @@ const monitor = computed(() => v.value.nodes.find(n => n.link?.observer_server))
         </ul>
       </div>
       <div class="chart-note"><CircleHelp/>
-        <span v-if="v.active.length">{{ v.mode }} {{ ui('→ 业务对端，按本次选定路径计数。无法确认的中继归入未知。') }}</span>
+        <span v-if="v.local">{{ ui('接收端复用宿主机。与宿主机的混合链路不计入业务统计。') }}</span>
+        <span v-else-if="v.active.length">{{ v.mode }} {{ ui('→ 业务对端，按本次选定路径计数。无法确认的中继归入未知。') }}</span>
+        <span v-else-if="monitor?.link?.host_receiver">{{ ui('接收端复用宿主机。与宿主机的混合链路不计入业务统计。') }}</span>
         <span v-else>{{ ui('暂无可统计的活跃业务链路。空闲和监控链路未计入。') }}</span>
       </div>
     </section>
@@ -92,9 +94,9 @@ const monitor = computed(() => v.value.nodes.find(n => n.link?.observer_server))
     </section>
   </div>
   <section class="panel preview">
-    <div class="panel-head"><h2>{{ ui('业务链路') }}</h2><a class="text-link" href="#nodes">{{ ui('全部节点') }}<ArrowRight/></a></div>
+    <div class="panel-head"><h2>{{ ui(v.local ? '混合链路' : '业务链路') }}</h2><a class="text-link" href="#nodes">{{ ui('全部节点') }}<ArrowRight/></a></div>
     <div v-if="v.preview.length" class="table-wrap">
-      <table :aria-label="ui('单向业务链路')">
+      <table :aria-label="ui(v.local ? '混合方向' : '单向业务链路')">
         <thead><tr><th>{{ ui('采集端') }}</th><th class="direction"></th><th>{{ ui('目标节点') }}</th><th>{{ ui('节点状态') }}</th><th>{{ ui('链路活动') }}</th><th>{{ ui('选定路径') }}</th><th>{{ ui('路径观测时间') }}</th><th></th></tr></thead>
         <tbody>
           <tr v-for="node in v.preview" :key="node.id">
@@ -110,11 +112,11 @@ const monitor = computed(() => v.value.nodes.find(n => n.link?.observer_server))
         </tbody>
       </table>
     </div>
-    <div v-else class="empty"><Route/>{{ ui('尚未看到业务对端') }}</div>
+    <div v-else class="empty"><Route/>{{ ui(v.local ? '当前快照没有可见的混合链路' : '尚未看到业务对端') }}</div>
     <div v-if="v.preview.length" class="table-foot">{{ ui('单侧观测 · 优先展示活跃链路，共') }} {{ v.preview.length }} / {{ v.business.length }} {{ ui('条') }}</div>
   </section>
   <a v-if="monitor?.link" class="monitor-row" :href="nodeUrl(monitor.id)"><Server/>
-    <div>{{ ui('监控链路') }} <span>{{ v.collectorName }} → {{ monitor.name }} {{ ui('· 不计入业务统计') }}</span></div>
+    <div>{{ monitor.link?.host_receiver ? ui('宿主机链路') : ui('监控链路') }} <span>{{ v.collectorName }} → {{ monitor.name }} {{ ui('· 不计入业务统计') }}</span></div>
     <NodeStatus :node="monitor"/><PathBadge :link="monitor.link" :fresh="v.fresh"/><ChevronRight/>
   </a>
 </template>

@@ -45,6 +45,9 @@ func (e OriginEndpoint) valid(cfg PrivateConfig) bool {
 }
 
 func (o OriginConfig) Validate(cfg PrivateConfig) error {
+	if cfg.HostServer {
+		return ErrOrigin
+	}
 	w, t := o.Web, o.Telemetry
 	if w != nil && !w.valid(cfg) || t != nil && !t.valid(cfg) ||
 		w != nil && t != nil && (w.Listen == t.Listen || w.Host == t.Host) {

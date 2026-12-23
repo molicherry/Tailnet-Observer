@@ -12,9 +12,10 @@ import (
 // This private projection never carries a grant, join target, session ID,
 // raw counter or reverse annotation. Each direction has its own actual writer.
 type networkTopology struct {
-	ServerTime time.Time        `json:"server_time"`
-	Managed    bool             `json:"managed"`
-	Sources    []topologySource `json:"sources"`
+	ReceiverMode string           `json:"receiver_mode"`
+	ServerTime   time.Time        `json:"server_time"`
+	Managed      bool             `json:"managed"`
+	Sources      []topologySource `json:"sources"`
 }
 
 type topologySource struct {
@@ -22,6 +23,8 @@ type topologySource struct {
 	Presence *dashboardPresence      `json:"presence,omitempty"`
 	Links    []topologyLink          `json:"links"`
 	Events   *storage.RecentActivity `json:"events,omitempty"`
+	Usage    []trafficGroup          `json:"usage,omitempty"`
+	Reports  *reportVolume           `json:"reports,omitempty"`
 }
 
 type topologyLink struct {
@@ -29,6 +32,7 @@ type topologyLink struct {
 	Target         string                    `json:"target"`
 	MachineName    string                    `json:"machine_name,omitempty"`
 	ObserverServer bool                      `json:"observer_server,omitempty"`
+	Purpose        string                    `json:"traffic_purpose"`
 	Activity       protocol.ActivityState    `json:"activity"`
 	Path           protocol.PathType         `json:"path"`
 	Confidence     protocol.CausalConfidence `json:"confidence"`
@@ -63,7 +67,7 @@ func (a *dashboardAPI) networkView(ctx context.Context, events bool) (networkTop
 	}
 	index := make(map[string]int, len(active))
 	ids := make([]string, len(active))
-	result := networkTopology{Managed: a.cfg.Collectors != nil, Sources: make([]topologySource, len(active))}
+	result := networkTopology{ReceiverMode: a.cfg.receiverMode(), Managed: a.cfg.Collectors != nil, Sources: make([]topologySource, len(active))}
 	for i, c := range active {
 		index[c.AgentID], ids[i] = i, c.AgentID
 		result.Sources[i] = topologySource{CollectorSummary: summarizeCollector(c, a.cfg.AgentID, nil), Links: []topologyLink{}}
@@ -85,7 +89,7 @@ func (a *dashboardAPI) networkView(ctx context.Context, events bool) (networkTop
 		s.Links = make([]topologyLink, len(v.Links))
 		for j, l := range v.Links {
 			s.Links[j] = topologyLink{Target: l.Target, MachineName: l.MachineName, ObserverServer: l.ObserverServer,
-				Presence: topologyPresence(l.dashboardPresence),
+				Presence: topologyPresence(l.dashboardPresence), Purpose: l.Purpose,
 				Activity: l.Activity, Path: l.Path, Confidence: l.Confidence, ObservedAt: l.ObservedAt, PathUntil: l.PathUntil}
 		}
 		return ctx.Err()
@@ -101,7 +105,7 @@ func (a *dashboardAPI) networkView(ctx context.Context, events bool) (networkTop
 				ns := active[i].Namespace
 				peers := make([]string, 0, len(source.Links))
 				for _, l := range source.Links {
-					if !l.ObserverServer && l.Target != ns.ServerNodeID && l.Target != ns.LocalNodeID {
+					if l.Purpose == "business" && l.Target != ns.ServerNodeID && l.Target != ns.LocalNodeID {
 						peers = append(peers, l.Target)
 					}
 				}
@@ -162,6 +166,12 @@ func (a *dashboardAPI) networkView(ctx context.Context, events bool) (networkTop
 				l.Path, l.Confidence = protocol.PathTypeUnknown, protocol.ConfidenceUnknown
 				l.ObservedAt, l.PathUntil = nil, nil
 			}
+		}
+		if !events {
+			if !source.Local {
+				source.Reports = a.cfg.reports.volume(source.AgentID, result.ServerTime)
+			}
+			source.Usage = groupTraffic(source.Links)
 		}
 	}
 	return result, ctx.Err()

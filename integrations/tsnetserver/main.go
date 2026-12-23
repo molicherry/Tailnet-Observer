@@ -1,5 +1,5 @@
-// Command tsnetserver serves private Lite routes on a dedicated tsnet
-// instance. Separate, narrowly scoped container listeners require --origins.
+// Command tsnetserver serves private routes on a verified host or dedicated
+// Tailscale node. Separate container listeners require standalone --origins.
 package main
 
 import (
@@ -44,6 +44,20 @@ func run(ctx context.Context, args []string) (err error) {
 	}
 	if len(args) >= 2 {
 		switch args[0] {
+		case "server-mode":
+			if err := checkEnvironment(); err != nil {
+				return err
+			}
+			return serverModeCommand(ctx, args[1], args[2:])
+		case "origin-web-init", "collector-list", "collector-target", "collector-approve", "collector-deny", "collector-revoke", "embedded-issue", "embedded-bootstrap", "embedded-cancel", "web-approve":
+			dir, err := activeAdminDir(args[1], args[0] == "origin-web-init")
+			if err != nil {
+				return err
+			}
+			args = append([]string(nil), args...)
+			args[1] = dir
+		}
+		switch args[0] {
 		case "origin-web-init":
 			if len(args) != 4 || !localRoot(args[1]) {
 				return errors.New("usage: origin-web-init ABSOLUTE_DIR HOST USERNAME")
@@ -51,6 +65,8 @@ func run(ctx context.Context, args []string) (err error) {
 			return initOriginWeb(ctx, args[1], args[2], args[3])
 		case "lite-join":
 			return joinLite(ctx, args[1], args[2:])
+		case "lite-rebind", "full-rebind":
+			return receiverCommand(ctx, args[1], args[2:], args[0] == "full-rebind")
 		case "full-join", "full-run", "full-check", "full-inspect":
 			return fullCommand(ctx, args)
 		case "collector-list", "collector-target", "collector-approve", "collector-deny", "collector-revoke", "embedded-issue", "embedded-bootstrap", "embedded-cancel":
@@ -61,7 +77,10 @@ func run(ctx context.Context, args []string) (err error) {
 			}
 			return approveBrowser(ctx, args[1], args[2])
 		case "server-init", "lite-init":
-			opts, err := parseFieldOptions(args[2:])
+			m, opts, err := parseServerOptions(args[2:])
+			if args[0] == "lite-init" {
+				opts, err = parseFieldOptions(args[2:])
+			}
 			if err != nil {
 				return err
 			}
@@ -74,7 +93,7 @@ func run(ctx context.Context, args []string) (err error) {
 			ctx, cancel := context.WithTimeout(ctx, 20*time.Minute)
 			defer cancel()
 			if args[0] == "server-init" {
-				return initServer(ctx, args[1], opts)
+				return initServer(ctx, args[1], m, opts)
 			}
 			return initLite(ctx, args[1], opts)
 		case "lite-run", "lite-status", "lite-check", "lite-web", "lite-history", "lite-links", "lite-collectors", "doctor", "lite-diagnostics":
@@ -112,22 +131,32 @@ func run(ctx context.Context, args []string) (err error) {
 			if err := checkEnvironment(); err != nil {
 				return err
 			}
+			var root string
+			var release func() error
+			root, release, err = clientRoot(ctx, args[1], args[0] == "lite-run")
+			if err != nil {
+				return err
+			}
+			defer func() { err = errors.Join(err, release()) }()
+			if args[0] == "lite-run" && root != args[1] && argument != "" {
+				return errors.New("public fallback is not inherited after rebinding")
+			}
 			if args[0] == "lite-run" || args[0] == "lite-check" || args[0] == "doctor" {
 				fallback := ""
 				if args[0] == "lite-run" {
 					fallback = argument
 				}
-				if handled, err := additionalLiteWithFallback(ctx, args[1], args[0], argument == "--browser-dns", fallback); handled {
+				if handled, err := additionalLiteWithFallback(ctx, root, args[0], argument == "--browser-dns", fallback); handled {
 					return err
 				}
 			}
 			if args[0] == "lite-check" {
-				return checkLite(ctx, args[1])
+				return checkLite(ctx, root)
 			}
 			if args[0] == "lite-web" {
-				return showWebAddress(ctx, args[1])
+				return showWebAddress(ctx, root)
 			}
-			return runLite(ctx, args[1], args[0], argument, source, filter)
+			return runLite(ctx, root, args[0], argument, source, filter)
 		}
 	}
 	if len(args) != 0 && args[0] == "field-auto" {
@@ -169,35 +198,43 @@ func run(ctx context.Context, args []string) (err error) {
 	}
 	withOrigins := len(args) == 3 && args[2] == "--origins"
 	if len(args) == 0 || args[0] != "serve" || len(args) != 2 && !withOrigins {
-		return errors.New("usage: server-init or lite-init ABSOLUTE_DIR [--https DOMAIN [--ipv6]] | lite-auto ABSOLUTE_DIR PLUGIN_DIR SERVER_ID NAME SHA256 | " +
+		return errors.New("usage: server-init ABSOLUTE_DIR [--mode auto|host|standalone] [--https DOMAIN [--ipv6]] | server-mode ABSOLUTE_DIR status|check|switch|cancel | lite-init ABSOLUTE_DIR [--https DOMAIN [--ipv6]] | lite-auto ABSOLUTE_DIR PLUGIN_DIR SERVER_ID NAME SHA256 | " +
 			"serve ABSOLUTE_DIR [--origins] | origin-web-init ABSOLUTE_DIR HOST USERNAME | lite-run ABSOLUTE_DIR [--public-fallback HOST | --match-core] | lite-status or lite-check or lite-web ABSOLUTE_DIR | lite-join ABSOLUTE_DIR SERVER_IP SERVER_NODE_ID TAILNET_ID [--https DOMAIN] | " +
 			"Linux full-join ABSOLUTE_DIR SERVER_IP SERVER_NODE_ID TAILNET_ID [--https DOMAIN] | full-run ABSOLUTE_DIR [--probe-peer STABLE_NODE_ID] | full-check ABSOLUTE_DIR | full-inspect NODE_ID TAILNET_ID | " +
-			"doctor ABSOLUTE_DIR [--browser-dns] | lite-diagnostics ABSOLUTE_DIR [--source AGENT_ID] | " +
+			"lite-rebind or full-rebind ABSOLUTE_DIR status|stage|pair|apply|cancel|rollback | doctor ABSOLUTE_DIR [--browser-dns] | lite-diagnostics ABSOLUTE_DIR [--source AGENT_ID] | " +
 			"lite-collectors ABSOLUTE_DIR [--list] | lite-history ABSOLUTE_DIR [PEER_ID] [--week | --range FROM TO] [--source AGENT_ID] | lite-links ABSOLUTE_DIR [--list] [--source AGENT_ID] | " +
 			"collector-list or collector-target ABSOLUTE_DIR | collector-approve or collector-deny or collector-revoke ABSOLUTE_DIR COLLECTOR_ID | embedded-issue or embedded-bootstrap ABSOLUTE_DIR NODE_ID | embedded-cancel ABSOLUTE_DIR INVITATION_ID | " +
 			"web-approve ABSOLUTE_DIR FINGERPRINT | live-check | field-host | field-host-c | field-cert-check DOMAIN | field-cert-check-c DOMAIN | field-plan [--https DOMAIN [--ipv6]] | " +
 			"field-send [--https DOMAIN [--ipv6]] | field-auto PLUGIN_DIR SERVER_ID NAME REMOTE_FILE SHA256 [--https DOMAIN [--ipv6]]")
 	}
-	root := args[1]
-	cfg, err := loadConfig(root)
+	if err := checkEnvironment(); err != nil {
+		return err
+	}
+	return runSelectedServer(ctx, args[1], withOrigins)
+}
+
+func runServerProfile(ctx context.Context, root string, cfg *listenerConfig, withOrigins bool, ready func() error) (err error) {
+	return serveProfile(ctx, root, cfg, withOrigins, ready, openPrivateEndpoint)
+}
+
+type endpointOpener func(context.Context, string, *listenerConfig) (privateEndpoint, error)
+
+func serveProfile(ctx context.Context, root string, cfg *listenerConfig, withOrigins bool, ready func() error, open endpointOpener) (err error) {
+	if withOrigins && cfg.host != nil {
+		return errHostOrigins
+	}
+	endpoint, err := open(ctx, root, cfg)
 	if err != nil {
 		return err
 	}
-	lock, err := lockService(root)
-	if err != nil {
-		return err
-	}
-	if lock != nil {
-		defer func() {
-			if lock.Close() != nil {
-				err = errors.Join(err, errors.New("cannot release server directory"))
-			}
-		}()
-	}
-	s, err := existingServer(filepath.Join(root, "tsnet"), cfg.grant.Namespace.ServerNodeID)
-	if err != nil {
-		return err
-	}
+	defer func() { err = errors.Join(err, endpoint.close()) }()
+	ln := endpoint.listener
+	handedOff := false
+	defer func() {
+		if !handedOff {
+			err = errors.Join(err, ln.Close())
+		}
+	}()
 	db, err := storage.Open(ctx, filepath.Join(root, "private.sqlite"))
 	if err != nil {
 		return errors.New("cannot open private database")
@@ -240,22 +277,6 @@ func run(ctx context.Context, args []string) (err error) {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	lc, err := s.LocalClient() // starts this tsnet instance only
-	if err != nil {
-		return errors.New("cannot start private tsnet instance")
-	}
-	defer func() {
-		if s.Close() != nil {
-			err = errors.Join(err, errors.New("tsnet close failed"))
-		}
-	}()
-	cfg.identity.client = lc
-	startup, cancel := context.WithTimeout(ctx, 45*time.Second)
-	st, err := s.Up(startup)
-	cancel()
-	if err != nil || !cfg.identity.validSelf(st) {
-		return errors.New("cannot confirm server identity and tailnet")
-	}
 	// Do not publish the previous identity's data during a failed startup.
 	// After this check neither origin uses the private listener or WhoIs.
 	if withOrigins {
@@ -264,11 +285,6 @@ func run(ctx context.Context, args []string) (err error) {
 			return startErr
 		}
 		defer func() { err = errors.Join(err, stop()) }()
-	}
-	network, address := cfg.listenAddress()
-	ln, err := s.Listen(network, address)
-	if err != nil {
-		return errors.New("cannot listen on tsnet")
 	}
 	if cfg.tls != nil {
 		ln = tls.NewListener(ln, cfg.tls)
@@ -280,7 +296,27 @@ func run(ctx context.Context, args []string) (err error) {
 		db.MaintainHistory(worker, func() { log.Print("link history maintenance delayed") })
 	}()
 	defer func() { stopWorker(); <-drained }()
-	return serve(ctx, ln, handler)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if endpoint.check != nil {
+		if err := endpoint.check(ctx); err != nil {
+			return err
+		}
+	}
+	if err := ready(); err != nil {
+		return err
+	}
+	if cfg.grant.HostCollector != nil && accounts != nil {
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			server.RunHostCollector(worker, cfg.grant, db, accounts)
+		}()
+		defer func() { stopWorker(); <-done }()
+	}
+	handedOff = true
+	return endpoint.serve(ctx, ln, handler)
 }
 
 func serve(ctx context.Context, ln net.Listener, h http.Handler) error {

@@ -10,6 +10,7 @@ RUN test "$TARGETOS" = linux && (test "$TARGETARCH" = amd64 || test "$TARGETARCH
     && sha256sum --strict -c SHA256SUMS
 
 FROM ${BASE} AS common
+LABEL org.opencontainers.image.source="https://github.com/molicherry/Tailnet-Observer"
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
     && apt-get clean && find /var/lib/apt/lists -type f -delete
 COPY licenses/ /usr/share/doc/tailnet-observer/licenses/

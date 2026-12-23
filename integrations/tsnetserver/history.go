@@ -68,7 +68,9 @@ func historyFor(ctx context.Context, policy sdk.DialPolicyConfig, c liteCredenti
 		return errors.New("cannot confirm the paired link history. Check the server version, current peer visibility and reader permissions")
 	}
 	kind := "peer"
-	if r.ObserverServer {
+	if r.Purpose == "mixed" {
+		kind = "mixed"
+	} else if r.ObserverServer {
 		kind = "monitor"
 	}
 	_, err := fmt.Printf("%dh, outbound %s link, through %s. Samples %d, covered %s, known active %s, changes %d, excluded %d, limited %t.\n",
@@ -134,7 +136,7 @@ func validHistoryRange(r server.LinkHistory, ns protocol.NamespaceBinding, peer 
 		}
 		limit = int(width/time.Hour) * 512
 	}
-	if r.Source != ns.LocalNodeID || r.Target != peer || r.ObserverServer != (peer == ns.ServerNodeID) || r.Start.IsZero() ||
+	if r.Source != ns.LocalNodeID || r.Target != peer || r.ObserverServer != (peer == ns.ServerNodeID) || !validPurpose(ns, peer, r.Purpose) || r.Start.IsZero() ||
 		r.End.Sub(r.Start) != width || len(r.Hours) != int(width/time.Hour) || (len(r.Minutes) != 60 && !(r.Aggregated && len(r.Minutes) == 0)) || r.Samples < 0 || r.Excluded < 0 ||
 		r.Samples > limit || r.Excluded > limit-r.Samples || len(r.Changes) != min(history.MaxChanges, r.ChangeCount) {
 		return false

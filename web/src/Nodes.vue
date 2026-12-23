@@ -7,6 +7,7 @@ import PathBadge from './PathBadge.vue'
 import NodeStatus from './NodeStatus.vue'
 
 const props = defineProps<{ view: View }>()
+const hostReceiver = computed(() => props.view.links.some(link => link.host_receiver))
 const scope = ref('all')
 const query = ref('')
 const kind = ref('')
@@ -53,7 +54,7 @@ function reset() {
             <option value="active">{{ ui('活跃') }}</option><option value="idle">{{ ui('空闲') }}</option>
             <option value="direct_ipv4">{{ ui('直连 IPv4') }}</option><option value="direct_ipv6">{{ ui('直连 IPv6') }}</option>
             <option value="peer_relay">Peer Relay</option><option v-if="view.mode !== 'Lite'" value="derp">DERP</option><option value="unknown">{{ ui('未知路径') }}</option>
-            <option value="monitor">{{ ui('监控链路') }}</option>
+            <option value="monitor">{{ hostReceiver ? ui('宿主机链路') : ui('监控链路') }}</option>
           </select>
         </label>
       </div>
@@ -86,6 +87,7 @@ function reset() {
             <td class="mono"><span class="truncate">{{ node.ips[0] || ui('未观测') }}</span><small v-if="node.ips.length > 1">{{ ui('共') }} {{ node.ips.length }} {{ ui('个地址') }}</small></td>
             <td><NodeStatus :node="node"/></td>
             <td><span v-if="node.managed" :class="['badge', node.sourceFresh ? 'green' : 'gray']">{{ node.link ? modeName(node.source) + ui(' 已接入') : view.mode + ui(' 采集端') }}</span>
+              <span v-else-if="node.link?.host_receiver">{{ ui('宿主机兼接收端') }}</span>
               <span v-else>{{ node.link?.observer_server ? ui('监控对端') : node.source ? ui('已批准 · 待注册') : ui('仅对端') }}</span></td>
             <td><span v-if="node.link" class="state"><i :class="node.link.activity"></i>{{ activities[node.link.activity] }}</span><span v-else class="subtle">{{ ui('本机采集') }}</span></td>
             <td><PathBadge v-if="node.link" :link="node.link" :fresh="view.fresh"/><span v-else class="subtle">{{ ui('观测源') }}</span></td>

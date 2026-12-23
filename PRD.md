@@ -113,7 +113,7 @@
 2. 默认只管理项目部署的独立 `derper` 实例；已有外部 DERP 或自建中继可先只读纳管。已有实例的写操作必须明确接管并通过适配器验证，不假定支持任意既有安装方式。
 3. 影响 DERP Map、服务版本、停止、删除等高风险操作，必须有 Manager 独立授权。默认新增中继并保留原有可用区域；不自动删除官方或既有 DERP。
 4. 首版 Windows 完整安装包以 Windows 10/11 x64 为发布基线；应用层可执行文件/安装器允许未签名发布（提供独立签名发布清单、可信公钥、SHA-256 校验和与构建溯源），网络驱动层复用上游已签名的 `wintun.dll`；ARM64 进行构建验证，是否正式支持取决于驱动及实机测试。Android 首版以 arm64-v8a 为发布基线，使用项目独立 Release Keystore 签名，最低系统版本跟随选定 FlClash 上游并公布。
-5. Server 默认使用内嵌 tsnet，以 Tailnet HTTP 为默认、按用户配置启用自有域名 HTTPS；公网 Web 与备用遥测各自独立启用，经受限 Tunnel Origin 提供服务；Manager 独立 Tailnet 身份且严禁暴露公网；Runner 使用受授权 Tailnet 接入，并在 DERP VPS 本机部署或复用验证用 `tailscaled`。不得为了监控 Embedded 再创建额外被观测节点。
+5. 原生 Linux Server 全新初始化优先复用已验证的宿主 Tailscale，保留独立内嵌 tsnet 并支持双向切换（见 [ADR-0070](docs/adr/0070-host-server.md)），以 Tailnet HTTP 为默认、按用户配置启用自有域名 HTTPS；公网 Web 与备用遥测各自独立启用，经受限 Tunnel Origin 提供服务；Manager 独立 Tailnet 身份且严禁暴露公网；Runner 使用受授权 Tailnet 接入，并在 DERP VPS 本机部署或复用验证用 `tailscaled`。不得为了监控 Embedded 再创建额外被观测节点。
 6. Server 采用用户名密码登录（开启公网入口时强制强密码并建议启用 TOTP）；Manager 高风险审批采用独立管理员密码/TOTP（独立 Tailnet HTTPS Web 确认页或本机 CLI 审批；无 HTTPS 时只提供本机 CLI）；观察者只读角色为 P1。所有机器身份均为独立凭据。
 
 7. 方案 A 不要求域名、证书或 MagicDNS；方案 C 使用用户自有域名及公开受信任证书，可加载用户提供的完整证书链/私钥或采用受控 DNS-01 申请与续期。自有域名证书的名称仍可能进入 CT 公共日志，申请前披露；不申请官方 Tailnet HTTPS 证书。Android SDK 无需安装额外 CA。公网 Tunnel 由用户另行授权其第三方数据处理边界。
@@ -140,6 +140,8 @@
 **U01 — 初始安装：** 在一台长期在线服务器启动 Server 并加入用户已有 Tailnet，默认通过 `http://<Tailnet-IP>:8080` 在 Tailnet 内访问初始化页面、设置用户名密码并注册 Agent；不需启用 MagicDNS 或 HTTPS Certificates。需要应用层 TLS 时显式选择方案 C，配置自有域名、Tailnet 地址解析和公共 CA 证书后使用 HTTPS；有需要时分别可选启用 Cloudflare Tunnel 公网 Web 与备用遥测入口。不启用 Manager 也可完成全部基础监控。端口 8080 为拟议默认值，可配置。
 
 **U02 — 替换原生客户端：** 在 Linux 或 Windows 备份旧客户端状态，停止旧网络服务，通过 Agent Full 完成迁移或重新登录，验证 RDP/SSH/MagicDNS 等已有功能；失败时恢复原客户端。不得默认先删除原有客户端和身份。
+
+按 [ADR-0071](docs/adr/0071-server-full-install.md) 细化 U01、U02。支持系统级 Full 的全新原生 Linux 主机默认合装 Server 和 Full，允许单独安装。由 Full 一次登录，Server 复用同一节点。已有系统客户端时复用原连接，迁移仍须显式选择。已有 Server 可在本机管理员预授权后从私网管理界面加装固定的本机 Full，禁止远程接管 VPN 或自动切换既有接收身份。
 
 **U03 — FlClash 接入：** 安装增强版 FlClash，原有 Flutter 界面完全不变。像现有 Tailscale 出站配置 Auth Key 一样，在自己维护或信任的订阅/普通 Mihomo 配置中加入 Observer 参数、预期 Server 节点 ID 和独立 Agent Token（也可选一次性引导）。使用既有订阅更新/配置导入能力，内核复用原出站 tsnet 采集与 Tailnet 上报；C 可选指定实际 Tailnet IP 绕过 DNS，公网备用须客户端配置与 Server 双方授权。无需独立 Override、Observer App、设置页、root、Android CA 或第二个 VPN。订阅提供方可看到其中的明文凭据并影响后续配置，须使用私有可信订阅；若原 APK 签名不兼容，引导安全迁移或重新登录，不承诺无损覆盖安装。
 
@@ -186,7 +188,7 @@ flowchart TB
 
 | 组件 | 职责 | 部署要求 |
 |---|---|---|
-| Observer Server | 注册、遥测接收、节点拓扑、历史、分析、诊断、告警、Web/API | 必须；Docker 或原生二进制，默认内嵌 tsnet；A 默认 HTTP，C 可选自有域名 HTTPS |
+| Observer Server | 注册、遥测接收、节点拓扑、历史、分析、诊断、告警、Web/API | 必须；原生 Linux 优先复用宿主节点，Docker 支持独立 tsnet 或与容器内 Full 共用节点；A 默认 HTTP，C 可选自有域名 HTTPS |
 | Observer SDK | 公共模型、能力声明、事件、采样、探测调度、队列、上报 | 库；不独立部署 |
 | Agent Lite | 读取现有 Tailscale LocalAPI/CLI/metrics | 可选；不新建节点，不自动提权 |
 | Agent Full | 完整系统 VPN、增强核心、SDK、CLI | 可选；替换原有客户端时使用 |
@@ -200,7 +202,8 @@ flowchart TB
 
 ### 4.3 组件关系与故障隔离
 
-- SDK 通过 Adapter 获取数据；不允许 UI 或 Server 直接访问客户端 LocalAPI 或 VPN 私钥。
+- SDK 通过 Adapter 获取数据；不允许 UI 或 Server 直接访问客户端 LocalAPI 或 VPN 私钥。原生 Linux 接收端的宿主身份适配器仅可读取本机偏好、无对端状态和 WhoIs 以核验监听及来访身份，严禁代理 LocalAPI。
+- 按 [ADR-0072](docs/adr/0072-local-collection-and-rebind.md)，宿主接收身份可经私网管理员单独授权，由受限本机采集适配器只读获取本机观测并注册为同节点采集器。不得开放同节点网络自注册。按业务、监控专用和不可拆分的混合用途展示已观测区间。变更接收身份需重新核验、独立授权、隔离队列，保留原绑定和历史供显式回退。
 - Server、Manager 必须独立进程/容器；可使用同一 Compose 文件 `derp` profile，但禁止共享凭据目录、管理数据库、Docker Socket 或主机 root 权限。
 - Server 仅有 Manager 的计划提交/状态查询权限，不持有能批准、执行、修改控制平面配置的凭据。Manager 重新计算计划、验证目标与差异，不盲信 Server。
 - 统一 Web 中可以查看 DERP 状态、发起计划；实际高风险授权必须由 Manager 独立可信 Tailnet HTTPS Web 审批页（自有域名公共 CA、独立身份/密码）或本机 CLI 完成；未配置 HTTPS 时仅使用本机 CLI。Server 被攻破后，不得仅凭 Server 的机器身份自动执行高风险任务。独立授权可作为同一操作流程中的确认步骤，无需第二套日常后台。
@@ -642,13 +645,13 @@ v1.0 面向官方 Tailscale，Android SDK 默认采用方案 A（Tailnet HTTP）
 
 D06 约束 Observer 的业务通信：默认仅 Tailnet；Server 的公网 Web、已注册 Agent 备用遥测、P1 公网 Webhook 分别启用。Manager/Runner 严禁公网监听或 Tunnel 暴露。上游控制服务、DERP 数据平面、制品下载、ACME 等必要通信不属于 Observer 遥测备用。项目默认不向维护者或第三方发送遥测；用户主动配置 Tunnel 或 Webhook 后，相关数据会经过对应第三方基础设施，应在启用前披露处理边界（8.3）。
 
-Server 默认内嵌 `tsnet.Server`，持久化节点身份，无系统 TUN 或宿主 Tailscale 依赖。A 通过 `tsnet.Listen` + HTTP 服务监听；C 在同样的 Tailnet Listener 上封装 TLS 并加载公共 CA 证书（例如 `tls.NewListener`），不调用 Tailscale 自动证书申请接口。未显式选择 C 时默认不启用 HTTPS Listener；首次入网通过本地 CLI/日志展示认证 URL，不需要公开初始化网页。两种模式均不映射公网应用端口，不需要 MagicDNS。
+原生 Linux Server 首次初始化优先复用经核验的宿主 Tailscale。宿主模式将私有监听同时锁定到系统 Tailscale 网卡及本机精确的 Tailnet 地址，通过本机受限适配器逐次核验本机和对端。未发现宿主客户端、服务、状态目录、套接字或网卡时可自动选择独立模式。已准备但尚未启动的 Full 仍按宿主处理，检测异常不得悄悄更换身份。独立模式内嵌 `tsnet.Server` 并持久化节点身份，无系统 TUN 或宿主 Tailscale 依赖，使用 `tsnet.Listen`。已有实例保留原选择，显式切换时隔离两套身份、账号、授权和历史，未就绪须可恢复。两者均默认使用 A 的 Tailnet HTTP。C 在私有 Listener 上封装 TLS 并加载公共 CA 证书，不调用 Tailscale 自动证书申请接口。独立入网通过本机可信终端引导审批，无公开初始化网页，无公网应用端口映射，不需要 MagicDNS。
 
 #### 8.1.1 独立 Tunnel Origin 与接口隔离（T76）
 
 ```mermaid
 flowchart LR
-    T[Tailnet 节点] --> TL[tsnet HTTP 默认 / 自有域名 HTTPS]
+    T[Tailnet 节点] --> TL[宿主或独立节点的 Tailnet HTTP / 自有域名 HTTPS]
     W[公网 Web 浏览器] --> CF[Cloudflare HTTPS]
     A[已注册 Agent 备用上报] --> CF
     CF --> C[cloudflared]
@@ -680,7 +683,7 @@ flowchart LR
 
 A 是默认简易部署，C 是显式配置的安全增强模式，不是 A 的自动故障备用。Server、Lite/Full、Embedded 和 CLI 共用同一套版本化应用协议与鉴权，URL scheme 决定 HTTP 或 HTTPS；不得静默尝试另一 scheme。C 的 TLS 失败（不受信、域名不匹配、过期等）必须拒绝，禁止 `InsecureSkipVerify`、自动改为 HTTP 或走公网备用。
 
-**Tailnet 路径与对端约束：** HTTP 必须直接经已验证的 Tailnet 数据通道，而非普通 LAN、互联网、系统 HTTP 代理、出口节点的任意公网目的或 Tunnel Origin。Server 仅在 tsnet 私有 Listener 接受 A 的连接，校验可验证的源节点身份和 ACL/Grants，并执行应用层鉴权。Lite/Full 在发送注册或长期凭据前必须确认实际出站走指定 Tailnet 且目标是有效配置中 `server_node_id` 绑定的预期 Server 节点；不能仅检查 CGNAT 地址段、DNS 名或普通 HTTP 可达。Embedded 使用现有出站 `tsnet` 拨号和可验证的对端映射；无法验证通路/目标身份时拒绝发送并缓存。具体跨平台路由与身份验证方法、可信配置引导及节点重登后的重新绑定在 Phase 0 验证。禁用不受控代理环境变量及跨主机/跨协议重定向；TLS 模式仍需验证 Tailnet 通路，不能因域名解析为公网地址就直接拨号。
+**Tailnet 路径与对端约束：** HTTP 必须直接经已验证的 Tailnet 数据通道，而非普通 LAN、互联网、系统 HTTP 代理、出口节点的任意公网目的或 Tunnel Origin。Server 仅在经验证的宿主专用或 tsnet 私有 Listener 接受 A 的连接，校验可验证的源节点身份和 ACL/Grants，并执行应用层鉴权。Lite/Full 在发送注册或长期凭据前必须确认实际出站走指定 Tailnet 且目标是有效配置中 `server_node_id` 绑定的预期 Server 节点；不能仅检查 CGNAT 地址段、DNS 名或普通 HTTP 可达。Embedded 使用现有出站 `tsnet` 拨号和可验证的对端映射；无法验证通路/目标身份时拒绝发送并缓存。具体跨平台路由与身份验证方法、可信配置引导及节点重登后的重新绑定在 Phase 0 验证。禁用不受控代理环境变量及跨主机/跨协议重定向；TLS 模式仍需验证 Tailnet 通路，不能因域名解析为公网地址就直接拨号。
 
 **方案 C 部署：** 用户指定自有域名，使用 DNS-only 记录或可信私有 DNS 将其解析到 Server 的实际 Tailnet IPv4/IPv6 地址；若用 Cloudflare DNS，不能使用普通橙云代理代替 Tailnet 路径。SDK 可使用经授权的 DNS 解析服务获取地址，但必须校验解析结果与预期节点身份，并通过指定 Tailnet 通道拨号，保留原域名作为 TLS SNI/主机名验证依据，不因连接 IP 而跳过校验。证书使用公开受信任 CA；支持用户提供证书/私钥，以及经用户授权、受控 DNS-01 自动申请与续期（初始 DNS-01 适配可复用已有 Cloudflare 模块）。DNS-01 不要求公网 Web 80/443 可访问；DNS 凭据仅限必要 DNS Zone 权限、独立安全存储。证书更新须验证完整链、主机名、私钥匹配和有效期，失败保留仍有效的旧证书并提示到期风险。C 的证书申请/续期和 DERP 证书管理属于不同服务与权限，不得共用不必要的密钥。自有域名可能通过公共 DNS 或 CT 日志公开；不主动申请官方 `*.ts.net` HTTPS 证书。
 
@@ -1044,11 +1047,13 @@ networks:
 
 Agent Full 系统 TUN 模式需按平台提供 `/dev/net/tun`、路由与必要网络权限；不能照搬 Server 的无 TUN 配置。Agent Lite 提供 Docker 部署时的 Tailscale LocalAPI Unix Socket 挂载（不是 Docker daemon Socket）与原生 systemd/Windows 方案，明确安全限制。所有镜像/安装包均需持久化适用的身份与数据目录。
 
+Server 与 Full 的同节点组合共享容器内网络，保留独立数据卷和低权限接收端。开发镜像仅向 GHCR 显式交付，PR 检查不发布。
+
 #### 11.2.1 A/C 部署操作要求
 
 | 步骤 | A：默认 | C：可选 |
 |---|---|---|
-| 1. Server 入网 | 持久化 tsnet 身份，获取 Tailnet IP | 同 A |
+| 1. Server 入网 | 复用已验证的宿主身份或持久化独立 tsnet 身份，获取 Tailnet IP | 同 A |
 | 2. 私有监听 | HTTP，默认 8080（可改） | TLS Listener，端口可配置；通常 443 |
 | 3. DNS / 证书 | 无需域名、无需证书 | 自有域名解析到 Tailnet IP，提供公共 CA 证书或授权 DNS-01 签发续期 |
 | 4. 注册与访问 | 私有 IP URL + 预期节点 ID + 独立 Token（或可选一次性引导）与身份绑定 | 自有 HTTPS URL + 同一绑定流程，校验证书/域名，可选显式 Tailnet IP |
@@ -1193,7 +1198,7 @@ G01–G08 均是尚未完成的技术验证任务。文档确认产品目标不�
 |---|---|---|
 | Phase 0 技术验证 | 最小观测补丁、Mihomo/Android 原型、Windows 服务/驱动原型、官方控制平面（预留 Headscale 抽象）及 DERP 验证、ADR | G01–G08 有可复现证据或明确解决计划；核心阻塞项先解决 |
 | Phase 1 SDK 与协议 | 公共模型、Adapter 接口、事件、队列、认证、幂等、能力与单 Tailnet 绑定 | 统一 SDK 测试、协议兼容和安全测试通过 |
-| Phase 2 Server + Lite | tsnet 私有 A/C 服务、注册、存储、节点/链路矩阵、历史、基础诊断、Web、CLI | 无官方 HTTPS/MagicDNS 的 A 与自有域名 C 均通过；Server-only 可用；Tunnel 按独立授权验证 |
+| Phase 2 Server + Lite | 宿主与独立 tsnet 私有 A/C 服务、注册、存储、节点/链路矩阵、历史、基础诊断、Web、CLI | 无官方 HTTPS/MagicDNS 的 A 与自有域名 C 均通过；Server-only 可用；Tunnel 按独立授权验证 |
 | Phase 3A Full Linux/Docker | 上游核心补丁、完整 VPN、迁移、包与性能验证 | 系统级联网和深度观测通过 |
 | Phase 3B Mihomo / FlClash | Embedded、代理分层、无 UI 订阅直配、`proxies[].inbounds`（`T81`）、APK 与生命周期 | 在 Android 真机上以普通应用权限完成实测，原 UI 无修改，核心对照测试通过（含 `AT35`） |
 | Phase 3C Windows Full | 完整 GUI/服务/安装器、驱动、无人值守、迁移 | Windows x64 发布门槛通过；与 3A/3B 并行 |
@@ -1220,7 +1225,7 @@ G01–G08 均是尚未完成的技术验证任务。文档确认产品目标不�
 | A03 | Manager 独立授权确认，不从 Server 继承审批权 | 统一后台不等于共享高权限；必要时出现独立确认步骤 |
 | A04 | 自动管理默认新增并保留旧区域；停止、删除、Map 发布等须审批 | 保留回退路径；已批准计划内允许自动执行 |
 | A05 | Windows x64（应用层可未签名 + 独立签名发布清单与 SHA-256、合规上游签名 Wintun）、Android arm64-v8a（独立 Keystore） | 控制分发成本但保持发布可信性；其他架构按实测 |
-| A06 | Server/Manager 默认各自内嵌独立 Tailnet 身份；Manager 严禁暴露公网；验证用 `tailscaled` 由 Runner 在目标 DERP VPS 本机托管 | 实现明确网络身份和权限隔离；验证实际节点密钥到期设置及可见性 |
+| A06 | Server 优先复用经验证的宿主身份并保留独立模式，Manager 始终有独立 Tailnet 身份；Manager 严禁暴露公网；验证用 `tailscaled` 由 Runner 在目标 DERP VPS 本机托管 | 实现明确网络身份和权限隔离；验证实际节点密钥到期设置及可见性 |
 | A07 | 默认 Adaptive，Passive/Survey 独立；事件快推、移动端有上限心跳、缓存/留存及探测预算初值 | Phase 0 冻结验收基线；周期重点链路探测默认关闭 |
 | A08 | A 默认 Tailnet HTTP，C 可选自有域名公共 CA HTTPS（自有证书或受控 DNS-01）；不使用官方 HTTPS Certificates、不强制 MagicDNS、不支持 Observer 私有 CA；DERP HTTP-01/DNS-01/自有证书独立 | 不修改 Android CA；C 公共证书 CT 提示，Manager 无 HTTPS 时本机 CLI；端口、路由和信任组合实测 |
 | A09 | Headscale 兼容（T47）、细粒度用户角色、告警（含公网 Webhook）、中英双语、导出及 IPv6-only 完整覆盖可在 P1 交付 | 保留需求与抽象，集中资源保障 v1.0 官方 Tailscale 闭环 |

@@ -107,7 +107,7 @@ func postCollector(ctx context.Context, policy sdk.DialPolicyConfig, action, tok
 	if err != nil {
 		return errJoin
 	}
-	prefix := "api/v1/collectors"
+	prefix := collectorRoute
 	if full {
 		prefix += "/full"
 	}
@@ -176,6 +176,9 @@ func joinLite(parent context.Context, root string, args []string) (err error) {
 }
 
 func joinWriter(parent context.Context, root string, args []string, full bool) (err error) {
+	if !publicClientRoot(root) {
+		return errProfile
+	}
 	target, err := parseJoin(args)
 	if err != nil {
 		if full {
@@ -199,6 +202,9 @@ func joinWriter(parent context.Context, root string, args []string, full bool) (
 			err = errors.Join(err, errProfile)
 		}
 	}()
+	if err := originalReceiver(parent, root); err != nil {
+		return err
+	}
 	exists, err := writerDirectory(root)
 	if err != nil {
 		return err
@@ -336,6 +342,9 @@ func runWriter(ctx context.Context, root string, lc *local.Client, c liteCredent
 			err = errors.Join(err, errProfile)
 		}
 	}()
+	if err := originalReceiver(ctx, root); err != nil {
+		return err
+	}
 	policy, err := collectorPolicy(lc, c)
 	if err != nil {
 		return err

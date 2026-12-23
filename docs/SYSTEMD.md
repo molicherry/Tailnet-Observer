@@ -1,8 +1,17 @@
 # Observer Server 首次安装与恢复
 
-Phase 2 私有试用包，依据 PRD D06、D08、D09、T3、T17、T30、T40、T54、T73、AT01、AT14、AT24、ADR-0010 与 ADR-0013。
+私有试用包，依据 PRD D02、D06、D08、D09、T3、T17、T18、T22、T30、T40、T54、T73、AT01、AT14、AT24、ADR-0010、ADR-0013 及 [ADR-0071](adr/0071-server-full-install.md)。
 Linux 以独立账号运行单个 Server，Windows Lite 绑定当前用户和现有客户端。配对与客户端操作见
 [常驻运行指南](PRIVATE-RUNTIME.md)。本包尚未签名，单元校验和文件摘要都不能证明发布者身份。
+
+| 主机现状 | 默认安装结果 | Tailscale 登录 |
+| --- | --- | --- |
+| 原生 Linux x86_64，支持 TUN 和 systemd，无原版和旧状态 | Server 和 Linux Full 一起准备 | 在本机启动 Full 并登录一次，Server 复用同一节点和地址 |
+| 系统 Tailscale 或 Full 正在运行，网卡和套接字可用 | 安装 Server，保留系统客户端 | 复用健康的宿主节点，配对时再核验 |
+| 发现旧状态、冲突或未启动的系统客户端 | 停止合装，保留现场 | 先核实宿主。替换原版须走单独的迁移与回退流程 |
+| ARM64 或显式选择 `--server-only` | 仅准备 Server | 可复用宿主。没有宿主客户端时可单独入网 |
+
+同机共用的是一个 VPN 节点。Observer 的设备配对、面板账号、采集授权彼此独立。需要采集接收端自己的流量时，登录后在私网设置中开启[本机采集](PRIVATE-RUNTIME.md#接收端本机采集)。无需再启动一个向自身上报的采集器服务。已有 Server 请直接看下方的面板加装步骤。
 
 ## 构建和传输
 
@@ -16,19 +25,19 @@ Windows amd64。Linux ARM64 需在构建和校验命令上均追加 `-LinuxArch 
 ```
 
 构建时按 `web/package-lock.json` 重新安装前端依赖并测试、类型检查和打包。
-首次构建需要 npm 仓库或完整缓存。按 ADR-0012，只有 Linux 程序包含面板与前端许可，
+首次构建需要 npm 仓库或完整缓存。amd64 还会从固定上游版本和补丁构建 [Linux Full](../deploy/full/README.md)，运行包内校验后把完整 ZIP 放入外层套件。按 ADR-0012，只有 Linux Server 包含面板与前端许可，
 使用 `ts_omit_logtail,observer_web` 标签。服务器不需要 Node.js 或独立静态文件服务。
-构建输出位于 `build/private-runtime/` 和 `build/observer-private-runtime.zip`。
+amd64 暂存于 `build/private-runtime/`，ARM64 使用独立的 `build/private-runtime-arm64/`。当前构建输出为 `build/observer-private-runtime.zip`，构建另一架构前请先单独保留 ZIP 和摘要。
 打包程序在 Windows 和 Linux 上均将归档内的 `observer-server` 标记为普通文件 0755，
 其余文件为 0644。解压后的权限还会受 `umask` 限制。校验脚本只读比对归档成员、
 权限、摘要、Go 构建信息和受限服务指令。私钥、机器凭据、
-状态目录、数据库和 Talus 配置均不应进入构建目录。每次构建只包含一个 Linux 架构。
+状态目录、数据库和 Talus 配置均不应进入构建目录。每次构建只包含一个 Linux 架构。归档中的 [SERVER-MODES.md](SERVER-MODES.md) 说明两种身份的准备、切换与回退。
 
 ## Linux 首装
 
 适用于启用 systemd 的 Linux，使用 GNU coreutils、`getent`、`useradd`、
 `nologin`、`runuser` 和 `unzip`。主机需能连接 Tailscale 控制面。只需按 Tailnet
-访问策略允许预期采集端访问专用节点的 TCP 8080。无需更改公网入站规则、
+访问策略允许预期采集端访问所选节点的 TCP 8080。无需更改公网入站规则、
 主机现有 Tailscale 服务、TUN、DNS 或 Docker 配置。
 
 1. 使用可信管理通道将 ZIP 放入仅 root 可读写的临时工作目录，另从可信构建端取得完整 SHA-256。
@@ -48,9 +57,11 @@ sha256sum --strict -c SHA256SUMS
 sh ./install-server.sh --check
 ```
 
-每步都必须成功。仅验证三个 Linux 安装文件及 ELF 架构标识可用 `--verify`。
+每步都必须成功。仅验证 Server 安装文件、适用的 Full 配套文件及 ELF 架构标识可用 `--verify`。
 `--check` 还检查本机 CPU、服务管理器、父目录权限、重名账号、单元和状态目录，
-不创建文件或账号。遇到已有安装或部分安装时，先按下文核对，切勿清空现有目录重试。
+合装时在 `/opt` 的临时私有目录解压并检查 Full，正常退出即清理，不安装或启动服务。安装前需有可用的 `/dev/net/tun`，并满足 [Full 系统安装条件](../deploy/full/README.md)。遇到已有安装或部分安装时，先按下文核对，切勿清空现有目录重试。
+
+如果只需要接收端，在下面两步分别使用 `sh ./install-server.sh --check --server-only` 和 `sh ./install-server.sh --install --server-only`。该选项只决定安装哪些组件。初始化时仍可明确选择宿主或独立身份。
 
 3. 确认要在此主机建立专用服务后，再以 root 执行以下命令。
 
@@ -65,14 +76,43 @@ systemd-analyze verify /etc/systemd/system/observer-server.service
 再让 systemd 重读配置。安装不会入网、启用或启动服务。安装失败可能留下部分资源，
 需核实归属和各文件摘要，不能直接覆盖。
 
+默认合装会先准备 `/opt/observer-full`、`observer-tailscaled.service` 和 `observer-agent-full.service`。核心状态归 root，采集器使用独立的 `observer-full`，接收端无权读取两者的凭据。若后半段失败，保留已准备的 Full，核实后再处理 Server。
+
+## 已有 Server 从面板加装
+
+仅适用于标准路径的原生 Linux x86_64 私网部署。已运行原版时可以直接复用，面板不会自动替换原版。Docker 和公网 Origin 没有宿主安装权限。
+
+1. 在已配对的设备上以管理员打开私网面板的 **设置 → 本机 Observer Full**。没有本机授权时，点 **在本机安装 Full** 可查看和下载授权命令。旧版没有这个界面时，先按升级步骤备份并更新 Server 与标准单元。
+2. 由主机管理员核对同一构建的套件与完整摘要，在上文解压的 root 私有目录内授权一次。命令会比对已装程序、运行中进程和服务单元，拒绝在现有 VPN 或残留状态上全新安装。
+
+```sh
+sh ./install-server.sh --allow-web-full
+```
+
+3. 回到面板点 **重新检查 → 在本机安装 Full**，核对目标后用当前面板管理员密码确认。浏览器不接收主机密码、包地址或脚本。面板只请求安装本机已授权的固定内容。收到受理回执后等待“已检测到 Full”，如果断开请重新查询，勿重复提交。
+4. 本机授权保存在 `/run/observer-full-install`，本次启动期间只能领取一次。受理前可用 `systemctl stop observer-full-install.socket` 撤销。已受理后停止套接字不会撤回安装。若提示核查，请在本机检查 `claimed`、`done`、`failed` 目录与 systemd 日志，保留已写入的文件。重启不重新开放授权。
+5. 此时 Server 仍使用原身份。按下一节仅启动新 Full 并登录，然后按[模式切换](SERVER-MODES.md)准备宿主配对、显式切换、重启 Server 并复核访问。切换前同时运行独立接收端和 Full 时会有两个节点。切换后面板地址、采集端目标和读取凭据随身份改变，旧历史与授权保留在原模式。
+
 ## 首次配对与运行
+
+仅对刚安装且未登录的 Full，在有独立控制台的维护窗口执行下列命令。启动 VPN 可能改变本机网络。在官方页面批准一次，确认 VPN 在线、设备和业务可达后，继续配对。已有运行中的系统客户端可跳过这一步。
+
+```sh
+systemctl start observer-tailscaled.service
+tailnet-observer login
+tailnet-observer status
+```
+
+如需在重启后保持 VPN，验证正常后单独执行 `systemctl enable observer-tailscaled.service`。启动 Server 不会替你启动 VPN。未登录、不可用或验证不通过时，先解决宿主问题，避免意外添加第二台设备。
+
+先核对[接收端身份与模式切换](SERVER-MODES.md)。全新安装优先复用健康的宿主 Tailscale，已有配置沿用原身份。下文的手动示例显式选择宿主模式。仅需独立接收端时把 `--mode host` 换成 `--mode standalone`。服务账号无需管理宿主 VPN 的权限。
 
 配对必须使用可信、无录制的交互终端。方案 A 可按[常驻运行指南](PRIVATE-RUNTIME.md)
 在 Windows 执行 `start-lite-auto.ps1`，由 Talus 专用适配器以服务账号自动初始化。
 使用自动配对时跳过下方命令。仅在手工首次配对时才切换到专用账号执行以下命令。
 
 ```sh
-runuser -u observer-server -- /usr/local/bin/observer-server server-init /var/lib/observer-server
+runuser -u observer-server -- /usr/local/bin/observer-server server-init /var/lib/observer-server --mode host
 ```
 
 若需要方案 C，**申请证书前请注意自有域名和 SAN 可能永久留在证书透明度（CT）公共日志中**。
@@ -80,8 +120,8 @@ runuser -u observer-server -- /usr/local/bin/observer-server server-init /var/li
 不要用临时测试节点的状态或凭据。令牌、登录链接、配对消息和原始状态不得写入日志、
 shell 历史或工单。
 
-在两端配对成功后启动服务，再检查实际读写。服务启动时校验已入网的独立身份，
-只在专用 tsnet 内监听，退出时保留状态。
+在两端配对成功后启动服务，再检查实际读写。每次启动校验已选身份。
+宿主模式只在指定的 Tailscale 网卡及地址上监听，独立模式只在专用 tsnet 内监听。退出时保留状态。
 
 ```sh
 systemctl start observer-server.service
@@ -96,6 +136,8 @@ systemctl show observer-server.service -p User -p Group -p MainPID -p NRestarts 
 和 `systemctl start observer-server.service`。
 
 ## 更新、停止和恢复
+
+按 [ADR-0072](adr/0072-local-collection-and-rebind.md)，更换接收身份时先核验备份与恢复通路。确认新模式成功启动后再按[客户端重绑和回退](SERVER-MODES.md#4-保持原客户端目录并更换接收端)更换客户端选择。将各客户端的完整目录及权限纳入备份，包含 `receiver-bindings/`。原身份的账户、授权、队列与历史不随新目标启用。只更新同一模式的程序不必更换绑定。
 
 - 按 [ADR-0016](adr/0016-private-collectors.md)，已有固定目标的常驻服务升级时自动创建
   `collectors.sqlite` 版本 3，保存新增采集器的授权绑定、凭据摘要、决定和撤销时刻，

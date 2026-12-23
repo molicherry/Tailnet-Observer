@@ -2,6 +2,8 @@
 // digest of that file. Check its content while measuring the actual payload.
 import { strict as assert } from 'node:assert'
 
+export const developmentNamespace = 'ghcr.io/molicherry/tailnet-observer'
+
 export const roles = {
   'observer-server': { target: 'server', user: '10002:10002', entry: 'observer-server', args: ['serve', '/var/lib/observer-server'] },
   'observer-agent-lite': { target: 'lite', user: '10003:10003', entry: 'observer-agent-lite', args: ['lite-run', '/var/lib/observer-lite'] },

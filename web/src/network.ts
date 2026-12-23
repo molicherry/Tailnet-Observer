@@ -1,14 +1,19 @@
 import type { Activity, Direction, PathKind, Source } from './model'
 import { modeName } from './model.ts'
+import { ui } from './locale.ts'
 import { confirmedQuality, type Quality } from './quality.ts'
 
 interface Presence { online?: boolean; key_expired?: boolean; key_expiry?: string }
+export type Purpose = 'business' | 'monitoring' | 'mixed'
+export type Usage = { purpose: Purpose; directions: number; measured: number; traffic?: Quality['traffic'] }
+export type Payload = { start: string; end: string; last: string; bytes: string; requests: number }
 interface Reading {
   presence?: Presence
   quality?: Quality
   target: string
   machine_name?: string
   observer_server?: boolean
+  traffic_purpose?: Purpose
   activity: Activity
   path: PathKind
   confidence: Direction['confidence']
@@ -16,9 +21,10 @@ interface Reading {
   path_until?: string
 }
 export interface NetworkSnapshot {
+  receiver_mode?: 'host' | 'standalone'
   server_time: string
   managed: boolean
-  sources: (Source & { links: Reading[]; presence?: Presence; events?: { items: import('./activity').Evidence[]; limited: boolean } })[]
+  sources: (Source & { links: Reading[]; presence?: Presence; usage?: Usage[]; reports?: Payload; events?: { items: import('./activity').Evidence[]; limited: boolean } })[]
 }
 export interface Vertex {
   connection: 'online' | 'offline' | 'unknown' | 'conflict'
@@ -28,7 +34,13 @@ export interface Vertex {
   name: string
   collectors: Source[]
   monitor: boolean
+  hostReceiver?: boolean
   duplicate: boolean
+}
+export function vertexRole(node: Vertex) {
+  if (node.hostReceiver) return ui('宿主机兼接收端')
+  if (node.collectors.length) return node.collectors.length + ui(' 个采集器')
+  return node.monitor ? ui('监控服务') : ui('仅对端')
 }
 export interface Report extends Direction {
   quality?: Quality
@@ -36,6 +48,7 @@ export interface Report extends Direction {
   fresh: boolean
 }
 export interface Edge {
+  purpose: Purpose
   id: string
   from: Vertex
   to: Vertex
@@ -107,14 +120,21 @@ export function projectNetwork(data: NetworkSnapshot, now: number): Network {
     if (live) fresh++
     const from = vertex(source.node_id, source.machine_name, live ? 3 : 1, live ? source.presence : undefined)
     from.collectors.push(source)
+    if (source.local && data.receiver_mode === 'host') {
+      from.monitor = true
+      from.hostReceiver = true
+    }
     if (!source.registered) continue
     for (const l of source.links) {
       const to = vertex(l.target, l.machine_name, live ? 2 : 0, live ? l.presence : undefined)
-      if (l.observer_server) to.monitor = true
+      if (l.observer_server) {
+        to.monitor = true
+        if (data.receiver_mode === 'host') to.hostReceiver = true
+      }
       const id = from.id + '/' + to.id
       let edge = edges.get(id)
       if (!edge) {
-        edge = { id, from, to, reports: [], active: false, different: false, path: 'unknown' }
+        edge = { id, from, to, reports: [], active: false, different: false, path: 'unknown', purpose: l.traffic_purpose ?? 'business' }
         edges.set(id, edge)
       }
       const activity = live ? l.activity : 'unknown'
@@ -140,9 +160,11 @@ export function projectNetwork(data: NetworkSnapshot, now: number): Network {
     names.set(name, v)
   }
   for (const e of edges.values()) {
+    if (e.from.hostReceiver || e.to.hostReceiver) e.purpose = 'mixed'
+    else if (e.from.monitor || e.to.monitor) e.purpose = 'monitoring'
     if (e.different) e.path = 'unknown'
   }
-  const sorted = [...edges.values()].sort((a, b) => Number(a.to.monitor) - Number(b.to.monitor) ||
+  const sorted = [...edges.values()].sort((a, b) => Number(a.purpose !== 'business') - Number(b.purpose !== 'business') ||
     Number(b.active) - Number(a.active) || byName(a.from, b.from) || byName(a.to, b.to))
   return { nodes: [...nodes.values()].sort(byName), edges: sorted, fresh }
 }
@@ -150,7 +172,7 @@ export function projectNetwork(data: NetworkSnapshot, now: number): Network {
 export function filterNetwork(network: Network, query: string, scope: Filter, monitor: boolean) {
   const text = query.trim().toLowerCase()
   const matches = (v: Vertex) => v.name.toLowerCase().includes(text) || v.id.toLowerCase().includes(text)
-  const edges = network.edges.filter(e => (monitor || !e.to.monitor) &&
+  const edges = network.edges.filter(e => (monitor || e.purpose === 'business') &&
     (scope === 'all' || e.reports.some(report => report.activity === scope)) &&
     (!text || matches(e.from) || matches(e.to)))
   const visible = new Set<Vertex>()

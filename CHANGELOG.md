@@ -9,7 +9,17 @@ Format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Linux receiver
+
+- Added [local collection](docs/PRIVATE-RUNTIME.md#接收端本机采集) under a separate administrator grant, checked the Linux listener and daemon identity, and separated business, monitoring and mixed usage. Collector rebinds verify registration before switching and retain the old profile and queue for rollback.
+
+- [Prepare Server and Full together](docs/SYSTEMD.md) on new native x86_64 hosts. Support an explicit Server-only installation and a one-use, locally authorized Full installation from private settings. An offline Full installation keeps host mode selected during initial setup.
+
+- Prefer the verified host node on a fresh native installation, keep standalone tsnet for isolated deployments and support [switching between paired profiles](docs/SERVER-MODES.md) on restart. Startup checks protect the previous selection. The private dashboard identifies the active mode and labels mixed host traffic.
+
 ### CI and release checks
+
+- Added a combined Full and Server Compose project and a [manual GHCR development workflow](.github/workflows/ghcr.yml). Only its publication job can push commit tags for the four verified indexes.
 
 - Grouped the release draft by use case. Signed inventories drive platform links and optional downloads. An unarchived Beta has no download draft.
 - Added a [Linux multi-platform image workflow](deploy/docker/README.md) for Server, Lite and the two Full components. CI checks amd64 and arm64 locally on the runner without publishing images. DERP Manager remains a GA requirement.

@@ -19,7 +19,7 @@ const report = computed(() => ({ healthy: ui('近期有上报'), unavailable: ui
   <template v-if="node && c">
     <section class="panel identity">
       <span class="icon-tile large"><Laptop v-if="!link"/><Server v-else-if="link.observer_server"/><Monitor v-else/></span>
-      <div><h2>{{ node.name }}</h2><p>{{ link ? link.observer_server ? ui('监控对端 · 已绑定的 Observer Server') : node.source ? 'Observer ' + modeName(node.source) + ' · ' + sourceState(node.source, view.now) : ui('可见对端 · 仅有单侧观测') : ui('已接入 · Observer ') + view.mode + ' · ' + probeLabel(view.c) }}</p></div>
+      <div><h2>{{ node.name }}</h2><p>{{ link ? link.host_receiver ? ui('宿主机兼接收端') : link.observer_server ? ui('监控对端 · 已绑定的 Observer Server') : node.source ? 'Observer ' + modeName(node.source) + ' · ' + sourceState(node.source, view.now) : ui('可见对端 · 仅有单侧观测') : ui('已接入 · Observer ') + view.mode + ' · ' + probeLabel(view.c) }}</p></div>
       <NodeStatus :node="node"/>
       <span :class="['badge', view.fresh ? 'green' : 'gray']"><Radio/>{{ ui('快照') }}{{ view.freshness }}</span>
     </section>
@@ -57,7 +57,7 @@ const report = computed(() => ({ healthy: ui('近期有上报'), unavailable: ui
       </section>
     </div>
     <section v-if="link" class="panel evidence">
-      <div class="panel-head"><h2>{{ ui('方向与路径') }}</h2><span class="caption">{{ link.observer_server ? ui('监控链路') : ui('业务链路') }}</span></div>
+      <div class="panel-head"><h2>{{ ui('方向与路径') }}</h2><span class="caption">{{ link.traffic_purpose === 'mixed' ? ui('混合链路') : link.host_receiver ? ui('宿主机链路') : link.observer_server ? ui('监控链路') : ui('业务链路') }}</span></div>
       <div class="directions">
         <div><span>{{ view.collectorName }}</span><ArrowRight/><span>{{ node.name }}</span>
           <span class="state"><i :class="link.activity"></i>{{ activities[link.activity] }}</span><PathBadge :link="link" :fresh="view.fresh"/></div>

@@ -50,7 +50,11 @@ func WebScope(cfg PrivateConfig) string {
 func NewPrivateDashboard(db *storage.Store, cfg PrivateConfig, accounts *storage.WebAuth, assets fs.FS) (http.Handler, error) {
 	if accounts != nil {
 		cfg.reportSeconds = accounts.ReportSeconds
+		cfg.reports = &reportMeter{}
 		cfg.periods = &samplePeriods{}
+		if cfg.HostCollector != nil {
+			cfg.periods = &cfg.HostCollector.periods
+		}
 	}
 	machine, err := NewPrivateHandler(db, cfg)
 	if err != nil {
@@ -135,7 +139,9 @@ func (a *dashboardAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch r.Method + " " + r.URL.Path {
-	case "GET " + webPrefix + "settings", "POST " + webPrefix + "settings", "POST " + webPrefix + "accounts":
+	case "GET " + webPrefix + "settings", "POST " + webPrefix + "settings", "POST " + webPrefix + "accounts",
+		"GET " + webPrefix + "local-full", "POST " + webPrefix + "local-full",
+		"GET " + webPrefix + "host-collector", "POST " + webPrefix + "host-collector":
 		a.settings(w, r, now)
 	case "GET " + webPrefix + "session":
 		a.session(w, r, now)

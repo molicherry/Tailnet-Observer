@@ -54,9 +54,10 @@ func TestPrivateSettingsAndAccountRoles(t *testing.T) {
 	f.request(t, admin, accounts, change, 204)
 	result := f.request(t, admin, route, nil, 200)
 	var view settingsView
-	if json.Unmarshal(result.Body.Bytes(), &view) != nil || len(view.Readers) != 1 || view.Readers[0] != "staff" || view.Seconds != 30 || view.Sessions != 1 || strings.Contains(result.Body.String(), secret) {
+	if json.Unmarshal(result.Body.Bytes(), &view) != nil || view.ReceiverMode != "standalone" || len(view.Readers) != 1 || view.Readers[0] != "staff" || view.Seconds != 30 || view.Sessions != 1 || strings.Contains(result.Body.String(), secret) {
 		t.Fatal("unexpected settings")
 	}
+	f.request(t, admin, route, []byte(`{"previous_seconds":30,"report_seconds":10,"receiver_mode":"host"}`), 400)
 	reader := signInAs(t, f, "staff", secret, false)
 	if reader.session.ReadOnly || !reader.session.Viewer || admin.session.Viewer {
 		t.Fatal("wrong role")

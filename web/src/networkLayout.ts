@@ -15,7 +15,7 @@ export function layout(nodes: Vertex[], edges: Edge[], narrow = false, preview =
   const points = new Map<Vertex, Point>()
   const degree = new Map<Vertex, number>()
   for (const e of edges) {
-    if (!e.active || e.to.monitor) continue
+    if (!e.active || e.to.monitor || e.from.monitor) continue
     degree.set(e.from, (degree.get(e.from) ?? 0) + 1)
     degree.set(e.to, (degree.get(e.to) ?? 0) + 1)
   }

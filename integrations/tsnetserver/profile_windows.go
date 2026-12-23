@@ -78,6 +78,32 @@ func protectWriter(data []byte, root string, seal bool) ([]byte, error) {
 	return dpapi(data, root, "collector-writer", seal)
 }
 
+func protectReceiver(data []byte, root string, seal bool) ([]byte, error) {
+	return dpapi(data, root, "receiver-selection-v1", seal)
+}
+func replaceReceiver(src, dst string) error {
+	from, e1 := windows.UTF16PtrFromString(src)
+	to, e2 := windows.UTF16PtrFromString(dst)
+	if e1 != nil || e2 != nil {
+		return errProfile
+	}
+	return windows.MoveFileEx(from, to, windows.MOVEFILE_REPLACE_EXISTING|windows.MOVEFILE_WRITE_THROUGH)
+}
+func syncReceiverDir(string) error { return nil } // write-through renames above
+
+func loadPairedReceiver(ctx context.Context, dir string) (receiverProfile, error) {
+	w, err := loadCredential(ctx, dir, "writer")
+	if err != nil {
+		return receiverProfile{}, err
+	}
+	r, err := loadCredential(ctx, dir, "reader")
+	if err != nil || w.Namespace != r.Namespace || w.AgentID != r.AgentID || w.ServerIP != r.ServerIP ||
+		w.LocalIP != r.LocalIP || w.Token == r.Token {
+		return receiverProfile{}, errProfile
+	}
+	return receiverProfile{writer: w, reader: r}, nil
+}
+
 func checkWriterFile(path string) error {
 	if !privatePath(path, false) {
 		return errProfile

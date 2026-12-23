@@ -12,20 +12,48 @@ import (
 	"time"
 )
 
-var members = [...]string{
+var members = []string{
 	"observer-server", "observer-lite.exe", "observer-server.service", "observer-agent-lite.service",
-	"install-server.sh", "start-lite-auto.ps1", "register-lite-task.ps1", "SYSTEMD.md", "PRIVATE-RUNTIME.md", "TUNNEL.md", "SHA256SUMS",
+	"install-server.sh", "start-lite-auto.ps1", "register-lite-task.ps1", "SYSTEMD.md", "SERVER-MODES.md", "PRIVATE-RUNTIME.md", "TUNNEL.md",
+}
+
+func inventory(arch string) ([]string, error) {
+	files := append([]string(nil), members...)
+	switch arch {
+	case "amd64":
+		files = append(files, "observer-full-linux-amd64.zip", "install-local-full.sh",
+			"observer-full-install.socket", "observer-full-install@.service")
+	case "arm64":
+	default:
+		return nil, errors.New("unknown architecture")
+	}
+	return append(files, "SHA256SUMS"), nil
 }
 
 func main() {
-	if err := pack("build"); err != nil {
+	if len(os.Args) != 2 {
+		fmt.Fprintln(os.Stderr, "usage: packruntime amd64|arm64")
+		os.Exit(2)
+	}
+	if err := pack("build", os.Args[1]); err != nil {
 		fmt.Fprintln(os.Stderr, "pack private kit:", err)
 		os.Exit(1)
 	}
 }
 
-func pack(build string) (err error) {
-	dir := filepath.Join(build, "private-runtime")
+func staging(build, arch string) string {
+	if arch == "arm64" {
+		return filepath.Join(build, "private-runtime-arm64")
+	}
+	return filepath.Join(build, "private-runtime")
+}
+
+func pack(build, arch string) (err error) {
+	files, err := inventory(arch)
+	if err != nil {
+		return err
+	}
+	dir := staging(build, arch)
 	for _, path := range []string{build, dir} {
 		info, err := os.Lstat(path)
 		if err != nil || !info.IsDir() {
@@ -43,7 +71,7 @@ func pack(build string) (err error) {
 	}()
 	z := zip.NewWriter(f)
 	// Never enumerate the build directory. Only these release files may leave it.
-	for _, name := range members {
+	for _, name := range files {
 		if e := addFile(z, dir, name); e != nil {
 			err = fmt.Errorf("package %s: %w", name, e)
 			break
@@ -70,6 +98,9 @@ func addFile(z *zip.Writer, dir, name string) (err error) {
 		return errors.New("file changed before packaging")
 	}
 	h := zip.FileHeader{Name: name, Method: zip.Deflate, Modified: time.Date(1980, 1, 1, 0, 0, 0, 0, time.UTC)}
+	if filepath.Ext(name) == ".zip" {
+		h.Method = zip.Store
+	}
 	h.SetMode(0644)
 	if name == "observer-server" {
 		h.SetMode(0755)

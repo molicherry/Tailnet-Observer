@@ -127,6 +127,7 @@ export interface HistoryReport {
   source: string
   target: string
   observer_server: boolean
+  traffic_purpose?: 'business' | 'monitoring' | 'mixed'
   start: string
   end: string
   samples: number
@@ -206,6 +207,7 @@ export function validReport(r: HistoryReport, source: string, link: Link, width 
   } else if (r.traffic !== undefined) return false
   if (r.aggregated && start === undefined || start !== undefined && (!Number.isSafeInteger(start) || lower !== BigInt(start) * nanosPerMs)) return false
   if (r.source !== source || r.target !== link.target || r.observer_server !== link.observer_server ||
+      r.traffic_purpose !== link.traffic_purpose ||
       !validBucket(r.totals_ms, width) ||
       !Array.isArray(r.hours_ms) || r.hours_ms.length !== hours || !r.hours_ms.every(d => validBucket(d, hour)) ||
       !Array.isArray(r.minutes_ms) || !(r.minutes_ms.length === 60 || r.aggregated && !r.minutes_ms.length) ||

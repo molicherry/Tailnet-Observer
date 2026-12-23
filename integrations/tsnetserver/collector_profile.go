@@ -136,6 +136,10 @@ func writerDirectory(root string) (exists bool, err error) {
 	}
 	other := false
 	for _, entry := range entries {
+		if entry.Name() == receiverDir && entry.IsDir() && checkLiteDir(filepath.Join(root, receiverDir), false) == nil {
+			other = true
+			continue
+		}
 		if !entry.Type().IsRegular() {
 			return false, errProfile
 		}

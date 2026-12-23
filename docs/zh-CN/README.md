@@ -2,6 +2,12 @@
 
 # Tailnet Observer（简体中文简介）
 
+全新的 Linux x86_64 systemd 主机使用[私有安装包](../SYSTEMD.md)时默认一起安装 Server 和 Full。通过 Full 登录一次 Tailscale，Server 以宿主模式配对后复用同一节点和地址。已有运行中的系统客户端会保留。已装 Server 的管理员可在主机上授权一次，再从私网面板的 **设置 → 本机 Observer Full → 在本机安装 Full** 加装。启动 VPN 和切换已有接收端需单独操作。
+
+原生 Linux 新装[接收端](../SERVER-MODES.md)优先复用已验证的宿主 Tailscale。需要独立节点时用 `server-init DIR --mode standalone`。升级保留当前身份。另一种模式配对后，可用 `server-mode DIR switch host` 或 `server-mode DIR switch standalone` 申请切换并重启接收端。两种模式各自保留账号、采集授权和历史。
+
+宿主模式下，管理员可打开 **设置 → 接收端本机采集**。原版系统客户端选 Lite，增强核心可选 Full。网络概览按[流量用途](../PRIVATE-RUNTIME.md#用途统计)分别展示业务、监控专用与混合链路。[更换接收端](../SERVER-MODES.md#4-保持原客户端目录并更换接收端)时先验证新授权，保留原队列以便切回。
+
 [私网网络概览](../PRIVATE-RUNTIME.md#网络概览与设置)汇总所有已授权采集器的观测，每个可见节点和活跃方向各计一次。可从「单机概览」选择来源继续查看历史和诊断。进入全网拓扑后点节点筛选相关链路并弹出连接卡片，点「查看详情」再跳转。管理员可管理只读用户和兼容的上报周期。刷新、语言和主题按浏览器设置。探测丢包率统计有效请求中的超时，没有样本时不作推断。
 
 每个平台新装和迁移后使用同一套 Observer 客户端。参见 [Windows 桌面](../../desktop/README.md#新装与迁移后的客户端)与 [Linux 桌面和命令行](../../deploy/full/README.md#打开客户端)。在 Windows 上，从托盘打开可搜索的设备列表和本机 VPN 设置。托盘可用时，关闭窗口会继续采集。退出桌面客户端会停止本轮采集，保留 VPN 服务。新设备需登录官方账号，兼容的本机迁移经明确核验后可保留原身份和设置。本轮改动仍需独立发布验证。
@@ -44,7 +50,7 @@ Tailnet Observer 是一个面向公众发布的开源、自托管、Tailnet 原�
 | 在手机上沿用 FlClash 界面 | FlClash Observer | Android arm64-v8a APK |
 | 部署全网监控面板 | Observer Server | 选一台 Linux 主机作为接收端，已内置 Web 界面 |
 
-**Docker** · [容器构建流程](../../deploy/docker/README.md)为每个镜像提供同一标签下的 Linux amd64 和 arm64 两个平台。Full 的核心和采集器分开运行。安装前请核对[部署要求](../DEPLOYMENT.md)和签名清单。CI 不发布镜像或安装包。
+**Docker** · [默认 Compose 组合](../../deploy/docker/README.md)让 Server 和 Full 共用一个隔离节点。仍可单独部署 Server、Lite 或独立的 Full 采集器。通过主干 CI 的当前提交可手动运行 [GHCR 工作流](../../.github/workflows/ghcr.yml)，交付四个覆盖 Linux amd64 和 arm64 的开发镜像索引。常规 CI 与版本预检保持只读。生产使用前请核对[部署要求](../DEPLOYMENT.md)和签名清单。
 
 <details>
 <summary>保留现有 VPN、使用其他工具或验证下载文件</summary>

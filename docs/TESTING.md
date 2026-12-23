@@ -3,6 +3,43 @@
 [CI 验收与发布预检](CI.md)列出自动检查、覆盖率摘要、主干验收回执和两条版本流程。
 AT01–AT35 的矩阵校验只验证编号、完整性和优先级。真实环境、长测、签名与分发证据仍按本文件逐项核对。
 
+## 同机采集、重新绑定和镜像交付
+
+按 [ADR-0072](adr/0072-local-collection-and-rebind.md) 验证 D04、D06、T11、T35、T40、T65、T68、T73、T75、T76 与 AT01、AT13、AT24。
+
+- 根模块运行 `go test -race ./...`。核对本机采集在未授权、重复启用、身份漂移、并发撤销和存储出错时的结果。验证拒绝网络自注册、模式不符与旧凭据。检查业务、监控专用和混合方向，缺失区间、计数溢出、成功重传与计数过期。
+- 面板浏览器的 `TestBrowserHostCollector` 覆盖管理员、撤销、用途统计和缺失计数。另核对切换接收端的申请、应用和回退命令按步骤分开显示与下载。使用合成状态，不向现网发起上报。
+- Linux 以专用普通用户运行下节两套竞态检查。Windows 在 `integrations/tsnetserver` 中分别使用 `ts_omit_logtail`、`ts_omit_logtail,observer_windows_full` 构建并执行 `TestReceiver` 前缀用例，另在 Full 检查 `TestDesktopReceiverRegistrationBarrier`。验证新凭据、独立队列、原读取端、运行锁、申请待批、注册失败、选择记录损坏、切回和跨网络拒绝。真实接收端切换需另行记录原目标历史、新目标连续首报与旧目标恢复后的队列去向。
+- 执行 `node --test scripts/ci/*.test.mjs`，检查拒绝不匹配的仓库、分支、回执、摘要、同名标签和不安全的 Compose 权限，并模拟部分上传后重试。按 [Docker 指南](../deploy/docker/README.md)区分本机程序和配置校验、CI 内 OCI 构建、GHCR 推送回读及实际入网验收。
+
+## 原生 Server 与 Full 合装
+
+按 [ADR-0071](adr/0071-server-full-install.md) 验证 D02、D06、T18、T22、T40、T42、T73、AT01、AT12、AT24。
+
+- 分别构建并校验 [amd64 和 ARM64 私有套件](SYSTEMD.md)，确认只有 amd64 携带固定版本的内层 Full 包。验证缺少 Full 时拒绝打包、归档成员与模式、摘要和架构，检查脚本语法。
+- 运行 `internal/server` 的私网授权和公网拒绝用例。浏览器 `TestBrowserLocalFull` 使用真实账号存储和模拟安装器，覆盖无本机授权、手工复制与下载、取消、提交、轮询、双语和窄屏。不得把模拟回执当作系统安装结果。
+- 仅在一次性、无网卡、无业务盘的 systemd 客机中运行[离线验收脚本](../test/phase3a/server-full-guest.sh)。每个场景从空白系统启动。要求仅回环、TUN、GNU coreutils、setpriv、Python 3、systemd、dbus 和解压工具。测试镜像在 `/run/observer-disposable-lab` 写入 root 所有的 `offline-v1` 标识，放入 root 私有的 `/bundle` 解压目录。在构建面板后，从 `integrations/tsnetserver` 模块用 Linux amd64、CGO 禁用、`go test -c -tags=integration,ts_omit_logtail,observer_web,observer_setup_lab` 生成客机专用的 `/setup.test`。严禁在现网运行此脚本或为现网创建标识。
+- `joint` 验证默认合装、历史冲突、未启用状态及单独启动 Full 到等待登录。`host` 核对已有 Full 的进程不被替换。`web` 从仅装 Server 开始，验证一次性授权、错误编号、并发只领取一次和重复安装拒绝。`revoked` 验证受理前撤销。`conflict` 和 `tamper` 分别在授权后新增旧状态和破坏暂存包，均须拒绝写入 Full。测试进程在保留接收端单元权限约束的独立测试单元中运行。不访问生产身份或真实登录页面。
+- 实网另行核验同一账号与设备、宿主地址、读取端配对和上报。独立实例切换前后各自核对授权与历史，不能用断网结果代替。
+
+## Linux 接收端复用与切换
+
+按 [PRD](../PRD.md) D06、T35、T39、T40、T54、T73、T75、AT01、AT13、AT24、A06 和 [ADR-0070](adr/0070-host-server.md) 验证[两种接收端模式](SERVER-MODES.md)。常规检查不接入真实 Tailnet。先构建 Web 资源，再在 `integrations/tsnetserver` 模块以专用非 root 身份运行以下命令。Linux 才执行文件权限、网卡适配器、配对和运行目录切换用例。
+
+```sh
+go test -race -count=1 -tags=ts_omit_logtail ./...
+go test -race -count=1 -tags=ts_omit_logtail,observer_web ./...
+go vet -tags=ts_omit_logtail,observer_web ./...
+```
+
+- 新目录同时测试有无宿主，已有目录验证不静默换身份。覆盖身份变化、未知网络、错误地址、共享节点、未配对、并发切换、取消、读写失败、启动失败恢复、隔离数据库和重启。缺失网络 ID 时必须有可信读取端证据，明确冲突必须拒绝。
+- `internal/server` 和 `web` 检查两个采集器观测同一个宿主时只按稳定节点 ID 合并。业务统计排除混合链路。面板显示当前身份和操作指引，网页改上报周期不能顺带切换身份。
+- 跨机验收仅允许在授权窗口使用 `integration,observer_host_field,observer_web,ts_omit_logtail` 编译两端测试程序。Linux 需有空闲的宿主 Tailnet IPv4 TCP 8080、受保护的临时目录和专用非特权账号。禁止把现网服务状态目录交给测试。Windows 必须单独确认系统 Tailscale 的本机和目标身份、直接路由及稳定网络 ID。不要从未经确认的远端请求生成信任条件。
+- 两端约定以竖线连接不带空格和换行的字段，摘要使用 UTF-8 字节的 SHA-256 小写十六进制。Linux 测试进程专用的 `OBSERVER_HOST_READER_PIN` 取「读取端节点 ID、读取端 IPv4」的摘要，`OBSERVER_HOST_FIELD_PIN` 再把「网络 ID、服务节点 ID、服务节点 IPv4」追加到上述原字段后整体取摘要。Windows 测试进程的 `OBSERVER_HOST_FIELD_TARGET` 用「服务节点 IPv4、服务节点 ID」原字段。不要将实际值、配对材料或状态文件加入仓库、命令回执和日志。
+- 先运行 Linux `-test.run=^TestHostFieldServer$`，随即在 Windows 运行 `-test.run=^TestHostFieldWindows$`。两边使用 `-test.count=1 -test.timeout=100s`。只对预先核对的 Windows 测试节点提供临时入口。检查双方 PASS、工作目录销毁、端口释放、原服务未受影响。
+
+2026-12-23 的隔离验收在 Linux 上通过 21 项本地用例，并在 Windows 到 Linux 的真实宿主通路验证了方案 A、临时配对、无权访问拒绝、合成上报、重复提交、重启后读取和注入故障恢复。此轮宿主未提供稳定网络 ID，实际用了已验证主读取端的额外证据。独立分支使用合成状态、内存传输及独立数据库。此次未新建真实独立节点、未切换生产实例，未实测宿主 IPv6 或方案 C 证书。
+
 ## 多架构与发布页
 
 按 [ADR-0063](adr/0063-container-platforms.md) 与 [PRD](../PRD.md) 第 11.3 节、T40、T55–T57、A05 检查[镜像构建](../deploy/docker/README.md)及[发布页草稿](RELEASING.md#如何检查发布页)。

@@ -58,7 +58,7 @@ function fetchRuns(query) {
   return JSON.parse(command('.', 'gh', ['api', '--method', 'GET', query]))
 }
 
-function trustedRun(target, getRuns) {
+export function trustedRun(target, getRuns = fetchRuns) {
   const query = 'repos/' + target.repository + '/actions/workflows/ci.yml/runs?branch=main&event=push&per_page=1&head_sha=' + target.commit
   const response = getRuns(query)
   return bindRun(target, response.workflow_runs?.[0])

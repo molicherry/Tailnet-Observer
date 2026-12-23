@@ -20,7 +20,15 @@ import (
 	"github.com/molicherry/Tailnet-Observer/pkg/protocol"
 )
 
+// Only a completed trusted pairing can pin a legacy host which cannot
+// report a stable network ID locally. A newer daemon must never downgrade.
+type hostPairing struct {
+	ReaderIP             string `json:"reader_ip"`
+	RequirePairedNetwork bool   `json:"require_paired_network,omitempty"`
+}
+
 type settings struct {
+	Host         *hostPairing              `json:"host,omitempty"`
 	Namespace    protocol.NamespaceBinding `json:"namespace"`
 	AgentID      string                    `json:"agent_id"`
 	ReaderNodeID string                    `json:"reader_node_id"`
@@ -30,6 +38,7 @@ type settings struct {
 }
 
 type listenerConfig struct {
+	host     *hostPairing
 	grant    server.PrivateConfig
 	identity verifier
 	port     string
@@ -89,7 +98,7 @@ func loadConfig(root string) (*listenerConfig, error) {
 		len(s.AgentHash) != 64 || len(s.ReaderHash) != 64 {
 		return nil, errConfig
 	}
-	cfg := &listenerConfig{port: u.Port(), identity: verifier{ns: s.Namespace}}
+	cfg := &listenerConfig{port: u.Port(), identity: verifier{ns: s.Namespace}, host: s.Host}
 	if s.ServerIP != "" {
 		ip, err := netip.ParseAddr(s.ServerIP)
 		if err != nil || ip.String() != s.ServerIP {
@@ -101,6 +110,15 @@ func loadConfig(root string) (*listenerConfig, error) {
 		cfg.identity.serverIP = ip
 	}
 	cfg.grant = server.PrivateConfig{Namespace: s.Namespace, AgentID: s.AgentID, ReaderNodeID: s.ReaderNodeID, WhoIs: cfg.identity.whoIs, ServerIP: s.ServerIP}
+	if cfg.host != nil {
+		addr, err := netip.ParseAddr(cfg.host.ReaderIP)
+		if err != nil || addr.String() != cfg.host.ReaderIP || !validFieldIP(addr) ||
+			s.ServerIP == "" || addr == cfg.identity.serverIP || addr.BitLen() != cfg.identity.serverIP.BitLen() ||
+			s.ReaderNodeID != s.Namespace.LocalNodeID || s.ReaderNodeID == s.Namespace.ServerNodeID {
+			return nil, errConfig
+		}
+		cfg.grant.HostServer = true
+	}
 	if _, err := hex.Decode(cfg.grant.AgentDigest[:], []byte(s.AgentHash)); err != nil {
 		return nil, errConfig
 	}

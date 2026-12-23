@@ -27,6 +27,7 @@ type DirectedLink struct {
 	Selection      *SelectionView            `json:"selection,omitempty"`
 	Target         string                    `json:"target"`
 	ObserverServer bool                      `json:"observer_server"`
+	Purpose        string                    `json:"traffic_purpose,omitempty"`
 	Activity       protocol.ActivityState    `json:"activity"`
 	Path           protocol.PathType         `json:"path"`
 	Evidence       protocol.EvidenceSource   `json:"evidence"`
@@ -70,7 +71,7 @@ func directed(link dashboardLink) DirectedLink {
 	if link.mode == protocol.AgentModeEmbedded {
 		mode = link.mode
 	}
-	return DirectedLink{Mode: mode, Target: link.Target, ObserverServer: link.ObserverServer, Core: link.Core, Selection: link.Selection,
+	return DirectedLink{Mode: mode, Target: link.Target, ObserverServer: link.ObserverServer, Purpose: link.Purpose, Core: link.Core, Selection: link.Selection,
 		Activity: link.Activity, Path: link.Path, Evidence: link.Source, Confidence: link.Confidence,
 		ObservedAt: link.ObservedAt, PathUntil: link.PathUntil}
 }

@@ -21,6 +21,7 @@ type CollectorSummary struct {
 	NodeID         string             `json:"node_id"`
 	MachineName    string             `json:"machine_name,omitempty"`
 	Primary        bool               `json:"primary"`
+	Local          bool               `json:"local,omitempty"`
 	Registered     bool               `json:"registered"`
 	SampledAt      *time.Time         `json:"sampled_at"`
 	FreshUntil     *time.Time         `json:"fresh_until"`
@@ -50,13 +51,24 @@ func sources(ctx context.Context, cfg PrivateConfig, now time.Time) ([]PrivateCo
 	}
 	active := []PrivateConfig{cfg}
 	var pending []storage.CollectorGrant
+	var local string
 	for _, g := range grants {
 		if cfg.liteOnly && ingest.CoreCollector(g.AgentID) {
 			continue
 		}
 		if !ingest.ValidCollectorID(g.AgentID) || !ingest.ValidID(g.InstanceID) || !ingest.ValidID(g.NodeID) ||
-			(!ingest.CoreCollector(g.AgentID) && (g.NodeID == cfg.Namespace.LocalNodeID || g.NodeID == cfg.ReaderNodeID)) || g.NodeID == cfg.Namespace.ServerNodeID {
+			(!ingest.CoreCollector(g.AgentID) && (g.NodeID == cfg.Namespace.LocalNodeID || g.NodeID == cfg.ReaderNodeID)) {
 			return nil, nil, storage.ErrConflict
+		}
+		if g.NodeID == cfg.Namespace.ServerNodeID {
+			if !cfg.localEnabled() || local != "" || g.State != "active" || ingest.EmbeddedCollector(g.AgentID) {
+				return nil, nil, storage.ErrConflict
+			}
+			writer, err := cfg.Collectors.Host(ctx, cfg.Namespace)
+			if err != nil || writer.Agent != g.AgentID || writer.Namespace.InstanceID != g.InstanceID {
+				return nil, nil, storage.ErrConflict
+			}
+			local = g.AgentID
 		}
 		if g.State == "pending" {
 			pending = append(pending, g)
@@ -68,7 +80,7 @@ func sources(ctx context.Context, cfg PrivateConfig, now time.Time) ([]PrivateCo
 		// These copies are read selectors only, never listener credentials.
 		ns := cfg.Namespace
 		ns.LocalNodeID, ns.InstanceID = g.NodeID, g.InstanceID
-		active = append(active, PrivateConfig{AgentID: g.AgentID, Namespace: ns, periods: cfg.periods})
+		active = append(active, PrivateConfig{AgentID: g.AgentID, Namespace: ns, periods: cfg.periods, HostServer: cfg.HostServer})
 	}
 	return active, pending, nil
 }
@@ -93,6 +105,7 @@ func resolveSource(ctx context.Context, cfg PrivateConfig, agent string, now tim
 
 func summarizeCollector(c PrivateConfig, primary string, source *dashboardCollector) CollectorSummary {
 	s := CollectorSummary{AgentID: c.AgentID, InstanceID: c.Namespace.InstanceID, NodeID: c.Namespace.LocalNodeID, Primary: c.AgentID == primary}
+	s.Local = c.HostServer && c.Namespace.LocalNodeID == c.Namespace.ServerNodeID
 	if ingest.CoreCollector(s.AgentID) {
 		s.Mode = ingest.WriterMode(s.AgentID)
 	}
@@ -183,6 +196,18 @@ func (a *privateAPI) collectors(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeError(w, err)
 		return
+	}
+	// Pre-host readers reject an entire roster containing the receiver ID.
+	// They still see every network writer. This header only negotiates the
+	// read projection and is never consulted by registration or upload.
+	if !singleHeader(r, "X-Observer-Host-Sources", "1") {
+		visible := v.Roster.Sources[:0]
+		for _, s := range v.Roster.Sources {
+			if !s.Local {
+				visible = append(visible, s)
+			}
+		}
+		v.Roster.Sources = visible
 	}
 	respond(w, v.Roster)
 }

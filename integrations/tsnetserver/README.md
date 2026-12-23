@@ -25,7 +25,7 @@ Linux 的 [Full 开发包](../../docs/PHASE3A-FULL.md) 另带固定补丁的系�
 用 `embedded-cancel ABSOLUTE_DIR INVITATION_ID` 取消尚未兑换的邀请。兑换后按 `ec-` 申请批准、拒绝或撤销。
 配置只写入专用目录的私有文件，不能作为网页下载内容或日志。只读用户可在批准后选择该来源。
 
-按 [T53/T76 的独立授权说明](../../docs/TUNNEL.md)，Linux `observer_web` 构建可选
+按 [T53/T76 的独立授权说明](../../docs/TUNNEL.md)，仅独立模式的 Linux `observer_web` 构建可选
 `origin-web-init ABSOLUTE_DIR HOST USERNAME` 和 `serve ABSOLUTE_DIR --origins`。
 Windows/Linux Lite 可单独选择 `lite-run ABSOLUTE_DIR --public-fallback HOST`。
 均默认关闭。现有私网端口只用于已验证 Tailnet，不能作为代理目标。
@@ -34,10 +34,16 @@ Windows/Linux Lite 可单独选择 `lite-run ABSOLUTE_DIR --public-fallback HOST
 
 按 [ADR-0010](../../docs/adr/0010-persistent-lite.md) 和[常驻运行指南](../../docs/PRIVATE-RUNTIME.md)，
 从仓库根目录运行 `./scripts/build-private-runtime.ps1`。Linux 以专用普通账号运行
-`server-init` 首次入网，Windows 用 `lite-init` 进行配对。常驻启动分别使用
+`server-init` 选择身份，Windows 用 `lite-init` 进行配对。常驻启动分别使用
 `serve` 与 `lite-run`，`lite-check` 离线检查用户凭据，`lite-status` 从服务端读回最新快照。
 生成的配置额外固定 `server_tailnet_ip`，两端仅使用所选私有地址的 TCP 8080。
 Linux 服务运行期间独占状态目录。不能将临时测试身份、配对消息或运行目录用于常驻服务。
+
+按 [ADR-0070](../../docs/adr/0070-host-server.md)，全新原生 Linux 默认优先使用宿主系统节点。指定 `--mode host` 只允许已验证的宿主，`--mode standalone` 使用自己的持久化 tsnet。旧部署保持原有身份。`server-mode DIR status` 查询两套配置，`server-mode DIR check` 检查尚未占用的宿主网卡和端口。另一身份须先独立配对。`server-mode DIR switch host` 或 `server-mode DIR switch standalone` 在下次重启尝试切换，重启前可用 `server-mode DIR cancel` 取消。详见[双向切换和恢复](../../docs/SERVER-MODES.md)。管理命令始终传入同一个状态根目录。
+
+[默认合装](../../docs/SYSTEMD.md)的原生 x86_64 主机由 Full 完成唯一一次 Tailscale 登录。已准备但未启动的 Full 仍选择宿主模式。已有独立接收端加装时，标准安装路径的私网面板管理员只能请求一次由本机预置的固定内容，接收端没有系统管理权限。加装不改变现有接收端身份或开启 VPN。详见 [ADR-0071](../../docs/adr/0071-server-full-install.md)。
+
+宿主接收端管理员可在私网设置中授权[本机被动采集](../../docs/PRIVATE-RUNTIME.md#接收端本机采集)。网络请求仍不能以接收端身份注册。按 [ADR-0072](../../docs/adr/0072-local-collection-and-rebind.md)，已有 Lite 或 Full 通过 `lite-rebind`、`full-rebind` 保持运行目录不变，另行申请、核验新目标后提交选择。原主读取端使用 `lite-rebind DIR pair`。用法与失败恢复见[客户端重绑](../../docs/SERVER-MODES.md#4-保持原客户端目录并更换接收端)。
 
 按 [ADR-0016](../../docs/adr/0016-private-collectors.md) 在原服务上[接入更多 Lite](../../docs/PRIVATE-RUNTIME.md#多采集器接入)。
 Windows 和 Linux 可用 `lite-join` 申请只写身份，`lite-run` 在批准后开始上报。
@@ -66,7 +72,7 @@ Linux 服务账号可运行 `collector-target`、`collector-list` 和 `collector
 
 按 [ADR-0011](../../docs/adr/0011-attended-service-pairing.md)，首次安装方案 A 时也可运行
 `start-lite-auto.ps1`。Windows 的 `lite-auto` 与 Talus Connect 0.5.0 的专用终端自动交换
-配对消息，操作者只需在官方页面批准新设备。已配对的两端继续使用原有配置。
+配对消息，独立模式首次入网需在官方页面批准新设备。宿主模式无需额外入网。已配对的两端继续使用原有配置。
 
 ## Linux 与 Windows 跨主机测试
 
@@ -139,6 +145,8 @@ Listener，覆盖共享节点拒绝、节点与地址变更、状态预检、方
 拨号来绕过校验。本项不覆盖整机断网、跨主机、方案 C 及长期运行。
 
 ## 使用已有专用身份启动 serve
+
+以下旧式独立节点说明仅适用于已有专用 tsnet 身份。复用宿主的安装请按上面的常驻试用步骤操作，切勿拷贝系统守护进程的状态文件。
 
 1. 在仓库之外准备受信任的本机绝对路径，限制为服务账号独占。Unix 下目录
    用 `0700`，敏感文件用 `0600`。Windows 仅接受盘符绝对路径，拒绝 UNC、

@@ -46,7 +46,7 @@ func desktopFull(parent context.Context) error {
 // No implicit profile creation, reader credentials, credentials supplied on
 // the command line, public fallback, browser, or VPN control methods.
 func monitorProfile(ctx context.Context, root string) (liteCredential, error) {
-	if checkLiteDir(root, false) != nil {
+	if checkLiteDir(root, false) != nil || originalReceiver(ctx, root) != nil {
 		return liteCredential{}, errProfile
 	}
 	ok, err := writerDirectory(root)

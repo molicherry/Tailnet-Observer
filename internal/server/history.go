@@ -19,6 +19,7 @@ type LinkHistory struct {
 	Source         string               `json:"source"`
 	Target         string               `json:"target"`
 	ObserverServer bool                 `json:"observer_server"`
+	Purpose        string               `json:"traffic_purpose,omitempty"`
 	Finding        *diagnostics.Finding `json:"finding,omitempty"`
 	history.Report
 }
@@ -59,7 +60,8 @@ func rangedHistory(ctx context.Context, db *storage.Store, cfg PrivateConfig, pe
 		return LinkHistory{}, err
 	}
 	out := LinkHistory{Source: cfg.Namespace.LocalNodeID, Target: peer, ObserverServer: peer == cfg.Namespace.ServerNodeID, Report: data}
-	out.Finding = diagnostics.RepeatedFallback(out.Source, out.Target, out.ObserverServer, data)
+	out.Purpose = cfg.trafficPurpose(peer)
+	out.Finding = diagnostics.RepeatedFallback(out.Source, out.Target, out.Purpose != "business", data)
 	return out, nil
 }
 

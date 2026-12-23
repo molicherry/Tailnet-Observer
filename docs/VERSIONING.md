@@ -1,5 +1,7 @@
 # VERSIONING.md — 版本、兼容性与发布规范
 
+依据 [ADR-0071](adr/0071-server-full-install.md)，私有 x86_64 套件内含同一源码构建的 Full 包和本机安装单元，ARM64 套件仅含原有接收端与 Lite 组件。面板加装必须匹配已部署的程序和单元。私有开发包没有发行签名，不得替代公开发行制品。此变更不改遥测协议、存储版本或已有配对。
+
 [Phase 3A 开发构建](PHASE3A-FULL.md) 使用 v1 私网封装，Full 写入配置为 `full-1`，只兼容
 [ADR-0021](adr/0021-linux-full-telemetry.md) 对应的固定核心和新版 Server。旧 Lite 可继续上报。
 监控库 v4、采集授权库 v3 和 私网 Web 账户库 v2（独立公网仍为 v1） 的[停服备份与回退](SYSTEMD.md#更新停止和恢复)须一起核对。
@@ -65,6 +67,7 @@
 |---|---|
 | 原生程序 | `observer-server`、`observer-agent-lite`、`observer-agent-full`、`observer-derp-manager`、`observer-derp-runner`（附同 revision `derper` 及验证 `tailscaled`）、`observer-cli`（覆盖支持平台矩阵） |
 | 多架构镜像 | 遵循 [ADR-0063](adr/0063-container-platforms.md) 与[镜像计数规则](RELEASING.md#docker-怎么计数)。按组件使用相同项目版本，分别锁定 Linux amd64、arm64 两个平台和父索引的摘要。Full 核心和采集器同版交付。正式首版仍需要 Manager |
+| 开发镜像 | 按 [ADR-0072](adr/0072-local-collection-and-rebind.md) 使用独立的 [GHCR 入口](CI.md#开发镜像的发布隔离)，标签仅为 `sha-<40位提交号>`。同名标签与目标摘要不符时拒绝发布。开发标识不能作为产品版本或版本清单标签 |
 | Windows 客户端 | `Observer-Setup-vX.Y.Z-x64.exe` / MSI（应用层允许未签名；**驱动层复用合规上游微软 WHQL 签名 `wintun.dll`**；不得要求关闭安全防护） |
 | Android 客户端 | `FlClash-Observer-vX.Y.Z-arm64-v8a.apk`（使用项目独立 Release Keystore 签名；签名密钥与普通 CI 凭据物理隔离） |
 | 校验与签名清单 | 全部制品的 `SHA256SUMS` + **独立签名发布清单（`RELEASE_MANIFEST.txt.sig`）+ 可信验证公钥** + 构建溯源（不得将 SHA-256 哈希宣称为发布者身份认证） |

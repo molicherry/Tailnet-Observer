@@ -14,11 +14,17 @@ const full = computed(() => platform.value === 'linux-full' || platform.value ==
 const confirmID = ref('')
 const guide = ref(false)
 const showShell = ref(false)
+const rebind = ref(false)
+const switching = computed(() => rebind.value && platform.value !== 'embedded')
 const roster = computed(() => props.view.roster)
 const sources = computed(() => roster.value?.sources ?? [])
 const names = computed(() => new Map(props.view.nodes.map(n => [n.id, n.name])))
 const fresh = computed(() => sources.value.filter(s => s.registered && current(s.fresh_until, props.view.now)).length)
 const command = computed(() => platform.value === 'embedded' ? '' : joinCommand(roster.value?.target, windows.value, full.value))
+const steps = computed(() => (['stage', 'apply', 'rollback'] as const).map(action => ({
+  action,
+  command: joinCommand(roster.value?.target, windows.value, full.value, action),
+})))
 // Use the same canonical private endpoint validation as the CLI export.
 // Neither the dashboard's browser URL nor a public origin is a dial target.
 const desktop = computed(() => {
@@ -55,12 +61,16 @@ function minutes(iso: string) {
           <button :aria-pressed="platform === 'windows-full'" @click="platform = 'windows-full'">Windows Full</button>
           <button :aria-pressed="platform === 'embedded'" @click="platform = 'embedded'">Embedded</button>
         </div>
+        <div v-if="platform !== 'embedded'" class="platform" role="group" :aria-label="ui('接入方式')">
+          <button :aria-pressed="!switching" @click="rebind = false">{{ ui('首次接入') }}</button>
+          <button :aria-pressed="switching" @click="rebind = true">{{ ui('切换接收端') }}</button>
+        </div>
         <ol v-if="platform === 'embedded'">
           <li>{{ ui('确认使用支持 Observer 的 Mihomo 内核，核对已登录的 Tailscale 出站和稳定节点 ID。') }}</li>
           <li>{{ ui('由服务端管理员在服务器本机通过 embedded-issue 签发独立配置。仅将配置交给受信的订阅或本地配置维护方。此页面不接收令牌。') }}</li>
           <li>{{ ui('将 observer 配置放入对应的 Tailscale 出站，核对本页的完整申请 ID 和节点 ID 后批准。重新加载配置并使用该出站后查看上报状态。') }}</li>
         </ol>
-        <ol v-else>
+        <ol v-else-if="!switching">
           <template v-if="platform === 'windows-full'">
             <li>{{ ui('在开始菜单打开') }} <b>Tailnet Observer Desktop</b>{{ ui('，选择“配置监控”。旧版没有此入口时，打开新版完整安装包，选择“配置监控”，无需重新迁移。') }}
               <p class="hint">{{ ui('新电脑可在安装向导中选择“全新安装”，无需预装 Tailscale。已有原版时，按向导检查能否保留节点迁移。切换前请准备备份和独立控制台。') }}</p>
@@ -80,9 +90,34 @@ function minutes(iso: string) {
           <li v-else>{{ ui('在新设备上确认已登录同一 Tailnet，并解压可信的运行包。') }}
             {{ windows ? ui('在程序目录打开 PowerShell。') : ui('用独立的非 root 账号，在程序目录打开终端。需有可写的私有主目录和 tailscale0 接口。') }}</li>
         </ol>
+        <template v-else>
+          <p v-if="platform === 'windows'" class="hint">{{ ui('主读取端需要和服务器重新配对，不能用写入申请替代。以下命令仅供额外采集器使用。') }}</p>
+          <div v-if="platform === 'windows-full' && desktop" class="desktop-target">
+            <p>{{ ui('桌面端请先停止本次采集，在“配置监控”中填写新地址，核对申请后批准。新接收端确认注册后自动切换。切回时填原地址，不勾选“重新申请”。') }}</p>
+            <label>{{ ui('Observer 服务器地址') }}<textarea readonly rows="1" :value="desktop.url"></textarea></label>
+            <label v-if="desktop.pin">{{ ui('HTTPS 的 Tailnet IP') }}<textarea readonly rows="1" :value="desktop.pin"></textarea></label>
+            <a class="text-link" :href="'data:text/plain;charset=utf-8,' + encodeURIComponent(desktop.download)"
+              download="observer-windows-server.txt"><Download/>{{ ui('下载服务器地址') }}</a>
+          </div>
+          <p v-if="!command" class="error">{{ ui('目标参数不完整或格式异常，请检查服务端的私网配置。') }}</p>
+        </template>
         <button v-if="platform === 'windows-full'" type="button" class="text-link"
           :aria-expanded="showShell" @click="showShell = !showShell">{{ showShell ? ui('收起 PowerShell 步骤') : ui('改用 PowerShell 接入') }}</button>
-        <ol v-if="platform !== 'embedded' && (platform !== 'windows-full' || showShell)" :start="platform === 'windows-full' ? 1 : 2">
+        <template v-if="switching && command && (platform !== 'windows-full' || showShell)">
+          <p class="hint">{{ ui('仅供新版命令行采集器。使用原运行账号和目录，示例目录与实际不同时请替换。服务托管的采集器也要填写原状态目录。') }}</p>
+          <ol>
+            <li v-for="step in steps" :key="step.action">
+              <template v-if="step.action === 'stage'">{{ ui('先申请新授权。旧采集可继续，核对本页的申请 ID 和节点后批准。') }}</template>
+              <template v-else-if="step.action === 'apply'">{{ ui('获批后暂停旧采集，确认待切换申请无误再应用。按原方式启动采集并检查首报。') }}</template>
+              <template v-else>{{ ui('仅需回退时使用。恢复原服务并暂停采集，确认原授权仍有效后切回，再启动采集。') }}</template>
+              <textarea class="command" rows="3" readonly :aria-label="ui('切换命令') + ' ' + step.action" :value="step.command"></textarea>
+              <a class="text-link" :href="'data:text/plain;charset=utf-8,' + encodeURIComponent(step.command + '\n')"
+                :download="'observer-' + step.action + '-' + platform + '.txt'"><Download/>{{ ui('下载命令文本') }} · {{ step.action }}</a>
+            </li>
+          </ol>
+          <p class="hint">{{ ui('两个目标的授权和待发队列分开保存。检查失败时保留当前选择。更换设备或账号请重新接入。') }}</p>
+        </template>
+        <ol v-if="!switching && platform !== 'embedded' && (platform !== 'windows-full' || showShell)" :start="platform === 'windows-full' ? 1 : 2">
           <li>
             <template v-if="platform === 'windows-full'">{{ ui('仅在未使用桌面采集时，用当前用户在 Windows Full 安装目录打开 PowerShell。') }}</template>
             {{ ui('运行下方命令，保持窗口打开。命令只包含目标参数，凭据由新设备自行生成。') }}
@@ -95,7 +130,7 @@ function minutes(iso: string) {
           </li>
           <li>{{ ui('在本页核对新设备和终端显示的完整申请 ID，10 分钟内批准。首次上报后即可切换视角。') }}</li>
         </ol>
-        <p class="hint" v-if="platform !== 'embedded' && (platform !== 'windows-full' || showShell)">{{ ui('关闭终端会停止前台采集。原配对设备无需再次申请。更换设备或目标时需使用新目录。') }}</p>
+        <p class="hint" v-if="!switching && platform !== 'embedded' && (platform !== 'windows-full' || showShell)">{{ ui('关闭终端会停止前台采集。原配对设备无需再次申请。更换接收端请使用切换步骤。') }}</p>
         <p class="hint" v-if="platform === 'linux-full'">{{ ui('如同机也运行新版 Linux Lite，可在它的 lite-run 命令后加 --match-core 比较同一核心的选路。两个模式需分别批准并使用独立目录，比较时仅走私网。') }}</p>
       </div>
     </section>
@@ -128,6 +163,7 @@ function minutes(iso: string) {
           <div><b>{{ s.machine_name || names.get(s.node_id) || s.node_id }}</b>
             <span :class="['badge', modeName(s) !== 'Lite' ? 'green' : 'gray']">{{ modeName(s) }}</span>
             <span v-if="s.primary" class="badge gray">{{ ui('主采集器') }}</span>
+            <span v-if="s.local" class="badge green">{{ ui('接收端本机采集') }}</span>
             <span v-if="s.agent_id === selected" class="current-source">{{ ui('当前视角') }}</span>
           </div>
           <span>{{ ui('节点 ID') }} <code>{{ s.node_id }}</code></span>

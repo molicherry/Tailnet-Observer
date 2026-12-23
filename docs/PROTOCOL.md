@@ -126,7 +126,7 @@
 
 ## 7. API 功能面索引（`PRD 8.6`）
 
-下表为目标功能面。当前 [Phase 2 本地验证](PHASE2-LOCAL.md)仅覆盖注册、快照上报与节点查询三个私有 HTTP 处理器。根模块命令不监听网络。[独立服务原型](../integrations/tsnetserver/README.md)仅使用已授权的专用 tsnet 监听，逐请求按真实连接地址查询 WhoIs。
+下表为目标功能面。[Phase 2 本地验证](PHASE2-LOCAL.md)仅覆盖注册、快照上报与节点查询三个私有 HTTP 处理器。根模块命令不监听网络。[私有服务入口](../integrations/tsnetserver/README.md)可使用经验证的 Linux 宿主网卡和精确地址，或已授权的专用 tsnet 监听，逐请求按真实连接地址查询 WhoIs。
 
 | 端点 | 用途 | 暴露域 |
 |---|---|---|
@@ -201,9 +201,24 @@ WhoIs 不等于读取节点的请求。静态资源同样检查私网身份。We
 | `POST /api/web/v1/logout` | 立即撤销当前会话并清除 Cookie |
 | `GET /api/web/v1/snapshot` | 仅登录后读取绑定实例的最新视图，返回服务端时间、采集端和单向链路白名单字段 |
 | `GET /api/web/v1/links/{id}/history` | 登录后读取该实例到当前可见对端的单向历史，返回前再次检查会话 |
-| `GET /api/web/v1/settings` | 私网管理员读取 `report_seconds`、只读账号名列表 `readers` 和本管理员会话数 `sessions` |
+| `GET /api/web/v1/topology`、`GET /api/web/v1/events` | 已登录私网会话的全网快照或事件投影，只含获准来源。顶层 `receiver_mode` 指明接收端身份 |
+| `GET /api/web/v1/settings` | 私网管理员读取 `receiver_mode`、`report_seconds`、只读账号名列表 `readers` 和本管理员会话数 `sessions` |
 | `POST /api/web/v1/settings` | 管理员提交 `previous_seconds` 和 `report_seconds`。10、15、30 秒可选，旧值不匹配时返回 409 |
 | `POST /api/web/v1/accounts` | `action` 为 `owner`、`create`、`reset`、`delete`、`signout`。始终要求 `current_password`。除退出其他管理员会话外传 `username`，修改管理员、创建和重置另需 `new_password` |
+| `GET /api/web/v1/local-full` | 私网管理员读取本机安装状态。仅 `ready` 附带本次预置编号 `offer` |
+| `POST /api/web/v1/local-full` | 仅接受 `offer` 和 `current_password`。校验配对、管理员会话、来源、CSRF、密码和安装条件。202 仅表示已领取，须重新 GET 核实结果 |
+| `GET /api/web/v1/host-collector` | 支持本机采集的私网宿主接收端返回 `state`。有授权时带 `agent_id` 和 `mode`，成功采样后可带 `last_sample` |
+| `POST /api/web/v1/host-collector` | 管理员提交 `mode` 和 `current_password`。仅允许 `agent-lite` 或 `agent-full`，返回 202 后须另查首报 |
+
+按 [ADR-0072](adr/0072-local-collection-and-rebind.md)，设置中的 `host_collection: true` 表示具备本机采集能力。启用状态另查 `host-collector`，取值为 `off`、`starting`、`collecting` 或 `unavailable`。管理员使用现有 `POST /api/web/v1/collectors/revoke` 撤销。只读会话、公网 Origin 和独立接收端不能授权。实时报文注册、申请和上报仍拒绝本机身份。本机写入只经过受保护的进程内采集器，最终写入前还会检查授权。
+
+私网采集器摘要用 `local: true` 标明本机来源，其 `node_id` 必须等于接收节点。CLI 读取端请求名册时用 `X-Observer-Host-Sources: 1` 选择包含本机的结果，旧客户端继续看到网络来源。此请求头不参与授权。更换接收身份时，客户端以独立凭据使用现有申请、查询与注册接口。主读取端还须完成新配对并能读回名册。注册 204 只确认绑定，不能替代首报。
+
+链路的 `traffic_purpose` 取 `business`、`monitoring` 或 `mixed`。全网投影每个来源的 `usage` 按用途分别提供 `purpose`、`directions`、`measured` 及可选的 `traffic`。只聚合相同窗口的有效方向。`reports` 可选，包含 `start`、`end`、`last`、`requests` 和十进制字符串 `bytes`，表示本次运行最近 300 个秒桶内接收成功的私网上报请求体，含成功重传。缺项不能推断为零。统计口径见[用途统计](PRIVATE-RUNTIME.md#用途统计)。
+
+按 [ADR-0071](adr/0071-server-full-install.md)，`state` 取 `unsupported`、`existing`、`unarmed`、`ready`、`installing`、`installed` 或 `review`。仅安装条件满足且本机管理员已授权时可提交当前 32 位小写十六进制编号。授权变化返回 409，密码错误返回 422，限流返回 429，无法确认领取时返回 503。断开或响应不明确时先查询，禁止自动重发。编号不能单独授予任何权限。面板不会传递主机口令、文件、服务名或命令，不提供 VPN 启停、登录、切换或原版迁移操作。公网入口拒绝此路径。
+
+按 [ADR-0070](adr/0070-host-server.md)，私网设置和全网投影中的 `receiver_mode` 只读，`host` 表示宿主，`standalone` 表示独立节点。随快照返回的 `overview` 也沿用全网投影字段。旧服务可能省略此字段。快照链路的 `observer_server` 标识接收端方向，`host_receiver: true` 额外标识可能混有业务的宿主方向。该方向不计入纯业务统计。不能根据主机名、地址或流量推断这两个标记。网页设置接口拒绝提交 `receiver_mode`，只能在 Linux 本机按[模式切换步骤](SERVER-MODES.md)操作。
 
 [ADR-0056](adr/0056-private-settings-and-client.md) 仅在私网设置接口接受不超过 4 KiB 的 JSON。
 登录响应 `viewer: true` 表示私网只读会话，可查看已授权的监控范围，不得审批、查看注册材料或访问管理员设置。

@@ -154,6 +154,35 @@ func (s desktopStore) remember(ctx context.Context, c desktopChoice) error {
 	return s.selectName(ctx, "current", c.key)
 }
 
+// Keep an initial application resumable. On a change, a pending application
+// may remember its own slot, never replace the existing destination or its
+// current generation. The desktop holds the store lock throughout the poll.
+func (s desktopStore) stageApplication(ctx context.Context, c desktopChoice) error {
+	current, err := s.current(ctx)
+	if err != nil {
+		return err
+	}
+	if current.key == "" {
+		if _, err := os.Lstat(current.root); errors.Is(err, os.ErrNotExist) {
+			return s.remember(ctx, c)
+		} else if err != nil {
+			return err
+		}
+		saved, err := monitorProfile(ctx, current.root)
+		if err != nil {
+			return err
+		}
+		current.key = credentialKey(saved)
+	}
+	if c.key != current.key && c.slot != "" {
+		if old, err := s.selector(ctx, c.key); err != nil || old != "" {
+			return err
+		}
+		return s.selectName(ctx, c.key, c.slot)
+	}
+	return ctx.Err()
+}
+
 // An invalid selection must never silently fall back to the legacy profile.
 func (s desktopStore) current(ctx context.Context) (desktopChoice, error) {
 	key, err := s.selector(ctx, "current")

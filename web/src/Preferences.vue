@@ -3,13 +3,16 @@ import { ui } from './locale'
 import { computed, onMounted, onUnmounted, ref, shallowRef } from 'vue'
 import { Check, CircleAlert, Languages, Monitor, Moon, Plus, Radio, RotateCw, SlidersHorizontal, Sun, Trash2, UserRound, Users, X } from '@lucide/vue'
 import { ApiError, request, type Session } from './api'
+import LocalFull from './LocalFull.vue'
+import HostCollector from './HostCollector.vue'
 import { display, prefer, locales, themes, refreshOptions, reportOptions, storageUnavailable } from './preferences'
 
-interface Settings { report_seconds: typeof reportOptions[number]; readers: string[]; sessions: number }
+interface Settings { report_seconds: typeof reportOptions[number]; readers: string[]; sessions: number; receiver_mode?: 'host' | 'standalone'; host_collection?: boolean }
 const props = defineProps<{ session: Session }>()
 const emit = defineEmits<{ unauthorized: [] }>()
 const admin = computed(() => !props.session.read_only && !props.session.viewer)
 const config = shallowRef<Settings>()
+const nextMode = computed(() => config.value?.receiver_mode === 'host' ? 'standalone' : 'host')
 const proposed = ref<Settings['report_seconds']>(30)
 const busy = ref(false)
 const error = ref('')
@@ -148,6 +151,28 @@ onUnmounted(() => { lifecycle.abort(); clearPasswords() })
       <div class="account-row">{{ session.username }}</div>
       <p class="hint">{{ ui('可查看监控信息和调整显示偏好。更改密码请联系管理员。') }}</p>
     </section>
+    <section v-if="admin && (config?.receiver_mode === 'host' || config?.receiver_mode === 'standalone')" class="panel preferences receiver-mode">
+      <div class="pref-heading">
+        <h2><Monitor/>{{ ui('接收端身份') }}</h2>
+        <span class="badge green">{{ config.receiver_mode === 'host' ? ui('复用宿主机') : ui('独立节点') }}</span>
+      </div>
+      <p class="hint">{{ config.receiver_mode === 'host' ? ui('接收端使用本机的 Tailscale 地址。业务和上报可能共用一条链路，无法按用途拆分流量。') : ui('接收端使用自己的 Tailscale 身份和地址。宿主机联网时会在网络中另占一个节点。') }}</p>
+      <details>
+        <summary>{{ ui('如何切换模式') }}</summary>
+        <p class="hint">{{ ui('在 Linux 服务器上用接收端服务账号操作。DIR 表示当前服务的状态根目录。') }}</p>
+        <ol class="mode-guide hint">
+          <li>{{ ui('查看目标模式是否已配对。') }}<code>observer-server server-mode DIR status</code></li>
+          <li>{{ ui('仅在目标为 not-paired 时配对。使用 HTTPS 时按部署方案追加证书域名参数。') }}<code>observer-server server-init DIR --mode {{ nextMode }}</code></li>
+          <li>{{ ui('在可中断时申请切换。核对 pending 后由管理员重启接收端，再用 status 确认结果。') }}<code>observer-server server-mode DIR switch {{ nextMode }}</code></li>
+        </ol>
+        <p class="hint">{{ ui('重启前可用 observer-server server-mode DIR cancel 取消。重启会结束面板会话，访问地址可能改变。') }}</p>
+        <p class="hint">{{ ui('每种模式分别保存账号、授权和历史。切换后使用对应的面板地址和采集器配置，切回可查看原历史。') }}</p>
+      </details>
+    </section>
+    <LocalFull v-if="admin && (config?.receiver_mode === 'host' || config?.receiver_mode === 'standalone')"
+      :mode="config.receiver_mode" :csrf="session.csrf" @unauthorized="emit('unauthorized')"/>
+    <HostCollector v-if="admin && config?.receiver_mode === 'host' && config.host_collection"
+      :csrf="session.csrf" @unauthorized="emit('unauthorized')"/>
     <div v-if="result || error" class="pref-feedback panel" :class="{ caution: error }" role="status">
       <component :is="error ? CircleAlert : Check"/>{{ error || result }}
       <button v-if="error" class="text-link" :disabled="busy" @click="readConfig()">{{ ui('重新读取') }}</button>
@@ -177,7 +202,7 @@ onUnmounted(() => { lifecycle.abort(); clearPasswords() })
         <button class="text-link" :disabled="busy" @click="readConfig()"><RotateCw/>{{ ui('刷新列表') }}</button>
       </p>
     </section>
-    <dialog v-if="admin" ref="modal" class="account-edit" aria-labelledby="edit-title"
+    <dialog v-if="admin" ref="modal" class="account-edit preference-dialog" aria-labelledby="edit-title"
       @cancel="busy && $event.preventDefault()" @close="clearPasswords">
       <div class="pref-heading"><h2 id="edit-title">{{ actionLabel[action] }}</h2>
         <button class="icon-button" :aria-label="ui('关闭')" :disabled="busy" @click="modal?.close()"><X/></button></div>

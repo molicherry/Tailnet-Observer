@@ -4,24 +4,24 @@
 > 两个入口独立授权、默认关闭。需由管理员准备同机专用网络和云端路由。
 > 禁止把现有私网监听、初始化接口、Manager 或 Runner 直接接入 Tunnel。
 
-> [私网监控面板](PRIVATE-RUNTIME.md#私网监控面板)随 Linux 常驻试用包构建，复用现有 tsnet 监听。面板只允许配对的读取节点访问，初次建号需通过本地授权。依据 D06、T1、T11、T54、T67、ADR-0012。
+> [私网监控面板](PRIVATE-RUNTIME.md#私网监控面板)随 Linux 常驻试用包构建，使用当前已选的[宿主或独立监听](SERVER-MODES.md)。面板只允许配对的读取节点访问，初次建号需通过本地授权。依据 D06、T1、T11、T54、T67、ADR-0012。
 
 > **Phase 2 常驻试用**可按 [Linux systemd 首装与恢复](SYSTEMD.md)和[私有运行指南](PRIVATE-RUNTIME.md)配对一个 Windows Lite。默认使用方案 A，启用方案 C 需自有域名及公共 CA 证书。[手动配对与服务重启](../test/phase2/PRIVATE-RUNTIME-2026-12-13.md)已通过实测。自动配对实网与长稳验证待完成。
 >
-> 单次验证见[本地快照](PHASE2-LOCAL.md)、[方案 A 跨主机测试](SCHEME-A-FIELD-TEST.md)及[方案 C 跨主机测试](SCHEME-C-FIELD-TEST.md)。下文为目标部署方式，尚未提供可直接部署的 Compose 服务。
+> 单次验证见[本地快照](PHASE2-LOCAL.md)、[方案 A 跨主机测试](SCHEME-A-FIELD-TEST.md)及[方案 C 跨主机测试](SCHEME-C-FIELD-TEST.md)。下方规划表与当前已提供的私网 Compose 配置分列。
 > 权威依据：[PRD.md](../PRD.md)（`D06`、`D07`、`D10`；第 7.5、8.1、11 节）
 
 ---
 
 ## 1. 部署组合与 Docker Compose Profile
 
-Server、Lite、Full 的私网配置及双架构构建验证见 [Docker 指南](../deploy/docker/README.md)。生产部署前须有经过签名和实机验收的镜像。Linux Full 开发 ZIP 仍为 amd64。
+默认的[合装 Compose](../deploy/docker/compose.yml)使用一个容器内的 Full 节点，接收端复用其身份。独立接收端使用 [compose.server.yml](../deploy/docker/compose.server.yml)。这两种配置均不提供物理宿主机 VPN。要复用物理主机 VPN 或在主机上安装 Full，见[原生部署](SYSTEMD.md)。Server、Lite、Full 的私网配置及双架构构建验证见 [Docker 指南](../deploy/docker/README.md)。生产部署前须有经过签名和实机验收的镜像。Linux Full 开发 ZIP 仍为 amd64。
 
 下表为规划中的组合，来自[架构示例](../deploy/docker/compose.example.yml)。Manager 仍为占位，不能按下表直接启用。已实现的可选公网入口另按[独立部署说明](TUNNEL.md)授权。
 
 | 部署组合 | 启动命令示意 | 说明 |
 |---|---|---|
-| **Server Only（默认基础监控）** | `docker compose up -d` | 仅启动 `observer-server`，内嵌 `tsnet` 入网，提供全套监控、诊断与 DERP 分析 |
+| **规划示例中的独立 Server** | `docker compose -f deploy/docker/compose.example.yml up -d` | 规划的单独接收端使用内嵌 `tsnet` 入网。实际私网独立部署请见上方的 `compose.server.yml` |
 | **Server + Manager（自动管理 DERP）** | `docker compose --profile derp up -d` | 启动独立的 `derp-manager` 容器（独立配置/数据库/Tailnet 身份） |
 | **可选 Server 公网入口** | `docker compose --profile public-tunnel up -d` | 需同时生成启用 `observer-origin` 隔离网络的 Compose override；**严禁让 `derp-manager` 接入 Origin** |
 

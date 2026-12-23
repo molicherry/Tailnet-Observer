@@ -15,11 +15,13 @@ import (
 	"github.com/molicherry/Tailnet-Observer/pkg/sdk"
 )
 
+const collectorRoute = "api/v1/collectors"
+
 var errRoster = errors.New("cannot confirm the paired collector list or selected source")
 
 func readRoster(ctx context.Context, policy sdk.DialPolicyConfig, c liteCredential) (server.CollectorRoster, error) {
 	var roster server.CollectorRoster
-	if c.Role != "reader" || !readPinnedJSON(ctx, policy, c.Token, "api/v1/collectors", http.StatusOK, &roster) || !validRoster(roster, c) {
+	if c.Role != "reader" || !readPinnedJSON(ctx, policy, c.Token, collectorRoute, http.StatusOK, &roster) || !validRoster(roster, c) {
 		return server.CollectorRoster{}, errRoster
 	}
 	return roster, nil
@@ -30,15 +32,22 @@ func validRoster(r server.CollectorRoster, c liteCredential) bool {
 		return false
 	}
 	nodes, agents := map[string]bool{}, map[string]bool{}
+	haveHost := false
 	for i, s := range r.Sources {
 		mode := ingest.WriterMode(s.AgentID)
 		identity := string(mode) + "/" + s.NodeID
 		if !ingest.ValidID(s.AgentID) || !ingest.ValidID(s.InstanceID) || !ingest.ValidID(s.NodeID) ||
-			s.NodeID == c.Namespace.ServerNodeID || nodes[identity] || agents[s.AgentID] || s.Primary != (i == 0) ||
+			s.Local != (s.NodeID == c.Namespace.ServerNodeID) || nodes[identity] || agents[s.AgentID] || s.Primary != (i == 0) ||
 			(s.Mode != "" && s.Mode != mode) || (ingest.CoreCollector(s.AgentID) && (s.Mode != mode || s.Primary)) ||
 			(s.MachineName != "" && !protocol.ValidMachineName(s.MachineName)) ||
 			(s.SampledAt == nil) != (s.FreshUntil == nil) || (!s.Registered && (s.SampledAt != nil || s.ReportingUntil != nil || s.MachineName != "")) {
 			return false
+		}
+		if s.Local {
+			if haveHost || s.Primary || mode == protocol.AgentModeEmbedded {
+				return false
+			}
+			haveHost = true
 		}
 		if s.Primary {
 			if s.AgentID != c.AgentID || s.InstanceID != c.Namespace.InstanceID || s.NodeID != c.Namespace.LocalNodeID {
@@ -75,7 +84,12 @@ func showCollectors(ctx context.Context, policy sdk.DialPolicyConfig, c liteCred
 		}
 		if list {
 			label := "additional"
-			if s.Primary {
+			if s.Local {
+				label = "local-lite"
+				if s.Mode == protocol.AgentModeFull {
+					label = "local-full"
+				}
+			} else if s.Primary {
 				label = "primary"
 			} else if s.Mode == protocol.AgentModeEmbedded {
 				label = "embedded"
@@ -121,7 +135,7 @@ func readerSource(ctx context.Context, policy sdk.DialPolicyConfig, c liteCreden
 		if s.AgentID == id {
 			ns := c.Namespace
 			ns.LocalNodeID, ns.InstanceID = s.NodeID, s.InstanceID
-			return readSelection{ns: ns, prefix: "api/v1/collectors/" + id + "/", full: ingest.CoreCollector(s.AgentID)}, nil
+			return readSelection{ns: ns, prefix: collectorRoute + "/" + id + "/", full: ingest.CoreCollector(s.AgentID)}, nil
 		}
 	}
 	return readSelection{}, errRoster

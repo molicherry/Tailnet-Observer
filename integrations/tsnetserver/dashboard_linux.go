@@ -34,7 +34,12 @@ func serviceHandler(ctx context.Context, root string, cfg *listenerConfig, db *s
 	if err != nil {
 		return nil, nil, errors.New("cannot open private web account store")
 	}
-	h, err := server.NewPrivateDashboard(db, cfg.grant, accounts, assets)
+	private := cfg.grant
+	// This capability must never enter an origin, collector or other profile.
+	if root == "/var/lib/observer-server" || root == "/var/lib/observer-server/host" {
+		private.LocalFull = linuxFullInstaller{}
+	}
+	h, err := server.NewPrivateDashboard(db, private, accounts, assets)
 	if err != nil {
 		return nil, nil, errors.Join(err, accounts.Close())
 	}

@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { createReadStream, lstatSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { arches, checkImageIndex, checkNamespace, isDigest, roles } from './image-index.mjs'
+import { arches, checkImageIndex, checkNamespace, developmentNamespace, isDigest, roles } from './image-index.mjs'
 import { canonical, hash, version } from './manifest.mjs'
 
 const oci = 'application/vnd.oci.image.'
@@ -90,6 +90,8 @@ async function verifyChild(dir, child, role, inputs) {
   const config = jsonBlob(dir, manifest.config, oci + 'config.v1+json')
   assert.equal(config.architecture, arch)
   assert.equal(config.os, os)
+  assert.equal(config.config.Labels?.['org.opencontainers.image.source'],
+    'https://github.com/molicherry/Tailnet-Observer', 'Unexpected image source repository')
   assert.equal(config.config.User ?? '', role.user)
   assert.deepEqual(config.config.Entrypoint, ['/usr/local/bin/' + role.entry])
   assert.deepEqual(config.config.Cmd, role.args)
@@ -158,11 +160,16 @@ export function buildArgs(context, target, output, reference) {
     '--metadata-file', output + '.json', '--output', 'type=oci,tar=false,compression=gzip,dest=' + output, context]
 }
 
-async function main(args) {
+export function checkImageTag(namespace, tag) {
+  checkNamespace(namespace)
+  if (namespace === developmentNamespace && /^sha-[a-f0-9]{40}$/.test(tag) && tag !== 'sha-' + '0'.repeat(40)) return
+  version(tag.includes('-beta.') ? 'beta' : 'stable', tag)
+}
+
+export async function imageLayouts(args) {
   const [mode, context, output, namespace, tag] = args
   assert.ok(args.length === 5 && ['build', 'verify'].includes(mode))
-  version(tag.includes('-beta.') ? 'beta' : 'stable', tag)
-  checkNamespace(namespace)
+  checkImageTag(namespace, tag)
   assert.ok(context !== output && [context, output].every(x => /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(x)))
   directory('build')
   const dir = join('build', context)
@@ -188,11 +195,12 @@ async function main(args) {
   const file = join(dest, 'IMAGES.json')
   if (mode === 'build') writeFileSync(file, canonical(index), { flag: 'wx' })
   else assert.equal(readFileSync(file, 'utf8'), canonical(index), 'Image index changed')
+  return index
 }
 
 if (import.meta.main) {
   try {
-    await main(process.argv.slice(2))
+    await imageLayouts(process.argv.slice(2))
   } catch (error) {
     console.error('Container verification failed.', error?.code ?? 'Review the build context, images and platform metadata.')
     process.exitCode = 1

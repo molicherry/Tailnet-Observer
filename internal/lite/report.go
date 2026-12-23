@@ -39,22 +39,50 @@ func reportInterval(ctx context.Context, policy sdk.DialPolicyConfig, token prot
 	defer client.CloseIdleConnections()
 	reg := protocol.Registration{SchemaVersion: batch.SchemaVersion, AgentID: batch.IdempotencyKey.AgentID,
 		InstanceID: ns.InstanceID, TargetNamespaceKey: ns.Key(), Binding: batch.Node.Binding}
+	if err := registerAt(ctx, client, token, reg); err != nil {
+		return empty, err
+	}
+	return uploadInterval(ctx, client, token, batch, seconds)
+}
+
+// ConfirmRegistration checks a new or returning receiver before committing a
+// selection. It never opens a queue, allocates a sequence or submits a sample.
+func ConfirmRegistration(ctx context.Context, policy sdk.DialPolicyConfig, token protocol.SecretString, reg protocol.Registration) error {
+	ns := protocol.NamespaceBinding{
+		ServerNodeID: policy.ExpectedServerNodeID, TailnetID: reg.Binding.TailnetID,
+		LocalNodeID: reg.Binding.NodeID, InstanceID: reg.InstanceID,
+		ServerURL: policy.ServerBaseURL, Channel: policy.TransportMode,
+	}
+	if reg.SchemaVersion != protocol.CurrentSchemaVersion || !ingest.ValidID(reg.AgentID) || !ingest.ValidID(reg.InstanceID) ||
+		!ingest.ValidBinding(reg.Binding) || ingest.Target(ns) == nil || !token.IsSet() || policy.VerifyTailnetPeer == nil ||
+		reg.TargetNamespaceKey != ns.Key() || ns.ServerNodeID == ns.LocalNodeID {
+		return errors.New("invalid private receiver registration")
+	}
+	client, err := sdk.NewVerifiedHTTPClient(policy)
+	if err != nil {
+		return err
+	}
+	defer client.CloseIdleConnections()
+	return registerAt(ctx, client, token, reg)
+}
+
+func registerAt(ctx context.Context, client *sdk.VerifiedHTTPClient, token protocol.SecretString, reg protocol.Registration) error {
 	raw, err := json.Marshal(reg)
 	if err != nil {
-		return empty, errors.New("cannot encode registration")
+		return errors.New("cannot encode registration")
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, client.BaseURL.JoinPath("api/v1/agents/register").String(), bytes.NewReader(raw))
 	if err != nil {
-		return empty, errors.New("cannot create registration request")
+		return errors.New("cannot create registration request")
 	}
 	req.Header.Set("Authorization", "Bearer "+token.Value())
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := client.HTTPClient.Do(req)
 	if err != nil {
-		return empty, protocol.RedactError(err, token.Value())
+		return protocol.RedactError(err, token.Value())
 	}
 	if err := resp.Body.Close(); err != nil {
-		return empty, errors.New("registration response interrupted")
+		return errors.New("registration response interrupted")
 	}
 	if resp.StatusCode != http.StatusNoContent {
 		// Use the same retry classification as the subsequent SDK upload.
@@ -72,9 +100,9 @@ func reportInterval(ctx context.Context, policy sdk.DialPolicyConfig, token prot
 				rejected.RetryAfter = time.Duration(sec) * time.Second
 			}
 		}
-		return empty, rejected
+		return rejected
 	}
-	return uploadInterval(ctx, client, token, batch, seconds)
+	return nil
 }
 
 func uploadSnapshot(ctx context.Context, client *sdk.VerifiedHTTPClient, token protocol.SecretString, batch protocol.TelemetryBatch) (protocol.BatchAck, error) {

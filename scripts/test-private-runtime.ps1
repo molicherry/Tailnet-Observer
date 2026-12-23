@@ -6,11 +6,21 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
-$dest = Join-Path $repo 'build/private-runtime'
+$stage = if ($LinuxArch -eq 'arm64') { 'private-runtime-arm64' } else { 'private-runtime' }
+$dest = Join-Path $repo "build/$stage"
 $archive = Join-Path $repo 'build/observer-private-runtime.zip'
 $payload = @('observer-server', 'observer-lite.exe', 'observer-server.service', 'observer-agent-lite.service', 'install-server.sh',
-             'start-lite-auto.ps1', 'register-lite-task.ps1', 'SYSTEMD.md', 'PRIVATE-RUNTIME.md', 'TUNNEL.md')
+             'start-lite-auto.ps1', 'register-lite-task.ps1', 'SYSTEMD.md', 'SERVER-MODES.md', 'PRIVATE-RUNTIME.md', 'TUNNEL.md')
+$linuxFiles = @('install-server.sh','observer-server.service','observer-agent-lite.service')
+if ($LinuxArch -eq 'amd64') {
+    $extra = @('install-local-full.sh','observer-full-install.socket','observer-full-install@.service')
+    $payload += @('observer-full-linux-amd64.zip') + $extra
+    $linuxFiles += $extra
+}
 $names = $payload + 'SHA256SUMS'
+if (Compare-Object -CaseSensitive $names @(Get-ChildItem -LiteralPath $dest -Force -Name)) {
+    throw 'Unexpected or missing staged member'
+}
 $digests = @{}
 foreach ($name in $names) {
     $file = Get-Item -LiteralPath (Join-Path $dest $name)
@@ -42,7 +52,7 @@ try {
         if ($digest -ne $digests[$entry.FullName]) { throw 'Archive payload hash mismatch' }
     }
 } finally { $zip.Dispose() }
-foreach ($name in 'SYSTEMD.md','PRIVATE-RUNTIME.md','TUNNEL.md') {
+foreach ($name in 'SYSTEMD.md','SERVER-MODES.md','PRIVATE-RUNTIME.md','TUNNEL.md') {
     if ((Get-FileHash -LiteralPath (Join-Path $repo "docs/$name")).Hash -ne $digests[$name]) {
         throw "Packaged documentation differs from the repository: $name"
     }
@@ -67,7 +77,12 @@ foreach ($name in 'observer-server','observer-lite.exe') {
         if ($info -cnotcontains "`tbuild`t$setting") { throw "Incorrect $setting for $name" }
     }
 }
-foreach ($name in 'install-server.sh','observer-server.service','observer-agent-lite.service') {
+if ($LinuxArch -eq 'amd64') {
+    if ((Get-FileHash -LiteralPath (Join-Path $repo 'build/observer-full-linux-amd64.zip')).Hash -ne $digests['observer-full-linux-amd64.zip']) {
+        throw 'Nested Linux Full differs from the verified build'
+    }
+}
+foreach ($name in $linuxFiles) {
     $path = Join-Path $dest $name
     if ([IO.File]::ReadAllText($path).Contains("`r") -or
         (Get-FileHash -LiteralPath (Join-Path $repo "deploy/systemd/$name")).Hash -ne $digests[$name]) {
@@ -76,6 +91,8 @@ foreach ($name in 'install-server.sh','observer-server.service','observer-agent-
 }
 $unit = Get-Content -LiteralPath (Join-Path $dest 'observer-server.service') -Encoding utf8
 foreach ($setting in 'User=observer-server','Group=observer-server','UMask=0077','NoNewPrivileges=yes',
+        'After=network-online.target tailscaled.service observer-tailscaled.service',
+        'RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK',
         'CapabilityBoundingSet=','ProtectSystem=strict','ReadWritePaths=/var/lib/observer-server',
         'ExecStart=/usr/local/bin/observer-server serve /var/lib/observer-server') {
     $key = $setting.Split('=')[0]

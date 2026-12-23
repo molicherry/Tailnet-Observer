@@ -3,17 +3,18 @@
 依据 [PRD v1.4](../PRD.md) 第 11.3、11.4、13、14、15.3 节，T27、T40、T41、T55–T57、AT01–AT35、A05。
 设计见 [ADR-0062](adr/0062-ci-release-acceptance.md)，测试条件见[测试规范](TESTING.md)，版本规则见[发布规范](VERSIONING.md)。
 
-**对外输出为验收回执和发布计划。** 主干和 PR 的 Linux 任务在运行器内构建并复核本地 OCI 镜像。工作流没有发布写权限，不创建标签或 Release，不登录镜像仓库、推送镜像或部署。
+**主干和 PR 输出验收回执，两个版本入口输出发布计划。** 常规 CI 的 Linux 任务在运行器内构建并复核本地 OCI 镜像。这三条流程没有发布写权限，不创建标签或 Release，不登录镜像仓库、推送镜像或部署。开发镜像仅通过下表第四条流程交付。
 CI 不持有发布私钥、Android 发布证书、服务器或 Tailnet 凭据。开发构建不作为客户安装包交付。
 准备发版时见[版本数量、平台分工与附注标签示例](RELEASING.md)。两条入口共用一份产品清单，预检不会组装产品文件。
 
-## 三个入口
+## 工作流入口
 
 | 工作流 | 触发条件 | 结果 |
 |---|---|---|
 | [CI](../.github/workflows/ci.yml) | 主干推送、目标为主干的 PR、手动运行 | 七项必需任务和一项汇总。成功后保存 `acceptance.json` 30 天 |
 | [Beta 预发布](../.github/workflows/release-beta.yml) | 新建 `vX.Y.Z-beta.N` 标签，或在 `main` 手动选择已有标签 | `prerelease: true`，`make_latest: "false"`。列出未完成的 P0 和待复核的扫描组 |
 | [正式版](../.github/workflows/release-stable.yml) | 仅在 `main` 手动选择已有 `vX.Y.Z` 标签 | `prerelease: false`，`make_latest: "true"`。扫描有发现、缺少签名或缺少必需证据都会失败 |
+| [GHCR 开发镜像](../.github/workflows/ghcr.yml) | 仓库维护者手动运行，限原仓库受保护的 `main` 当前提交，须通过对应推送 CI | 构建并回读四个双架构索引，发布作业仅推送 GHCR 提交标签，保存 `IMAGES.json` 与 `images.env` 30 天 |
 
 两个版本入口分别生成 `beta-plan-<run>-<attempt>` 或 `stable-plan-<run>-<attempt>`，保留 14 天。
 其中 `release-plan.json` 明确标记 `mode: "ci-only"`、`publishes: false` 和 `payloadBytesCheckedInCI: false`。
@@ -21,15 +22,19 @@ CI 不持有发布私钥、Android 发布证书、服务器或 Tailnet 凭据。
 `releaseNotesMarkdown` 保存按相同清单生成的[发布页草稿](RELEASING.md#如何检查发布页)。无归档的 Beta 为 `null`。候选链接尚需实际交付与回读核验。
 `make_latest` 只是计划参数。`0.x` 仍是里程碑版本，不能宣称达到 v1.0 GA。Alpha、RC 和带构建后缀的版本暂不走这两个入口。
 
+### 开发镜像的发布隔离
+
+按 [ADR-0072](adr/0072-local-collection-and-rebind.md)，仅 `ghcr-development` 环境的发布作业授予 `packages: write`。构建作业校验主干推送回执，单独保存输入与 OCI 布局 1 天，发布作业按制品 ID 回读，核对程序、索引、主干指向和 CI 尝试号。权限、摘要、分支或回执异常时停止。依赖扫描发现会提示复核，开发镜像不能作为正式发布验收。审批配置、镜像名、重试与部署见 [GHCR 操作指南](../deploy/docker/README.md#github-container-registry-开发镜像)。
+
 ## 怎样读一次 CI 结果
 
 | 必需任务 | 自动核对内容 |
 |---|---|
 | `go-scaffold` | Go 格式、模块完整性、静态检查、普通与竞态测试、架构守卫、编译和语句覆盖率。单独运行 G08 的 SQLite 并发读写、在线备份、保留清理和磁盘预算 |
-| `private-dashboard` | Web 锁定依赖、单测、构建、隔离浏览器、私网服务有无嵌入资源两种构建、资源与软件物料清单（SBOM）回读 |
-| `linux-full` | 固定上游补丁、amd64 开发包、断网容器对照、迁移故障恢复、包摘要与部署示例。另核对[双架构程序、SBOM、四个本地 OCI 索引和 Compose 配置](../deploy/docker/README.md) |
+| `private-dashboard` | Web 锁定依赖、单测、构建、隔离浏览器的面板、设置、本机加装和本机采集四套检查，私网服务有无嵌入资源两种构建、资源与软件物料清单（SBOM）回读 |
+| `linux-full` | 固定上游补丁、amd64 开发包、[原生合装和 ARM64 仅接收端套件](SYSTEMD.md)的构建与只读校验、断网容器对照、迁移故障恢复、包摘要与部署示例。另核对[双架构程序、SBOM、四个本地 OCI 索引和 Compose 配置](../deploy/docker/README.md) |
 | `embedded` | Mihomo 和 FlClash 补丁与适配器、三种目标产物、SBOM、断网容器里的入站重载与首连。未验证实机 Android 生命周期 |
-| `windows-full` | 原生安装条件与受限 MSI 会话、模拟迁移与恢复、采集短测、GUI 和客户端接口、x64 与 ARM64 开发包及 SBOM。未对现网执行安装 |
+| `windows-full` | 原生安装条件与受限 MSI 会话、模拟迁移与恢复、采集短测、Lite 和 Full 接收端重新绑定、GUI 和客户端接口、x64 与 ARM64 开发包及 SBOM。未对现网执行安装 |
 | `docs-check` | PRD 稳定编号、文档链接、格式、公开文档双语互链 |
 | `supply-chain` | 工作流静态检查、CI 与发布规则测试、Go 根模块源码与两份 npm 锁文件扫描 |
 

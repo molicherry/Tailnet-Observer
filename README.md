@@ -2,6 +2,12 @@
 
 # Tailnet Observer
 
+On a clean Linux x86_64 systemd host, the [private installer](docs/SYSTEMD.md) prepares Server and Full together by default. Sign in to Tailscale once through Full and pair Server in host mode to share that device and its address. An active system client is preserved. For an existing receiver, an administrator can authorize one local installation and select **Settings → Install Full on this server** in the private dashboard. Starting the VPN and switching an existing receiver are separate operations.
+
+On a new native Linux installation, the [receiver](docs/SERVER-MODES.md) prefers the host's verified Tailscale identity. Use `server-init DIR --mode standalone` for a dedicated node. Existing installations keep their current identity. After pairing the other mode, use `server-mode DIR switch host` or `server-mode DIR switch standalone` and restart the receiver. Accounts, collector approvals and history stay with their respective profiles.
+
+In host mode, an administrator can enable **Settings → Collect on this receiver**. Choose Lite for the stock daemon or Full for the enhanced core. [Traffic by purpose](docs/PRIVATE-RUNTIME.md#用途统计) separates business, monitoring and mixed directions. [Change receiver](docs/SERVER-MODES.md#4-保持原客户端目录并更换接收端) verifies a fresh grant before selecting a new destination and keeps the previous queue available for rollback.
+
 The private [network overview](docs/PRIVATE-RUNTIME.md#网络概览与设置) combines the observations of all authorized collectors. It counts each visible node and active direction once. **Collector overview** keeps each source’s history and diagnostics separate. Open the topology and select a node to filter its links and open a small connection card. Choose **View details** to navigate. Admins can manage viewer accounts and compatible reporting intervals. Each browser controls its refresh rate, language and theme. Probe loss counts timeouts among measured requests, with no estimate for missing samples.
 
 New and migrated installations now share the Observer client on each platform. See [Windows desktop](desktop/README.md#新装与迁移后的客户端) and [Linux desktop and CLI](deploy/full/README.md#打开客户端). On Windows, the tray opens a searchable device list and local VPN controls. Closing the window keeps collection running when the tray is available. Quitting Desktop stops its collector and leaves the VPN service running. A new machine needs official sign-in. A compatible local migration can retain identity and settings after explicit verification. These changes are under development and require separate release checks.
@@ -44,7 +50,7 @@ One tag identifies **one version**. Choose your product, then your platform. A n
 | Use a phone with the existing FlClash interface | FlClash Observer | Android arm64-v8a APK |
 | Set up a monitoring dashboard | Observer Server | One Linux receiver for the network, with the Web UI included |
 
-**Docker** · The [container build](deploy/docker/README.md) targets Linux amd64 and arm64 under one tag per image. Full uses a core and a separate collector. Check [deployment requirements](docs/DEPLOYMENT.md) and the signed inventory before installing. CI does not publish images or packages.
+**Docker** · The [default Compose deployment](deploy/docker/README.md) shares one isolated Full node with Server. Standalone Server, Lite, and a separate Full collector remain available. A manual [GHCR workflow](.github/workflows/ghcr.yml) can publish four Linux amd64/arm64 development indexes for a verified main commit. Normal CI and release checks stay read-only. Check [deployment requirements](docs/DEPLOYMENT.md) and the signed inventory before production use.
 
 <details>
 <summary>Keep an existing VPN, use other tools or verify a download</summary>

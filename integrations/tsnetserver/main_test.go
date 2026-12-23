@@ -207,8 +207,8 @@ func TestRefuseUnsafeConfig(t *testing.T) {
 	}
 }
 
-func TestEnrolledState(t *testing.T) {
-	st := new(mem.Store)
+func syntheticEnrollment(t *testing.T, st ipn.StateStore) ipn.Prefs {
+	t.Helper()
 	put := func(k ipn.StateKey, data []byte, err error) {
 		t.Helper()
 		if err != nil {
@@ -229,6 +229,21 @@ func TestEnrolledState(t *testing.T) {
 	p := ipn.Prefs{Hostname: "observer", WantRunning: true, Persist: &persist.Persist{NodeID: "srv", PrivateNodeKey: key.NewNode()}}
 	data, err := json.Marshal(p)
 	put("profile-test", data, err)
+	return p
+}
+
+func TestEnrolledState(t *testing.T) {
+	st := new(mem.Store)
+	p := syntheticEnrollment(t, st)
+	put := func(k ipn.StateKey, data []byte, err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := st.WriteState(k, data); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if host, err := enrolledHost(st, "srv"); err != nil || host != p.Hostname {
 		t.Fatal("dedicated state rejected")
 	}
@@ -244,7 +259,7 @@ func TestEnrolledState(t *testing.T) {
 		t.Fatal("empty Serve configuration rejected")
 	}
 	p.LoggedOut = true
-	data, err = json.Marshal(p)
+	data, err := json.Marshal(p)
 	put("profile-test", data, err)
 	if _, err := enrolledHost(st, "srv"); err == nil {
 		t.Fatal("logged-out state accepted")

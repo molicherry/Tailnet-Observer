@@ -53,7 +53,11 @@ func enrollmentTemplate(setup, renewable bool) []uint16 {
 		skip = "稍后配置"
 	}
 	b := newTemplate("Tailnet Observer · 配置监控")
-	b.heading("连接监控服务器", "在同一 Tailnet 内申请采集权限，现有 VPN 连接保持不变。")
+	if renewable {
+		b.heading("配置监控接收端", "更换地址后，原接收端的授权和待发数据会单独保留。")
+	} else {
+		b.heading("连接监控服务器", "在同一 Tailnet 内申请采集权限，现有 VPN 连接保持不变。")
+	}
 	b.item(nativeLabel, enrollLabel, drawLabel, "服务器地址")
 	b.item(nativeEdit, enrollAddress, textEntry, "")
 	b.item(nativeLabel, enrollHint, drawLabel, normalHint)
@@ -62,7 +66,11 @@ func enrollmentTemplate(setup, renewable bool) []uint16 {
 	if renewable {
 		b.item(nativeButton, enrollRenew, nativeVisible|nativeTab|3, "重新申请，保留原有凭据和历史队列")
 	}
-	b.item(nativeLabel, enrollNote, drawLabel, "在服务端「采集器」页批准后自动开始采集。按私网设置上报节点和链路，默认每 30 秒一次。")
+	note := "在服务端「采集器」页批准后自动开始采集。按私网设置上报节点和链路，默认每 30 秒一次。"
+	if renewable {
+		note = "获批并确认注册后切换。切回原地址时保留原授权，无需勾选重新申请。"
+	}
+	b.item(nativeLabel, enrollNote, drawLabel, note)
 	b.item(nativeButton, 2, drawButton, skip)
 	b.item(nativeButton, 1, drawButton, "申请并启动采集")
 	return b
@@ -125,10 +133,14 @@ func (d *enrollmentDialog) draw(v drawItem) bool {
 		r := v.rect.inset(s.px(14), 0)
 		r.y = s.px(11)
 		r.b = s.px(34)
-		s.line(v.dc, r, s.bold, s.ink, "在服务端「采集器」页批准后自动开始采集", false)
+		title, detail := "在服务端「采集器」页批准后自动开始采集", "上报节点和链路，默认每 30 秒一次。隐藏到托盘可继续采集。"
+		if d.renewable {
+			title, detail = "新接收端批准并确认注册后才切换", "切回原地址时，若原授权仍有效，请勿勾选「重新申请」。"
+		}
+		s.line(v.dc, r, s.bold, s.ink, title, false)
 		r.y = s.px(36)
 		r.b = s.px(60)
-		s.line(v.dc, r, s.small, s.muted, "上报节点和链路，默认每 30 秒一次。隐藏到托盘可继续采集。", false)
+		s.line(v.dc, r, s.small, s.muted, detail, false)
 	default:
 		return false
 	}

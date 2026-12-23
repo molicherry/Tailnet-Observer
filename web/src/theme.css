@@ -6,9 +6,9 @@
   --danger: #ae3841;
 }
 .pref-row select { width: auto }
-.account-edit input:focus-visible { outline: 2px solid var(--green); outline-offset: 2px }
-.account-edit label, .account-edit form, .account-edit input { min-width: 0 }
-.account-edit input { width: 100% }
+.preference-dialog input:focus-visible { outline: 2px solid var(--green); outline-offset: 2px }
+.preference-dialog label, .preference-dialog form, .preference-dialog input { min-width: 0 }
+.preference-dialog input { width: 100% }
 :root[data-theme=dark] {
   color-scheme: dark;
   --ink: #e2eeef;

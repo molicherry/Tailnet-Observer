@@ -15,11 +15,13 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/molicherry/Tailnet-Observer/internal/full"
 	"github.com/molicherry/Tailnet-Observer/internal/ingest"
+	"github.com/molicherry/Tailnet-Observer/internal/lite"
 	"github.com/molicherry/Tailnet-Observer/internal/server"
 	"github.com/molicherry/Tailnet-Observer/internal/storage"
 	"github.com/molicherry/Tailnet-Observer/pkg/protocol"
@@ -30,15 +32,80 @@ import (
 // reserved .test name to loopback so this really is a non-secure HTTP origin.
 // The only test substitute at the HTTP boundary is the tsnet WhoIs callback.
 func TestBrowser(t *testing.T) {
-	runBrowser(t, false)
+	runBrowser(t, "dashboard")
 }
 
 func TestBrowserPreferences(t *testing.T) {
-	runBrowser(t, true)
+	runBrowser(t, "preferences")
 }
 
-func runBrowser(t *testing.T, preferences bool) {
+func TestBrowserLocalFull(t *testing.T) {
+	runBrowser(t, "local-full")
+}
+
+func TestBrowserHostCollector(t *testing.T) {
+	runBrowser(t, "host-collector")
+}
+
+// Substitute the host daemon only. Exercise the actual worker, authorization
+// ledger, Full frame adapter, receipt and roster in a browser.
+func browserCapture() server.HostCapture {
+	var sampler lite.HostSampler
+	var i uint64
+	return func(ctx context.Context, id string, ns protocol.NamespaceBinding) (*protocol.TelemetryBatch, error) {
+		i++
+		collect := func(context.Context) (protocol.NodeSnapshot, error) {
+			return lite.ParseStatus([]byte(`{"BackendState":"Running","Self":{"ID":"srv-observer","HostName":"receiver-demo","OS":"linux","TailscaleIPs":["100.64.0.2"]},"Peer":{"p":{"ID":"node-win","HostName":"studio-windows","Active":true,"CurAddr":"[2001:db8::a]:1250"}}}`), ns.TailnetID)
+		}
+		core := func(context.Context) (full.Frame, error) {
+			paths := map[protocol.PathType]protocol.PathCounters{}
+			for _, path := range protocol.CorePaths() {
+				paths[path] = protocol.PathCounters{}
+			}
+			paths[protocol.PathTypeDirectIPv6] = protocol.PathCounters{TxBytes: i * 2048, RxBytes: i * 1024, TxPackets: i * 4, RxPackets: i * 2}
+			return full.Frame{Revision: ingest.FullRevision, Self: ns.LocalNodeID, Source: browserCore, Peers: map[string]protocol.CorePeer{
+				"node-win": {Generation: 1, Selected: protocol.PathTypeDirectIPv6, Paths: paths},
+			}}, nil
+		}
+		if !ingest.FullCollector(id) {
+			core = nil
+		}
+		return sampler.Capture(ctx, id, ns, collect, core)
+	}
+}
+
+// Only the local installer is simulated. No system socket, host account,
+// process or VPN is touched by browser tests.
+type browserInstaller struct {
+	offers   atomic.Int32
+	requests atomic.Int32
+}
+
+const browserOffer = "1abc1abc1abc1abc1abc1abc1abc1abc"
+
+func (b *browserInstaller) Inspect(context.Context) server.LocalFullStatus {
+	if b.requests.Load() > 0 {
+		return server.LocalFullStatus{State: "installed"}
+	}
+	if b.offers.Add(1) == 1 {
+		return server.LocalFullStatus{State: "unarmed"}
+	}
+	return server.LocalFullStatus{State: "ready", Offer: browserOffer}
+}
+
+func (b *browserInstaller) Prepare(_ context.Context, id string) error {
+	if id != browserOffer || b.requests.Add(1) != 1 {
+		return errors.New("invalid synthetic install request")
+	}
+	return nil
+}
+
+func runBrowser(t *testing.T, suite string) {
 	t.Helper()
+	preferences := suite == "preferences"
+	localFull := suite == "local-full"
+	localCapture := suite == "host-collector"
+	inst := new(browserInstaller)
 	setupCtx, finishSetup := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer finishSetup()
 	dir := t.TempDir()
@@ -88,6 +155,15 @@ func runBrowser(t *testing.T, preferences bool) {
 		}
 	}()
 	cfg.Collectors = access
+	// Exercise host mode in the preferences fixture and the original
+	// standalone mode in the full dashboard suite.
+	cfg.HostServer = preferences || localCapture
+	if localCapture {
+		cfg.HostCollector = server.NewHostCollector(browserCapture())
+	}
+	if localFull || preferences {
+		cfg.LocalFull = inst
+	}
 	cfg.ServerIP = "100.64.0.2"
 	digest := sha256.Sum256([]byte(rand.Text()))
 	extra, second := ingest.CollectorIdentity(ns, "node-02", digest)
@@ -110,8 +186,16 @@ func runBrowser(t *testing.T, preferences bool) {
 		t.Fatal(err)
 	}
 	ts.Start()
+	if localCapture {
+		live, stop := context.WithCancel(t.Context())
+		drained := make(chan struct{})
+		go func() { defer close(drained); server.RunHostCollector(live, cfg, db, accounts) }()
+		defer func() { stop(); <-drained }()
+	}
 	start := time.Now().UTC().Truncate(time.Second).Add(-24 * time.Hour)
-	seedBrowser(t, setupCtx, db, cfg, start, 0)
+	if !localFull {
+		seedBrowser(t, setupCtx, db, cfg, start, 0)
+	}
 	finishSetup()
 
 	// Seeding a full day of SQLite history under -race takes tens of seconds.
@@ -123,6 +207,10 @@ func runBrowser(t *testing.T, preferences bool) {
 	pattern, results := "(dashboard|origin)\\.spec\\.mjs$", "test-results/dashboard"
 	if preferences {
 		pattern, results = "preferences\\.spec\\.mjs$", "test-results/preferences"
+	} else if localFull {
+		pattern, results = "local-full\\.spec\\.mjs$", "test-results/local-full"
+	} else if localCapture {
+		pattern, results = "host-collector\\.spec\\.mjs$", "test-results/host-collector"
 	}
 	cmd := exec.CommandContext(ctx, "node", "node_modules/@playwright/test/cli.js", "test", "--workers=1", "--reporter=line", "--output="+results, pattern)
 	cmd.Env = append(os.Environ(), "OBSERVER_TEST_ORIGIN="+origin, "OBSERVER_TEST_FINGERPRINT="+fingerprint)
@@ -150,8 +238,36 @@ func runBrowser(t *testing.T, preferences bool) {
 			if ctx.Err() != nil {
 				t.Fatalf("browser execution did not finish: %v", ctx.Err())
 			}
-			if preferences {
+			if localCapture {
 				if err != nil || !approved {
+					t.Fatalf("host collection browser check incomplete: %v", err)
+				}
+				grants, err := access.List(ctx, time.Now(), true)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var revoked int
+				for _, g := range grants {
+					if g.NodeID == ns.ServerNodeID {
+						if g.State != "revoked" || db.CheckRegistration(ctx, g.AgentID, g.InstanceID, g.NodeID, ns.TailnetID) != nil {
+							t.Fatal("missing durable local registration or revocation")
+						}
+						revoked++
+					}
+				}
+				if revoked != 2 {
+					t.Fatal("expected two revoked local modes")
+				}
+				return
+			}
+			if localFull {
+				if err != nil || !approved || inst.requests.Load() != 1 {
+					t.Fatalf("local installation browser check incomplete: %v", err)
+				}
+				return
+			}
+			if preferences {
+				if err != nil || !approved || inst.requests.Load() != 0 {
 					t.Fatalf("settings browser check incomplete: %v", err)
 				}
 				if v, err := accounts.ReportSeconds(ctx); err != nil || v != 10 {
@@ -253,7 +369,9 @@ func runBrowser(t *testing.T, preferences bool) {
 			if _, decodeErr := hex.DecodeString(string(raw)); err != nil || decodeErr != nil || len(raw) != 32 {
 				t.Fatal("invalid setup fingerprint")
 			}
-			seedBrowser(t, ctx, db, cfg, start, 1)
+			if !localFull {
+				seedBrowser(t, ctx, db, cfg, start, 1)
+			}
 			if err := accounts.AuthorizeBrowser(ctx, strings.ToLower(string(raw)), time.Now()); err != nil {
 				t.Fatal(err)
 			}

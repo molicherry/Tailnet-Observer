@@ -16,11 +16,13 @@ const scope = ref<Filter>('all')
 const scopes: Record<Filter, string> = { all: ui('全部方向'), active: ui('活跃'), idle: ui('空闲'), unknown: ui('活动未知') }
 const query = ref('')
 const monitor = ref(true)
+const hosted = computed(() => props.data.receiver_mode === 'host')
+const receiverLabel = computed(() => hosted.value ? ui('宿主机链路') : ui('监控链路'))
 const focus = ref('')
 const page = ref(1)
 const size = 8
 const visible = computed(() => filterNetwork(network.value, query.value, scope.value, monitor.value))
-const active = computed(() => network.value.edges.filter(e => e.active && !e.to.monitor).length)
+const active = computed(() => network.value.edges.filter(e => e.active && e.purpose === 'business').length)
 const node = computed(() => visible.value.nodes.find(v => v.id === focus.value))
 // A deep link is resolved against the entire authorized snapshot, never
 // against a previous filter or a name shared by multiple devices.
@@ -75,7 +77,7 @@ function locate(id: string) {
       <label class="input-shell"><Search/><input v-model="query" :aria-label="ui('查找拓扑节点')" :placeholder="ui('查找名称或节点 ID')">
         <button v-if="query" :aria-label="ui('清空查找')" class="icon-button" @click="query = ''"><X/></button>
       </label>
-      <label class="link-recent"><input type="checkbox" v-model="monitor">{{ ui('监控链路') }}</label>
+      <label class="link-recent"><input type="checkbox" v-model="monitor">{{ receiverLabel }}</label>
       <button class="text-link" @click="reset">{{ ui('清除筛选') }}</button>
     </div>
     <NetworkMap v-if="visible.nodes.length" :nodes="visible.nodes" :edges="visible.edges" :focus="focus" :detail="detail" @select="select"/>
@@ -84,7 +86,7 @@ function locate(id: string) {
       <span><i class="net-direct_ipv4"/>{{ ui('直连 IPv4') }}</span><span><i class="net-direct_ipv6"/>{{ ui('直连 IPv6') }}</span>
       <span><i class="net-peer_relay"/>Peer Relay</span><span><i class="net-derp"/>DERP</span>
       <span><i class="net-unknown"/>{{ ui('活跃 · 路径未知') }}</span><span><i class="net-quiet"/>{{ ui('空闲或活动未知') }}</span>
-      <span v-if="monitor"><i class="net-monitor"/>{{ ui('监控') }}</span>
+      <span v-if="monitor"><i class="net-monitor"/>{{ hosted ? ui('宿主机兼接收端') : ui('监控') }}</span>
       <span v-if="visible.edges.some(e => e.different)"><i class="net-different"/>{{ ui('多来源路径不同') }}</span>
     </div>
     <p class="net-help"><CircleHelp/>{{ ui('点击节点预览并筛选连接，点「查看详情」进入节点页。Shift 点击或空格仅筛选。箭头表示观测方向，收发量按该采集器最近连续区间统计，探测丢包按近一小时统计。') }}</p>
@@ -99,7 +101,8 @@ function locate(id: string) {
       <span>{{ ui('本机观测') }} <strong>{{ outgoing.length }}</strong> {{ ui('个方向') }}</span>
       <span>{{ ui('其他节点观测') }} <strong>{{ incoming.length }}</strong> {{ ui('个方向') }}</span>
     </div>
-    <p v-if="!device.collectors.length" class="net-peer-note">{{ device.monitor ? ui('监控服务') : ui('仅对端') }} {{ ui('· 暂无本机采集记录。下方只列出其他采集器观测到的方向。') }}</p>
+    <p v-if="hosted && device.monitor" class="net-peer-note">{{ ui('宿主机兼接收端') }} · {{ ui('上报和业务可能共用此链路，不计入纯业务统计。') }}</p>
+    <p v-else-if="!device.collectors.length" class="net-peer-note">{{ device.monitor ? ui('监控服务') : ui('仅对端') }} {{ ui('· 暂无本机采集记录。下方只列出其他采集器观测到的方向。') }}</p>
     <div v-for="s in device.collectors" :key="s.agent_id" class="net-local">
       <div><strong>{{ modeName(s) }}{{ s.primary ? ui(' · 主采集器') : '' }}</strong> · {{ sourceState(s, now) }}
         <div class="hint">{{ s.agent_id }} · {{ s.sampled_at ? ui('采样 ') + timeText(s.sampled_at, true) : ui('等待首次采样') }}</div>
@@ -132,7 +135,7 @@ function locate(id: string) {
           <span>{{ e.from.name }}</span><ArrowRight/><span>{{ e.to.name }}</span>
         </button>
         <span v-if="e.from.duplicate || e.to.duplicate" class="hint">{{ e.from.id }} → {{ e.to.id }}</span>
-        <span v-if="e.to.monitor" class="hint">{{ ui('监控链路') }}</span>
+        <span v-if="e.purpose !== 'business'" class="hint">{{ e.purpose === 'mixed' ? ui('混合链路') : receiverLabel }}</span>
         <span v-else-if="!directions.has(e.to.id + '/' + e.from.id)" class="hint">{{ ui('反向未观测') }}</span>
         <button v-else-if="!detail" class="text-link" @click="reset(); select(e.to.id + '/' + e.from.id)">{{ ui('查看反向') }}</button>
         <span v-if="e.different" class="badge amber">{{ ui('多来源路径不同') }}</span>

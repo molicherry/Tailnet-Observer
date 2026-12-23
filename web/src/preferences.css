@@ -5,9 +5,27 @@
 .account-row, .account-id, .themes button span { display:flex; align-items:center; gap:10px }
 .preferences h2 svg, .pref-row svg, .pref-feedback { color:var(--green) }
 .preferences .hint { font-size:13px; line-height:1.65 }
+.local-full > button { width:fit-content }
+.local-full .pref-foot { gap:8px; flex-wrap:wrap }
+.local-full .desktop-target { align-items:start; flex-direction:column; margin:0 }
+.local-full .desktop-target label { flex:auto; width:100% }
+.local-full .desktop-target textarea { font-size:13px }
+.local-full .desktop-target a { min-height:24px }
+.host-collector { grid-column:1/-1 }
+.host-collector .pref-foot { gap:8px }
+.host-collector .periods { grid-template-columns:repeat(2,minmax(0,1fr)) }
+.host-collector .periods button { min-height:38px }
+.host-collector .periods button[aria-pressed=true] { background:var(--soft); border-color:var(--green) }
+.host-collector .pref-foot span { overflow-wrap:anywhere }
+.host-collector > button { width:fit-content }
+.receiver-mode summary { color:var(--green); cursor:pointer; font-weight:600; font-size:13px; width:fit-content }
+.receiver-mode details[open] p { margin-top:6px }
+.mode-guide { margin:10px 0; padding-left:20px; display:grid; gap:10px }
+.mode-guide li { min-width:0 }
+.mode-guide code { display:block; width:fit-content; max-width:100%; padding:3px 8px; margin-top:3px; border:1px solid var(--line); border-radius:6px; color:var(--ink); overflow-wrap:anywhere; user-select:all }
 .pref-heading, .pref-foot, .pref-row, .account-row { justify-content:space-between; flex-wrap:wrap }
 .pref-row, .account-row { border-top:1px solid var(--line); padding:14px 0 5px }
-.pref-row select, .account-edit input { background:var(--surface,white); border:1px solid var(--line); border-radius:9px; padding:8px 11px; min-width:110px; max-width:100%; color:var(--ink) }
+.pref-row select, .preference-dialog input { background:var(--surface,white); border:1px solid var(--line); border-radius:9px; padding:8px 11px; min-width:110px; max-width:100%; color:var(--ink) }
 .option-block { margin:12px 0 7px }
 .themes, .periods { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; margin-top:11px }
 .themes button { display:flex; flex-direction:column; align-items:stretch; font-size:13px; gap:8px }
@@ -33,9 +51,9 @@
 .account-id .avatar { flex:none }
 .account-id small { border-radius:5px; background:var(--soft); color:var(--muted); padding:3px 7px; white-space:nowrap }
 .pref-actions { gap:10px 18px; flex-wrap:wrap; margin-left:auto }
-.account-edit form, .account-edit label { display:grid; gap:7px }
-.account-edit form { gap:15px; margin-top:19px }
-.account-edit input:read-only { background:var(--soft) }
+.preference-dialog form, .preference-dialog label { display:grid; gap:7px }
+.preference-dialog form { gap:15px; margin-top:19px }
+.preference-dialog input:read-only { background:var(--soft) }
 .destructive, .text-link.destructive { color:var(--danger,#bb4049) }
 .primary.remove { background:#a4283c; color:white }
 @media(max-width:850px) { .settings-grid { grid-template-columns:1fr } }

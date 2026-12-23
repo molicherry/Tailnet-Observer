@@ -30,7 +30,7 @@ const state = computed(() => {
           <KeyRound/>
           <div>
             <a class="text-link" :href="'#nodes/' + item.target">{{ nodes.get(item.target)?.name }}<ArrowUpRight/></a>
-            <span v-if="item.monitor" class="caption">{{ ui('监控链路') }}</span>
+            <span v-if="item.monitor" class="caption">{{ nodes.get(item.target)?.link?.traffic_purpose === 'mixed' ? ui('混合链路') : nodes.get(item.target)?.link?.host_receiver ? ui('宿主机链路') : ui('监控链路') }}</span>
             <h3>{{ ui('节点密钥已过期') }}</h3>
             <p>{{ ui('请在该设备上核对登录状态，仍需使用时重新认证。当前证据无法判断网络可达性。') }}</p>
             <details><summary>{{ ui('R15 · 置信度高 · 查看依据') }}</summary>

@@ -91,8 +91,8 @@ jobs:
       - run: npm test
       - run: npm run build
       - run: npx --no-install playwright install --with-deps chromium
-      - name: Run both private dashboard browser suites over loopback
-        run: node ../scripts/ci/go-test.mjs dashboard -tags=integration,observer_web -timeout=210s -run TestBrowser .
+      - name: Run the private dashboard browser suites over loopback
+        run: node ../scripts/ci/go-test.mjs dashboard -tags=integration,observer_web -timeout=300s -run TestBrowser .
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version-file: integrations/tsnetserver/go.mod
@@ -172,6 +172,9 @@ jobs:
             'cp /fixture /lab/run && chmod 0700 /lab/run && exec /lab/run -test.v -test.timeout=45s'
       - name: Verify package layout and deployment examples without starting a VPN
         run: |
+          for script in deploy/systemd/install-server.sh deploy/systemd/install-local-full.sh test/phase3a/server-full-guest.sh; do
+            sh -n "$script"
+          done
           go test -mod=readonly -count=1 -tags=integration ./scripts/build-linux-full
           unzip -q build/observer-full-linux-amd64.zip -d build/full-check
           cd build/full-check
@@ -185,9 +188,27 @@ jobs:
           test -f systemd/observer-migrate-recover.service
           sh -n preflight.sh
           sh -n check-full.sh
+          sh -n setup.sh
           docker compose --profile monitor config --quiet
           ./bin/tailscale version
           ./bin/tailscaled --version
+      - name: Verify joint amd64 and receiver-only arm64 native kits
+        run: |
+          for arch in amd64 arm64; do
+            pwsh -NoProfile -NonInteractive -File scripts/build-private-runtime.ps1 -LinuxArch "$arch"
+            unzip -q build/observer-private-runtime.zip -d "build/runtime-check-$arch"
+            (
+              cd "build/runtime-check-$arch"
+              sha256sum --strict -c SHA256SUMS
+              sh ./install-server.sh --verify
+              if [[ "$arch" == amd64 ]]; then
+                cmp observer-full-linux-amd64.zip ../observer-full-linux-amd64.zip
+              else
+                test ! -e observer-full-linux-amd64.zip
+                test ! -e observer-full-install.socket
+              fi
+            )
+          done
       - name: Stage Linux amd64 and arm64 image programs with the private dashboard
         run: |
           npm --prefix web ci --ignore-scripts --no-audit
@@ -215,6 +236,7 @@ jobs:
           export OBSERVER_SERVER_IMAGE=observer-server:ci OBSERVER_FULL_CORE_IMAGE=observer-full-core:ci
           export OBSERVER_FULL_IMAGE=observer-agent-full:ci OBSERVER_LITE_IMAGE=observer-agent-lite:ci
           export TAILSCALE_CONTAINER=fixture-client TAILSCALE_API_VOLUME=fixture-api
+          docker compose -f deploy/docker/compose.yml config --format json | node scripts/ci/combined.mjs
           for role in server lite full; do
             docker compose -f "deploy/docker/compose.$role.yml" --profile monitor config --quiet
           done
@@ -311,9 +333,12 @@ jobs:
         run: go test -race -count=1 -mod=readonly ./integrations/embedded
       - name: Validate isolated Full and Embedded measurement pipelines
         run: node scripts/ci/go-test.mjs telemetry '-tags=integration,resourcelab,soaklab' -run '^Test(PassiveSmoke|RecoveryPipeline)$' ./test/phase3
+      - name: Check paired Windows Lite receiver changes
+        working-directory: integrations/tsnetserver
+        run: node ../../scripts/ci/go-test.mjs rebind '-tags=ts_omit_logtail' -run '^TestReceiver' .
       - name: Check Windows Full entry points
         working-directory: integrations/tsnetserver
-        run: node ../../scripts/ci/go-test.mjs windows '-tags=ts_omit_logtail,observer_windows_full' -run '^Test(ReadFullCore|FullHistoryFilter|WindowsFullCLI|DesktopFull|DesktopMonitor|DesktopEcho|DesktopPairedEcho|CollectorJoinAndPinnedReadback|CollectorProfileIsolation|AttendedPage|LiteAutoProtectsExistingProfile|LiteDPAPIAndWriterLock)' .
+        run: node ../../scripts/ci/go-test.mjs windows '-tags=ts_omit_logtail,observer_windows_full' -run '^Test(ReadFullCore|FullHistoryFilter|WindowsFullCLI|DesktopFull|DesktopMonitor|DesktopReceiver|Receiver|DesktopEcho|DesktopPairedEcho|CollectorJoinAndPinnedReadback|CollectorProfileIsolation|AttendedPage|LiteAutoProtectsExistingProfile|LiteDPAPIAndWriterLock)' .
       - name: Build and test desktop assets
         working-directory: desktop/frontend
         run: |

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -53,3 +54,13 @@ func checkWriterFile(path string) error {
 	return nil
 }
 func protectWriter(data []byte, _ string, _ bool) ([]byte, error) { return data, nil }
+
+func protectReceiver(data []byte, _ string, _ bool) ([]byte, error) { return data, nil }
+func replaceReceiver(src, dst string) error                         { return os.Rename(src, dst) }
+func syncReceiverDir(dir string) error                              { return syncModeDir(dir) }
+func loadPairedReceiver(context.Context, string) (receiverProfile, error) {
+	return receiverProfile{}, errProfile
+}
+func pairReceiver(context.Context, string, fieldOptions, receiverProfile, func(receiverProfile) error) error {
+	return errProfile
+}

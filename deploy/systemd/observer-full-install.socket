@@ -1,0 +1,12 @@
+[Unit]
+Description=One local Observer Full installation authorized for this boot
+ConditionPathExists=!/run/observer-full-install/claimed
+
+[Socket]
+ListenStream=/run/observer-full-install/request.sock
+SocketUser=root
+SocketGroup=observer-server
+SocketMode=0660
+Accept=yes
+MaxConnections=1
+RemoveOnStop=yes

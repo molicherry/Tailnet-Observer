@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -73,7 +74,7 @@ func installedCollector(full bool) *local.Client {
 	return lc
 }
 
-func fullCommand(ctx context.Context, args []string) error {
+func fullCommand(ctx context.Context, args []string) (result error) {
 	if len(args) < 2 || (runtime.GOOS != "linux" && !windowsFullBuild) {
 		return errProfile
 	}
@@ -110,7 +111,15 @@ func fullCommand(ctx context.Context, args []string) error {
 	if err := checkEnvironment(); err != nil {
 		return err
 	}
-	handled, err := startAdditional(ctx, args[1], args[0], false, "", focus)
+	root, release, err := clientRoot(ctx, args[1], args[0] != "full-check")
+	if err != nil {
+		return err
+	}
+	defer func() { result = errors.Join(result, release()) }()
+	if focus != "" && root != args[1] {
+		return errors.New("a probe argument cannot be inherited after rebinding. Use passive monitoring")
+	}
+	handled, err := startAdditional(ctx, root, args[0], false, "", focus)
 	if !handled {
 		return errProfile
 	}

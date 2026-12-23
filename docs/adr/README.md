@@ -80,3 +80,6 @@
 - [0067-inline-device-directory.md](0067-inline-device-directory.md) — Windows 主窗口内的网络设备清单
 - [0068-paired-focus-and-quality.md](0068-paired-focus-and-quality.md) — Windows 两个重点对端与方向性测量趋势
 - [0069-private-event-evidence.md](0069-private-event-evidence.md) — 私网事件与本机路径记录
+- [0070-host-server.md](0070-host-server.md) — Linux 接收端优先复用宿主机并保留独立模式
+- [0071-server-full-install.md](0071-server-full-install.md) — 原生 Linux 默认合装 Server 和 Full，私网面板受限加装
+- [0072-local-collection-and-rebind.md](0072-local-collection-and-rebind.md) — 同机采集、用途统计、重新绑定与 GHCR

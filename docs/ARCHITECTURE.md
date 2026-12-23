@@ -52,7 +52,7 @@ flowchart TB
 | `internal/storage` | Server/Manager 各自独立的 SQLite WAL 连接、迁移、在线备份（`VACUUM INTO`）、分批留存清理 | `pkg/protocol`、数据库驱动 | 跨库共享实例或混合密钥 |
 | `internal/diagnostics` | 三层模型聚合、时间质量/偏差估计（`T77`）、多采集器仲裁（`T78`）、`R01–R15` 可解释规则 | `pkg/protocol`、`internal/storage` | `internal/manager`、`internal/runner` |
 | `internal/controlplane` | `ControlPlaneProvider` 抽象（只读能力、v1.0 官方 API / P1 Headscale 预留） | `pkg/protocol` | 直接持有 `Server` Web 会话状态 |
-| `internal/server` | `tsnet` 服务、注册绑定、遥测入库、分析查询、可选隔离 Origin、向 Manager 提交计划 | `pkg/protocol`、`internal/ingest`、`internal/storage`、`internal/diagnostics` | **`internal/manager`、`internal/runner`**、控制平面写凭据 |
+| `internal/server` | 私有处理器、注册绑定、遥测入库、分析查询、可选隔离 Origin、向 Manager 提交计划 | `pkg/protocol`、`internal/ingest`、`internal/storage`、`internal/diagnostics` | **`internal/manager`、`internal/runner`**、控制平面写凭据 |
 | `internal/manager` | 计划校算、独立审批、OAuth/HuJSON/ETag 发布、Patch 导出、Runner 任务编排 | `pkg/protocol`、`internal/storage`、`internal/controlplane` | **`internal/server`**、任何公网/Tunnel Origin 监听 |
 | `internal/runner` | 白名单本机部署动作、同 revision `tailscaled` 校验托管、`T80` 限时确认与超时自动回退 | `pkg/protocol` | `internal/server`、自由 Shell 执行 |
 
@@ -62,14 +62,22 @@ flowchart TB
 
 ### 3.1 方案 A（默认）与方案 C（可选）
 
-- **方案 A（Tailnet HTTP，P0 默认）**：`Observer Server` 通过 `tsnet.Listen` 在 Tailnet 私有通道监听 HTTP（默认 `:8080`）。不要求用户开启 MagicDNS、官方 HTTPS Certificates 或配置域名/证书。Client 必须验证实际出站经由指定 Tailnet 且对端符合本地配置绑定的 `server_node_id`，禁止在未验证的非 Tailnet 通路发送凭据。
-- **方案 C（自有域名公共 CA HTTPS，P0 可选）**：在同一 `tsnet` Listener 上叠加 `tls.NewListener` 加载公共 CA 证书链与私钥。不自动降级为 A 或 HTTP。
+按 [ADR-0071](adr/0071-server-full-install.md)，默认合装的原生 x86_64 Server 与 Full 复用一个系统节点。系统守护进程持有 VPN 身份，低权限接收端只读核验。独立实例加装时，本机管理员可预置只读内容并启用一次性 Unix 套接字。私网管理员只能提交本次编号。本机执行器复核后仅准备 Full 程序、账号和单元，不执行入网、替换、启动或模式切换。
+
+按 [ADR-0070](adr/0070-host-server.md) 与 A06，`integrations/tsnetserver` 负责选择私有监听和提供身份校验。全新原生 Linux 优先核验宿主守护进程，并同时绑定 `tailscale0` 和精确的 Tailnet IP。身份适配器只允许本地 Unix 套接字上的偏好、无对端状态和 WhoIs 读取，检查套接字路径、所有者和内核对端凭据。独立模式使用 `tsnet.Listen`。两套身份各有配置、账户、授权和数据库，提交切换前必须验证可用性，详见[接收端模式](SERVER-MODES.md)。
+
+按 [ADR-0072](adr/0072-local-collection-and-rebind.md)，本机采集另设受授权约束的只读适配器，允许读取状态及 Full 帧。采样前后复核接收节点。存储层校验派生身份，并在最终写入期间与撤销操作串行。没有发往自己的网络令牌。独立的上报量计数器只记录成功的私网请求体大小，和同一采集器、同一区间内的链路统计分开展示。
+
+已注册采集器保留原目录，新目标在单独目录准备并核实授权。CLI 切换时获取运行锁，校验候选状态后原子替换选择记录。Windows 主读取端需要新的双端配对。Windows Full 桌面端在批准和注册确认后更新受保护的当前选择。各身份的待发队列和测量参数保持隔离。容器合装仅共享组合内的核心网络、PID 命名空间与只读接口目录。见[部署说明](../deploy/docker/README.md)。
+
+- **方案 A（Tailnet HTTP，P0 默认）** 在所选私有通道监听 HTTP（默认 TCP 8080）。不要求用户开启 MagicDNS、官方 HTTPS Certificates 或配置域名/证书。Client 必须验证实际出站经由指定 Tailnet 且对端符合本地配置绑定的 `server_node_id`，禁止在未验证的非 Tailnet 通路发送凭据。
+- **方案 C（自有域名公共 CA HTTPS，P0 可选）** 在同一私有 Listener 上叠加 `tls.NewListener` 加载公共 CA 证书链与私钥。不自动降级为 A 或 HTTP。
 - **可选 `server_tailnet_ip` 专用直拨（C 模式下绕过 DNS Rebinding / FakeIP）**：当用户配置 `server_tailnet_ip`（合法 Tailnet IPv4/IPv6）时，SDK 专用 Dialer 直接向该 IP 与 URL 端口建连，但**必须保留原 URL 主机名作为 HTTP `Host`、TLS `SNI` 与证书链校验目标**，同时通过指定 Tailnet 节点映射验证 `server_node_id`。此机制仅作用于 SDK 专用拨号器，不修改系统或 Mihomo 全局 DNS/FakeIP 规则。
 
 ### 3.2 独立 Tunnel Origin 隔离（`T76`）
 
 [ADR-0020](adr/0020-tunnel-origins.md) 定义 Phase 2 的 Linux 隔离入口。
-`serve ABSOLUTE_DIR --origins` 需要明确的[本机配置](TUNNEL.md)。每个入口各自绑定专用接口与地址，
+`serve ABSOLUTE_DIR --origins` 仅限独立模式，且需要明确的[本机配置](TUNNEL.md)。每个入口各自绑定专用接口与地址，
 核验实际连接器来源和唯一 Host。独立 Web 账户只获授监控读取权限。Lite 在成功私网
 上报后，经同一私网绑定获取限时上报授权。私网不可达不会自动开启任何入口。
 

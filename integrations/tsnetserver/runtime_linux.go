@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -95,25 +94,28 @@ func checkDatabaseFiles(dir *os.File, filename string) error {
 	return nil
 }
 
-func initServer(parent context.Context, root string, opts fieldOptions) (err error) {
+func initServer(parent context.Context, base string, mode serverMode, opts fieldOptions) (err error) {
 	if os.Getuid() != os.Geteuid() || os.Geteuid() == 0 || os.Geteuid() == 65534 {
 		return errors.New("server-init requires a dedicated non-root service account")
 	}
 	ctx, stop := signal.NotifyContext(parent, syscall.SIGHUP)
 	defer stop()
-	lock, err := lockService(root)
+	unlock, err := selectorLock(base, ".server-pair.lock")
 	if err != nil {
 		return err
 	}
-	defer func() {
-		if lock.Close() != nil {
-			err = errors.Join(err, errors.New("cannot release initialization directory"))
+	defer func() { err = errors.Join(err, unlock()) }()
+	plan, err := planInit(base, mode, detectServerMode)
+	if err != nil {
+		return err
+	}
+	root := plan.dir()
+	if plan.first || plan.mode == modeHost {
+		lock, err := lockService(root)
+		if err != nil {
+			return err
 		}
-	}()
-	for _, name := range []string{"config.json", "private.sqlite", "private.sqlite-shm", "private.sqlite-wal", "private.sqlite-journal"} {
-		if _, e := os.Lstat(filepath.Join(root, name)); !os.IsNotExist(e) {
-			return errWriteProfile
-		}
+		defer func() { err = errors.Join(err, lock.Close()) }()
 	}
 	in, err := fieldInput(ctx)
 	if err != nil {
@@ -142,6 +144,9 @@ func initServer(parent context.Context, root string, opts fieldOptions) (err err
 	hello, err := servicePairing.validate(req)
 	if err != nil || hello.domain != opts.domain || hello.node.ip.Is6() != opts.ipv6 {
 		return errFieldPair
+	}
+	if plan.mode == modeHost {
+		return plan.pairHost(ctx, t, req, hello.node, linuxHost(), probeHostBind)
 	}
 	s, fresh, err := provisionNode(ctx, root)
 	if err != nil {
@@ -205,28 +210,5 @@ func initServer(parent context.Context, root string, opts fieldOptions) (err err
 		}
 		return nil
 	}
-	if err := checkPeer(); err != nil {
-		return err
-	}
-	receipt, err := t.prompt(ctx, "Paste this full response line on Windows\n"+response+" "+serviceProof(p, "server")+
-		"\nPaste the Windows save receipt (TOP1OK.)")
-	if err != nil {
-		return err
-	}
-	cfg, err := serverGrant(p, receipt)
-	if err != nil {
-		return err
-	}
-	if err := checkPeer(); err != nil {
-		return err
-	}
-	raw, err := json.Marshal(cfg)
-	if err != nil {
-		return errConfig
-	}
-	if err := publishPrivate(ctx, filepath.Join(root, "config.json"), raw); err != nil {
-		return err
-	}
-	fmt.Println("Persistent server paired. Start the service after this command exits.")
-	return nil
+	return plan.pair(ctx, t, response, p, nil, checkPeer)
 }

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -40,15 +41,16 @@ func sessionPermit(record string, read func(context.Context) (string, error)) fu
 // Private pair of installed commands. The desktop obtains only a digest
 // from full-check running as observer-full. It never opens the profile.
 // An absent or unresolvable choice must not block normal passive reporting.
-func systemEcho(ctx context.Context, args []string) error {
-	const root = "/var/lib/observer-agent-full"
-	if len(args) < 3 || args[1] != root || args[2] != "--session-echo" ||
+func systemEcho(ctx context.Context, args []string) (result error) {
+	if len(args) < 3 || args[1] != "/var/lib/observer-agent-full" || args[2] != "--session-echo" ||
 		!(len(args) == 3 && args[0] == "full-run" || len(args) == 4 && args[0] == "full-check" && ingest.ValidID(args[3])) {
 		return errProfile
 	}
-	if err := checkLiteDir(root, false); err != nil {
+	root, release, err := clientRoot(ctx, args[1], args[0] == "full-run")
+	if err != nil {
 		return err
 	}
+	defer func() { result = errors.Join(result, release()) }()
 	if ok, err := writerDirectory(root); err != nil || !ok {
 		return errProfile
 	}

@@ -131,7 +131,7 @@ onUnmounted(() => {
     <p v-if="!report && busy" class="history-message" role="status">{{ ui('正在读取单侧记录…') }}</p>
     <template v-if="report">
       <div class="history-context">
-        <span>{{ link.observer_server ? ui('监控链路') : ui('业务链路') }} · {{ mode }} {{ ui('单侧采样') }}</span>
+        <span>{{ link.traffic_purpose === 'mixed' ? ui('混合链路') : link.host_receiver ? ui('宿主机链路') : link.observer_server ? ui('监控链路') : ui('业务链路') }} · {{ mode }} {{ ui('单侧采样') }}</span>
         <span class="history-endpoints">{{ sourceName }} <ArrowRight/> {{ targetName }}</span>
         <span>{{ timeText(report.start, true) }} – {{ timeText(report.end, true) }}</span>
       </div>
@@ -165,7 +165,7 @@ onUnmounted(() => {
           <dd v-else>{{ duration(report.totals_ms[s.key]) }}</dd>
         </div>
       </dl>
-      <CoreTraffic v-if="report.traffic" :key="report.start" :mode="mode" :traffic="report.traffic" :monitor="link.observer_server"/>
+      <CoreTraffic v-if="report.traffic" :key="report.start" :mode="mode" :traffic="report.traffic" :monitor="link.observer_server || link.traffic_purpose === 'mixed'"/>
       <ProbeHistory v-if="link.core && !link.observer_server && !report.aggregated" :full="mode === 'Full'" :stats="report.probe_stats"
         :start="report.start" :end="report.end" :samples="report.probes ?? []" :limited="report.probes_limited"/>
       <p v-else-if="link.core && report.aggregated" class="history-message">{{ ui('小时汇总只保留选路时长。查看分路径流量和核心事件，请选择最近 7 天内的原始记录。') }}</p>

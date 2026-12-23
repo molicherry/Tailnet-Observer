@@ -128,7 +128,8 @@ function layout(t, name, change = {}) {
     const layer = write('layer.v1.tar+gzip', gzipSync(archive))
     const config = write('config.v1+json', { architecture: change.arch ?? arch, os: 'linux',
       rootfs: { diff_ids: ['sha256:' + hash(archive)] },
-      config: { Entrypoint: ['/usr/local/bin/' + role.entry], Cmd: role.args, User: change.user ?? role.user } })
+      config: { Entrypoint: ['/usr/local/bin/' + role.entry], Cmd: role.args, User: change.user ?? role.user,
+        Labels: { 'org.opencontainers.image.source': change.source ?? 'https://github.com/molicherry/Tailnet-Observer' } } })
     const item = write('manifest.v1+json', { schemaVersion: 2, config, layers: [layer] })
     item.platform = { os: 'linux', architecture: arch }
     manifests.push(item)
@@ -164,7 +165,8 @@ test('read both OCI platform manifests and the actual application layer for ever
 
 test('reject partial or corrupt OCI outputs and a wrong user, target architecture or attestation', async t => {
   const name = 'observer-server'
-  for (const change of [{ missing: true }, { duplicate: true }, { corrupt: true }, { user: '0' }, { arch: 'amd64' }, { attest: 'bad' }]) {
+  for (const change of [{ missing: true }, { duplicate: true }, { corrupt: true }, { user: '0' }, { arch: 'amd64' }, { attest: 'bad' },
+    { source: 'https://example.invalid/other' }]) {
     const { dir, ref, inputs, digest } = layout(t, name, change)
     await assert.rejects(verifyLayout(dir, name, ref, digest, inputs))
   }

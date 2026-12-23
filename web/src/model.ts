@@ -69,6 +69,8 @@ export interface Link extends Presence, Direction {
   target: string
   ips: string[]
   observer_server: boolean
+  host_receiver?: boolean
+  traffic_purpose?: 'business' | 'monitoring' | 'mixed'
   source: 'observed' | 'unknown'
   reverse?: Reverse
 }
@@ -81,6 +83,7 @@ export interface Source {
   node_id: string
   machine_name?: string
   primary: boolean
+  local?: boolean
   registered: boolean
   sampled_at: string | null
   fresh_until: string | null
@@ -244,7 +247,7 @@ function compare(selection: Comparison | undefined, now: number): Comparison | u
 
 function projectReverse(link: Link, source: Source | undefined, self: string | undefined, now: number) {
   const reverse = link.reverse
-  if (!source?.registered || !self || !reverse || reverse.target !== self || link.observer_server) return
+  if (!source?.registered || !self || !reverse || reverse.target !== self || link.observer_server && !(link.host_receiver && source.local)) return
   const fresh = current(source.fresh_until, now)
   const selection = compare(reverse.selection, now)
   if (fresh && reverse.activity === 'active' && reverse.evidence === 'observed' && current(reverse.path_until, now)) return { ...reverse, selection }
@@ -289,19 +292,21 @@ export function project(snapshot: Snapshot, now: number) {
       confidence: 'unknown', observed_at: null, path_until: null }
   })
   for (const l of links) {
-    const source = l.observer_server ? undefined : peerSource(l)
-    nodes.push({ id: l.target, name: l.machine_name || source?.machine_name || (l.observer_server ? 'Observer Server' : l.target),
+    const source = l.observer_server && !l.host_receiver ? undefined : peerSource(l)
+    nodes.push({ id: l.target, name: l.machine_name || source?.machine_name || (l.observer_server && !l.host_receiver ? 'Observer Server' : l.target),
       source, managed: !!source?.registered, sourceFresh: !!source?.registered && current(source.fresh_until, now),
       ips: l.ips, link: l, ...presence(l, fresh) })
   }
-  const business = links.filter(l => !l.observer_server)
-  const active = business.filter(l => l.activity === 'active')
+  const business = links.filter(l => !l.observer_server && l.traffic_purpose !== 'mixed')
+  const local = !!nodes[0]?.source?.local
+  const directions = local ? links.filter(l => l.traffic_purpose === 'mixed') : business
+  const active = directions.filter(l => l.activity === 'active')
   const known = active.filter(l => l.path !== 'unknown').length
   const groups = (Object.keys(paths) as PathKind[]).filter(key => key !== 'derp' || mode !== 'Lite').map(key => ({
     ...paths[key], key, count: active.filter(l => l.path === key).length,
   }))
   const priority = { active: 0, unknown: 1, idle: 2 }
-  const preview = nodes.slice(1).filter(n => !n.link?.observer_server)
+  const preview = nodes.slice(1).filter(n => !n.link?.observer_server && (local || n.link?.traffic_purpose !== 'mixed'))
     .sort((a, b) => priority[a.link!.activity] - priority[b.link!.activity]).slice(0, 5)
   const warnings: string[] = []
   if (!c) warnings.push(ui('当前采集器尚未注册。请在对应设备上启动已批准的采集器。'))
@@ -315,7 +320,7 @@ export function project(snapshot: Snapshot, now: number) {
   const findings = fresh && diagnosis?.state === 'observed' ? diagnosis.findings.filter(f =>
     f.version === diagnosis.version && f.rule === 'R15' && f.source === c?.node_id && evidence.has(f.target) &&
     current(f.until, now) && f.evidence.some(e => e.field === 'key_expired' && e.at === c?.sampled_at)) : []
-  return { c, mode, underlay, nodes, links, business, active, known, groups, preview, warnings, collectorName, fresh, stale, diagnosis, findings,
+  return { c, mode, underlay, nodes, links, business, local, directions, active, known, groups, preview, warnings, collectorName, fresh, stale, diagnosis, findings,
     counts: statusCounts(nodes), roster, managed: nodes.filter(n => n.managed).length,
     covered: nodes.filter(n => {
       const anySource = sources.get(n.id)

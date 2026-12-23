@@ -8,6 +8,19 @@ const now = Date.UTC(2026, 11, 1)
 const at = ms => new Date(now + ms).toISOString()
 const target = { server_ip: '100.64.0.3', server_url: 'http://100.64.0.3:8080', server_node_id: 'server', tailnet_id: 'network' }
 
+test('receiver changes export one explicit step at a time for the original account', () => {
+  for (const win of [false, true]) for (const full of [false, true]) {
+    for (const step of ['stage', 'apply', 'rollback']) {
+      const value = joinCommand(target, win, full, step)
+      assert.ok(value.includes((full ? 'full' : 'lite') + '-rebind '))
+      assert.ok(value.endsWith(step === 'stage' ? ' stage 100.64.0.3 server network' : ' ' + step))
+      assert.doesNotMatch(value, /[;&\r\n]|-run\b|-join\b/)
+      assert.equal(joinCommand({ ...target, tailnet_id: 'name;echo' }, win, full, step), '')
+    }
+  }
+  assert.equal(joinCommand(target, true, true, 'other'), '')
+})
+
 test('export contains only canonical non-secret routing parameters', () => {
   assert.match(joinCommand(target, true), /observer-lite\.exe lite-join .*100\.64\.0\.3 server network/)
   assert.match(joinCommand(target, false), /observer-server lite-join .* && .*lite-run/)

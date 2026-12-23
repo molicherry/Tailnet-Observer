@@ -76,17 +76,20 @@ func formatLinks(v server.CurrentLinks, ns protocol.NamespaceBinding, list bool)
 	if list && names[v.Source] == "" {
 		return "", errLinks
 	}
-	var active, known, idle, unknown, monitor int
+	var active, known, idle, unknown, monitor, mixed int
 	seen := map[string]bool{v.Source: true}
 	var details strings.Builder
 	for _, l := range v.Links {
-		if !ingest.ValidID(l.Target) || seen[l.Target] || l.ObserverServer != (l.Target == ns.ServerNodeID) ||
+		if !ingest.ValidID(l.Target) || seen[l.Target] || l.ObserverServer != (l.Target == ns.ServerNodeID) || !validPurpose(ns, l.Target, l.Purpose) ||
 			(list && names[l.Target] == "") || !validSelection(l, v.ServerTime, v.FreshUntil) {
 			return "", errLinks
 		}
 		seen[l.Target] = true
 		label := "business"
-		if l.ObserverServer {
+		if l.Purpose == "mixed" {
+			mixed++
+			label = "mixed"
+		} else if l.ObserverServer {
 			monitor++
 			label = "monitor"
 		} else {
@@ -111,7 +114,7 @@ func formatLinks(v server.CurrentLinks, ns protocol.NamespaceBinding, list bool)
 		}
 	}
 	var summary strings.Builder
-	fmt.Fprintf(&summary, "Outbound snapshot at %s. Business %d, monitor %d. Reverse unobserved in this outbound report.\n", v.ServerTime.UTC().Format(time.RFC3339), len(v.Links)-monitor, monitor)
+	fmt.Fprintf(&summary, "Outbound snapshot at %s. Business %d, monitor %d, mixed %d. Reverse unobserved in this outbound report.\n", v.ServerTime.UTC().Format(time.RFC3339), len(v.Links)-monitor-mixed, monitor, mixed)
 	switch {
 	case !fresh:
 		summary.WriteString("No fresh sample. Current activity and selected paths unavailable.\n")
@@ -122,6 +125,19 @@ func formatLinks(v server.CurrentLinks, ns protocol.NamespaceBinding, list bool)
 			v.SampledAt.UTC().Format(time.RFC3339), active, known, idle, unknown)
 	}
 	return summary.String() + details.String(), nil
+}
+
+func validPurpose(ns protocol.NamespaceBinding, peer, purpose string) bool {
+	if ns.ServerNodeID == ns.LocalNodeID {
+		return purpose == "mixed"
+	}
+	if purpose == "" {
+		return true
+	} // pre-host server
+	if peer == ns.ServerNodeID {
+		return purpose == "monitoring" || purpose == "mixed"
+	}
+	return purpose == "business"
 }
 
 func validSelection(l server.DirectedLink, now time.Time, until *time.Time) bool {

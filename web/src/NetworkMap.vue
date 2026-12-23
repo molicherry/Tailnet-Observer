@@ -3,7 +3,7 @@ import { ui } from './locale'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { Focus, Minus, Plus } from '@lucide/vue'
 import { paths } from './model'
-import type { Edge, Vertex } from './network'
+import { vertexRole, type Edge, type Vertex } from './network'
 import { layout } from './networkLayout'
 import NodePopover from './NodePopover.vue'
 
@@ -47,7 +47,7 @@ function related(edge: Edge) {
   return key === edge.id || key === edge.from.id || key === edge.to.id
 }
 function tone(edge: Edge) {
-  if (edge.to.monitor) return 'monitor'
+  if (edge.purpose !== 'business') return 'monitor'
   if (edge.different) return 'different'
   if (!edge.active) return 'quiet'
   return edge.path
@@ -146,7 +146,7 @@ function openNode(event: MouseEvent | KeyboardEvent, id: string) {
         :class="{ collector: node.collectors.length, observer: node.monitor, lit: highlight === node.id, faded: highlight && !nodesLit.has(node.id) }"
         @mouseenter="hovered = node.id" @mouseleave="hovered = ''" @click="openNode($event, node.id)"
         @keydown.enter.prevent="openNode($event, node.id)" @keydown.space.prevent="openNode($event, node.id)">
-        <title>{{ node.name }} · {{ node.id }} · {{ node.collectors.length ? node.collectors.length + ui(' 个采集器') : node.monitor ? ui('监控服务') : ui('仅对端') }}</title>
+        <title>{{ node.name }} · {{ node.id }} · {{ vertexRole(node) }}</title>
         <circle class="net-halo" :r="radius + 4"/>
         <circle class="net-disc" :r="radius"/>
         <path v-if="node.collectors.length" d="M-7 -5H7V4H-7Z M0 4V7 M-4 7H4" stroke="white" fill="none" stroke-width="1.6" stroke-linejoin="round"/>

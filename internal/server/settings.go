@@ -15,9 +15,11 @@ import (
 )
 
 type settingsView struct {
-	Seconds  int      `json:"report_seconds"`
-	Readers  []string `json:"readers"`
-	Sessions int      `json:"sessions"`
+	HostCollection bool     `json:"host_collection,omitempty"`
+	ReceiverMode   string   `json:"receiver_mode"`
+	Seconds        int      `json:"report_seconds"`
+	Readers        []string `json:"readers"`
+	Sessions       int      `json:"sessions"`
 }
 
 func (ss *webSessions) count(username string, now time.Time) int {
@@ -50,6 +52,14 @@ func (a *dashboardAPI) settings(w http.ResponseWriter, r *http.Request, now time
 	}
 	if a.public || s.viewer || r.Method == http.MethodPost && !csrfOK(r, s) {
 		http.Error(w, "admin required", http.StatusForbidden)
+		return
+	}
+	if r.URL.Path == webPrefix+"local-full" {
+		a.localFull(w, r, s, now)
+		return
+	}
+	if r.URL.Path == webPrefix+"host-collector" {
+		a.hostCollector(w, r, s, now)
 		return
 	}
 	if r.Method == http.MethodPost {
@@ -87,7 +97,7 @@ func (a *dashboardAPI) settings(w http.ResponseWriter, r *http.Request, now time
 		http.Error(w, "login required", http.StatusUnauthorized)
 		return
 	}
-	respond(w, settingsView{n, names, a.sessions.count(s.username, a.now())})
+	respond(w, settingsView{ReceiverMode: a.cfg.receiverMode(), HostCollection: a.cfg.localEnabled(), Seconds: n, Readers: names, Sessions: a.sessions.count(s.username, a.now())})
 }
 
 func readSettings(w http.ResponseWriter, r *http.Request, dest any) bool {
@@ -149,8 +159,14 @@ func (a *dashboardAPI) manageAccount(w http.ResponseWriter, r *http.Request, s w
 		http.Error(w, "invalid account change", http.StatusBadRequest)
 		return
 	}
-	// Serialize verification, update and eviction against login. A sign-in
-	// racing a reset cannot publish a new session with a retired password.
+	a.asOwner(w, r, s, now, change.Current, func(user storage.WebAccount) {
+		a.applyAccount(w, r, s, user, change, now)
+	})
+}
+
+// Serialize reauthentication and the authorized operation against login and
+// password rotation. Requests from a retired session cannot start new work.
+func (a *dashboardAPI) asOwner(w http.ResponseWriter, r *http.Request, s webSession, now time.Time, current string, apply func(storage.WebAccount)) {
 	select {
 	case a.passwordBusy <- struct{}{}:
 		defer func() { <-a.passwordBusy }()
@@ -167,13 +183,21 @@ func (a *dashboardAPI) manageAccount(w http.ResponseWriter, r *http.Request, s w
 		http.Error(w, "admin required", http.StatusForbidden)
 		return
 	}
-	actual := passwordHash(change.Current, user.Salt)
+	actual := passwordHash(current, user.Salt)
 	match := subtle.ConstantTimeCompare(actual, user.Hash)
 	clear(actual)
 	if match != 1 {
 		http.Error(w, "account verification failed", http.StatusUnprocessableEntity)
 		return
 	}
+	if !a.sessions.valid(s, a.now()) {
+		http.Error(w, "login required", http.StatusUnauthorized)
+		return
+	}
+	apply(user)
+}
+
+func (a *dashboardAPI) applyAccount(w http.ResponseWriter, r *http.Request, s webSession, user storage.WebAccount, change accountChange, now time.Time) {
 	candidate := storage.WebAccount{Username: change.Username}
 	if change.New != "" {
 		candidate.Salt = make([]byte, 16)

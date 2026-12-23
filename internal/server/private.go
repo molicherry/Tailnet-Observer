@@ -24,6 +24,7 @@ import (
 // A grant is valid for exactly one agent instance and one server target.
 type PrivateConfig struct {
 	periods                   *samplePeriods
+	reports                   *reportMeter
 	reportSeconds             func(context.Context) (int, error)
 	liteOnly                  bool // public read projection cannot select private Full sources
 	WhoIs                     func(context.Context, string) (nodeID string, err error)
@@ -32,7 +33,17 @@ type PrivateConfig struct {
 	AgentDigest, ReaderDigest [sha256.Size]byte
 	Collectors                *storage.CollectorAccess // optional, only for the persistent private listener
 	ServerIP                  string                   // pinned private IP for the administrator's join command
+	HostServer                bool                     // host traffic can include both application and reporting traffic
+	HostCollector             *HostCollector           // private in-process grant only
+	LocalFull                 LocalFullInstaller       // private, locally preauthorized installation only
 	Fallback                  *FallbackAccess          // nil unless the operator enables the separate origin runtime
+}
+
+func (cfg PrivateConfig) receiverMode() string {
+	if cfg.HostServer {
+		return "host"
+	}
+	return "standalone"
 }
 
 type privateAPI struct {
@@ -59,6 +70,9 @@ func NewPrivateHandler(db *storage.Store, cfg PrivateConfig) (http.Handler, erro
 	}
 	if cfg.Collectors != nil && (!cfg.Collectors.BoundTo(WebScope(cfg)) || ingest.ValidCollectorID(cfg.AgentID)) {
 		return nil, errors.New("invalid collector authorization scope")
+	}
+	if cfg.HostCollector != nil && !cfg.localEnabled() {
+		return nil, errors.New("invalid host collector scope")
 	}
 	if cfg.Fallback != nil && !cfg.Fallback.boundTo(db, cfg) {
 		return nil, errors.New("invalid fallback authorization scope")
@@ -209,6 +223,7 @@ func (a *privateAPI) ingest(w http.ResponseWriter, r *http.Request) {
 	}
 	writer.reportSeconds = a.cfg.reportSeconds
 	writer.periods = a.cfg.periods
+	writer.reports = a.cfg.reports
 	submitSnapshot(w, r, a.db, limit, writer, func(b protocol.TailnetBinding) bool { return writer.matches(b, r.RemoteAddr) }, nil)
 }
 
@@ -278,6 +293,9 @@ func submitSnapshot(w http.ResponseWriter, r *http.Request, db *storage.Store, l
 	}
 	// A separate Web settings failure must not turn a durable ACK into
 	// a failed upload. Only the private listener supplies this callback.
+	if authorized == nil {
+		writer.reports.record(writer.agent, len(data), time.Now().UTC())
+	}
 	if writer.reportSeconds != nil && authorized == nil && !ingest.EmbeddedCollector(writer.agent) {
 		if ack.ClockExchange != nil && ack.DuplicateCount == 0 && ack.QuarantinedCount == 0 {
 			writer.periods.remember(writer.agent, ns.InstanceID, b.Node.LatestDiagnostic, r.Header, ack.ClockExchange.T2)
