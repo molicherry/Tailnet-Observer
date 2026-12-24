@@ -441,6 +441,13 @@ go test -race -count=1 -mod=readonly -parallel=3 -timeout=18m '-tags=integration
 if ($LASTEXITCODE) { throw 'Windows same-device clock verification failed.' }
 ```
 
+### 已确认的 Full 更新
+
+对应 [ADR-0076](adr/0076-windows-full-core-refresh.md) 的 T40、T55、T56。在 Windows x64 执行
+`go test -race -count=3 -tags=observer_migration -run 'TestCoreRefresh|TestRefresh|TestProtectedProgram' ./cmd/observer-migrate ./internal/windowsfull ./internal/winsetup`。
+使用合成状态和临时受限目录，覆盖两次目录切换的空档、凭据重新绑定、最新状态继续写入、超时、
+重启、重复确认、原程序被替换和身份变化。隔离通过后仍须单独核实实际服务、桌面和服务端收样。
+
 ### 同机保留身份的隔离验证
 
 对应 T22、T28、T40、T42、G04、AT11、AT12。按 [ADR-0048](adr/0048-windows-preserve-identity.md)、

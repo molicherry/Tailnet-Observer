@@ -167,6 +167,12 @@ func Launch(ctx context.Context, payload fs.FS, keys Keys) (err error) {
 	if !keys.Valid() {
 		return errPackage
 	}
+	if len(os.Args) == 2 && os.Args[1] == "--check-full-update" || len(os.Args) == 3 && os.Args[1] == "--stage-full-update" && os.Args[2] == "--recovery-console" {
+		if !elevated || keys.stageFromConsole(ctx, payload, len(os.Args) == 3) != nil {
+			return ErrExplained
+		}
+		return nil
+	}
 	child, err := launchMode(os.Args, elevated)
 	if err != nil {
 		return err

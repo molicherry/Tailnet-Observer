@@ -203,6 +203,12 @@ func (d winVault) write(name string, data []byte, replace bool) (err error) {
 	if replace && name != winJournal && name != winHeartbeat {
 		return errPrivate
 	}
+	return d.publish(name, data, replace)
+}
+
+// Called only by write and the stopped-core handoff/refresh journal
+// transitions, each of which checks its own closed set of destinations.
+func (d winVault) publish(name string, data []byte, replace bool) (err error) {
 	var nonce [16]byte
 	if _, e := rand.Read(nonce[:]); e != nil {
 		return errPrivate

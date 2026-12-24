@@ -88,7 +88,7 @@ func confirmedGuardian(ctx context.Context, p windowsfull.TrialPaths) (guardStat
 		guard, e = (nativeGuard{p: p, service: service}).snapshot(ctx)
 		return e
 	})
-	if err != nil || !guard.ready(p.UsesUpdatedRecovery()) {
+	if err != nil || !guard.ready(p.UsesUpdatedRecovery() || p.UsesRefreshRecovery()) {
 		return guardState{}, errHandoff
 	}
 	return guard, nil

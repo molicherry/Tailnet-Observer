@@ -169,22 +169,50 @@ func slotFor(p windowsfull.TrialPaths, path string) (bool, error) {
 	return false, errGuardConfig
 }
 
-func configuredSlot(ctx context.Context, p windowsfull.TrialPaths) (bool, error) {
-	var updated bool
+func configuredSlot(ctx context.Context, p windowsfull.TrialPaths) (windowsfull.TrialPaths, error) {
+	var selected windowsfull.TrialPaths
 	err := withGuard(ctx, false, func(s *mgr.Service) error {
 		c, e := s.Config()
 		if e != nil || ctx.Err() != nil {
 			return errGuardConfig
 		}
-		updated, e = slotFor(p, c.BinaryPathName)
+		if strings.EqualFold(c.BinaryPathName, windowsfull.RecoveryCommand(p.RefreshSlot().Recovery)) {
+			selected = p.RefreshSlot()
+			return nil
+		}
+		updated, e := slotFor(p, c.BinaryPathName)
+		selected = p.RecoverySlot(updated)
 		return e
 	})
-	return updated, err
+	return selected, err
 }
 
 type nativeGuard struct {
 	p       windowsfull.TrialPaths
 	service *mgr.Service
+	refresh bool
+}
+
+func (g nativeGuard) slot(next bool) windowsfull.TrialPaths {
+	if g.refresh || g.p.UsesRefreshRecovery() {
+		if next {
+			return g.p.RefreshSlot()
+		}
+		if g.p.UsesRefreshRecovery() {
+			return g.p.RecoverySlot(false)
+		}
+		return g.p
+	}
+	return g.p.RecoverySlot(next)
+}
+
+func (g nativeGuard) match(path string) (bool, error) {
+	for _, next := range []bool{false, true} {
+		if strings.EqualFold(windowsfull.RecoveryCommand(g.slot(next).Recovery), path) {
+			return next, nil
+		}
+	}
+	return false, errGuardConfig
 }
 
 func (g nativeGuard) snapshot(ctx context.Context) (guardState, error) {
@@ -193,9 +221,9 @@ func (g nativeGuard) snapshot(ctx context.Context) (guardState, error) {
 	a, e2 := s.RecoveryActions()
 	restart, e3 := s.RecoveryActionsOnNonCrashFailures()
 	st, e4 := s.Query()
-	target, e5 := slotFor(g.p, c.BinaryPathName)
+	target, e5 := g.match(c.BinaryPathName)
 	if e1 != nil || e2 != nil || e3 != nil || e4 != nil || e5 != nil || !restart || ctx.Err() != nil ||
-		!windowsfull.ReliableRecovery(c, a, g.p.RecoverySlot(target).Recovery) {
+		!windowsfull.ReliableRecovery(c, a, g.slot(target).Recovery) {
 		return guardState{}, errGuardConfig
 	}
 	out := guardState{configured: target}
@@ -209,7 +237,7 @@ func (g nativeGuard) snapshot(ctx context.Context) (guardState, error) {
 			return guardState{}, errGuardConfig
 		}
 		for _, slot := range []bool{target, !target} {
-			if id, e := g.p.RecoverySlot(slot).RecoveryInstance(ctx, st.ProcessId); e == nil && id != "" {
+			if id, e := g.slot(slot).RecoveryInstance(ctx, st.ProcessId); e == nil && id != "" {
 				out.active, out.instance = slot, id
 				break
 			}
@@ -229,7 +257,7 @@ func (g nativeGuard) snapshot(ctx context.Context) (guardState, error) {
 }
 
 func (g nativeGuard) point(ctx context.Context, slot bool) error {
-	path, err := windows.UTF16PtrFromString(windowsfull.RecoveryCommand(g.p.RecoverySlot(slot).Recovery))
+	path, err := windows.UTF16PtrFromString(windowsfull.RecoveryCommand(g.slot(slot).Recovery))
 	if err != nil || ctx.Err() != nil {
 		return errGuardConfig
 	}

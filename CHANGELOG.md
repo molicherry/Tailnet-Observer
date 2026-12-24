@@ -13,6 +13,7 @@ Format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - Windows and Linux Full now show estimated inbound tunnel loss, heartbeat RTT and jitter locally. The private dashboard shows these separately from active probe results. Missing evidence stays blank.
 - Upgrade the receiver first. It backs up the monitoring database before upgrading to v5. The new Full daemon and collector negotiate passive observations with the receiver. [Compatibility and rollback](docs/VERSIONING.md) apply.
+- The Windows installer can [refresh the core](docs/adr/0076-windows-full-core-refresh.md) on supported, confirmed same-device migrations. Preparation keeps the VPN online. The separately approved switch has a 15-minute rollback window. Previously installed standalone MSI products are outside this upgrade path.
 
 ### Licensing
 

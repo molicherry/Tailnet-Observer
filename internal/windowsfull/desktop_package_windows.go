@@ -155,6 +155,15 @@ func Desktop23d() map[string]string {
 	return files
 }
 
+// Desktop23e was the last signed desktop before the passive Full update.
+func Desktop23e() map[string]string {
+	files := Desktop23d()
+	files[desktopName] = "f465139a6a860fa67dc67edb837a14506355da19fb11fc31748c984871b25452"
+	files[monitorName] = "ed6140777f97b38bc696501f992e331aa4e8b211658262bb163947c94a516b1c"
+	files["BUILD.txt"] = "72791d3fdf8f6c1f198bf4311e1742b8a07412ba1d77a1b32a31e6dfa36a3235"
+	return files
+}
+
 func desktopRelease(files map[string]string) (string, error) {
 	switch {
 	case maps.Equal(files, Desktop21h()):
@@ -173,6 +182,8 @@ func desktopRelease(files map[string]string) (string, error) {
 		return "23c", nil
 	case maps.Equal(files, Desktop23d()):
 		return "23d", nil
+	case maps.Equal(files, Desktop23e()):
+		return "23e", nil
 	default:
 		return "", errTrial
 	}

@@ -62,6 +62,10 @@
 
 ---
 
+使用 [Windows Full 核心更新](../deploy/full/WINDOWS-MIGRATION.md#已确认的-full-更新) 时，核对上一代已批准清单、目标 Full 清单、新恢复程序及安装入口。
+必须在接收端 v5 完成验收后切换。保留已签名的旧目录和备份。独立 MSI 的包标识与文件时间戳会变化，
+两轮构建须复核内嵌文件内容、安装条件和最终签发清单。不得以一次构建的签名替代另一次构建的签名。
+
 ## 3. 发布产物清单、签名与上游合规（`PRD 11.3`, `11.4`, `T56`）
 
 每次正式发布（`v0.x` 里程碑制品及 `v1.0.0+`）统一使用 [.github/release-template.md](../.github/release-template.md) 模板，按统一命名规范（`<component>_vX.Y.Z_<os>_<arch>.tar.gz`/`.zip`、`Observer-Setup-vX.Y.Z-x64.exe`、`FlClash-Observer-vX.Y.Z-arm64-v8a.apk`）配套发布以下校验与合规文件：

@@ -264,14 +264,14 @@ func buildWindowsMode(parent context.Context, name, arch string, desktop bool, d
 		if err := winmsi.StageDriver(ctx, trial, out); err != nil {
 			return err
 		}
-		if err := buildRecovery(ctx, root, key, env); err != nil {
-			return err
-		}
 	}
 	if err := recordBuild(ctx, src, out, arch, desktop, programs, trial != ""); err != nil {
 		return err
 	}
 	if trial != "" {
+		if err := buildRecovery(ctx, root, key, env); err != nil {
+			return err
+		}
 		out = root
 	}
 	if driver != "" {

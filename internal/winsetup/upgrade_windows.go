@@ -25,8 +25,14 @@ func recoveryLock(ctx context.Context, p windowsfull.TrialPaths, admin *windows.
 }
 
 func lockRecoveryFor(ctx context.Context, p windowsfull.TrialPaths, admin *windows.SID, name string, expected recoveryEvidence) (*os.File, error) {
-	if (expected != preparedOnly && (expected != journalPresent || name != "wizard.lock")) ||
-		(name != "wizard.lock" && name != "writer.lock") || !windowsfull.TrialDirectory(ctx, admin, p.Private, false) || recoveryFiles(ctx, p.Private) != expected {
+	if expected != preparedOnly && (expected != journalPresent || name != "wizard.lock") {
+		return nil, errGuardBusy
+	}
+	return openRecoveryLock(ctx, p, admin, name, expected)
+}
+
+func openRecoveryLock(ctx context.Context, p windowsfull.TrialPaths, admin *windows.SID, name string, expected recoveryEvidence) (*os.File, error) {
+	if (name != "wizard.lock" && name != "writer.lock") || !windowsfull.TrialDirectory(ctx, admin, p.Private, false) || recoveryFiles(ctx, p.Private) != expected {
 		return nil, errGuardBusy
 	}
 	sd, err := windows.SecurityDescriptorFromString("O:" + admin.String() + "D:P(A;;FA;;;SY)(A;;FA;;;" + admin.String() + ")")
@@ -172,7 +178,7 @@ func (k Keys) needsUpdate(ctx context.Context, p windowsfull.TrialPaths, i inspe
 		return false, nil
 	}
 	err = withGuard(ctx, false, func(s *mgr.Service) error {
-		now, e := (nativeGuard{p, s}).snapshot(ctx)
+		now, e := (nativeGuard{p: p, service: s}).snapshot(ctx)
 		if e != nil || !now.configured {
 			return errGuardConfig
 		}
@@ -232,7 +238,7 @@ func (k Keys) updateIdle(ctx context.Context, p windowsfull.TrialPaths, i inspec
 	if !i.noGuard {
 		err = withGuard(ctx, false, func(s *mgr.Service) error {
 			var e error
-			before, e = (nativeGuard{p, s}).snapshot(ctx)
+			before, e = (nativeGuard{p: p, service: s}).snapshot(ctx)
 			if e != nil || before.configured != p.UsesUpdatedRecovery() {
 				return errGuardConfig
 			}
@@ -274,7 +280,7 @@ func (k Keys) updateIdle(ctx context.Context, p windowsfull.TrialPaths, i inspec
 		return lock.Close()
 	}
 	return withGuard(ctx, true, func(s *mgr.Service) error {
-		n := nativeGuard{p, s}
+		n := nativeGuard{p: p, service: s}
 		control := guardControl{idle: idle, read: n.snapshot, point: n.point, stop: n.stop, start: n.start}
 		return control.activate(ctx, before)
 	})

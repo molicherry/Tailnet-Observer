@@ -45,6 +45,8 @@ const (
 	startCore
 	commitCore
 	originalCore
+	// A committed Full update keeps the verified SCM layout unchanged.
+	restartCommittedCore
 )
 
 // No executable names, image commands, services, credentials or network

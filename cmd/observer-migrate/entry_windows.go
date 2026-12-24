@@ -32,12 +32,19 @@ const trialHelp = `observer-migrate.exe windows (separate local migration build,
   verify RUN_ID EXPECTED_NODE_ID  (original ID for --preserve-identity)
   confirm RUN_ID --business-verified
   rollback RUN_ID --recovery-console
+  update-check | update-start --recovery-console
+  update-confirm --business-verified | update-rollback --recovery-console
   guard  (pre-installed independent Windows service only)
 No paths, login URLs, passwords or tokens. Use a separate recovery console.`
 
 var errTrialDenied = errors.New("the dedicated trusted Windows kit, local administrator and supported Windows x64 host are required")
 
 func trialCommand(args []string) (command, bool) {
+	if len(args) == 1 && args[0] == "update-check" ||
+		len(args) == 2 && ((args[0] == "update-start" || args[0] == "update-rollback") && args[1] == "--recovery-console" ||
+			args[0] == "update-confirm" && args[1] == "--business-verified") {
+		return command{action: args[0]}, true
+	}
 	if len(args) == 2 && args[0] == "wizard" && args[1] == "--restore-only" {
 		return command{action: "wizard-restore"}, true
 	}
@@ -70,6 +77,8 @@ func localTrial(ctx context.Context, guard bool) (nativeWindows, error) {
 	exe, err := os.Executable()
 	if err == nil && strings.EqualFold(exe, p.RecoverySlot(true).Recovery) {
 		p = p.RecoverySlot(true)
+	} else if err == nil && strings.EqualFold(exe, p.RefreshSlot().Recovery) {
+		p = p.RefreshSlot()
 	}
 	if err != nil || !strings.EqualFold(exe, p.Recovery) || windowsfull.TrialLocation(ctx, exe, false) != "present" {
 		return nativeWindows{}, errTrialDenied
@@ -98,7 +107,7 @@ func localTrial(ctx context.Context, guard bool) (nativeWindows, error) {
 	if kitrelease.Verify(ctx, filepath.Dir(exe), kitrelease.Target{Version: kitrelease.WindowsRecovery, Arch: "amd64"}, key) != nil {
 		return nativeWindows{}, errTrialDenied
 	}
-	if p.UsesUpdatedRecovery() {
+	if p.UsesUpdatedRecovery() || p.UsesRefreshRecovery() {
 		var pins windowsfull.TrialLock
 		verify := pins.VerifyWizard(ctx, filepath.Dir(exe), key)
 		if errors.Join(verify, pins.Close()) != nil || !windowsfull.TrialDirectory(ctx, access.principal, filepath.Dir(exe), false) {
@@ -140,5 +149,12 @@ func runWindowsTrial(args []string, w io.Writer) error {
 		return nil
 	}
 	t, err := winOperator(ctx, cmd, host.run)
+	if strings.HasPrefix(cmd.action, "update-") {
+		if err != nil {
+			return winFailure(err)
+		}
+		_, e := fmt.Fprintln(w, cmd.action, "verified")
+		return winOutput(nil, e)
+	}
 	return winReport(w, cmd, t, err)
 }

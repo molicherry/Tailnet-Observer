@@ -160,19 +160,22 @@ func (l *TrialLock) verifyWizard(ctx context.Context, dir string, key ed25519.Pu
 // ApprovedPreparedPair is an additional constraint on two already signed
 // and pinned inventories. Never use it in lieu of verifying either release.
 func ApprovedPreparedPair(ctx context.Context, full, recovery string) bool {
-	manifest := func(dir string) string {
-		f, err := openTrialFile(filepath.Join(dir, release.Manifest))
-		if err != nil {
-			return ""
-		}
-		data, e := io.ReadAll(io.LimitReader(f, 4097))
-		if errors.Join(e, f.Close(), ctx.Err()) != nil || len(data) > 4096 {
-			return ""
-		}
-		sum := sha256.Sum256(data)
-		return hex.EncodeToString(sum[:])
+	return release.ApprovedWindowsPair(ManifestDigest(ctx, full), ManifestDigest(ctx, recovery))
+}
+
+// ManifestDigest identifies a release only after its signature and complete
+// file inventory have been checked under a TrialLock.
+func ManifestDigest(ctx context.Context, dir string) string {
+	f, err := openTrialFile(filepath.Join(dir, release.Manifest))
+	if err != nil {
+		return ""
 	}
-	return release.ApprovedWindowsPair(manifest(full), manifest(recovery))
+	data, e := io.ReadAll(io.LimitReader(f, 4097))
+	if errors.Join(e, f.Close(), ctx.Err()) != nil || len(data) > 4096 {
+		return ""
+	}
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
 }
 
 // After verifying and pinning a release, match the specific distribution

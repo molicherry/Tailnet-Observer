@@ -55,6 +55,17 @@ const (
 	WindowsPreparedRecord = "Prepared x64 manifest pairs: " + previousFull + "/" + previousRecovery + "," + stableFull + "/" + stableRecovery + "."
 )
 
+// These three source inventories precede passive quality. The recovery
+// inventory for a staged v2 update is verified separately from its base.
+const (
+	RevisionFullManifest     = "9f2f95d0f07867cc29df4d99e91f943c594bbade14e065199e4c0a1a6765ed1e"
+	RevisionRecoveryManifest = "77ab13cdc1c176f2f7d69f3e9b418b40538a9c092cb705a671c4c8747c4a78c6"
+)
+
+func RefreshSource(full string) bool {
+	return full == previousFull || full == stableFull || full == RevisionFullManifest
+}
+
 func ApprovedWindowsPair(full, recovery string) bool {
 	return full == previousFull && recovery == previousRecovery ||
 		full == stableFull && recovery == stableRecovery

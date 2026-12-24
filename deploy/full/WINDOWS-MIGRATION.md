@@ -182,6 +182,29 @@
    恢复服务、受保护的备份和记录继续保留。向导打不开时，在独立控制台用原配套
    `observer-migrate.exe windows status` 核对。若显示 `console-required`，按下文处理，不要删除锁或手动改状态。
 
+### 已确认的 Full 更新
+
+按 [ADR-0076](../../docs/adr/0076-windows-full-core-refresh.md)，被动质量数据需要新版服务、核心和采集器。
+先升级接收端并核对历史。新版通用安装包只对已确认保留身份、有原版及两份备份、自动启动、
+符合已签清单的三代旧 Full 提供此入口。仅更新桌面无法获得新核心统计。
+已接管的产品、旧版独立 MSI 和待恢复迁移不走此流程。不要卸载原版或手动覆盖程序。
+
+1. 在本机重开已验签的通用安装包。先选择准备，核对签名、原身份和恢复程序。
+   该步骤暂时重启独立恢复服务，保持系统 VPN 运行。此时退出可再次进入。
+2. 备份、独立控制台和维护窗口都就绪后，保存工作，再确认短暂中断。客户端会正常请求退出。
+   自行启动的独立采集器应在维护期间停用，保留其原注册目录。无需重新登录。
+3. 请在 15 分钟内核对原节点、远程连接和常用业务。选择保留后再更新桌面并启动采集。
+   选择否、未确认超时或主机重启时，恢复程序使用最近的已验证状态恢复原 Full。
+   发生错误先在独立控制台核对，不要复制原版状态或删除备份。
+
+无交互的管理员可对同一已验签的单文件使用 `--check-full-update` 做检查，
+使用 `--stage-full-update --recovery-console` 准备并检查新恢复服务。二者成功退出码均为 0，
+不提供提权、外部路径或自动切换。随后只在独立控制台使用本次签名的
+`Tailnet Observer Recovery v3` 目录下的 `observer-migrate.exe windows`，依次执行
+`update-check`、`update-start --recovery-console`，业务核实后执行
+`update-confirm --business-verified`，放弃使用 `update-rollback --recovery-console`。
+旧的迁移确认不能提交新更新。保留 `.prior-quality` 旧程序目录、原恢复程序和受保护记录。
+
 ### 转为独立安装
 
 开发验证范围见 [ADR-0065](../../docs/adr/0065-windows-independent-install.md)。**不要在 Windows 设置里手动卸载原版。**

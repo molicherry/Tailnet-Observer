@@ -9,6 +9,19 @@ import (
 	"testing"
 )
 
+func TestRefreshCLI(t *testing.T) {
+	for _, a := range [][]string{{"update-check"}, {"update-start", "--recovery-console"}, {"update-rollback", "--recovery-console"}, {"update-confirm", "--business-verified"}} {
+		if c, ok := trialCommand(a); !ok || c.action != a[0] {
+			t.Fatal("rejected", a)
+		}
+		for _, bad := range [][]string{append(a, "extra"), a[:len(a)-1], {a[0], "--yes"}} {
+			if _, ok := trialCommand(bad); ok {
+				t.Fatal("unexpected consent", bad)
+			}
+		}
+	}
+}
+
 func TestWinTrialCLI(t *testing.T) {
 	for _, args := range [][]string{{"plan", "--preserve-identity"}, {"begin", "--recovery-console", "--baseline-verified", "--preserve-identity"}} {
 		if c, ok := trialCommand(args); !ok || !c.preserve || c.action != args[0] {

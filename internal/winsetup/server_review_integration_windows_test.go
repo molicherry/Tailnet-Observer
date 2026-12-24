@@ -351,7 +351,7 @@ func inspectHostLab(t *testing.T) hostEvidence {
 	var guard guardState
 	err = withGuard(ctx, false, func(s *mgr.Service) error {
 		var e error
-		guard, e = (nativeGuard{p, s}).snapshot(ctx)
+		guard, e = (nativeGuard{p: p, service: s}).snapshot(ctx)
 		return e
 	})
 	if err != nil || !guard.ready(false) {

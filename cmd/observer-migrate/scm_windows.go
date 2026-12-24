@@ -248,8 +248,9 @@ func targetUnit(u winUnit, operation winChange, auto bool) (winUnit, uint32, err
 		}
 		u.running = false
 		rights = windows.SERVICE_STOP
-	case startCore:
-		if u.running || auto != u.automatic || u.full && auto {
+	case startCore, restartCommittedCore:
+		if u.running || auto != u.automatic || operation == startCore && u.full && auto ||
+			operation == restartCommittedCore && (!u.full || !auto) {
 			return winUnit{}, 0, errNative
 		}
 		u.running = true
@@ -292,7 +293,7 @@ func (h nativeWindows) change(ctx context.Context, u winUnit, operation winChang
 			if _, e := s.Control(svc.Stop); e != nil {
 				return errNative
 			}
-		case startCore:
+		case startCore, restartCommittedCore:
 			if s.Start() != nil {
 				return errNative
 			}

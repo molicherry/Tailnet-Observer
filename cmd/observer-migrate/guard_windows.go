@@ -128,6 +128,12 @@ func winAction(ctx context.Context, host winHost, v winVault, cmd command) (resu
 		return t, errState
 	}
 	m := &winMachine{host: host, vault: v, kit: r.Kit, preserve: t.preserves(), daemon: t.Original.Daemon}
+	if h, ok := host.(nativeWindows); ok && h.paths.UsesRefreshRecovery() {
+		handled, failure := h.refreshCommand(ctx, r, cmd.action)
+		if handled {
+			return t, failure
+		}
+	}
 	if cmd.action == "guard-stop" {
 		switch t.Phase {
 		case "", committed, restored, rescue:

@@ -123,7 +123,7 @@ func (h *mockWindows) change(ctx context.Context, from winUnit, op winChange, au
 			}
 		}
 	}
-	if op == startCore {
+	if op == startCore || op == restartCommittedCore {
 		target.instance = hash([]byte(fmt.Sprint(len(h.transitions))))[:32]
 	}
 	h.u = target

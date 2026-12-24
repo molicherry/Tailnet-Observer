@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"debug/buildinfo"
 	"errors"
 	"fmt"
@@ -27,6 +28,20 @@ func buildRecovery(ctx context.Context, root, key string, env []string) error {
 	if key != "" {
 		ld += " -X main.trialPublicKey=" + key
 		status = "Requires independent release verification and explicit local approval."
+		// A recovery executable may only refresh to its own independently
+		// signed Full. Non-preserving and standalone lab builds get no pin.
+		dir := filepath.Join(root, "Full")
+		record, err := os.ReadFile(filepath.Join(dir, "BUILD.txt"))
+		if err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		if release.CurrentWindowsBuild(record, release.WindowsPreserve) && bytes.Contains(record, []byte("  wireguard-go/0001-passive-receive.patch\n")) {
+			manifest, err := os.ReadFile(filepath.Join(dir, release.Manifest))
+			if err != nil {
+				return err
+			}
+			ld += fmt.Sprintf(" -X main.qualityManifest=%x", sha256.Sum256(manifest))
+		}
 	}
 	if err := pinned.Run(ctx, ".", env, nil, os.Stdout, "go", "build", "-mod=readonly", "-buildvcs=false", "-trimpath", "-tags="+recovery.tags, "-ldflags="+ld, "-o", exe, recovery.pkg); err != nil {
 		return err

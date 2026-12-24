@@ -328,6 +328,8 @@ func Run(ctx context.Context, payload fs.FS, keys Keys) (err error) {
 			if !again || e != nil {
 				return e
 			}
+		} else if keys.refreshAvailable(ctx, payload) {
+			return keys.offerRefresh(ctx, payload, logNow)
 		}
 	}
 	var completed route
