@@ -286,6 +286,22 @@ func (k Keys) stageFromConsole(ctx context.Context, payload fs.FS, stage bool) (
 	return k.refreshStep(ctx, payload, p, "update-check")
 }
 
+// Only identify a verified recovery outcome. Never put process details,
+// paths or the underlying operating system error into a customer dialog.
+func refreshPreparationWarning(err error) string {
+	const unchanged = "尚未请求切换 VPN。请保留现有程序、恢复目录和备份。"
+	switch {
+	case errors.Is(err, errGuardUnknown):
+		return "无法确认恢复服务是否已启动。请暂停升级，在独立控制台核对 TailnetObserverRecovery 的运行状态。\n\n" + unchanged
+	case errors.Is(err, errGuardReverted):
+		return "新版恢复服务未能就绪。已核实原恢复服务正在运行。请查看诊断日志。\n\n" + unchanged
+	case errors.Is(err, errGuardConfig), errors.Is(err, errGuardRestart):
+		return "恢复服务的配置或运行状态未通过检查。请查看诊断日志，核对 TailnetObserverRecovery。\n\n" + unchanged
+	default:
+		return "准备检查没有通过。请查看诊断日志。\n\n" + unchanged
+	}
+}
+
 func (k Keys) offerRefresh(ctx context.Context, payload fs.FS, logNow func(context.Context) error) error {
 	const approveUpdate = 6 // IDYES
 	const ask = windows.MB_YESNO | windows.MB_DEFBUTTON2 | windows.MB_ICONQUESTION
@@ -303,7 +319,7 @@ func (k Keys) offerRefresh(ctx context.Context, payload fs.FS, logNow func(conte
 		return k.refreshStep(ctx, payload, p, "update-check")
 	})
 	if err != nil {
-		_, e := Dialog("准备检查没有通过，未请求切换 VPN。请保留现有程序和恢复目录。", windows.MB_ICONWARNING)
+		_, e := Dialog(refreshPreparationWarning(err), windows.MB_ICONWARNING)
 		return errors.Join(e, logNow(ctx))
 	}
 	choice, err = Dialog("现在更新网络核心吗？\n\nVPN 将短暂中断，远程桌面可能断开。请先保存工作，确认有独立控制台和可还原快照。客户端将正常退出，原节点身份和注册目录保留。\n\n15 分钟内未确认或中途重启会自动恢复旧版 Full。", ask)

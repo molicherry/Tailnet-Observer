@@ -28,6 +28,7 @@ var (
 type guardState struct {
 	configured, active bool   // false = original recovery, true = updated
 	instance           string // empty only for a confirmed Stopped service
+	pid                uint32 // trusted only together with the running instance
 }
 
 func (s guardState) running() bool { return s.instance != "" }
@@ -238,7 +239,7 @@ func (g nativeGuard) snapshot(ctx context.Context) (guardState, error) {
 		}
 		for _, slot := range []bool{target, !target} {
 			if id, e := g.slot(slot).RecoveryInstance(ctx, st.ProcessId); e == nil && id != "" {
-				out.active, out.instance = slot, id
+				out.active, out.instance, out.pid = slot, id, st.ProcessId
 				break
 			}
 		}
@@ -270,20 +271,59 @@ func (g nativeGuard) point(ctx context.Context, slot bool) error {
 	return nil
 }
 
-func (g nativeGuard) wait(parent context.Context, state, pending svc.State) error {
+// ControlService can return before the service reports StopPending. Poll the
+// same SCM handle, without issuing a second command. A stopped PID is not a
+// process identity: require the original, pinned process to exit as well.
+// https://learn.microsoft.com/windows/win32/api/winsvc/nf-winsvc-queryservicestatusex
+type guardTransition struct {
+	query  func() (svc.Status, error)
+	oldPID uint32 // nonzero only while stopping
+	exited func() (bool, error)
+}
+
+func (w guardTransition) wait(parent context.Context) error {
+	stopping := w.oldPID != 0
+	if stopping != (w.exited != nil) {
+		return errGuardConfig
+	}
 	ctx, cancel := context.WithTimeout(parent, 20*time.Second)
 	defer cancel()
 	tick := time.NewTicker(150 * time.Millisecond)
 	defer tick.Stop()
-	for {
-		st, e := g.service.Query()
+	pending := false
+	for ctx.Err() == nil {
+		st, e := w.query()
 		if e != nil || ctx.Err() != nil {
 			return errGuardRestart
 		}
-		if st.State == state {
-			return nil
-		}
-		if st.State != pending {
+		switch st.State {
+		case svc.Running:
+			if st.ProcessId == 0 || stopping && (pending || st.ProcessId != w.oldPID) {
+				return errGuardRestart
+			}
+			if !stopping {
+				return nil // start() verifies the image and instance again
+			}
+		case svc.Stopped:
+			if st.Win32ExitCode != 0 || st.ServiceSpecificExitCode != 0 || !stopping && pending {
+				return errGuardRestart
+			}
+			if stopping {
+				pending = true
+				done, err := w.exited()
+				if err != nil {
+					return errGuardRestart
+				}
+				if done && st.ProcessId == 0 {
+					return nil
+				}
+			}
+		case svc.StopPending, svc.StartPending:
+			if (st.State == svc.StopPending) != stopping {
+				return errGuardRestart
+			}
+			pending = true
+		default:
 			return errGuardRestart
 		}
 		select {
@@ -292,23 +332,47 @@ func (g nativeGuard) wait(parent context.Context, state, pending svc.State) erro
 		case <-tick.C:
 		}
 	}
+	return errGuardRestart
 }
 
-func (g nativeGuard) stop(ctx context.Context, expected guardState) error {
+func (g nativeGuard) stop(ctx context.Context, expected guardState) (err error) {
+	if expected.pid == 0 || ctx.Err() != nil {
+		return errGuardConfig
+	}
+	process, err := windows.OpenProcess(windows.SYNCHRONIZE, false, expected.pid)
+	if err != nil {
+		return errGuardConfig
+	}
+	defer func() { err = errors.Join(err, windows.CloseHandle(process)) }()
 	if s, e := g.snapshot(ctx); e != nil || !s.running() || s != expected || ctx.Err() != nil {
 		return errGuardConfig
 	}
 	if _, err := g.service.Control(svc.Stop); err != nil {
 		return errGuardRestart
 	}
-	return g.wait(ctx, svc.Stopped, svc.StopPending)
+	w := guardTransition{query: g.service.Query, oldPID: expected.pid, exited: func() (bool, error) {
+		status, err := windows.WaitForSingleObject(process, 0)
+		return status == windows.WAIT_OBJECT_0, err
+	}}
+	return w.finishStop(ctx)
+}
+
+// If cancellation races an accepted stop, reconcile the in-flight command
+// before activate attempts to restore the previous guard. Never advance the
+// upgrade on a cancelled request.
+func (w guardTransition) finishStop(ctx context.Context) error {
+	err := w.wait(ctx)
+	if ctx.Err() != nil && err != nil {
+		return errors.Join(ctx.Err(), err, w.wait(context.WithoutCancel(ctx)))
+	}
+	return err
 }
 
 func (g nativeGuard) start(ctx context.Context, slot bool) (guardState, error) {
 	if s, e := g.snapshot(ctx); e != nil || s.running() || s.configured != slot || ctx.Err() != nil {
 		return guardState{}, errGuardConfig
 	}
-	if g.service.Start() != nil || g.wait(ctx, svc.Running, svc.StartPending) != nil {
+	if g.service.Start() != nil || (guardTransition{query: g.service.Query}).wait(ctx) != nil {
 		return guardState{}, errGuardRestart
 	}
 	return g.snapshot(ctx)
