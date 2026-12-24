@@ -40,7 +40,7 @@ func TestReadFullCore(t *testing.T) {
 	status, calls := 200, 0
 	lc := &local.Client{OmitAuth: true, Transport: coreTransport(func(r *http.Request) (*http.Response, error) {
 		calls++
-		if r.Method != "GET" || r.URL.String() != "http://local-tailscaled.sock/localapi/v0/observer/full" || r.Header.Get("Authorization") != "" {
+		if r.Method != "GET" || r.URL.String() != "http://local-tailscaled.sock/localapi/v0/observer/full" || r.Header.Get("Authorization") != "" || r.Header.Get(full.PassiveHeader) != "1" {
 			t.Fatal("unexpected local operation")
 		}
 		return &http.Response{StatusCode: status, Request: r, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(payload))}, nil
@@ -81,6 +81,32 @@ func TestReadFullCore(t *testing.T) {
 	}
 	if _, err := readLocalCore(t.Context(), lc, "other"); err == nil || calls != before {
 		t.Fatal("arbitrary LocalAPI operation")
+	}
+}
+
+func TestPassiveHistorySummary(t *testing.T) {
+	p := history.LatestPassive(&protocol.PassiveInterval{Positions: 100, Missing: 1, Path: protocol.PathTypeDirectIPv6, RTTUS: []uint32{11000, 16000}}, 0)
+	var out strings.Builder
+	if p == nil || !validPassive(p, 1) || printPassive(&out, p) != nil {
+		t.Fatal("missing valid history")
+	}
+	for _, want := range []string{"inbound tunnel loss estimate 1% (1/100)", "direct_ipv6", "P50 11 ms", "P99 16 ms", "jitter 5 ms", "Application loss unknown"} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatal("missing", want)
+		}
+	}
+	p.Missing = 0
+	if validPassive(p, 1) {
+		t.Fatal("incorrect loss ratio")
+	}
+	p = history.LatestPassive(&protocol.PassiveInterval{Path: protocol.PathTypePeerRelay, RTTUS: []uint32{16000}}, 0)
+	out.Reset()
+	if !validPassive(p, 1) || printPassive(&out, p) != nil || !strings.Contains(out.String(), "loss estimate unknown") || !strings.Contains(out.String(), "jitter unknown") {
+		t.Fatal("unknown loss or jitter became zero")
+	}
+	p.Paths[0].Path = protocol.PathTypeDERP
+	if validPassive(p, 1) {
+		t.Fatal("DERP heartbeat invented")
 	}
 }
 

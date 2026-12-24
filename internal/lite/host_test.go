@@ -3,6 +3,7 @@ package lite
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/molicherry/Tailnet-Observer/internal/full"
 	"github.com/molicherry/Tailnet-Observer/internal/ingest"
@@ -19,13 +20,22 @@ func TestHostCaptureUsesSameCoreAndIsolatesGrants(t *testing.T) {
 	if b, e := h.Capture(ctx, cfg.AgentID, ns, cfg.Collect, nil); e == nil || b != nil {
 		t.Fatal("silent Full downgrade")
 	}
+	f.Quality = map[string]full.Reading{"other": {Path: protocol.PathTypeUnknown}}
 	b, err := h.Capture(ctx, cfg.AgentID, ns, cfg.Collect, cfg.ReadCore)
 	if err != nil || b.Node.AgentMode != protocol.AgentModeFull || b.Node.Core == nil || b.SentAt.IsZero() {
 		t.Fatal("no Full frame", err)
 	}
+	if b.Node.Core.Peers["other"].Passive != nil {
+		t.Fatal("first host reading must only set a baseline")
+	}
+	h.s.start = h.s.start.Add(-time.Second)
+	f.Quality["other"] = full.Reading{Received: 99, Missing: 1, Pongs: 2, Path: protocol.PathTypeDirectIPv4, RTTUS: []uint32{7000, 8000}}
 	again, err := h.Capture(ctx, cfg.AgentID, ns, cfg.Collect, cfg.ReadCore)
 	if err != nil || again.IdempotencyKey.SessionID != b.IdempotencyKey.SessionID || again.IdempotencyKey.Sequence <= b.IdempotencyKey.Sequence {
 		t.Fatal("cursor reset")
+	}
+	if p := again.Node.Core.Peers["other"].Passive; p == nil || p.Positions != 100 || p.Missing != 1 || len(p.RTTUS) != 2 {
+		t.Fatal("host Full sample lost inbound evidence")
 	}
 	i := 0
 	if b, e := h.Capture(ctx, cfg.AgentID, ns, cfg.Collect, func(context.Context) (full.Frame, error) {

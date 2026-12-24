@@ -85,6 +85,53 @@ func TestDirectoryActivityMatchesVerifiedConnection(t *testing.T) {
 	}
 }
 
+func TestPassiveLinkViewRequiresSameVerifiedPeer(t *testing.T) {
+	now := time.Now()
+	sample := func(d time.Duration, n uint64) controlState {
+		s := connectionFixture(now.Add(d))
+		s.links.frame.Quality = map[string]full.Reading{"internal-id": {
+			Received: 99 * n, Missing: n, Pongs: 2 * n, Path: protocol.PathTypeDirectIPv6,
+			RTTUS: []uint32{12980, 15980},
+		}}
+		return s
+	}
+	v, prev := linkView(sample(0, 1), nil)
+	if findRow(t, v, "camera").Passive != nil {
+		t.Fatal("the first local read is a baseline")
+	}
+	v, fresh := linkView(sample(30*time.Second, 2), prev)
+	p := findRow(t, v, "camera").Passive
+	if p == nil || p.Positions != 100 || p.Missing != 1 || p.LossPercent == nil || *p.LossPercent != 1 ||
+		len(p.Paths) != 1 || p.Paths[0].Path != protocol.PathTypeDirectIPv6 || p.Paths[0].Jitter == nil || *p.Paths[0].Jitter != 3 {
+		t.Fatalf("unexpected passive evidence: %+v", p)
+	}
+	b, err := json.Marshal(v)
+	if err != nil || strings.Contains(string(b), "internal-id") || strings.Contains(string(b), "RTTUS") || strings.Contains(string(b), "rtt_us") {
+		t.Fatal("private core data exposed")
+	}
+	for name, change := range map[string]func(*controlState){
+		"account":  func(s *controlState) { s.profile += "2" },
+		"restart":  func(s *controlState) { s.links.frame.Source = "mc-" + strings.Repeat("a", 32) },
+		"old-core": func(s *controlState) { s.links.frame.Quality = nil },
+		"gap":      func(s *controlState) { s.links.at = now.Add(90 * time.Second) },
+		"idle":     func(s *controlState) { s.links.frame.Quality = fresh.quality },
+		"replaced": func(s *controlState) {
+			peer := s.links.frame.Peers["internal-id"]
+			peer.Generation++
+			s.links.frame.Peers["internal-id"] = peer
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := sample(60*time.Second, 3)
+			change(&s)
+			v, _ := linkView(s, fresh)
+			if findRow(t, v, "camera").Passive != nil {
+				t.Fatal("attributed an unverified interval")
+			}
+		})
+	}
+}
+
 func TestLinkViewUsesActualCountersAndNoAddressBook(t *testing.T) {
 	now := time.Now()
 	s := connectionFixture(now)
@@ -341,13 +388,17 @@ func TestPrivateCounterReadRechecksOwner(t *testing.T) {
 			tr := localOnly{mockIPC(func(r *http.Request) (*http.Response, error) {
 				switch r.Method + " " + r.URL.RequestURI() {
 				case "GET /localapi/v0/observer/full":
+					if r.Header.Get(full.PassiveHeader) != "1" {
+						t.Fatal("missing passive read opt-in")
+					}
+					res := mockResponse(200, string(record))
 					if tc == "denied" {
-						return mockResponse(403, "denied"), nil
+						res = mockResponse(403, "denied")
+					} else if tc == "trailing" {
+						res = mockResponse(200, string(record)+"{}")
 					}
-					if tc == "trailing" {
-						return mockResponse(200, string(record)+"{}"), nil
-					}
-					return mockResponse(200, string(record)), nil
+					res.Request = r
+					return res, nil
 				case "GET /localapi/v0/profiles/current":
 					if tc == "switched" {
 						auth = strings.ReplaceAll(auth, "this-user", "somebody-else")

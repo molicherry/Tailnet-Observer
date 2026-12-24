@@ -172,6 +172,7 @@ jobs:
             'cp /fixture /lab/run && chmod 0700 /lab/run && exec /lab/run -test.v -test.timeout=45s'
       - name: Verify package layout and deployment examples without starting a VPN
         run: |
+          python3 -I -B test/phase3a/passive_client_test.py
           for script in deploy/systemd/install-server.sh deploy/systemd/install-local-full.sh test/phase3a/server-full-guest.sh; do
             sh -n "$script"
           done

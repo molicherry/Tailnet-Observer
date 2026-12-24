@@ -9,6 +9,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/molicherry/Tailnet-Observer/internal/full"
 	"tailscale.com/client/local"
 	"tailscale.com/ipn"
 	"tailscale.com/ipn/ipnstate"
@@ -24,6 +25,10 @@ func (t localOnly) RoundTrip(r *http.Request) (*http.Response, error) {
 		return nil, errCore
 	}
 	switch r.Method + " " + u.RequestURI() {
+	case "GET /localapi/v0/observer/full":
+		if r.Header.Get(full.PassiveHeader) != "1" {
+			return nil, errCore
+		}
 	case "GET /localapi/v0/status", "GET /localapi/v0/prefs", "PATCH /localapi/v0/prefs", "GET /localapi/v0/watch-ipn-bus?mask=0", "POST /localapi/v0/login-interactive", "POST /localapi/v0/logout":
 	default:
 		return nil, errCore

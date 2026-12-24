@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime/debug"
 )
 
 const (
@@ -26,10 +27,25 @@ const (
 	WindowsModSum        = "h1:08g+sbSF/Fp0Ax7W+vbaiuGBdoy9U8V+9v3ipvgUodU="
 	WindowsPreservePatch = "0004-windows-preserve-identity.patch"
 	WindowsRevisionPatch = "0005-windows-full-revision.patch"
+	QualityPatch         = "0006-passive-quality.patch"
+	ReceivePatch         = "wireguard-go/0001-passive-receive.patch"
+	TransportModule      = "github.com/tailscale/wireguard-go@v0.0.0-20261204003109-5d2f71d36889"
+	TransportSum         = "h1:+09PwX5hiw7SSqiZfQ186I4e/UGLeml0ocuyd1F84xQ="
 )
 
-func OfficialPatches() []string {
+func basePatches() []string {
 	return []string{"0001-magicsock-observer-hooks.patch", "0002-linux-full-localapi.patch", "0003-windows-isolated-migration.patch"}
+}
+
+func OfficialPatches() []string {
+	return append(basePatches(), QualityPatch, ReceivePatch)
+}
+
+func PatchPath(name string) string {
+	if name == ReceivePatch {
+		return filepath.Join("upstream", name)
+	}
+	return filepath.Join("upstream", "tailscale", name)
 }
 
 func Run(ctx context.Context, dir string, env []string, stdin io.Reader, output io.Writer, program string, args ...string) error {
@@ -72,11 +88,11 @@ func PatchOfficial(ctx context.Context, src string) error {
 }
 
 func WindowsPatches(preserve bool) []string {
-	patches := OfficialPatches()
+	patches := basePatches()
 	if preserve {
 		patches = append(patches, WindowsPreservePatch)
 	}
-	return append(patches, WindowsRevisionPatch)
+	return append(patches, WindowsRevisionPatch, QualityPatch, ReceivePatch)
 }
 
 func PatchWindows(ctx context.Context, src string) error {
@@ -96,12 +112,21 @@ func PatchWindowsPreserve(ctx context.Context, src string) error {
 
 func patchOfficial(ctx context.Context, src string, patches, extraFiles []string) error {
 	for _, name := range patches {
-		data, err := os.ReadFile(filepath.Join("upstream", "tailscale", name))
+		dest := src
+		if name == ReceivePatch {
+			// Only the disposable Full tree uses this verified copy. Neither
+			// the module cache nor Lite, tsnet or Embedded is patched.
+			dest = filepath.Join(src, "observer-wireguard")
+			if err := stageTransport(ctx, src, dest); err != nil {
+				return err
+			}
+		}
+		data, err := os.ReadFile(PatchPath(name))
 		if err != nil {
 			return err
 		}
 		data = bytes.ReplaceAll(data, []byte("\r\n"), []byte("\n"))
-		args := []string{"-c", "core.autocrlf=false", "apply", "--whitespace=error-all", "--directory=" + filepath.ToSlash(src)}
+		args := []string{"-c", "core.autocrlf=false", "apply", "--whitespace=error-all", "--directory=" + filepath.ToSlash(dest)}
 		for _, extra := range [][]string{{"--check"}, nil} {
 			if err := Run(ctx, ".", nil, bytes.NewReader(data), os.Stdout, "git", append(args, extra...)...); err != nil {
 				return fmt.Errorf("apply %s: %w", name, err)
@@ -110,6 +135,9 @@ func patchOfficial(ctx context.Context, src string, patches, extraFiles []string
 	}
 	var files bytes.Buffer
 	args := []string{"-l", "wgengine/magicsock/derp.go", "wgengine/magicsock/endpoint.go",
+		"wgengine/magicsock/observer_quality.go", "wgengine/magicsock/observer_quality_test.go",
+		"observer-wireguard/device/keypair.go", "observer-wireguard/device/receive.go", "observer-wireguard/device/observer_disabled.go",
+		"observer-wireguard/device/observer_window.go", "observer-wireguard/device/observer_window_test.go", "observer-wireguard/device/observer_channel_test.go",
 		"wgengine/magicsock/magicsock.go", "wgengine/magicsock/observer.go", "wgengine/magicsock/observer_test.go",
 		"wgengine/magicsock/observer_journal.go", "wgengine/magicsock/observer_journal_test.go", "ipn/localapi/observer_full.go", "ipn/localapi/observer_full_test.go",
 		"cmd/tailscaled/tailscaled.go", "cmd/tailscaled/observer_trial_windows.go", "cmd/tailscaled/observer_trial_windows_test.go"}
@@ -120,4 +148,53 @@ func patchOfficial(ctx context.Context, src string, patches, extraFiles []string
 		return fmt.Errorf("unformatted patched files: %s", files.String())
 	}
 	return nil
+}
+
+func stageTransport(ctx context.Context, src, dest string) error {
+	var selected bytes.Buffer
+	if err := Run(ctx, src, nil, nil, &selected, "go", "list", "-mod=readonly", "-m", "-f", "{{.Path}}@{{.Version}}", "github.com/tailscale/wireguard-go"); err != nil {
+		return err
+	}
+	if string(bytes.TrimSpace(selected.Bytes())) != TransportModule {
+		return errors.New("unexpected transport dependency")
+	}
+	if err := stageCore(ctx, dest, src, TransportModule, TransportSum); err != nil {
+		return err
+	}
+	notice := filepath.Join(src, "licenses", "tailscale.md")
+	n, err := os.ReadFile(notice)
+	if err != nil {
+		return err
+	}
+	license, err := os.ReadFile(filepath.Join(dest, "LICENSE"))
+	if err != nil {
+		return err
+	}
+	copyText, err := os.ReadFile(filepath.Join("upstream", "licenses", "WireGuard-LICENSE"))
+	if err != nil || !bytes.Equal(license, copyText) {
+		return errors.New("upstream WireGuard license mismatch")
+	}
+	n = append(n, "\n\n### Modified "+TransportModule+"\n\nCopyright (C) 2017-2023 WireGuard LLC. All Rights Reserved.\n\n"...)
+	if err := os.WriteFile(notice, append(n, license...), 0644); err != nil {
+		return err
+	}
+	return Run(ctx, src, nil, nil, os.Stdout, "go", "mod", "edit", "-replace="+TransportModule+"=./observer-wireguard")
+}
+
+// IsFullTransport recognizes only the pinned local substitution used by Full.
+func IsFullTransport(dep *debug.Module) bool {
+	return dep != nil && dep.Path+"@"+dep.Version == TransportModule && dep.Sum == "" &&
+		dep.Replace != nil && dep.Replace.Replace == nil && dep.Replace.Sum == "" &&
+		dep.Replace.Path == "./observer-wireguard" && dep.Replace.Version == "(devel)"
+}
+
+// CheckFullTransport checks the final linkage. Applying a patch to
+// staged sources would be insufficient if a different module were linked.
+func CheckFullTransport(info *debug.BuildInfo) error {
+	for _, dep := range info.Deps {
+		if IsFullTransport(dep) {
+			return nil
+		}
+	}
+	return errors.New("Full daemon does not contain the staged transport")
 }

@@ -51,7 +51,7 @@ func (s *Store) RecentQuality(ctx context.Context, ns protocol.NamespaceBinding,
 
 func recentTraffic(ctx context.Context, tx *sql.Tx, ns, agent string, at time.Time) (map[string]history.Quality, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT f.captured_ns,b.received_ns,f.monotonic_ns,f.session_id,f.sequence,
- f.boot_id,f.gap_before,f.state_digest IS NULL,f.event_count,coalesce(f.core_source,''),f.event_gap,f.core_counters
+ f.boot_id,f.gap_before,f.state_digest IS NULL,f.event_count,coalesce(f.core_source,''),f.event_gap,f.core_counters,f.passive
  FROM link_frames f JOIN batches b USING(agent_id,session_id,sequence)
  WHERE f.agent_id=? AND f.namespace=? AND f.captured_ns BETWEEN ? AND ?
  ORDER BY f.captured_ns DESC,f.id DESC LIMIT 3`, agent, ns, at.Add(-history.Lifetime).UnixNano(), at.UnixNano())
@@ -62,13 +62,14 @@ func recentTraffic(ctx context.Context, tx *sql.Tx, ns, agent string, at time.Ti
 	out := map[string]history.Quality{}
 	var samples [2]history.Sample
 	var raw [2]map[string]json.RawMessage
+	var passive map[string]protocol.PassiveInterval
 	count := 0
 	for rows.Next() {
 		var atNS, received int64
-		var data []byte
+		var data, evidence []byte
 		var p history.Sample
 		if err := rows.Scan(&atNS, &received, &p.OffsetNS, &p.Session, &p.Sequence, &p.Boot, &p.GapBefore, &p.Omitted,
-			&p.EventCount, &p.CoreSource, &p.EventGap, &data); err != nil {
+			&p.EventCount, &p.CoreSource, &p.EventGap, &data, &evidence); err != nil {
 			return nil, fmt.Errorf("read latest counters: %w", err)
 		}
 		// Equal timestamps are ambiguous, including a tie on the earlier frame.
@@ -87,6 +88,9 @@ func recentTraffic(ctx context.Context, tx *sql.Tx, ns, agent string, at time.Ti
 		// is needed for the sum over all encrypted transport families.
 		p.Kind = history.Unknown
 		samples[1-count] = p
+		if count == 0 && len(evidence) != 0 && json.Unmarshal(evidence, &passive) != nil {
+			return nil, ErrInvalid
+		}
 		if json.Unmarshal(data, &raw[1-count]) != nil {
 			return nil, ErrInvalid
 		}
@@ -117,7 +121,11 @@ func recentTraffic(ctx context.Context, tx *sql.Tx, ns, agent string, at time.Ti
 			return nil, err
 		}
 		if delta != nil {
-			out[peer] = history.Quality{Traffic: delta}
+			q := history.Quality{Traffic: delta}
+			if p, ok := passive[peer]; ok && p.EndsAt(samples[1].OffsetNS) {
+				q.Passive = history.LatestPassive(&p, samples[0].OffsetNS)
+			}
+			out[peer] = q
 		}
 	}
 	return out, nil

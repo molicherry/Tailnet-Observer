@@ -31,7 +31,7 @@ T77、T78、G01、[ADR-0021](adr/0021-linux-full-telemetry.md) 和 [ADR-0022](ad
 | `bin/observer-agent-full` | 读取本机 LocalAPI，将筛选后的被动快照、选路事件和累计计数写入独立队列 | 专用非 root 身份，无控制平面写权限。停止采集时保留核心 |
 | `bin/tailnet-observer` | [统一入口](../deploy/full/README.md#打开客户端)，本机 CLI、GTK 3 窗口与托盘、审批后采集和可撤回的回显选择 | 有界的本机设置。无图形界面的服务器可用 CLI，GUI 以普通用户运行 |
 | `bin/observer-migrate` | [原版迁移和自动回退](../deploy/full/MIGRATION.md)，检查、备份、切换、限时确认和人工撤回 | 仅 Linux amd64 systemd 本机管理员。保留原状态，同版可试用保留身份，显式重登另选，不复用采集授权。容器镜像不包含此工具 |
-| 新版 `observer-server` | 私网方案 A 或 C 的独立审批、持久化、方向历史与 Web | 监控库 v4，授权库 v3，私网 Web 账户库 v2。先做[完整备份](SYSTEMD.md#更新停止和恢复) |
+| 新版 `observer-server` | 私网方案 A 或 C 的独立审批、持久化、方向历史与 Web | 监控库 v5，授权库 v3，私网 Web 账户库 v2。先做[完整备份](SYSTEMD.md#更新停止和恢复) |
 | 新版 `observer-lite.exe` 和私网 Web | 原读取节点查看已批准来源，按方向比较并查询历史 | 旧 Lite 可以继续上报。Full 只写，不继承原读取权限 |
 
 Linux Full 采集程序来自 [独立模块](../integrations/tsnetserver/README.md)，
@@ -51,7 +51,7 @@ pwsh -NoProfile -File scripts/build-private-runtime.ps1
 ```
 
 1. `build/observer-full-linux-amd64.zip` 包含开发核心、Observer 命令行和 GTK 桌面、上游 CLI、私网写入端、安装脚本、迁移工具、部署模板、说明及许可。
-   构建器从下载的 Go 模块 ZIP 重算 `h1`，按顺序检查并应用 [0001 至 0003](UPSTREAM.md)，
+   构建器从下载的 Go 模块 ZIP 重算 `h1`，按[固定顺序](UPSTREAM.md)应用核心 0001 至 0003、0006 和独立的传输观测补丁，
    执行补丁测试，用 `-trimpath`、`-buildvcs=false` 和 `CGO_ENABLED=0` 构建目标。
    `-race` 验证的是构建机原生测试。目标二进制不含竞态运行时。
 2. `build/observer-private-runtime.zip` 包含配套私网 Server、Web 和 Windows Lite。用项目脚本验证

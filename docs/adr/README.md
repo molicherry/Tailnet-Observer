@@ -85,3 +85,4 @@
 - [0072-local-collection-and-rebind.md](0072-local-collection-and-rebind.md) — 同机采集、用途统计、重新绑定与 GHCR
 - [0073-project-license.md](0073-project-license.md) — 主项目与 SDK 统一采用 MIT 许可证
 - [0074-windows-link-health.md](0074-windows-link-health.md) — Windows 本机连接状态记录与探测结果关联
+- [0075-passive-link-quality.md](0075-passive-link-quality.md) — Full 入站序号缺口估算和已有心跳时延

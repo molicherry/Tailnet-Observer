@@ -1,6 +1,7 @@
 import type { PathKind } from './model'
 import type { Probe } from './history'
 import { latencyStats } from '../../ui/measurement.ts'
+import { validPassive, type PassiveQuality } from '../../ui/passive.ts'
 
 export interface ProbeStats {
   method: 'icmp' | 'disco'
@@ -15,6 +16,7 @@ export interface ProbeStats {
   limited: boolean
 }
 export interface Quality {
+  passive?: PassiveQuality
   traffic?: {
     start: string; end: string; covered_ms: number
     tx_bytes: string; rx_bytes: string; tx_packets: string; rx_packets: string
@@ -62,7 +64,8 @@ export function confirmedQuality(q: Quality | undefined, mode: string, at?: stri
     Math.abs(Date.parse(t.end) - Date.parse(t.start) - t.covered_ms) <= 1001 ? t : undefined
   const probes = p && !monitor && validStats(p, mode === 'Full' ? 'icmp' : 'disco') &&
     Date.parse(p.first) >= Date.parse(at) - 3600_000 && Date.parse(p.last) <= Date.parse(at) ? p : undefined
-  return traffic || probes ? { traffic, probes } : undefined
+  const passive = mode === 'Full' && traffic && q.passive && validPassive(q.passive) ? q.passive : undefined
+  return traffic || probes ? { traffic, probes, ...(passive ? { passive } : {}) } : undefined
 }
 
 export function lossText(s?: ProbeStats) {

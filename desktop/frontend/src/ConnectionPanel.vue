@@ -3,6 +3,7 @@ import { computed, nextTick, ref, watch } from 'vue'
 import { ArrowDown, ArrowRight, ArrowUp, ChevronDown, ChevronRight, CircleHelp, Clock3, Laptop, Network, Search, X } from '@lucide/vue'
 import { bytes, intervalSummary, moment, moving, pathNames, rate, recentLinkEvents, type Connections, type Traffic } from './links'
 import { readingState, readingText, stateLabels, traceLabel, type History, type Preview } from './quality'
+import PassiveQuality from '../../../ui/PassiveQuality.vue'
 
 const props = defineProps<{
   links: Connections
@@ -201,7 +202,7 @@ function amountDetail(label: string, n?: number) {
         </span>
         <span class="last">{{ moment(at, row.handshake) }}</span>
         <ChevronDown class="expand"/>
-        <span v-if="trace || preview" class="state-line">
+        <span v-if="trace || preview || row.passive" class="state-line">
           <span v-if="trace" class="trail" role="img" :aria-label="traceLabel(trace)">
             <i v-for="(sample, i) in trace.minutes" :key="i" :class="readingState(sample)"
               :title="sample ? moment(at, sample.at) + ' · ' + readingText(sample) : '无记录'"/>
@@ -209,6 +210,7 @@ function amountDetail(label: string, n?: number) {
           <span v-if="trace?.changes.length" :class="trace.changes[0].online ? 'back' : 'away'">
             {{ moment(at, trace.changes[0].at) }} {{ trace.changes[0].online ? '重新上线' : '转为离线' }}
           </span>
+          <PassiveQuality v-if="row.passive" :data="row.passive" class="passive-row"/>
           <span v-if="preview?.data" class="quality-line">
             <span :class="{ away: preview.data.trailingTimeouts }">最近探测 {{ preview.data.last.at }} · <b>{{ preview.data.last.value }}</b></span>
             <span>抖动 <b>{{ preview.data.jitter }}</b></span>
@@ -216,11 +218,16 @@ function amountDetail(label: string, n?: number) {
               {{ preview.data.valid ? ' (' + preview.data.timeouts + '/' + preview.data.valid + ' 超时)' : '无有效样本' }}</span>
           </span>
           <span v-else-if="preview">等待本轮 ICMP 样本</span>
-          <span v-else-if="previews.length" class="unmeasured">暂无测量结果</span>
+          <span v-else-if="previews.length && !row.passive" class="unmeasured">暂无测量结果</span>
         </span>
       </button>
       <div v-if="expanded === key" class="inspection">
         <h4>{{ label }}</h4>
+        <div v-if="row.passive" class="passive-detail">
+          <PassiveQuality :data="row.passive" detail/>
+          <p>入站为这台设备发往本机的隧道流量。序号缺口可能包含迟到包和发送端丢弃。心跳 RTT 取中位数，至少两次同路径回应才能计算抖动。</p>
+        </div>
+        <p v-else-if="links.measured">本区间没有可核实的被动质量样本。</p>
         <p v-if="preview?.data" class="quality-detail">
           近 1 小时 ICMP · RTT 中位数 {{ preview.data.median }}，P95 {{ preview.data.p95 }}。回包 {{ preview.data.received }} 次，超时 {{ preview.data.timeouts }} 次。
           <span v-if="preview.data.received < 2">抖动至少需要两次回包。</span>
@@ -309,6 +316,9 @@ input::placeholder { color: #667a84; }
 .state-key { margin-bottom: 9px; font-size: 11px; }
 .state-key span { display: inline-flex; gap: 4px; align-items: center; }
 .state-line { grid-column: 1 / -1; margin-top: 7px; }
+.passive-row { margin-left: auto; }
+.passive-detail { padding: 12px; margin: 9px 0; border-radius: 9px; background: #f1f7f7; }
+.passive-detail p { font-size: 12px; }
 .trail { display: flex; flex: none; gap: 2px; }
 .trail i, .state-key i { display: block; width: 8px; height: 8px; border-radius: 2px; }
 .trail i { height: 9px; }
@@ -394,6 +404,7 @@ h4 { overflow-wrap: anywhere; margin: 0 0 8px; font-size: 13px; }
   .facts { grid-template-columns: repeat(2, 1fr); }
 }
 @container (max-width: 528px) {
+  .passive-row { margin-left: 0; }
   .state-line { margin-top: 0; }
   .status-event { gap: 6px; padding-inline: 4px; }
   .event-row { grid-template-columns: minmax(0,1fr) auto 15px; gap: 6px; padding: 10px 5px; }

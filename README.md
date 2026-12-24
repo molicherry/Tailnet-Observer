@@ -51,7 +51,7 @@ The dashboard is embedded in Server. The default listener uses HTTP on TCP `8080
 
 - **Topology and presence** — Search by machine name, IP or stable ID. Online status, key expiry, collector freshness and link activity have separate indicators.
 - **Path history** — Compare direct IPv4, direct IPv6, Peer Relay and DERP by direction. A missing return observation stays unknown. Conflicting sources remain visible.
-- **Traffic and quality** — Inspect interval bytes and packets where counters exist. Application, monitoring and mixed links are shown separately. Probe loss reflects measured requests only.
+- **Traffic and quality** — See interval bytes and packets for application, monitoring and mixed links. With an updated Full core, the client and private dashboard estimate inbound tunnel loss from sequence gaps and show RTT and jitter from existing path heartbeats. Passive collection sends no extra probes. [Optional probes](docs/PROTOCOL.md#full-被动连接质量) report their own timeouts separately. Application loss remains unknown.
 
 <details>
 <summary>Preview the network overview</summary>

@@ -67,7 +67,7 @@ Linux 服务账号可运行 `collector-target`、`collector-list` 和 `collector
 可追加 `--week` 或 `--range FROM TO`，起止时间用 RFC3339 整点，`--source AGENT_ID` 放在最后。
 `doctor ABSOLUTE_DIR` 校验实际通路，方案 C 可显式加 `--browser-dns`。`lite-diagnostics ABSOLUTE_DIR`
 汇总当前诊断，详见[运行手册](../../docs/PRIVATE-RUNTIME.md#基础诊断和自检)。
-旧版常驻采集器可以继续上报。新版 Server 首次启动时将旧监控库备份至原版本并升级至 v4，采集授权库独立备份并升级至 v3。回退需要
+旧版常驻采集器可以继续上报。新版 Server 首次启动时将旧监控库备份至原版本并升级至 v5，采集授权库独立备份并升级至 v3。[被动连接质量](../../docs/PROTOCOL.md#full-被动连接质量)需要新版 Full 核心和采集器。回退需要
 [一致状态备份](../../docs/SYSTEMD.md#更新停止和恢复)。
 
 按 [ADR-0011](../../docs/adr/0011-attended-service-pairing.md)，首次安装方案 A 时也可运行

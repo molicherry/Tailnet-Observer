@@ -22,6 +22,7 @@ scripts/build-windows-setup/testdata/setup.rc text eol=lf
 # Unified diffs have a single space before context lines, including blank
 # lines and gofmt tabs. The Full builder checks whitespace on applied code.
 upstream/tailscale/*.patch text eol=lf whitespace=-space-before-tab,-blank-at-eol
+upstream/wireguard-go/*.patch text eol=lf whitespace=-space-before-tab,-blank-at-eol
 upstream/metacubex-tailscale/0002-*.patch text eol=lf whitespace=-space-before-tab,-blank-at-eol
 upstream/metacubex-tailscale/lab/*.patch text eol=lf whitespace=-space-before-tab,-blank-at-eol
 upstream/mihomo/0003-*.patch text eol=lf whitespace=-space-before-tab,-blank-at-eol

@@ -41,10 +41,10 @@ func openHistoryReader(path string) (*sql.DB, error) {
 }
 
 type frame struct {
-	states, observed     string
-	digest               []byte
-	coreSource, counters *string
-	eventGap             bool
+	states, observed              string
+	digest                        []byte
+	coreSource, counters, passive *string
+	eventGap                      bool
 }
 
 // Keep only sanitized Lite fields. There is one state set per distinct
@@ -93,6 +93,10 @@ func prepareFrame(b *protocol.TelemetryBatch, received time.Time) (*frame, error
 			return nil, err
 		}
 		f.counters, f.coreSource, f.eventGap = &data, &core.SourceID, core.EventGap
+		f.passive, err = packPassive(core)
+		if err != nil {
+			return nil, err
+		}
 	}
 	return f, nil
 }
@@ -115,9 +119,9 @@ func recordFrame(ctx context.Context, tx *sql.Tx, b *protocol.TelemetryBatch, f 
 		d.MonotonicOffsetNS, d.OfflineCacheStatus == protocol.OfflineCacheDegradedDropped, f.digest, f.observed}
 	if f.coreSource != nil {
 		stmt = `INSERT INTO link_frames(agent_id,namespace,session_id,sequence,
-			boot_id,captured_ns,monotonic_ns,gap_before,state_digest,observed,event_count,core_source,core_counters,event_gap)
-			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
-		args = append(args, len(b.Events), f.coreSource, f.counters, f.eventGap)
+			boot_id,captured_ns,monotonic_ns,gap_before,state_digest,observed,event_count,core_source,core_counters,event_gap,passive)
+			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+		args = append(args, len(b.Events), f.coreSource, f.counters, f.eventGap, f.passive)
 	}
 	result, err := tx.ExecContext(ctx, stmt, args...)
 	if err != nil {
@@ -242,11 +246,11 @@ func loadFrames(ctx context.Context, tx *sql.Tx, ns protocol.NamespaceBinding, a
 	label := `$."` + peer + `"`
 	rows, err := tx.QueryContext(ctx, `SELECT f.captured_ns,b.received_ns,f.monotonic_ns,f.session_id,f.sequence,
         f.boot_id,f.gap_before,f.state_digest IS NULL,coalesce(json_extract(s.states,?),''),json_extract(f.observed,?),
-		f.event_count,coalesce(f.core_source,''),f.event_gap,json_extract(f.core_counters,?)
+		f.event_count,coalesce(f.core_source,''),f.event_gap,json_extract(f.core_counters,?),json_extract(f.passive,?)
         FROM link_frames f JOIN batches b USING(agent_id,session_id,sequence)
         LEFT JOIN link_states s ON f.state_digest=s.digest
         WHERE f.agent_id=? AND f.namespace=? AND f.captured_ns>=? AND f.captured_ns<=?
-        ORDER BY f.captured_ns DESC,f.id DESC LIMIT ?`, label, label, label, agent, ns.Key(),
+        ORDER BY f.captured_ns DESC,f.id DESC LIMIT ?`, label, label, label, label, agent, ns.Key(),
 		start.Add(-history.Lifetime).UnixNano(), end.UnixNano(), limit+1)
 	if err != nil {
 		return nil, false, fmt.Errorf("query link history: %w", err)
@@ -262,9 +266,9 @@ func loadFrames(ctx context.Context, tx *sql.Tx, ns protocol.NamespaceBinding, a
 		var at, received int64
 		var seen sql.NullInt64
 		var p history.Sample
-		var core []byte
+		var core, passive []byte
 		if err := rows.Scan(&at, &received, &p.OffsetNS, &p.Session, &p.Sequence, &p.Boot, &p.GapBefore, &p.Omitted, &p.Kind, &seen,
-			&p.EventCount, &p.CoreSource, &p.EventGap, &core); err != nil {
+			&p.EventCount, &p.CoreSource, &p.EventGap, &core, &passive); err != nil {
 			return nil, false, fmt.Errorf("read link history: %w", err)
 		}
 		if len(core) > 0 {
@@ -273,6 +277,12 @@ func loadFrames(ctx context.Context, tx *sql.Tx, ns protocol.NamespaceBinding, a
 				return nil, false, err
 			}
 			p.Counters = &row
+		}
+		if len(passive) != 0 {
+			if p.Counters == nil || json.Unmarshal(passive, &p.Counters.Passive) != nil ||
+				p.Counters.Passive == nil || !p.Counters.Passive.EndsAt(p.OffsetNS) {
+				return nil, false, ErrInvalid
+			}
 		}
 		p.At = time.Unix(0, at).UTC()
 		p.Received = time.Unix(0, received).UTC()

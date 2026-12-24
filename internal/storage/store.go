@@ -29,7 +29,10 @@ var serverV3 string
 //go:embed server_v4.sql
 var serverV4 string
 
-const serverSchema = 4
+//go:embed server_v5.sql
+var serverV5 string
+
+const serverSchema = 5
 
 var (
 	ErrConflict     = errors.New("conflicting registration or telemetry")
@@ -184,8 +187,13 @@ func initialize(ctx context.Context, db *sql.DB, path string) error {
 					return fmt.Errorf("create history rollups: %w", err)
 				}
 			}
-			if _, err := tx.ExecContext(ctx, serverV4); err != nil {
-				return fmt.Errorf("create core history: %w", err)
+			if version < 4 {
+				if _, err := tx.ExecContext(ctx, serverV4); err != nil {
+					return fmt.Errorf("create core history: %w", err)
+				}
+			}
+			if _, err := tx.ExecContext(ctx, serverV5); err != nil {
+				return fmt.Errorf("create passive history: %w", err)
 			}
 			return verifyServerSchema(ctx, tx, serverSchema)
 		})
@@ -222,6 +230,9 @@ func verifyServerSchema(ctx context.Context, q interface {
 		checks = append(checks, `SELECT core_observed_ns FROM events LIMIT 0`)
 		checks = append(checks, `SELECT event_count,core_source,core_counters,event_gap FROM link_frames LIMIT 0`)
 		triggers = append(triggers, "release_full_events")
+	}
+	if version >= 5 {
+		checks = append(checks, `SELECT passive FROM link_frames LIMIT 0`)
 	}
 	for _, stmt := range checks {
 		rows, err := q.QueryContext(ctx, stmt)

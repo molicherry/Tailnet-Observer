@@ -37,6 +37,7 @@ type deliveryState struct {
 }
 type deliveryResult struct {
 	reportSeconds int
+	passiveV1     bool
 	private       bool
 	err           error
 	notice        string
@@ -180,7 +181,8 @@ func (s *deliveryState) deliver(ctx context.Context, c *ContinuousConfig, b prot
 	}
 	if !eligibleMode(c, b) {
 		s.scrub()
-		return deliveryResult{err: err, private: err == nil, reportSeconds: seconds}
+		return deliveryResult{err: err, private: err == nil, reportSeconds: seconds,
+			passiveV1: err == nil && ack.PassiveV1 && ack.QuarantinedCount == 0 && ingest.FullCollector(c.AgentID) && b.IdempotencyKey.SessionID == s.session}
 	}
 	if err == nil {
 		result := s.onPrivate(ctx, c)

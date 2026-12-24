@@ -83,7 +83,7 @@ func TestFullPrivateEndToEnd(t *testing.T) {
 			f.request(t, b, approvePath, decision, 204)
 			f.request(t, b, registerPath, mustJSON(t, reg), 204, writer)
 			f.request(t, b, rosterPath, nil, 401, writer)
-			var cursor full.Cursor
+			cursor := full.Cursor{IncludePassive: true}
 			makeBatch := func(i int, seq uint64, frame full.Frame) protocol.TelemetryBatch {
 				t.Helper()
 				_, bat := collectorSample(ns, agent, "100.64.0.5", "peer", protocol.PathTypeDirectIPv4, at.Add(time.Duration(i)*30*time.Second))
@@ -92,6 +92,13 @@ func TestFullPrivateEndToEnd(t *testing.T) {
 				bat.Node.LatestDiagnostic.MonotonicOffsetNS = int64(time.Duration(i+1) * 30 * time.Second)
 				bat.IdempotencyKey.Sequence = seq
 				bat.Node.OS = "linux"
+				read := full.Reading{Received: uint64(99 * i), Missing: uint64(i), Path: protocol.PathTypeUnknown}
+				if i > 0 {
+					read.Pongs = 2
+					read.Path = protocol.PathTypeDirectIPv4
+					read.RTTUS = []uint32{18000, 11000}
+				}
+				frame.Quality = map[string]full.Reading{"peer": read}
 				if err := cursor.Attach(&bat, frame); err != nil {
 					t.Fatal(err)
 				}
@@ -131,9 +138,11 @@ func TestFullPrivateEndToEnd(t *testing.T) {
 				}
 				return ack
 			}
-			push(base, 200)
+			if ack := push(base, 200); !ack.PassiveV1 {
+				t.Fatal("private Full receipt did not advertise passive quality")
+			}
 			push(last, 200)
-			if h := load(); h.Samples != 2 || len(h.Traffic.Paths) != 0 || h.Traffic.Breaks != 1 {
+			if h := load(); h.Samples != 2 || len(h.Traffic.Paths) != 0 || h.Traffic.Breaks != 1 || h.Traffic.Passive != nil {
 				t.Fatalf("gap not respected: %+v", h.Traffic)
 			}
 			if ack := push(middle, 200); ack.AcceptedCount != 2 || ack.AckedThroughSeq != 3 {
@@ -146,6 +155,12 @@ func TestFullPrivateEndToEnd(t *testing.T) {
 			overlap.IdempotencyKey.Sequence = 2
 			push(overlap, 409)
 			h := load()
+			p := h.Traffic.Passive
+			if p == nil || p.Intervals != 2 || p.Positions != 200 || p.Missing != 2 || p.LossPercent == nil || *p.LossPercent != 1 ||
+				len(p.Paths) != 1 || p.Paths[0].Path != protocol.PathTypeDirectIPv4 || p.Paths[0].Count != 2 ||
+				p.Paths[0].Jitter == nil || *p.Paths[0].Jitter != 7 {
+				t.Fatalf("late/duplicate passive intervals or stale heartbeat replay: %+v", p)
+			}
 			// The events happened before the next snapshot. Limit by event
 			// time, even when only the first change falls in the window.
 			for offset, expected := range map[int]int{23: 0, 24: 1, 26: 2} {
@@ -161,6 +176,9 @@ func TestFullPrivateEndToEnd(t *testing.T) {
 				t.Fatalf("late batch or uint64 precision: %+v", h.Traffic)
 			}
 			raw := f.request(t, b, rosterPath+"/"+agent+"/links/peer/history", nil, 200, reader)
+			if strings.Contains(raw.Body.String(), "rtt_us") || strings.Contains(raw.Body.String(), "since_ns") {
+				t.Fatal("raw passive samples escaped the aggregated history")
+			}
 			if !strings.Contains(raw.Body.String(), `"tx_bytes":"600"`) {
 				t.Fatal("precision not preserved on wire")
 			}

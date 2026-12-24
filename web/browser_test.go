@@ -413,7 +413,7 @@ func seedCore(t *testing.T, db *storage.Store, id string, ns protocol.NamespaceB
 		t.Fatal(err)
 	}
 	start := time.Now().UTC().Add(-61 * time.Second)
-	var cursor full.Cursor
+	cursor := full.Cursor{IncludePassive: true}
 	save := func(i int, at time.Time) {
 		t.Helper()
 		bid := fmt.Sprintf("full-frame-%d", i)
@@ -430,6 +430,9 @@ func seedCore(t *testing.T, db *storage.Store, id string, ns protocol.NamespaceB
 			protocol.PathTypeDERP: {RxBytes: uint64(i) * 65536, RxPackets: uint64(i) * 64},
 		}
 		f := full.Frame{Revision: ingest.FullRevision, Self: binding.NodeID, Source: browserCore}
+		if ingest.FullCollector(id) {
+			f.Quality = map[string]full.Reading{peer: {Received: uint64(i * 99), Missing: uint64(i), Pongs: uint64((i + 1) * 3), Path: protocol.PathTypeDirectIPv4, RTTUS: []uint32{12300, 16800, 14100}}}
+		}
 		if ingest.EmbeddedCollector(id) {
 			f.Revision = ingest.EmbeddedRevision
 			f.Source = "mc-56785678567856785678567856785678"

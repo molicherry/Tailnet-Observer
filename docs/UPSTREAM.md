@@ -1,18 +1,19 @@
 # UPSTREAM.md — 上游补丁链、固定版本与合规矩阵
 
-> Phase 3A 和 3C 共用官方核心的两条补丁。Phase 3B 使用独立的 MetaCubeX、Mihomo 补丁链。
+> Phase 3A 和 3C 共用官方核心的观测补丁。Phase 3B 使用独立的 MetaCubeX、Mihomo 补丁链。
 >
 > 权威依据：[PRD.md](../PRD.md)（`T27`、`T41`、`T55`、`T56`；第 7.5、11.4 节）
 
 ---
 
-## 1. 四条独立上游补丁链
+## 1. 独立上游补丁链
 
 严禁长期混合修改上游源码；所有针对上游的最小观测钩子与集成补丁均按对应仓库独立维护在 `upstream/` 下：
 
 | 补丁轨 | 上游仓库 | 用途 | 固定 Commit（Phase 0 冻结） |
 |---|---|---|---|
 | `upstream/tailscale` | `github.com/tailscale/tailscale` | Linux Full 系统核心与 `derper`/同 revision 验证 `tailscaled` | `v1.106.4` (`495fc46e0376ace00c2c941cafd9d43a7be01e73`) |
+| `upstream/wireguard-go` | `github.com/tailscale/wireguard-go` | 仅 Full，现有认证和重放检查通过后的被动计数 | `v0.0.0-20261204003109-5d2f71d36889` |
 | `upstream/tailscale` | [官方 v1.106.6](https://github.com/tailscale/tailscale/releases/tag/v1.106.6) | Windows Full 核心、CLI、桌面及采集器 | `v1.106.6` (`bd219a1824803eebe7d61aa7454d94c684f2d22d`) |
 | `upstream/metacubex-tailscale` | `github.com/metacubex/tailscale` | Mihomo 内置 `tsnet` 的最小路径与流量计数钩子 | `v0.0.0-20260821153257-ff0ecd818181` (`ff0ecd81818198276db45f60d6912b4ef518fac4`) |
 | `upstream/mihomo` | `github.com/MetaCubeX/mihomo` | `Agent Embedded` 订阅配置、生命周期、受限 Tailscale TCP 回环入站、引导、上报、探测及临时出站重载（`0001` 至 `0009`，见 [ADR-0002](adr/0002-tailscale-inbound-forwarding.md)、[ADR-0023](adr/0023-embedded-private-writer.md) 和 [ADR-0043](adr/0043-ephemeral-outbound-reload.md)） | `v1.19.34` (`0455d0d28c4526937380505153e65a843d8612e8`) |
@@ -29,6 +30,14 @@
 [0003](../upstream/tailscale/0003-windows-isolated-migration.patch)。0001 计数 MagicSock 收发，
 0002 增加按实例隔离的选路日志，只有 `observer_full` 构建才注册本机只读投影。
 0003 的独立状态路径仅由 Windows 重登候选启用，普通安装与 Linux 保持原行为。
+
+按 [ADR-0075](adr/0075-passive-link-quality.md)，Linux 在 0003 后、Windows 在 0005 后应用
+[0006](../upstream/tailscale/0006-passive-quality.patch)，记录已有首选路径心跳。构建器另核对
+两套固定模块都选择同一个传输版本及源码摘要，在一次性目录中重放
+[接收窗口补丁](../upstream/wireguard-go/0001-passive-receive.patch)。
+只修改暂存核心的模块引用，验证最终守护进程的依赖并随附 [MIT 许可](../upstream/licenses/WireGuard-LICENSE)。
+回退时配套撤回两处补丁，保留旧接口。不会改变模块缓存、接收端用户态节点、Lite 或 Embedded。
+
 按 [ADR-0048](adr/0048-windows-preserve-identity.md)，仅显式构建同机候选时追加
 [0004](../upstream/tailscale/0004-windows-preserve-identity.patch) 和 `observer_preserve` 标签。
 它核对原服务与工作进程、受限文件、交接记录和原启动配置。只调用匹配的已有存储提供程序，
@@ -80,7 +89,7 @@
 
 [开发构建](../desktop/README.md)按 [ADR-0049](adr/0049-windows-full-1066-setup.md) 固定
 `tailscale.com@v1.106.6`，模块摘要为 `h1:B74p2QKw74hoeP8ZMTW33+xxdfD81ZA6IQrC5pWStM4=`。
-Windows 应用 0001 至 0003，同机候选再应用 0004。所有 Windows Full 构建最后应用
+Windows 应用 0001 至 0003，同机候选再应用 0004。所有 Windows Full 构建再应用
 [0005](../upstream/tailscale/0005-windows-full-revision.patch)，将本机快照标记为该版本的真实提交。
 Windows 采集器使用独立的临时模块清单，原共享模块仍为 1.106.4。优先升级接收端以兼容旧队列。
 补丁 0002 名称保留历史上的 Linux 标识，

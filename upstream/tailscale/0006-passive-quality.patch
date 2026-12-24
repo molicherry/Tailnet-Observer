@@ -1,0 +1,308 @@
+diff --git a/ipn/localapi/observer_full.go b/ipn/localapi/observer_full.go
+index 91bd2aa..4a3643c 100644
+--- a/ipn/localapi/observer_full.go
++++ b/ipn/localapi/observer_full.go
+@@ -38,6 +38,7 @@ type observerFullEvent struct {
+ }
+ 
+ type observerFullSnapshot struct {
++	Quality         map[string]observerReading `json:",omitempty"`
+ 	Revision        string
+ 	Self            string
+ 	Source          string
+@@ -46,6 +47,12 @@ type observerFullSnapshot struct {
+ 	Events          []observerFullEvent
+ }
+ 
++type observerReading struct {
++	Received, Missing, Pongs uint64
++	Path                     string
++	RTTUS                    []uint32
++}
++
+ func observerFullKind(k magicsock.ObserverPathKind) string {
+ 	if k == magicsock.ObserverPathPeerRelayIPv4 || k == magicsock.ObserverPathPeerRelayIPv6 {
+ 		return "peer_relay"
+@@ -79,6 +86,14 @@ func projectObserverFull(st *ipnstate.Status, rows []magicsock.ObserverPeerTraff
+ 				"peer_relay":  {r.TxBytesPeerRelayIPv4 + r.TxBytesPeerRelayIPv6, r.RxBytesPeerRelayIPv4 + r.RxBytesPeerRelayIPv6, r.TxPacketsPeerRelayIPv4 + r.TxPacketsPeerRelayIPv6, r.RxPacketsPeerRelayIPv4 + r.RxPacketsPeerRelayIPv6},
+ 			},
+ 		}
++		q := r.Passive
++		if q.Interrupted {
++			continue
++		}
++		if out.Quality == nil {
++			out.Quality = make(map[string]observerReading)
++		}
++		out.Quality[id] = observerReading{q.Received, q.Missing, q.Pongs, observerFullKind(q.Kind), q.Values[:q.Count]}
+ 	}
+ 	at := time.Now()
+ 	for _, e := range changes {
+@@ -121,6 +136,9 @@ func (h *Handler) serveObserverFull(w http.ResponseWriter, r *http.Request) {
+ 		return
+ 	}
+ 	result.Source, result.Cursor, result.Dropped = source, cursor, dropped
++	if r.Header.Get("X-Observer-Passive") != "1" {
++		result.Quality = nil
++	}
+ 	if r.Context().Err() != nil {
+ 		return
+ 	}
+diff --git a/ipn/localapi/observer_full_test.go b/ipn/localapi/observer_full_test.go
+index 599c3a9..1bf3704 100644
+--- a/ipn/localapi/observer_full_test.go
++++ b/ipn/localapi/observer_full_test.go
+@@ -26,6 +26,9 @@ func TestObserverFullProjection(t *testing.T) {
+ 	changes := []magicsock.ObserverChoice{{NodeKey: k, Generation: 8, Current: magicsock.ObserverPathDERP}, {NodeKey: k, Generation: 9, At: time.Now(), Current: magicsock.ObserverPathDirectIPv4}}
+ 	out, ok := projectObserverFull(st, rows, changes)
+ 	p := out.Peers["visible"]
++	if got := out.Quality["visible"]; len(out.Quality) != 1 || got.Path != "unknown" || len(got.RTTUS) != 0 {
++		t.Fatal("passive baseline missing or projected outside the allowed peer set")
++	}
+ 	if !ok || len(out.Events) != 1 || len(out.Peers) != 1 || p.Selected != "direct_ipv4" || p.Paths["peer_relay"].TxBytes != 3 ||
+ 		p.Paths["direct_ipv4"].TxBytes != 11 || p.Paths["derp"].RxBytes != 22 {
+ 		t.Fatal("core projection mismatch")
+diff --git a/wgengine/magicsock/endpoint.go b/wgengine/magicsock/endpoint.go
+index 32564ba..95a15e4 100644
+--- a/wgengine/magicsock/endpoint.go
++++ b/wgengine/magicsock/endpoint.go
+@@ -139,6 +139,7 @@ func (de *endpoint) udpRelayEndpointReady(maybeBest addrQuality) {
+ 
+ func (de *endpoint) setBestAddrLocked(v addrQuality) {
+ 	if v.epAddr != de.bestAddr.epAddr {
++		de.observerRoute.Add(1)
+ 		de.probeUDPLifetime.resetCycleEndpointLocked()
+ 
+ 		// Reaching here, if we are upgrading from an invalid (missing) address
+@@ -2007,6 +2008,7 @@ func (de *endpoint) handlePongConnLocked(m *disco.Pong, di *discoInfo, src epAdd
+ 		})
+ 	}
+ 
++	de.observeHeartbeatLocked(sp, src, now)
+ 	if sp.purpose != pingHeartbeat && sp.purpose != pingHeartbeatForUDPLifetime {
+ 		de.c.dlogf("[v1] magicsock: disco: %v<-%v (%v, %v)  got pong tx=%x latency=%v pktlen=%v pong.src=%v%v", de.c.discoAtomic.Short(), de.discoShort(), de.publicKey.ShortString(), src, m.TxID[:6], latency.Round(time.Millisecond), pktLen, m.Src, logger.ArgWriter(func(bw *bufio.Writer) {
+ 			if sp.to != src {
+diff --git a/wgengine/magicsock/observer.go b/wgengine/magicsock/observer.go
+index 8ad40ef..fec70be 100644
+--- a/wgengine/magicsock/observer.go
++++ b/wgengine/magicsock/observer.go
+@@ -45,6 +45,7 @@ func (k ObserverPathKind) String() string {
+ 
+ // observerCounters holds lock-free, zero-allocation per-peer path counters embedded directly in endpoint.
+ type observerCounters struct {
++	observerQuality
+ 	observerGeneration  atomic.Uint64
+ 	observerSelected    atomic.Uint32
+ 	observerChosen      atomic.Bool
+@@ -293,6 +294,7 @@ func (de *endpoint) observerEmitPathChangeLocked(prev, next epAddr) {
+ 
+ // ObserverPeerTraffic holds an atomic snapshot of a peer's per-path Tx/Rx counters.
+ type ObserverPeerTraffic struct {
++	Passive        ObserverPassive
+ 	Generation     uint64
+ 	Selected       ObserverPathKind
+ 	NodeID         tailcfg.NodeID
+@@ -336,6 +338,7 @@ func (c *Conn) SnapshotObserverPeerTraffic() []ObserverPeerTraffic {
+ 	out := make([]ObserverPeerTraffic, 0, len(c.peerMap.byNodeKey))
+ 	c.peerMap.forEachEndpoint(func(ep *endpoint) {
+ 		out = append(out, ObserverPeerTraffic{
++			Passive:                ep.observerPassiveLocked(),
+ 			Generation:             ep.observerEpoch(),
+ 			Selected:               ObserverPathKind(ep.observerSelected.Load()),
+ 			NodeID:                 ep.nodeID,
+diff --git a/wgengine/magicsock/observer_quality.go b/wgengine/magicsock/observer_quality.go
+new file mode 100644
+index 0000000..df755cc
+--- /dev/null
++++ b/wgengine/magicsock/observer_quality.go
+@@ -0,0 +1,99 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++package magicsock
++
++import (
++	"net/netip"
++	"sync/atomic"
++	"time"
++
++	"tailscale.com/tstime/mono"
++)
++
++// ObserverPassive is copied under Conn.mu, without acquiring endpoint.mu.
++// Keep all heartbeat history in fixed storage. No addresses are exported.
++type ObserverPassive struct {
++	Received, Missing, Pongs uint64
++	Kind                     ObserverPathKind
++	Count                    int
++	Values                   [24]uint32
++	Interrupted              bool
++}
++
++type observerQuality struct {
++	accepted, gaps, observerRoute atomic.Uint64
++	publishing                    atomic.Int32
++
++	// Only the matched pong callback writes these fields, under Conn.mu.
++	route      uint64
++	last       mono.Time
++	heartbeats ObserverPassive
++}
++
++// ObserverAccepted is invoked only after the existing transport checks.
++// Never wait, acquire a lock, expose identifiers or use a packet buffer.
++func (de *endpoint) ObserverAccepted(peer [32]byte, positions, gaps uint64) {
++	if de == nil || de.publicKey.Raw32() != peer || gaps > positions {
++		return
++	}
++	if gaps == 0 {
++		de.accepted.Add(positions)
++		return
++	}
++	// Only an update that changes BOTH counters needs a read barrier.
++	// Keep the ordinary in-order receive path down to one atomic add.
++	if positions == gaps {
++		de.gaps.Add(gaps)
++	} else {
++		de.publishing.Add(1)
++		de.gaps.Add(gaps)
++		de.accepted.Add(positions - gaps)
++		de.publishing.Add(-1)
++	}
++}
++
++func (le *lazyEndpoint) ObserverAccepted(peer [32]byte, positions, gaps uint64) {
++	// A new, unassociated source has no trustworthy attribution yet.
++	if le != nil {
++		le.maybeEP.ObserverAccepted(peer, positions, gaps)
++	}
++}
++
++func (de *endpoint) observeHeartbeatLocked(sp sentPing, src epAddr, now mono.Time) {
++	if sp.purpose != pingHeartbeat || sp.size != 0 || sp.to != src || src != de.bestAddr.epAddr {
++		return
++	}
++	path, _, _ := classifyObserverEpAddr(src, netip.AddrPort{})
++	rtt := now.Sub(sp.at)
++	if path == ObserverPathUnknown || path == ObserverPathDERP || rtt < time.Microsecond || rtt > 10*time.Second {
++		return
++	}
++	q := &de.heartbeats
++	route := de.observerRoute.Load()
++	if de.route != route || q.Kind != path || now.Sub(de.last) > 30*time.Second {
++		q.Count = 0
++	}
++	de.last, de.route = now, route
++	q.Kind = path
++	q.Pongs++
++	if q.Count == len(q.Values) {
++		copy(q.Values[:], q.Values[1:])
++		q.Count--
++	}
++	q.Values[q.Count] = uint32(rtt.Microseconds())
++	q.Count++
++}
++
++func (de *endpoint) observerPassiveLocked() ObserverPassive {
++	q := de.heartbeats
++	if de.route != de.observerRoute.Load() {
++		q.Kind, q.Count = ObserverPathUnknown, 0
++	}
++	// A racing publication must not appear as a spurious high-loss
++	// interval. Never spin on the receiver while holding Conn.mu.
++	q.Missing = de.gaps.Load()
++	busy := de.publishing.Load()
++	q.Received = de.accepted.Load()
++	q.Interrupted = busy != 0 || q.Missing != de.gaps.Load()
++	return q
++}
+diff --git a/wgengine/magicsock/observer_quality_test.go b/wgengine/magicsock/observer_quality_test.go
+new file mode 100644
+index 0000000..921eb68
+--- /dev/null
++++ b/wgengine/magicsock/observer_quality_test.go
+@@ -0,0 +1,85 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++package magicsock
++
++import (
++	"net/netip"
++	"sync"
++	"testing"
++	"time"
++
++	"tailscale.com/tstime/mono"
++	"tailscale.com/types/key"
++)
++
++func TestObserverExistingHeartbeatOnly(t *testing.T) {
++	de := new(endpoint)
++	addr := epAddr{ap: netip.MustParseAddrPort("192.0.2.8:41641")}
++	de.bestAddr.epAddr = addr
++	at := mono.Now()
++	ping := func(purpose discoPingPurpose, source epAddr, d time.Duration) {
++		de.observeHeartbeatLocked(sentPing{purpose: purpose, to: addr, at: at}, source, at.Add(d))
++		at = at.Add(3 * time.Second)
++	}
++	for _, purpose := range []discoPingPurpose{pingDiscovery, pingCLI, pingHeartbeatForUDPLifetime} {
++		ping(purpose, addr, time.Millisecond)
++	}
++	ping(pingHeartbeat, epAddr{}, time.Millisecond)
++	ping(pingHeartbeat, addr, 0)
++	ping(pingHeartbeat, addr, 11*time.Second)
++	for i := 1; i <= 26; i++ {
++		ping(pingHeartbeat, addr, time.Duration(i)*time.Millisecond)
++	}
++	q := de.observerPassiveLocked()
++	if q.Kind != ObserverPathDirectIPv4 || q.Count != 24 || q.Pongs != 26 || q.Values[0] != 3000 || q.Values[23] != 26000 {
++		t.Fatalf("heartbeat filter or ring: %+v", q)
++	}
++	de.observerRoute.Add(1)
++	if de.observerPassiveLocked().Count != 0 {
++		t.Fatal("old endpoint history")
++	}
++	ping(pingHeartbeat, addr, time.Millisecond)
++	at = at.Add(time.Minute)
++	ping(pingHeartbeat, addr, 2*time.Millisecond)
++	if q = de.observerPassiveLocked(); q.Count != 1 || q.Pongs != 28 || q.Values[0] != 2000 {
++		t.Fatal("heartbeat discontinuity")
++	}
++}
++
++func TestObserverAcceptedAttribution(t *testing.T) {
++	de := &endpoint{publicKey: key.NewNode().Public()}
++	k := de.publicKey.Raw32()
++	de.ObserverAccepted([32]byte{}, 999, 2)
++	(&lazyEndpoint{}).ObserverAccepted(k, 999, 2)
++	(&lazyEndpoint{maybeEP: de}).ObserverAccepted(k, 4, 1)
++	var wg sync.WaitGroup
++	for i := 0; i < 3; i++ {
++		wg.Go(func() {
++			for range 1000 {
++				de.ObserverAccepted(k, 1, 0)
++			}
++		})
++	}
++	for range 1000 {
++		de.observerPassiveLocked()
++	}
++	wg.Wait()
++	if q := de.observerPassiveLocked(); q.Received != 3003 || q.Missing != 1 {
++		t.Fatal("incorrect peer attribution")
++	}
++	de.publishing.Add(1)
++	if !de.observerPassiveLocked().Interrupted {
++		t.Fatal("a split publication was trusted")
++	}
++	de.publishing.Add(-1)
++}
++
++func BenchmarkObserverAccepted(b *testing.B) {
++	de := &endpoint{publicKey: key.NewNode().Public()}
++	k := de.publicKey.Raw32()
++	b.ReportAllocs()
++	b.ResetTimer()
++	for range b.N {
++		de.ObserverAccepted(k, 1, 0)
++	}
++}

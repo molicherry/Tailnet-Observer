@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"github.com/molicherry/Tailnet-Observer/scripts/internal/pinned"
 )
 
 // The Docker context is a closed set of public build outputs. Never send the
@@ -100,6 +102,11 @@ func checkDockerProgram(path, name, arch string) (err error) {
 	info, err := buildinfo.ReadFile(path)
 	if err != nil {
 		return err
+	}
+	if name == "tailscaled" {
+		if err := pinned.CheckFullTransport(info); err != nil {
+			return err
+		}
 	}
 	return checkDockerBuild(info, name, arch)
 }

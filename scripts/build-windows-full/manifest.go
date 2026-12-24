@@ -38,7 +38,7 @@ func recordBuild(ctx context.Context, src, out, arch string, desktop bool, progr
 	fmt.Fprintf(&record, "Toolchain %s\nUpstream %s\nRevision %s\nModule %s\n", pinned.OfficialGo, pinned.WindowsModule, pinned.WindowsRevision, pinned.WindowsSum)
 	fmt.Fprintf(&record, "Core and CLI %s (%s)\n", release.WindowsCoreLong, release.WindowsCoreShort)
 	for _, name := range patches {
-		raw, err := os.ReadFile(filepath.Join("upstream", "tailscale", name))
+		raw, err := os.ReadFile(pinned.PatchPath(name))
 		if err != nil {
 			return err
 		}
@@ -51,6 +51,11 @@ func recordBuild(ctx context.Context, src, out, arch string, desktop bool, progr
 		b, err := buildinfo.ReadFile(filepath.Join(out, c.file))
 		if err != nil {
 			return err
+		}
+		if c.file == "tailscaled.exe" {
+			if err := pinned.CheckFullTransport(b); err != nil {
+				return err
+			}
 		}
 		fmt.Fprintf(&record, "\n%s\n%s\n", c.file, b.String())
 	}

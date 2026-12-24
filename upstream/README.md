@@ -1,8 +1,9 @@
 # upstream/ — 上游补丁链管理目录
 
-本目录按四个独立上游仓库分别维护最小观测补丁链与固定 commit 清单，严禁跨仓混合修改（详细规范见 [docs/UPSTREAM.md](../docs/UPSTREAM.md)）：
+各上游仓库分别维护最小观测补丁与固定版本。补丁顺序和许可见 [docs/UPSTREAM.md](../docs/UPSTREAM.md)。
 
 - `upstream/tailscale/` — 官方 Tailscale 核心（`Agent Full` 与同 revision 验证用 `tailscaled` / `derper`）
+- `upstream/wireguard-go/` — 仅 Full 构建使用的固定传输依赖，认证后观察接收序号缺口，见 [ADR-0075](../docs/adr/0075-passive-link-quality.md)
 - `upstream/metacubex-tailscale/` — MetaCubeX 维护的 Tailscale 分支（Mihomo `tsnet` 最小观测钩子）
 - `upstream/mihomo/` — MetaCubeX/mihomo（`Agent Embedded` 适配器与订阅配置透传）
 - `upstream/flclash/` — FlClash（**仅限必要非 UI 构建与配置传递集成，严禁修改任何 Flutter UI**）
@@ -14,4 +15,5 @@
 | 补丁涉及的上游 | 固定源码中的文件 |
 | --- | --- |
 | Tailscale 与 MetaCubeX Tailscale | [BSD 3-Clause](licenses/Tailscale-LICENSE) 和[专利声明](licenses/Tailscale-PATENTS) |
+| Tailscale 的 wireguard-go 分支 | [MIT](licenses/WireGuard-LICENSE) |
 | Mihomo、FlClash 核心与其 Clash.Meta 子模块 | [GNU GPL 第 3 版](licenses/GPL-3.0.txt) |

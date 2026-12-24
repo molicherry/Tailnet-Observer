@@ -22,6 +22,12 @@ func TestCurrentWindowsBuild(t *testing.T) {
 	}
 	for _, v := range []string{WindowsDevelopment, WindowsMigration, WindowsPreserve} {
 		h := header(v)
+		passive := strings.Replace(h, "\n\ntailscaled", "\n"+patch+"0006-passive-quality.patch\n"+patch+"wireguard-go/0001-passive-receive.patch\n\ntailscaled", 1)
+		if !CurrentWindowsBuild([]byte(passive), v) ||
+			CurrentWindowsBuild([]byte(strings.Replace(passive, patch+"0006-passive-quality.patch\n", "", 1)), v) ||
+			CurrentWindowsBuild([]byte(strings.Replace(passive, "wireguard-go/", "other/", 1)), v) {
+			t.Fatal("expected exactly the paired passive observation patches", v)
+		}
 		if !CurrentWindowsBuild([]byte(h), v) {
 			t.Fatal(v)
 		}

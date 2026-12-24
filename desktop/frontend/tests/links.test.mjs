@@ -18,6 +18,22 @@ function report() {
   }
 }
 
+test('live passive quality requires continuous local evidence but no probe or upload', () => {
+  const v = report()
+  const row = v.connections.rows[0]
+  const passive = { intervals: 1, positions: 99, missing: 0, loss_percent: 0, paths: [], limited: false }
+  row.passive = passive
+  assert.deepEqual(connectionView(v, true).rows[0].passive, passive)
+  v.connections.seconds = 60
+  assert.ok(!connectionView(v, true))
+  v.connections.seconds = 30
+  row.passive = { ...passive, positions: 0 }
+  assert.ok(!connectionView(v, true))
+  row.passive = passive
+  delete row.delta
+  assert.ok(!connectionView(v, true))
+})
+
 test('recent path evidence is scoped to this frame, exact slot, transitions and nanoseconds', () => {
   const view = report()
   const first = view.connections.rows[0]

@@ -28,7 +28,7 @@ const (
 var patches = pinned.OfficialPatches()
 
 func main() {
-	race := flag.Bool("race", false, "also run the two patched packages' Observer tests under the native race detector")
+	race := flag.Bool("race", false, "also run the patched packages' Observer tests under the native race detector")
 	transfer := flag.String("transfer-dir", "", "stage the kit and 2 MiB transport volumes in a new named directory under build")
 	lab := flag.String("lab-dir", "", "only build offline Linux test binaries in a new directory under build")
 	images := flag.String("docker-dir", "", "stage a new isolated amd64 and arm64 Docker build context under build")
@@ -94,7 +94,7 @@ func build(parent context.Context, race bool, transfer, images string) (err erro
 		args = append(args, "-race")
 		env = []string{"CGO_ENABLED=1"}
 	}
-	if err := pinned.Run(ctx, src, env, nil, os.Stdout, "go", append(args, "./wgengine/magicsock", "./ipn/localapi")...); err != nil {
+	if err := pinned.Run(ctx, src, env, nil, os.Stdout, "go", append(args, "./wgengine/magicsock", "./ipn/localapi", "github.com/tailscale/wireguard-go/device")...); err != nil {
 		return err
 	}
 	if images != "" {

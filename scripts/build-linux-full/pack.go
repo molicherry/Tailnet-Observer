@@ -15,6 +15,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/molicherry/Tailnet-Observer/scripts/internal/pinned"
 )
 
 type member struct {
@@ -35,7 +37,7 @@ func pack(ctx context.Context, work, src, bin, output string, transfer bool) err
 	}
 	fmt.Fprintf(&info, "Original service template SHA-256 %x\n", sha256.Sum256(vendor))
 	for _, patch := range patches {
-		raw, err := os.ReadFile(filepath.Join("upstream", "tailscale", patch))
+		raw, err := os.ReadFile(pinned.PatchPath(patch))
 		if err != nil {
 			return err
 		}
@@ -46,6 +48,11 @@ func pack(ctx context.Context, work, src, bin, output string, transfer bool) err
 		meta, err := buildinfo.ReadFile(path)
 		if err != nil {
 			return err
+		}
+		if name == "tailscaled" {
+			if err := pinned.CheckFullTransport(meta); err != nil {
+				return err
+			}
 		}
 		settings := map[string]string{}
 		for _, s := range meta.Settings {

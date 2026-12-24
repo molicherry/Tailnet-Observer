@@ -10,9 +10,11 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"strings"
 	"testing"
 
 	bom "github.com/molicherry/Tailnet-Observer/scripts/internal/cyclonedx"
+	"github.com/molicherry/Tailnet-Observer/scripts/internal/pinned"
 )
 
 func TestCommandDiagnostics(t *testing.T) {
@@ -70,6 +72,38 @@ func sampleInfo() *debug.BuildInfo {
 			{Path: "example.invalid/ordinary", Version: "v1.2.3", Sum: sum},
 		},
 		Settings: []debug.BuildSetting{{Key: "GOOS", Value: "linux"}, {Key: "GOARCH", Value: "amd64"}, {Key: "CGO_ENABLED", Value: "0"}, {Key: "-ldflags", Value: "private-flag-canary"}},
+	}
+}
+
+func TestInventoryPinnedFullTransport(t *testing.T) {
+	sample := func() *debug.BuildInfo {
+		info := sampleInfo()
+		info.Main.Path, info.Path = "tailscale.com", "tailscale.com/cmd/tailscaled"
+		info.Settings = append(info.Settings, debug.BuildSetting{Key: "-tags", Value: "ts_omit_logtail,observer_full"})
+		name, version, _ := strings.Cut(pinned.TransportModule, "@")
+		info.Deps = []*debug.Module{{Path: name, Version: version, Replace: &debug.Module{Path: "./observer-wireguard", Version: "(devel)"}}}
+		return info
+	}
+	for _, osName := range []string{"linux", "windows"} {
+		info := sample()
+		info.Settings[0].Value = osName
+		b, err := inventory("tailscaled", [32]byte{}, info)
+		if err != nil || bytes.Contains(b, []byte("./observer-wireguard")) || !bytes.Contains(b, []byte(info.Deps[0].Version)) || !bytes.Contains(b, []byte("local-replacement")) {
+			t.Fatal("missing or unsafe Full transport inventory", err)
+		}
+	}
+	for name, edit := range map[string]func(*debug.BuildInfo){
+		"package":     func(i *debug.BuildInfo) { i.Path = "tailscale.com/cmd/tailscale" },
+		"tag":         func(i *debug.BuildInfo) { i.Settings[len(i.Settings)-1].Value = "observer_full_other" },
+		"version":     func(i *debug.BuildInfo) { i.Deps[0].Version = "v0.0.1" },
+		"replacement": func(i *debug.BuildInfo) { i.Deps[0].Replace.Path = "../observer-wireguard" },
+		"checksum":    func(i *debug.BuildInfo) { i.Deps[0].Sum = "unexpected" },
+	} {
+		info := sample()
+		edit(info)
+		if _, err := inventory("tailscaled", [32]byte{}, info); !errors.Is(err, errInfo) {
+			t.Errorf("%s: expected metadata rejection, got %v", name, err)
+		}
 	}
 }
 

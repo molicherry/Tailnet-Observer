@@ -31,6 +31,7 @@ var (
 type device struct {
 	Name, IP, State string
 	Exit, Selected  bool
+	Passive         *localReading `json:"Passive,omitempty"`
 }
 type settings struct {
 	DNS, Routes, Shields, ExitLAN, AdvertiseExit bool
@@ -78,6 +79,10 @@ func peer(p *ipnstate.PeerStatus, now time.Time) device {
 }
 
 func summarize(st *ipnstate.Status, p *ipn.Prefs, now time.Time) (snapshot, error) {
+	return summarizeWithLinks(st, p, now, nil)
+}
+
+func summarizeWithLinks(st *ipnstate.Status, p *ipn.Prefs, now time.Time, quality map[string]*localReading) (snapshot, error) {
 	if st == nil || st.Version != version || !st.TUN {
 		return snapshot{}, errCore
 	}
@@ -98,7 +103,11 @@ func summarize(st *ipnstate.Status, p *ipn.Prefs, now time.Time) (snapshot, erro
 			if other == nil || other.ID == st.Self.ID || !ingest.ValidID(string(other.ID)) {
 				continue
 			}
-			v.Devices = append(v.Devices, peer(other, now))
+			d := peer(other, now)
+			if d.State != "expired" && !other.ShareeNode && other.AltSharerUserID == 0 {
+				d.Passive = quality[string(other.ID)]
+			}
+			v.Devices = append(v.Devices, d)
 		}
 		slices.SortFunc(v.Devices, func(a, b device) int {
 			if a.Name != b.Name {

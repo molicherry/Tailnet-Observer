@@ -108,9 +108,10 @@ func showCollectors(ctx context.Context, policy sdk.DialPolicyConfig, c liteCred
 // Keep the reader's actual credential and transport binding unchanged. Only
 // the expected response direction and the private route change.
 type readSelection struct {
-	ns     protocol.NamespaceBinding
-	prefix string
-	full   bool
+	ns       protocol.NamespaceBinding
+	prefix   string
+	full     bool
+	embedded bool
 }
 
 func primarySelection(c liteCredential) readSelection {
@@ -135,7 +136,7 @@ func readerSource(ctx context.Context, policy sdk.DialPolicyConfig, c liteCreden
 		if s.AgentID == id {
 			ns := c.Namespace
 			ns.LocalNodeID, ns.InstanceID = s.NodeID, s.InstanceID
-			return readSelection{ns: ns, prefix: collectorRoute + "/" + id + "/", full: ingest.CoreCollector(s.AgentID)}, nil
+			return readSelection{ns: ns, prefix: collectorRoute + "/" + id + "/", full: ingest.CoreCollector(s.AgentID), embedded: ingest.EmbeddedCollector(s.AgentID)}, nil
 		}
 	}
 	return readSelection{}, errRoster

@@ -3,14 +3,19 @@ import { computed } from 'vue'
 import { Activity, ChevronRight, Radio } from '@lucide/vue'
 import type { monitorView } from './model'
 import { measurementHint, readingText, type Preview } from './quality'
+import type { Connections } from './links'
+import PassiveQuality from '../../../ui/PassiveQuality.vue'
 
 const props = defineProps<{
   previews: Preview[]
   monitor: ReturnType<typeof monitorView>
   busy: boolean
   inline?: boolean
+  links?: Connections
 }>()
-defineEmits<{ select: []; details: [] }>()
+defineEmits<{ select: []; details: []; connections: [] }>()
+const passive = computed(() => props.links?.rows.flatMap(row => row.passive
+  ? [{ name: row.name || '未命名设备', slot: row.slot, data: row.passive }] : []) ?? [])
 // On the connections page, show matched results beside the actual traffic.
 // An inactive target outside the recent rows still needs a visible reading.
 const shown = computed(() => props.inline ? props.previews.filter(p => !p.row) : props.previews)
@@ -28,7 +33,20 @@ const shown = computed(() => props.inline ? props.previews.filter(p => !p.row) :
         {{ previews.length ? '查看测量趋势' : '查看采集状态' }}<ChevronRight/>
       </button>
     </div>
-    <p v-if="!previews.length">{{ measurementHint(monitor) }}</p>
+    <template v-if="links && !inline">
+      <div v-if="passive.length" class="passive-list">
+        <div class="passive-title">
+          <span>最近 {{ Number(links.seconds?.toFixed(1)) }} 秒 · {{ passive.length }} 台有被动样本</span>
+          <button class="page-link" @click="$emit('connections')">全部连接<ChevronRight/></button>
+        </div>
+        <div v-for="peer in passive.slice(0, 4)" :key="peer.slot" class="passive-peer">
+          <strong :title="peer.name">{{ peer.name }}</strong>
+          <PassiveQuality :data="peer.data"/>
+        </div>
+      </div>
+      <p v-else-if="links.measured" class="footnote">{{ links.seconds ? '本区间暂无可用的被动样本。' : '等待下一次采样。' }} 支持被动统计的 Full 会自动显示入站估算丢包和心跳质量。</p>
+    </template>
+    <p v-if="!previews.length" class="footnote">{{ measurementHint(monitor) }}</p>
     <div v-for="{ name, row, data } in shown" :key="name" class="quality-reading">
       <div class="target">
         <strong :title="name">{{ name }}</strong>
@@ -68,6 +86,12 @@ const shown = computed(() => props.inline ? props.previews.filter(p => !p.row) :
 .select { padding: 5px 10px; background: #f3fbf8; border-color: #c2e1d8; }
 .card-head button svg { width: 15px; height: 15px; }
 .inline { margin-top: 13px; }
+.passive-list { margin: 8px 0; }
+.passive-title, .passive-peer { display: flex; align-items: center; justify-content: space-between; gap: 6px 14px; flex-wrap: wrap; }
+.passive-title { font-size: 12px; color: var(--muted); }
+.passive-title button { min-height: 26px; font-size: 12px; }
+.passive-peer { border-top: 1px solid #e8eff0; padding-block: 9px; }
+.passive-peer strong { font-size: 13px; max-width: 100%; overflow-wrap: anywhere; }
 .inline h3 { font-size: 14px; }
 .quality p { margin-top: 5px; }
 .inline p, .footnote { font-size: 12px; }

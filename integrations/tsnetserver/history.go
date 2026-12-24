@@ -4,6 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"math"
+	"os"
+	"strconv"
 	"time"
 
 	"github.com/molicherry/Tailnet-Observer/internal/history"
@@ -64,7 +68,7 @@ func historyFor(ctx context.Context, policy sdk.DialPolicyConfig, c liteCredenti
 	var r server.LinkHistory
 	suffix, width := filter.parameters()
 	if !readPinnedJSON(ctx, policy, c.Token, sel.prefix+"links/"+peer+"/history"+suffix, 200, &r) ||
-		!validHistoryRange(r, sel.ns, peer, filter) || !validTraffic(r, sel.full) {
+		!validHistoryRange(r, sel.ns, peer, filter) || !validTraffic(r, sel.full) || sel.embedded && r.Traffic != nil && r.Traffic.Passive != nil {
 		return errors.New("cannot confirm the paired link history. Check the server version, current peer visibility and reader permissions")
 	}
 	kind := "peer"
@@ -88,8 +92,58 @@ func historyFor(ctx context.Context, policy sdk.DialPolicyConfig, c liteCredenti
 			}
 			_, err = fmt.Printf("%s  TX %d bytes / %d packets  RX %d bytes / %d packets\n", p.Path, p.TxBytes, p.TxPackets, p.RxBytes, p.RxPackets)
 		}
+		if err == nil && t.Passive != nil {
+			err = printPassive(os.Stdout, t.Passive)
+		}
 	}
 	return err
+}
+
+func printPassive(w io.Writer, p *history.PassiveStats) error {
+	loss := "unknown"
+	if p.LossPercent != nil {
+		loss = fmt.Sprintf("%s%% (%d/%d)", strconv.FormatFloat(*p.LossPercent, 'g', -1, 64), p.Missing, p.Positions)
+	}
+	if _, err := fmt.Fprintf(w, "Passive inbound tunnel loss estimate %s, intervals %d, heartbeat samples limited %t. Application loss unknown.\n", loss, p.Intervals, p.Limited); err != nil {
+		return err
+	}
+	for _, path := range p.Paths {
+		jitter := "unknown"
+		if path.Jitter != nil {
+			jitter = fmt.Sprintf("%.5g ms", *path.Jitter)
+		}
+		if _, err := fmt.Fprintf(w, "%s  heartbeat RTT P50 %.5g ms, P95 %.5g ms, P99 %.5g ms, jitter %s, replies %d\n", path.Path, path.P50, path.P95, path.P99, jitter, path.Count); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validPassive(p *history.PassiveStats, intervals int) bool {
+	if intervals < 1 || intervals > history.MaxWeekSamples || p.Intervals < 1 || p.Intervals > intervals ||
+		p.Positions > uint64(p.Intervals)*math.MaxUint32 || p.Missing > p.Positions || len(p.Paths) > min(3, p.Intervals) ||
+		len(p.Paths) == 0 && (p.Positions == 0 || p.Limited) {
+		return false
+	}
+	if p.Positions == 0 {
+		if p.LossPercent != nil {
+			return false
+		}
+	} else if p.LossPercent == nil || *p.LossPercent != 100*float64(p.Missing)/float64(p.Positions) {
+		return false
+	}
+	seen := map[protocol.PathType]bool{}
+	remaining := p.Intervals * protocol.MaxPassiveRTT
+	for _, v := range p.Paths {
+		if !v.Path.IsCorePath() || v.Path == protocol.PathTypeDERP || seen[v.Path] || v.Count < 1 || v.Count > remaining ||
+			!(v.P50 >= 0.001 && v.P50 <= v.P95 && v.P95 <= v.P99 && v.P99 <= 10000) || v.Count == 1 && v.P50 != v.P99 ||
+			v.Jitter == nil && v.Count > p.Intervals || v.Jitter != nil && (v.Count < 2 || !(*v.Jitter >= 0 && *v.Jitter <= 10000)) {
+			return false
+		}
+		seen[v.Path] = true
+		remaining -= v.Count
+	}
+	return true
 }
 
 func validTraffic(r server.LinkHistory, full bool) bool {
@@ -100,6 +154,9 @@ func validTraffic(r server.LinkHistory, full bool) bool {
 	if t == nil || t.Intervals < 0 || t.Intervals > r.Samples || t.Breaks < 0 || t.Breaks > history.MaxWeekSamples || t.Resets < 0 || t.Resets > t.Breaks ||
 		t.EventGaps < 0 || t.EventGaps > history.MaxWeekSamples || t.CoveredMS < 0 || t.CoveredMS > r.End.Sub(r.Start).Milliseconds() || len(t.Events) > history.MaxChanges ||
 		(t.Intervals == 0 && (len(t.Paths) != 0 || t.CoveredMS != 0)) || (t.Intervals != 0 && len(t.Paths) != len(protocol.CorePaths())) {
+		return false
+	}
+	if t.Passive != nil && !validPassive(t.Passive, t.Intervals) {
 		return false
 	}
 	for i, p := range t.Paths {

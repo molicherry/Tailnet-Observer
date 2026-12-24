@@ -24,7 +24,7 @@ func TestFullQualityAgreesAcrossLiveAndHistory(t *testing.T) {
 	if err := s.Register(ctx, id, ns.InstanceID, frameBatch(start, 1).Node.Binding); err != nil {
 		t.Fatal(err)
 	}
-	var cursor full.Cursor
+	cursor := full.Cursor{IncludePassive: true}
 	var last time.Time
 	for i, trial := range []struct {
 		outcome string
@@ -48,7 +48,8 @@ func TestFullQualityAgreesAcrossLiveAndHistory(t *testing.T) {
 		}
 		paths[protocol.PathTypeDirectIPv4] = protocol.PathCounters{TxBytes: uint64(i * 700), RxBytes: uint64(i * 42), TxPackets: uint64(i * 3), RxPackets: uint64(i)}
 		f := full.Frame{Self: ns.LocalNodeID, Revision: ingest.FullRevision, Source: "mc-0123456789abcdef0123456789abcdef",
-			Peers: map[string]protocol.CorePeer{peer: {Generation: 1, Selected: protocol.PathTypeDirectIPv4, Paths: paths}}}
+			Quality: map[string]full.Reading{peer: {Received: uint64(i * 99), Missing: uint64(i), Pongs: uint64((i + 1) * 3), Path: protocol.PathTypeDirectIPv4, RTTUS: []uint32{12000, 17000, 13000}}},
+			Peers:   map[string]protocol.CorePeer{peer: {Generation: 1, Selected: protocol.PathTypeDirectIPv4, Paths: paths}}}
 		if err := cursor.Attach(b, f); err != nil {
 			t.Fatal(err)
 		}
@@ -105,6 +106,10 @@ func TestFullQualityAgreesAcrossLiveAndHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	q := latest[peer]
+	if p := q.Passive; p == nil || p.Positions != 100 || p.Missing != 1 || p.LossPercent == nil || *p.LossPercent != 1 ||
+		len(p.Paths) != 1 || p.Paths[0].P50 != 13 || p.Paths[0].P95 != 17 || p.Paths[0].Jitter == nil || *p.Paths[0].Jitter != 4.5 {
+		t.Fatalf("passive sample lost or mixed with ICMP: %+v", p)
+	}
 	if q.Traffic == nil || q.Traffic.TxBytes != 700 || q.Traffic.RxBytes != 42 || q.Traffic.TxPackets != 3 || q.Traffic.RxPackets != 1 {
 		t.Fatalf("unexpected last delta %+v", q.Traffic)
 	}
@@ -116,6 +121,9 @@ func TestFullQualityAgreesAcrossLiveAndHistory(t *testing.T) {
 		t.Fatalf("mixed latency, path or jitter %+v", p)
 	}
 	r, err := s.HistoryRange(ctx, ns, id, peer, now.Add(-time.Hour), now, now)
+	if err != nil || r.Traffic == nil || !reflect.DeepEqual(r.Traffic.Passive, q.Passive) {
+		t.Fatal("history and live passive metrics disagree", err)
+	}
 	if err != nil || len(r.Probes) != 6 || !reflect.DeepEqual(r.ProbeStats, stats) {
 		t.Fatalf("inconsistent detail summary %+v, %v", r.ProbeStats, err)
 	}

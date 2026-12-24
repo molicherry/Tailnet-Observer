@@ -16,6 +16,7 @@ func TestCoreTrafficIntervalBoundaries(t *testing.T) {
 	sample := func(i int) Sample {
 		at := start.Add(time.Duration(i) * 30 * time.Second)
 		f := &CounterFrame{Generation: 1}
+		f.Passive = &protocol.PassiveInterval{SinceNS: int64(i) * int64(30*time.Second), Positions: 100, Missing: 1}
 		f.Paths[0] = protocol.PathCounters{TxBytes: uint64(i) * 31, TxPackets: uint64(i)}
 		f.Paths[3] = protocol.PathCounters{RxBytes: uint64(i) * 89, RxPackets: uint64(i) * 2}
 		return Sample{At: at, Observed: at, Received: at, Sequence: int64(i + 1), OffsetNS: int64(i+1) * int64(30*time.Second), Session: "s", Boot: "b", Kind: Direct4, CoreSource: "incarnation", Counters: f}
@@ -50,14 +51,20 @@ func TestCoreTrafficIntervalBoundaries(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			next := sample(2)
 			mutate(&next)
-			if r := run(sample(1), next); r.Breaks != 1 || len(r.Paths) != 0 || r.CoveredMS != 0 {
+			if r := run(sample(1), next); r.Breaks != 1 || len(r.Paths) != 0 || r.CoveredMS != 0 || r.Passive != nil {
 				t.Fatal("attributed broken pair", r)
 			}
 		})
 	}
 	next := sample(2)
+	next.Counters.Passive.SinceNS++
+	if r := run(sample(1), next); r.Intervals != 1 || r.Passive != nil {
+		t.Fatal("unrelated quality baseline accepted")
+	}
+	next = sample(2)
 	next.Counters.Paths[3].RxPackets = 0
-	if r := run(sample(1), next, sample(3)); r.Resets != 1 || r.Breaks != 1 || r.Intervals != 1 || r.Paths[0].TxBytes != 31 {
+	if r := run(sample(1), next, sample(3)); r.Resets != 1 || r.Breaks != 1 || r.Intervals != 1 || r.Paths[0].TxBytes != 31 ||
+		r.Passive == nil || r.Passive.Positions != 100 {
 		t.Fatal("partial delta or bad recovery", r)
 	}
 	next = sample(2)

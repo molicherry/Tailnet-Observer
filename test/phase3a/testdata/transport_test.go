@@ -66,7 +66,12 @@ type metric struct {
 	Rx uint64 `json:"rx_bytes"`
 }
 
-func sample(ctx context.Context, s *tsnet.Server) (map[string]metric, error) {
+type transportReading struct {
+	paths             map[string]metric
+	received, missing *uint64
+}
+
+func sample(ctx context.Context, s *tsnet.Server) (*transportReading, error) {
 	lc, err := s.LocalClient()
 	if err != nil {
 		return nil, err
@@ -75,21 +80,24 @@ func sample(ctx context.Context, s *tsnet.Server) (map[string]metric, error) {
 	if err != nil {
 		return nil, err
 	}
+	req.Header.Set("X-Observer-Passive", "1")
 	res, err := lc.DoLocalRequest(req)
 	if err != nil {
 		return nil, err
 	}
 	var f struct {
 		Peers    map[string]struct{ Paths map[string]metric }
+		Quality  map[string]struct{ Received, Missing *uint64 }
 		Revision string
 	}
 	err = json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&f)
 	if errors.Join(err, res.Body.Close()) != nil || res.StatusCode != 200 || f.Revision != "495fc46e0376ace00c2c941cafd9d43a7be01e73" || len(f.Peers) != 1 {
 		return nil, errors.New("unexpected local core response")
 	}
-	for _, peer := range f.Peers {
+	for id, peer := range f.Peers {
 		if len(peer.Paths) == 4 {
-			return peer.Paths, nil
+			q := f.Quality[id]
+			return &transportReading{paths: peer.Paths, received: q.Received, missing: q.Missing}, nil
 		}
 	}
 	return nil, errors.New("missing counters")
@@ -191,7 +199,7 @@ func runTransport(t *testing.T, blocks int, interval time.Duration) {
 		first = endpointFamily(ctx, a)
 	}
 	monitoring := mode == "read" || mode == "blocked"
-	var before map[string]metric
+	var before *transportReading
 	if monitoring {
 		before, err = sample(ctx, a)
 		if err != nil {
@@ -294,11 +302,18 @@ func runTransport(t *testing.T, blocks int, interval time.Duration) {
 		if err != nil {
 			t.Fatal("final snapshot failed")
 		}
+		// Exercise the actual WireGuard -> magicsock -> LocalAPI chain.
+		// Only compare quiescent boundaries. A mid-transfer observation
+		// can legitimately omit a concurrent two-counter publication.
+		if before.received == nil || after.received == nil || *after.received <= *before.received ||
+			before.missing == nil || after.missing == nil || *after.missing < *before.missing {
+			t.Fatal("missing or discontinuous passive receive counters")
+		}
 		var tx, rx uint64
 		var kinds []string
 		for _, k := range []string{"derp", "direct_ipv4", "direct_ipv6", "peer_relay"} {
-			l, ok := before[k]
-			r, ok2 := after[k]
+			l, ok := before.paths[k]
+			r, ok2 := after.paths[k]
 			if !ok || !ok2 || r.Tx < l.Tx || r.Rx < l.Rx {
 				t.Fatal("counter discontinuity")
 			}

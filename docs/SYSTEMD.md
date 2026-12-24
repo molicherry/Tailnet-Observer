@@ -142,7 +142,7 @@ systemctl show observer-server.service -p User -p Group -p MainPID -p NRestarts 
 - 按 [ADR-0016](adr/0016-private-collectors.md)，已有固定目标的常驻服务升级时自动创建
   `collectors.sqlite` 版本 3，保存新增采集器的授权绑定、凭据摘要、决定和撤销时刻，
   以及 [Embedded 一次性邀请](adr/0036-embedded-enrollment.md)的摘要、期限和使用结果。
-  该库必须由服务账号私有，目录 0700，数据库 0600。它与 `private.sqlite` 版本 4、
+  该库必须由服务账号私有，目录 0700，数据库 0600。它与 `private.sqlite` 版本 5、
   私网 `web.sqlite` 版本 2 分开保存，恢复时一起核对。升级本身不授权任何新设备。
   [只写 Lite 单元](PRIVATE-RUNTIME.md#linux-追加采集器常驻)是独立选项，不随服务自动安装。
 - 备份和恢复期间暂停本机授权命令。恢复旧授权库可能重新启用已撤销的凭据。
@@ -150,7 +150,7 @@ systemctl show observer-server.service -p User -p Group -p MainPID -p NRestarts 
   停止附加 Lite、Full 与 Embedded，保留当前状态，并恢复对应的单来源监控库和配套状态。旧版的节点查询
   无法按新增授权过滤多来源数据，不能直接用它读取已接入新采集器的库。
 
-- 本分支支持 [Linux Full 只写采集器](PHASE3A-FULL.md)。监控库为 v4，采集授权库为 v3，
+- 本分支支持 [Linux Full 只写采集器](PHASE3A-FULL.md)。监控库为 v5，采集授权库为 v3，
   私网账户库从 v1 事务升级到 v2，独立公网库维持 v1。先更新 Linux Server，核对[原有节点和状态](PRIVATE-RUNTIME.md#节点名称和状态)
   与旧 Lite 上报后再升级 Lite。单独部署 Full 需要系统级联网验证，升级 Server 不会替换 VPN。
 - [私网设置](PRIVATE-RUNTIME.md#网络概览与设置)使用账户库保存管理员、只读账号和上报周期。升级前保留 v1 停服一致备份。
@@ -165,9 +165,11 @@ systemctl show observer-server.service -p User -p Group -p MainPID -p NRestarts 
   先用 SQLite 原生在线备份或 `VACUUM INTO` 制作一致快照并验证可读性。停止服务后，
   单独备份完整私有状态和配置，保留所有者与权限。不能仅在运行时复制主数据库文件。
 - 预留备份、临时文件和后续历史数据的空间。新版 Server 启动时使用 SQLite `VACUUM INTO`，
-  在旧库目录创建 0600 的恢复点。`private.sqlite` 按起始版本 v1、v2、v3 分别生成
-  `private.sqlite.before-v2-*.sqlite`、`private.sqlite.before-v3-*.sqlite` 或
-  `private.sqlite.before-v4-*.sqlite`。`collectors.sqlite` 从 v1 升级时另存为 `collectors.sqlite.before-v2-*.sqlite`，
+  在旧库目录创建 0600 的恢复点。`private.sqlite` 按起始版本 v1、v2、v3、v4 分别生成
+  `private.sqlite.before-v2-*.sqlite`、`private.sqlite.before-v3-*.sqlite`、
+  `private.sqlite.before-v4-*.sqlite` 或 `private.sqlite.before-v5-*.sqlite`。
+  v5 在原始帧上增加可空的被动质量记录，保留旧计数和历史。旧二进制需要匹配的旧库。
+  `collectors.sqlite` 从 v1 升级时另存为 `collectors.sqlite.before-v2-*.sqlite`，
   从 v2 升级时另存为 `collectors.sqlite.before-v3-*.sqlite`。回退前停用新版 Embedded 上报，
   恢复后在隔离环境逐项复核已撤销的采集器及已使用、已取消的邀请，避免重新生效。
   各库分别核对应用标识、版本、结构和 `quick_check` 后再执行迁移。管理命令不升级旧授权库。

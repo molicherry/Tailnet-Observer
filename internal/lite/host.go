@@ -24,6 +24,7 @@ func (h *HostSampler) Capture(ctx context.Context, agent string, ns protocol.Nam
 	}
 	if h.s == nil || h.agent != agent || h.scope != ns.Key() {
 		h.s, h.agent, h.scope = newSampler(), agent, ns.Key()
+		h.s.core.IncludePassive = ingest.FullCollector(agent)
 	}
 	b, _, err := h.s.capture(ctx, &outbox{agent: agent, ns: ns}, &ContinuousConfig{Collect: collect, ReadCore: core})
 	if err != nil {

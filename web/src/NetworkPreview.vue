@@ -36,8 +36,8 @@ const measurements = computed(() => graph.value?.edges.flatMap(e => e.from.monit
     if (!r.quality) return []
     const t = r.quality.traffic
     const rate = t ? (Number(t.rx_bytes) + Number(t.tx_bytes)) / t.covered_ms : 0
-    return [{ e, r, quality: r.quality, rate, loss: r.quality.probes?.loss_percent ?? 0 }]
-  })).sort((a, b) => b.loss - a.loss || b.rate - a.rate).slice(0, 4) ?? [])
+    return [{ e, r, quality: r.quality, rate, gaps: r.quality.passive?.loss_percent ?? 0, loss: r.quality.probes?.loss_percent ?? 0 }]
+  })).sort((a, b) => b.loss - a.loss || b.gaps - a.gaps || b.rate - a.rate).slice(0, 4) ?? [])
 function tone(e: Edge) {
   return 'net-' + (e.purpose !== 'business' ? 'monitor' : e.different ? 'different' : e.active ? e.path : 'quiet')
 }
@@ -152,7 +152,7 @@ function tone(e: Edge) {
       <h2><ChartNoAxesCombined/>{{ ui('通信质量') }}</h2>
       <a class="text-link" href="#topology">{{ ui('全网拓扑') }}<ArrowRight/></a>
     </div>
-    <p class="hint">{{ ui('最近采样区间的加密收发量与近一小时的探测结果。优先显示探测超时和流量较大的观测，各来源分开统计。') }}</p>
+    <p class="hint">{{ ui('最近区间的流量与被动质量，另列近一小时的主动探测。入站指右侧设备发往左侧采集端。优先显示隧道缺口和探测超时。') }}</p>
     <a v-for="{ e, r, quality } in measurements" :href="networkURL(r.source, e.to.id)"
        :key="e.id + '/' + r.source.agent_id" class="highlight">
       <span class="flow"><b class="truncate">{{ e.from.name }}</b><ArrowRight/><b class="truncate">{{ e.to.name }}</b><small>{{ modeName(r.source) }}</small></span>

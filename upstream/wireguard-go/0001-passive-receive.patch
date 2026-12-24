@@ -1,0 +1,290 @@
+diff --git a/device/keypair.go b/device/keypair.go
+index 6b88bbc..72c9aed 100644
+--- a/device/keypair.go
++++ b/device/keypair.go
+@@ -26,6 +26,7 @@ type Keypair struct {
+ 	send         cipher.AEAD
+ 	receive      cipher.AEAD
+ 	replayFilter replay.Filter
++	observed     observerWindow
+ 	isInitiator  bool
+ 	// isHybrid is whether the keypair was derived from a hybrid IKhfs+psk2 handshake.
+ 	isHybrid    bool
+diff --git a/device/observer_channel_test.go b/device/observer_channel_test.go
+new file mode 100644
+index 0000000..946f91b
+--- /dev/null
++++ b/device/observer_channel_test.go
+@@ -0,0 +1,119 @@
++// SPDX-License-Identifier: MIT
++
++//go:build observer_full
++
++package device
++
++import (
++	"fmt"
++	"net/netip"
++	"sync/atomic"
++	"testing"
++	"time"
++
++	"github.com/tailscale/wireguard-go/conn"
++	"github.com/tailscale/wireguard-go/conn/bindtest"
++	"github.com/tailscale/wireguard-go/tun/tuntest"
++)
++
++// Wrap the standard in-process transport. Count delivered positions at the
++// actual receiver hook, without reading or retaining the packet contents.
++type observerTestBind struct {
++	conn.Bind
++	positions, gaps atomic.Uint64
++	omit            atomic.Bool
++	omitted         chan struct{}
++}
++type observerTestEndpoint struct {
++	conn.Endpoint
++	b *observerTestBind
++}
++
++func (e *observerTestEndpoint) ObserverAccepted(_ [32]byte, positions, gaps uint64) {
++	e.b.positions.Add(positions)
++	e.b.gaps.Add(gaps)
++}
++func (b *observerTestBind) Open(port uint16) ([]conn.ReceiveFunc, uint16, error) {
++	fns, actual, err := b.Bind.Open(port)
++	for i, receive := range fns {
++		fns[i] = func(slab []byte, packets []conn.ReceivedPacket) (int, error) {
++			n, err := receive(slab, packets)
++			for j := range n {
++				packets[j].Endpoint = &observerTestEndpoint{packets[j].Endpoint, b}
++			}
++			return n, err
++		}
++	}
++	return fns, actual, err
++}
++func (b *observerTestBind) Send(data [][]byte, ep conn.Endpoint, offset int) error {
++	if e, ok := ep.(*observerTestEndpoint); ok {
++		ep = e.Endpoint
++	}
++	if len(data) == 1 && b.omit.Swap(false) {
++		close(b.omitted)
++		return nil
++	}
++	return b.Bind.Send(data, ep, offset)
++}
++
++func TestObserverChannelDelivery(t *testing.T) {
++	cfg, endpoints := genConfigs(t, false)
++	var pair testPair
++	var transport [2]*observerTestBind
++	for i, base := range bindtest.NewChannelBinds() {
++		transport[i] = &observerTestBind{Bind: base, omitted: make(chan struct{})}
++		p := &pair[i]
++		p.tun = tuntest.NewMultiQueueChannelTUN(1)
++		p.ip = netip.AddrFrom4([4]byte{1, 0, 0, byte(i + 1)})
++		p.dev = NewDevice(p.tun.TUN(), transport[i], NewLogger(LogLevelError, ""))
++		t.Cleanup(p.dev.Close)
++		if p.dev.IpcSet(cfg[i]) != nil || p.dev.Up() != nil {
++			t.Fatal("channel device setup")
++		}
++		endpoints[i^1] = fmt.Sprintf(endpoints[i^1], p.dev.net.port)
++	}
++	for i, p := range pair {
++		if p.dev.IpcSet(endpoints[i]) != nil {
++			t.Fatal("channel endpoint setup")
++		}
++	}
++	send := func() {
++		t.Helper()
++		pair.Send(t, Ping, nil)
++		if t.Failed() {
++			t.FailNow()
++		}
++	}
++	for range 3 {
++		send()
++	}
++	rx, tx := transport[0], transport[1]
++	before := rx.positions.Load()
++	if before == 0 || rx.gaps.Load() != 0 {
++		t.Fatal("no baseline from actual receiver")
++	}
++	// Simulate a single delivery omission entirely within the memory bind.
++	tx.omit.Store(true)
++	pair[1].tun.Outbound <- tuntest.Ping(pair[0].ip, pair[1].ip)
++	select {
++	case <-tx.omitted:
++	case <-time.After(3 * time.Second):
++		t.Fatal("channel omission not observed")
++	}
++	for range 63 {
++		send()
++	}
++	if rx.gaps.Load() != 0 {
++		t.Fatal("gap finalized before reorder window closed")
++	}
++	for range 36 {
++		send()
++	}
++	if got, gaps := rx.positions.Load()-before, rx.gaps.Load(); got != 100 || gaps != 1 {
++		t.Fatalf("got %d gaps / %d positions, want 1 / 100", gaps, got)
++	}
++	if tx.gaps.Load() != 0 {
++		t.Fatal("gap leaked to opposite direction")
++	}
++}
+diff --git a/device/observer_disabled.go b/device/observer_disabled.go
+new file mode 100644
+index 0000000..ed83a6b
+--- /dev/null
++++ b/device/observer_disabled.go
+@@ -0,0 +1,9 @@
++// SPDX-License-Identifier: MIT
++
++//go:build !observer_full
++
++package device
++
++type observerWindow struct{}
++
++func (*Peer) observeAccepted(*QueueInboundElement) {}
+diff --git a/device/observer_window.go b/device/observer_window.go
+new file mode 100644
+index 0000000..8ea9d10
+--- /dev/null
++++ b/device/observer_window.go
+@@ -0,0 +1,57 @@
++// SPDX-License-Identifier: MIT
++
++//go:build observer_full
++
++package device
++
++import "math/bits"
++
++// The sequential receiver owns this state for exactly one transport keypair.
++// It never influences authentication, replay protection or delivery. A set bit
++// means we received next+i. A missing position is finalized only after a
++// packet at least 64 positions beyond it has arrived.
++type observerWindow struct {
++	next uint64
++	seen uint64
++}
++
++func (w *observerWindow) accept(n uint64) (positions, gaps uint64) {
++	if w.next == 0 || (n >= w.next && n-w.next > 1<<16) {
++		// Never infer a lost prefix, an unbounded jump or an unseen tail.
++		w.next, w.seen = n+1, 0
++		return 0, 0
++	}
++	if n < w.next {
++		return 0, 0
++	}
++	i := n - w.next
++	if i >= 64 {
++		positions = i - 63
++		gaps = positions - uint64(bits.OnesCount64(w.seen&((uint64(1)<<positions)-1)))
++		w.seen >>= positions
++		w.next += positions
++		i = 63
++	}
++	w.seen |= uint64(1) << i
++	prefix := uint64(bits.TrailingZeros64(^w.seen))
++	w.seen >>= prefix
++	w.next += prefix
++	return positions + prefix, gaps
++}
++
++// A transport may decline the observation. Neither a raw counter nor the
++// keypair is shared with the endpoint. Use the already authenticated peer
++// identity only to check that a cached endpoint still belongs to this peer.
++type observerEndpoint interface {
++	ObserverAccepted([32]byte, uint64, uint64)
++}
++
++func (peer *Peer) observeAccepted(elem *QueueInboundElement) {
++	positions, gaps := elem.keypair.observed.accept(elem.counter)
++	if positions == 0 {
++		return
++	}
++	if ep, ok := elem.packetMeta.Endpoint.(observerEndpoint); ok {
++		ep.ObserverAccepted(peer.handshake.remoteStatic, positions, gaps)
++	}
++}
+diff --git a/device/observer_window_test.go b/device/observer_window_test.go
+new file mode 100644
+index 0000000..31619a1
+--- /dev/null
++++ b/device/observer_window_test.go
+@@ -0,0 +1,57 @@
++// SPDX-License-Identifier: MIT
++
++//go:build observer_full
++
++package device
++
++import "testing"
++
++func TestObserverReceiveWindow(t *testing.T) {
++	var a, b observerWindow
++	for i, tt := range []struct {
++		w             *observerWindow
++		n, want, gaps uint64
++	}{
++		{&a, 200, 0, 0}, {&a, 201, 1, 0}, {&a, 203, 0, 0}, {&a, 203, 0, 0},
++		{&a, 202, 2, 0}, {&b, 0, 0, 0}, {&b, 1, 1, 0},
++		{&a, 267, 0, 0}, {&a, 268, 1, 1}, {&a, 204, 0, 0},
++		{&a, 1000000, 0, 0}, {&a, 1000001, 1, 0}, {&a, 1000129, 64, 64},
++		{&b, 2, 1, 0},
++	} {
++		if n, m := tt.w.accept(tt.n); n != tt.want || m != tt.gaps {
++			t.Fatalf("step %d: got %d / %d", i, n, m)
++		}
++	}
++}
++
++func TestObserverReorderAndExpiry(t *testing.T) {
++	var w observerWindow
++	w.accept(0)
++	for n := uint64(64); n > 1; n-- {
++		if d, g := w.accept(n); d|g != 0 {
++			t.Fatal("premature loss")
++		}
++	}
++	if d, g := w.accept(1); d != 64 || g != 0 {
++		t.Fatal("reordered window was not recovered")
++	}
++	var total, missing uint64
++	for n := uint64(65); n < 3000; n++ {
++		if n%17 == 0 {
++			continue
++		}
++		d, g := w.accept(n)
++		total, missing = total+d, missing+g
++	}
++	if total < 2871 || total > 2935 || missing != (total+64)/17-64/17 {
++		t.Fatalf("finalized %d missing %d", total, missing)
++	}
++}
++
++func BenchmarkObserverWindow(b *testing.B) {
++	var w observerWindow
++	b.ReportAllocs()
++	for i := 0; i < b.N; i++ {
++		w.accept(uint64(i))
++	}
++}
+diff --git a/device/receive.go b/device/receive.go
+index 7796da4..6ab04e5 100644
+--- a/device/receive.go
++++ b/device/receive.go
+@@ -486,6 +486,7 @@ func (peer *Peer) processInboundContainer(elemsContainer *QueueInboundElementsCo
+ 			continue
+ 		}
+ 
++		peer.observeAccepted(elem)
+ 		validTailPacket = i
+ 		if peer.ReceivedWithKeypair(elem.keypair) {
+ 			if elem.keypair.isHybrid {

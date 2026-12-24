@@ -5,6 +5,7 @@ import { display, parsePreferences, prefer } from '../src/preferences.ts'
 import { activities, probeLabel, samplingPeriod } from '../src/model.ts'
 import { ui } from '../src/locale.ts'
 import { jitterText } from '../src/history.ts'
+import { validPassive, passiveLoss, passiveTime } from '../../ui/passive.ts'
 
 const first = '2026-01-02T03:00:00Z'
 const last = '2026-01-02T03:00:30Z'
@@ -16,6 +17,27 @@ const latency = { path: 'unknown', count: 1, p50_ms: 29, p95_ms: 29, p99_ms: 29 
 const probes = { method: 'icmp', first, last, sent: 2, received: 1, timed_out: 1,
   excluded: 0, loss_percent: 50, paths: [latency], limited: false }
 const traffic = { start: first, end: last, covered_ms: 30000, tx_bytes: '4096', rx_bytes: '0', tx_packets: '4', rx_packets: '0' }
+
+test('only verified Full intervals can expose inbound gaps and same-path heartbeat statistics', () => {
+  const path = { path: 'direct_ipv6', count: 2, p50_ms: 11, p95_ms: 18, p99_ms: 18, jitter_ms: 7 }
+  const passive = { intervals: 1, positions: 500, missing: 2, loss_percent: 0.4, paths: [path], limited: false }
+  assert.deepEqual(confirmedQuality({ probes, passive, traffic }, 'Full', last), { probes, passive, traffic })
+  assert.deepEqual(confirmedQuality({ passive, traffic }, 'Embedded', last), { traffic, probes: undefined })
+  assert.equal(confirmedQuality({ passive }, 'Full', last), undefined)
+  assert.equal(confirmedQuality({ passive, traffic }, 'Full', first), undefined)
+  for (const change of [{ positions: 0 }, { missing: null }, { missing: 501 }, { loss_percent: 0 },
+    { intervals: 2 }, { positions: 501 }, { paths: [], limited: true }, { paths: [path, path] },
+    ...[{ path: 'derp' },{ count: 1 },{ count: 25 },{ p50_ms: 0 },{ jitter_ms: null },{ p95_ms: 9 }].map(p => ({ paths: [{...path, ...p}] }))]) {
+    const data = { ...passive, ...change }
+    assert.equal(validPassive(data), false)
+    assert.deepEqual(confirmedQuality({ probes, passive: data, traffic }, 'Full', last), { probes, traffic })
+  }
+  assert.equal(validPassive({ ...passive, positions: 0, missing: 0, loss_percent: null }), true)
+  assert.equal(validPassive({ ...passive, paths: [] }), true)
+  assert.equal(validPassive({ ...passive, intervals: 2, paths: [{ ...path, jitter_ms: null }] }, 2), true)
+  assert.deepEqual([null, 0, 0.0001, 0.075, 99.9999, 100].map(passiveLoss), ['—', '0%', '<0.01%', '0.08%', '>99.99%', '100%'])
+  assert.deepEqual([null, 0, 0.001, 1.25].map(passiveTime), ['—', '0 ms', '<0.01 ms', '1.25 ms'])
+})
 
 test('confirmed quality keeps traffic and probes independent and tied to their source', () => {
   assert.deepEqual(confirmedQuality({ probes, traffic }, 'Full', last), { probes, traffic })

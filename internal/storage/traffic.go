@@ -13,6 +13,29 @@ import (
 	"github.com/molicherry/Tailnet-Observer/pkg/protocol"
 )
 
+// Only measured intervals enter v5. Even 512 maximum-length peer labels
+// with 24 maximum-size timing samples each fit the column's hard bound.
+func packPassive(core *protocol.CoreSnapshot) (*string, error) {
+	var values map[string]*protocol.PassiveInterval
+	for peer, p := range core.Peers {
+		if p.Passive != nil {
+			if values == nil {
+				values = make(map[string]*protocol.PassiveInterval)
+			}
+			values[peer] = p.Passive
+		}
+	}
+	if values == nil {
+		return nil, nil
+	}
+	data, err := json.Marshal(values)
+	if err != nil || len(data) > 256<<10 {
+		return nil, ErrInvalid
+	}
+	s := string(data)
+	return &s, nil
+}
+
 // Private v4 encoding per peer: generation, intervening change count and
 // tx/rx bytes then tx/rx packets for each family in protocol.CorePaths order.
 // Keep uint64 as JSON array elements: SQLite never casts an individual

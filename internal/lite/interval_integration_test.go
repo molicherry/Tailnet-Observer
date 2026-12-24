@@ -16,6 +16,7 @@ import (
 	"testing/fstest"
 	"time"
 
+	collector "github.com/molicherry/Tailnet-Observer/internal/full"
 	"github.com/molicherry/Tailnet-Observer/internal/ingest"
 	"github.com/molicherry/Tailnet-Observer/internal/server"
 	"github.com/molicherry/Tailnet-Observer/internal/storage"
@@ -25,7 +26,7 @@ import (
 func TestOnlyLatestReceiptSchedules(t *testing.T) {
 	now := time.Now()
 	s := sampler{lastBatch: "latest", lastSample: now}
-	result := deliveryResult{private: true, reportSeconds: 15}
+	result := deliveryResult{private: true, reportSeconds: 15, passiveV1: true}
 	for _, tc := range []struct {
 		batch  string
 		age    time.Duration
@@ -35,7 +36,7 @@ func TestOnlyLatestReceiptSchedules(t *testing.T) {
 		{"latest", time.Second, true}, {"latest", 30 * time.Second, false},
 	} {
 		d := s.liveReceipt(tc.batch, now.Add(tc.age), 30*time.Second, result)
-		if d.private != tc.accept || (d.reportSeconds == 15) != tc.accept || d.err != nil {
+		if d.private != tc.accept || d.passiveV1 != tc.accept || (d.reportSeconds == 15) != tc.accept || d.err != nil {
 			t.Fatal("invalid live decision", tc)
 		}
 	}
@@ -57,7 +58,17 @@ func TestReportingChangeThroughPrivateACK(t *testing.T) {
 				core, _ := coreFixture(t, true)
 				primary.LocalNodeID, primary.InstanceID = "primary", "main"
 				cfg.AgentID, cfg.Namespace = ingest.WriterIdentity(primary, "sender", digest, true)
-				cfg.Collect, cfg.ReadCore = core.Collect, core.ReadCore
+				cfg.Collect = core.Collect
+				var sample uint64
+				cfg.ReadCore = func(ctx context.Context) (collector.Frame, error) {
+					f, err := core.ReadCore(ctx)
+					sample++
+					f.Quality = map[string]collector.Reading{"other": {
+						Received: 98 * sample, Missing: 2 * sample, Path: protocol.PathTypePeerRelay,
+						Pongs: 2 * sample, RTTUS: []uint32{17000, 21000},
+					}}
+					return f, err
+				}
 			}
 			pc := server.PrivateConfig{Namespace: primary, AgentID: "agent", ReaderNodeID: "reader",
 				AgentDigest: digest, ReaderDigest: sha256.Sum256([]byte("reader")),
@@ -161,6 +172,24 @@ func TestReportingChangeThroughPrivateACK(t *testing.T) {
 			cfg.Notify = func(msg string) {
 				if strings.HasSuffix(msg, "snapshot acknowledged") {
 					acks++
+					if full {
+						nodes, e := db.Nodes(ctx, primary.TailnetID)
+						if e != nil || len(nodes) != 1 || nodes[0].Snapshot == nil || nodes[0].Snapshot.Core == nil {
+							t.Error("missing accepted Full snapshot", e)
+							cancel()
+							return
+						}
+						p := nodes[0].Snapshot.Core.Peers["other"].Passive
+						if acks < 3 && p != nil {
+							t.Error("used a stale receipt to enable the extension")
+						}
+						// Each snapshot brackets its status call with two reads.
+						// Both reads advance counters, only the final two RTTs survive.
+						if acks == 3 && (p == nil || p.Positions != 200 || p.Missing != 4 || !p.Limited ||
+							p.Path != protocol.PathTypePeerRelay || !slices.Equal(p.RTTUS, []uint32{17000, 21000})) {
+							t.Errorf("missing negotiated interval in actual server snapshot: %+v", p)
+						}
+					}
 					if acks == 2 {
 						go func() {
 							select {

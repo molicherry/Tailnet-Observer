@@ -103,7 +103,8 @@ func validCoreSnapshot(n protocol.NodeSnapshot) bool {
 	for _, p := range n.Peers {
 		metric, ok := c.Peers[p.PeerNodeID]
 		if ok {
-			if p.Presence.KeyExpired || !ValidCounter(metric) {
+			if p.Presence.KeyExpired || !ValidCounter(metric) || metric.Passive != nil &&
+				(n.AgentMode != protocol.AgentModeFull || !metric.Passive.Valid()) {
 				return false
 			}
 			matched++
@@ -120,6 +121,11 @@ func validFullBatch(b *protocol.TelemetryBatch, n protocol.NodeSnapshot) bool {
 	if d == nil || !validCoreSnapshot(n) || len(b.Events) > MaxCoreChanges ||
 		k.Sequence == 0 || k.Sequence < uint64(len(b.Events)) {
 		return false
+	}
+	for _, peer := range n.Core.Peers {
+		if p := peer.Passive; p != nil && !p.EndsAt(d.MonotonicOffsetNS) {
+			return false
+		}
 	}
 	if n.AgentMode == protocol.AgentModeEmbedded {
 		if !embeddedInstance.MatchString(k.InstanceID) || !n.Underlay.SampledAt.Equal(d.CapturedAt) {

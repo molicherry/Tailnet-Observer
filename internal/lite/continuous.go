@@ -93,6 +93,7 @@ func (s *sampler) liveSample(batch string, at time.Time, interval time.Duration)
 func (s *sampler) liveReceipt(batch string, at time.Time, interval time.Duration, d deliveryResult) deliveryResult {
 	if !s.liveSample(batch, at, interval) {
 		d.private = false
+		d.passiveV1 = false
 		d.reportSeconds = 0
 	}
 	return d
@@ -335,6 +336,9 @@ func scheduled(parent context.Context, cfg ContinuousConfig, ticks <-chan time.T
 		case delivery := <-result:
 			result = nil
 			delivery = s.liveReceipt(pendingBatch, time.Now(), interval, delivery)
+			if delivery.private && delivery.err == nil {
+				s.core.IncludePassive = delivery.passiveV1
+			}
 			if s.probes != nil {
 				s.probes.delivered(delivery)
 			}

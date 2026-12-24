@@ -383,8 +383,8 @@ function exportReport() {
           </div>
         </section>
         <section v-if="links" class="overview-quality" aria-label="本机连接质量">
-          <QualitySummary :previews="previews" :monitor="monitor" :busy="busy"
-            @select="control('monitor-probe')" @details="navigate('monitor')">
+          <QualitySummary :previews="previews" :monitor="monitor" :busy="busy" :links="links"
+            @select="control('monitor-probe')" @details="navigate('monitor')" @connections="navigate('connections')">
             <div v-if="recentActivity" class="recent-activity" role="group" aria-label="近期连接变化">
               近 15 分钟
               <button v-if="recentActivity.presence" @click="navigate('connections', 'presence')">上下线 {{ recentActivity.presence }} 台<ChevronRight/></button>
@@ -506,7 +506,7 @@ function exportReport() {
           <div>
             <h3><Activity/>链路测量</h3>
             <p v-if="monitor.excluded">不能测量本机或监控接收端。仍在被动采集，请选择其他在线设备。</p>
-            <p v-else-if="monitor.canProbe">被动采集中。选择一台在线设备可加测延迟和探测丢包率。</p>
+            <p v-else-if="monitor.canProbe">被动采集中。可在「对端连接」查看隧道缺口和心跳质量，或选择在线设备加测 ICMP。</p>
             <p v-if="monitor.paired">轮换测量两台设备，共享每小时 12 次上限。已送达的记录可在服务端分别查看。</p>
             <p v-else-if="monitor.probing">正在低频测量{{ links?.measuring ? ' ' + links.measuring : '所选设备' }}。{{ previews[0]?.data ? '服务端链路详情可查看已送达的记录。' : '等待本机 ICMP 结果。仅在满足授权、在线和频率限制时测量。' }}</p>
           </div>

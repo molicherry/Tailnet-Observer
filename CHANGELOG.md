@@ -9,6 +9,11 @@ Format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Full connection quality
+
+- Windows and Linux Full now show estimated inbound tunnel loss, heartbeat RTT and jitter locally. The private dashboard shows these separately from active probe results. Missing evidence stays blank.
+- Upgrade the receiver first. It backs up the monitoring database before upgrading to v5. The new Full daemon and collector negotiate passive observations with the receiver. [Compatibility and rollback](docs/VERSIONING.md) apply.
+
 ### Licensing
 
 - Adopted the [MIT License](LICENSE) for the project's original code and documentation, including the SDK. Added [attributions](NOTICE) and copies of the [upstream license texts](upstream/README.md).

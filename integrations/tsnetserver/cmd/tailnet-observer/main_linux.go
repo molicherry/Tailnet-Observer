@@ -81,6 +81,12 @@ func process(ctx context.Context, a action) error {
 		return e
 	}
 	if a.readonly() {
+		if a.name == "snapshot" && s.State == "Running" && os.Geteuid() != 0 {
+			s, st, e = snapshotWithLinks(ctx, lc, s, st, p)
+			if e != nil {
+				return e
+			}
+		}
 		s.Probe = probeDisplay(ctx, st)
 		if u, err := service(ctx, agent); err == nil {
 			s.Collector = u.state

@@ -4,7 +4,10 @@
 
 [Phase 3A 开发构建](PHASE3A-FULL.md) 使用 v1 私网封装，Full 写入配置为 `full-1`，只兼容
 [ADR-0021](adr/0021-linux-full-telemetry.md) 对应的固定核心和新版 Server。旧 Lite 可继续上报。
-监控库 v4、采集授权库 v3 和 私网 Web 账户库 v2（独立公网仍为 v1） 的[停服备份与回退](SYSTEMD.md#更新停止和恢复)须一起核对。
+监控库 v5、采集授权库 v3 和私网 Web 账户库 v2（独立公网仍为 v1）的[停服备份与回退](SYSTEMD.md#更新停止和恢复)须一起核对。
+
+按 [ADR-0075](adr/0075-passive-link-quality.md)，先升级接收端，再升级 Full 内核、桌面和采集器。v1 私网回执可选 `passive_v1`，旧服务端未声明时使用旧上报格式，旧核心不会产生新指标。已入队的批次不会为回退重写。回退前暂停写入、备份新库与队列，核对未确认的扩展批次，再恢复同一时点的旧程序、数据库与授权。旧安装包只更新桌面无法增加核心观测能力。
+
 [ADR-0056](adr/0056-private-settings-and-client.md) 的私网回执可选 `report_seconds`，缺失时维持原有间隔。
 [ADR-0057](adr/0057-linux-observer-client.md) 的 Linux 保留身份事务为 v3。重登沿用 v1，不会转换未完成的事务。
 该 ZIP 附构建信息和文件摘要，不提供发布签名。系统联网、迁移、性能和分发审查仍为发布前置项。

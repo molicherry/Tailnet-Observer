@@ -2,6 +2,7 @@ import { ui } from './locale.ts'
 import { display } from './preferences.ts'
 import type { Link, PathKind } from './model'
 import { validStats, type ProbeStats } from './quality.ts'
+import { validPassive, type PassiveQuality } from '../../ui/passive.ts'
 import { nanosPerMs, utcNanos } from '../../ui/measurement.ts'
 import { transition } from '../../ui/transition.ts'
 
@@ -36,6 +37,7 @@ export const changes = {
 } as const
 
 export interface Traffic {
+  passive?: PassiveQuality
   paths: { path: Transport; tx_bytes: string; rx_bytes: string; tx_packets: string; rx_packets: string }[]
   intervals: number
   covered_ms: number
@@ -204,6 +206,7 @@ export function validReport(r: HistoryReport, source: string, link: Link, width 
   const max = r.aggregated ? 512 * hours : hours > 24 ? 64512 : 9216
   if (link.core && !r.aggregated) {
     if (!r.traffic || !validTraffic(r.traffic, lower, upper, max)) return false
+    if (r.traffic.passive !== undefined && (embedded || !validPassive(r.traffic.passive, r.traffic.intervals))) return false
   } else if (r.traffic !== undefined) return false
   if (r.aggregated && start === undefined || start !== undefined && (!Number.isSafeInteger(start) || lower !== BigInt(start) * nanosPerMs)) return false
   if (r.source !== source || r.target !== link.target || r.observer_server !== link.observer_server ||

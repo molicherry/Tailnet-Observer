@@ -3,64 +3,34 @@
 package main
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"net/http"
 	"os"
 	"runtime"
 	"time"
 
 	"github.com/molicherry/Tailnet-Observer/internal/full"
 	"github.com/molicherry/Tailnet-Observer/internal/ingest"
-	"github.com/molicherry/Tailnet-Observer/pkg/protocol"
 	"tailscale.com/client/local"
 )
 
-// A fixed read-only LocalAPI on the installed core. No arbitrary URL,
-// control writes, external HTTP fallback or local daemon response in errors.
 func readLocalCore(ctx context.Context, lc *local.Client, kind string) ([]byte, error) {
-	if ctx.Err() != nil || lc == nil || kind != "status" && kind != "observer/full" {
+	if lc == nil {
 		return nil, full.ErrCore
 	}
-	addr := "http://local-tailscaled.sock/localapi/v0/" + kind
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, addr, nil)
-	if err != nil {
-		return nil, full.ErrCore
-	}
-	res, err := lc.DoLocalRequest(req)
-	if err != nil {
-		return nil, full.ErrCore
-	}
-	data, readErr := io.ReadAll(io.LimitReader(res.Body, protocol.MaxUncompressedBatchBytes+1))
-	if res.Body.Close() != nil || readErr != nil || res.StatusCode != http.StatusOK || res.Request == nil || res.Request.URL == nil ||
-		res.Request.URL.String() != addr || len(data) > protocol.MaxUncompressedBatchBytes || ctx.Err() != nil {
-		clear(data)
-		return nil, full.ErrCore
-	}
-	return data, nil
+	return full.ReadLocalCore(ctx, lc.DoLocalRequest, kind)
 }
 
 func readFullCore(ctx context.Context, lc *local.Client, node string) (full.Frame, error) {
-	data, err := readLocalCore(ctx, lc, "observer/full")
-	if err != nil {
-		return full.Frame{}, err
+	if lc == nil {
+		return full.Frame{}, full.ErrCore
 	}
-	defer clear(data)
-	var f full.Frame
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.DisallowUnknownFields()
 	platform := "linux"
 	if windowsFullBuild {
 		platform = "windows"
 	}
-	if dec.Decode(&f) != nil || dec.Decode(new(json.RawMessage)) != io.EOF || !f.ValidOn(node, platform) {
-		return full.Frame{}, full.ErrCore
-	}
-	return f, nil
+	return full.ReadLocalFrame(ctx, lc.DoLocalRequest, node, platform)
 }
 
 // The systemd service and the container mount the same socket. Do not

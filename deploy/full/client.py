@@ -6,6 +6,7 @@ import stat
 import subprocess
 import sys
 import threading
+import time
 from contextlib import ExitStack
 
 try:
@@ -123,6 +124,49 @@ def run(args):
         return False, None
 
 
+def passive_text(old, sample, elapsed):
+    """Render the same single-interval inbound estimate as the Full dashboard."""
+    if not old or not sample or not 1 <= elapsed < 60:
+        return ""
+    paths = {"direct_ipv4": "直连 IPv4", "direct_ipv6": "直连 IPv6", "peer_relay": "设备中继"}
+    if not isinstance(sample, dict) or not isinstance(old, dict):
+        return ""
+    slot = sample.get("Slot")
+    if not isinstance(slot, str) or not re.fullmatch("[0-9a-f]{32}", slot) or slot != old.get("Slot"):
+        return ""
+    keys = ("Received", "Missing", "Pongs")
+    if any(type(v.get(k)) is not int or not 0 <= v[k] < 2**64 for v in (old, sample) for k in keys):
+        return ""
+    rx, gaps, fresh = (sample[k] - old[k] for k in keys)
+    total = rx + gaps
+    if min(rx, gaps, fresh) < 0 or total >= 2**32:
+        return ""
+    loss = "—"
+    if total:
+        pct = 100 * gaps / total
+        loss = ("<0.01%" if 0 < pct < .01 else ">99.99%" if 99.99 < pct < 100
+                else f"{int(pct * 100 + .5) / 100:g}%") + f"（{gaps:,}/{total:,}）"
+    values = sample.get("RTTUS") or []
+    if not isinstance(values, list) or len(values) > min(24, sample["Pongs"]) or any(
+            type(n) is not int or not 1 <= n <= 10_000_000 for n in values):
+        return ""
+    values = values[-fresh:] if fresh else []
+    latency = "心跳 RTT — · 抖动 —"
+    if values:
+        path = paths.get(sample.get("Path"))
+        if not path:
+            return ""
+        median = sorted(values)[(len(values) - 1) // 2]
+        diffs = [abs(a - b) for a, b in zip(values, values[1:])]
+        jitter = f"{sum(diffs) / len(diffs) / 1000:g} ms" if diffs else "—"
+        latency = f"{path} · 心跳 RTT {median / 1000:g} ms · 抖动 {jitter}"
+        if fresh > len(values):
+            latency += f" · 最近 {len(values)} 次回应"
+    if not total and not values:
+        return ""
+    return f"被动 · 入站估算丢包 {loss}\n{latency}"
+
+
 def caption(text, secondary=False):
     item = Gtk.Label(label=text, xalign=0)
     item.set_line_wrap(True)
@@ -162,6 +206,7 @@ class Observer(Gtk.Application):
         super().__init__(application_id="org.tailnetobserver.Full")
         self.hidden, self.window, self.icon = hidden, None, None
         self.busy, self.state, self.closing = False, {}, False
+        self.read_at = None
         self.menu = None
         self.tray_enabled = None
 
@@ -374,6 +419,13 @@ class Observer(Gtk.Application):
             button(title, lambda: self.request(title + "登录时启动托盘", "tray-start", "off" if starts else "on")))
 
     def render(self, data):
+        # CLOCK_BOOTTIME includes suspend. Hidden windows and expired samples
+        # do not bridge a long sleep or a change of profile.
+        now = time.clock_gettime(time.CLOCK_BOOTTIME)
+        elapsed = now - self.read_at if self.read_at is not None else 0
+        before = {d["Passive"]["Slot"]: d["Passive"] for d in self.state.get("Devices", [])
+                  if d.get("Passive")}
+        self.read_at = now
         self.state = data
         for i, page in enumerate(self.pages):
             if i == 3 and data and hasattr(self, "address") and self.address.get_parent():
@@ -409,6 +461,8 @@ class Observer(Gtk.Application):
         self.startup_row(home)
         if not peers:
             row(devices, "暂无可见设备", "请检查本机连接和访问策略。")
+        elif any(d.get("Passive") for d in peers):
+            row(devices, "被动连接质量", "自动读取最近区间。入站按对端发往本机的隧道序号缺口估算，包含保活和迟到的影响。心跳 RTT 取中位数，缺少样本时留空。")
         for d in peers:
             ip = d["IP"]
             control = Gtk.Box(spacing=6)
@@ -420,7 +474,10 @@ class Observer(Gtk.Application):
             if ip and data.get("Probe") == ip:
                 control.pack_start(button("停止测量", self.probe_off), False, False, 0)
             status = PEER.get(d["State"], "未知") + (" · 当前出口" if d["Selected"] else "")
-            row(devices, d["Name"] + " · " + status, ip or "地址未知", control)
+            sample = d.get("Passive") or {}
+            metrics = passive_text(before.get(sample.get("Slot")), sample, elapsed)
+            hint = (ip or "地址未知") + ("\n" + metrics if metrics else "")
+            row(devices, d["Name"] + " · " + status, hint, control)
         if not data.get("Prefs"):
             row(prefs, "读取网络设置", "此设备限制了普通用户读取偏好。只授权本次查询。", button("授权读取", lambda: self.request("查看网络设置", "read-settings")))
         for field, cmd, title, note in OPTIONS if data.get("Prefs") else ():

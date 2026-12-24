@@ -22,6 +22,7 @@ import (
 	"strings"
 
 	bom "github.com/molicherry/Tailnet-Observer/scripts/internal/cyclonedx"
+	"github.com/molicherry/Tailnet-Observer/scripts/internal/pinned"
 )
 
 const maxBinary = 128 << 20
@@ -277,7 +278,7 @@ func validModule(name string) bool {
 	return modulePath.MatchString(name) && !strings.Contains(name, "/../") && !strings.Contains(name, "/./") && !strings.HasSuffix(name, "/..") && !strings.HasSuffix(name, "/.")
 }
 
-func dependency(d *debug.Module, mobile map[string]bool) (bom.Component, error) {
+func dependency(d *debug.Module, mobile map[string]bool, fullDaemon bool) (bom.Component, error) {
 	if d == nil || !validModule(d.Path) || !version.MatchString(d.Version) {
 		return bom.Component{}, errInfo
 	}
@@ -293,7 +294,8 @@ func dependency(d *debug.Module, mobile map[string]bool) (bom.Component, error) 
 			ok := mobile[d.Path]
 			if mobile == nil {
 				ok = d.Path == observer && (rep.Path == ".." || rep.Path == "../.." || rep.Path == "../../..") ||
-					d.Path == metaTS && rep.Path == "../metacubex-tailscale"
+					d.Path == metaTS && rep.Path == "../metacubex-tailscale" ||
+					fullDaemon && pinned.IsFullTransport(d)
 			}
 			if !ok || rep.Sum != "" {
 				return bom.Component{}, errInfo
@@ -352,9 +354,11 @@ func goInventory(name string, digest [32]byte, info *debug.BuildInfo) (*bom.Docu
 		bom.Property{Name: "go:toolchain", Value: info.GoVersion}, bom.Property{Name: "go:os", Value: values["GOOS"]},
 		bom.Property{Name: "go:arch", Value: values["GOARCH"]}, bom.Property{Name: "go:cgo", Value: values["CGO_ENABLED"]},
 	)
+	fullDaemon := info.Main.Path == "tailscale.com" && info.Path == "tailscale.com/cmd/tailscaled" &&
+		strings.Contains(","+values["-tags"]+",", ",observer_full,")
 	seen := map[string]bool{}
 	for _, d := range info.Deps {
-		c, err := dependency(d, mobile)
+		c, err := dependency(d, mobile, fullDaemon)
 		if err != nil || seen[d.Path] {
 			return nil, errInfo
 		}

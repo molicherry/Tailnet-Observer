@@ -1344,6 +1344,44 @@ test('explicit file, share, account and measurement controls use only a local op
   expect(await page.evaluate(() => window.log.length)).toBe(commands.length)
 })
 
+test('passive quality needs no collector or probe and clears on the next empty interval', async ({ page }, info) => {
+  await installExtension(page)
+  await openPage(page, '本机概览')
+  const home = page.getByRole('region', { name: '本机连接质量' })
+  const refresh = () => page.getByRole('button', { name: '刷新', exact: true }).click()
+  await page.evaluate(() => {
+    delete window.current.monitor
+    const [a, b] = window.current.connections.rows
+    a.passive = { intervals: 1, positions: 4000, missing: 3, loss_percent: 0.075, limited: false,
+      paths: [{ path: 'direct_ipv4', count: 6, p50_ms: 10.5, p95_ms: 14.9, p99_ms: 14.9, jitter_ms: 1.2 }] }
+    b.passive = { intervals: 1, positions: 61, missing: 0, loss_percent: 0, limited: false, paths: [] }
+  })
+  await refresh()
+  await expect(home.locator('.passive-peer')).toHaveCount(2)
+  await expect(home.locator('.passive-peer').first()).toContainText('10.5 ms')
+  await expect(home.locator('.passive-peer').first()).toContainText('0.08%')
+  await expect(home.locator('.passive-peer').last()).toContainText('心跳 RTT —')
+  await expect(home.locator('.passive-peer').last()).toContainText('0%')
+  await expect(home.getByRole('button', { name: '选择测量对端' })).toHaveCount(0)
+  await home.screenshot({ path: info.outputPath('passive-home.png'), animations: 'disabled' })
+  await home.getByRole('button', { name: '全部连接' }).click()
+  const row = page.locator('.link-row').filter({ hasText: 'studio-pc' })
+  await expect(row).toContainText('入站估算丢包')
+  await expect(row).toContainText('抖动 1.2 ms')
+  await row.click()
+  await expect(page.locator('.passive-detail')).toContainText('缺口 3 / 4,000')
+  await expect(page.locator('.passive-detail')).toContainText('P95 14.9 ms')
+  for (const width of [1080, 730, 500]) {
+    await page.setViewportSize({ width, height: 700 })
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+    await page.locator('.entries article').first().screenshot({ path: info.outputPath('passive-row-' + width + '.png'), animations: 'disabled' })
+  }
+  await page.evaluate(() => { for (const r of window.current.connections.rows) delete r.passive })
+  await refresh()
+  await expect(page.locator('.passive-metrics')).toHaveCount(0)
+  expect(await page.evaluate(() => window.log)).toEqual([])
+})
+
 test('link health follows only an approved measurement ordinal from overview to peer and back', async ({ page }) => {
   await installExtension(page)
   const button = name => page.getByRole('button', { name, exact: true })

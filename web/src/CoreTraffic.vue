@@ -4,12 +4,23 @@ import { computed } from 'vue'
 import { ArrowDownLeft, ArrowRight, ArrowUpRight, Route } from '@lucide/vue'
 import { changes, countText, duration, type Traffic } from './history'
 import { paths, timeText } from './model'
+import { display } from './preferences'
+import PassiveQuality from '../../ui/PassiveQuality.vue'
 
 const props = defineProps<{ traffic: Traffic; monitor: boolean; mode: string }>()
 const recent = computed(() => [...props.traffic.events].reverse())
 </script>
 
 <template>
+  <section v-if="traffic.passive" class="passive-history" :aria-label="ui('被动连接质量')">
+    <header>
+      <h3>{{ ui('被动连接质量') }}</h3>
+      <span class="caption">{{ traffic.passive.intervals }} {{ ui('个区间有样本') }}</span>
+    </header>
+    <PassiveQuality :data="traffic.passive" detail :english="display.locale === 'en'"/>
+    <p class="hint">{{ ui('入站是对端到采集端。估算取隧道序号缺口占比，包含保活，迟到和发送端丢弃也可能造成缺口。不能据此判断业务丢包。') }}</p>
+    <p class="hint">{{ ui('RTT 来自已有心跳。抖动按同段相邻 RTT 的绝对差取平均。缺少有效样本时显示横线。') }}</p>
+  </section>
   <section class="core-traffic" :aria-label="ui('分路径加密流量')">
     <header>
       <h3><Route/>{{ ui('分路径加密流量') }}</h3>
@@ -48,6 +59,9 @@ const recent = computed(() => [...props.traffic.events].reverse())
 </template>
 
 <style scoped>
+.passive-history { border-block-start: 1px solid var(--line); padding: 18px 0; }
+.passive-history header { gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
+.passive-history .hint { margin: 10px 0 0; line-height: 1.55; }
 .core-traffic { padding-block: 20px 12px; border-top: 1px solid var(--line); font-size: 13px }
 header, h3, .traffic-head span, li, li span { display: flex; align-items: center; gap: 7px }
 header, li { flex-wrap: wrap; gap: 8px 16px }

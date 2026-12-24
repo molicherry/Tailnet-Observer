@@ -17,6 +17,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/molicherry/Tailnet-Observer/scripts/internal/pinned"
 )
 
 var transferSet = flag.String("full-transfer-dir", "", "check a named transfer set under build instead of the default kit")
@@ -78,6 +80,11 @@ func TestBuiltFullKit(t *testing.T) {
 		switch {
 		case strings.HasPrefix(f.Name, "bin/"):
 			checkBinary(t, f.Name, data)
+		case f.Name == "licenses/tailscale.md":
+			notice, err := os.ReadFile(filepath.Join(root, "upstream", "licenses", "WireGuard-LICENSE"))
+			if err != nil || len(notice) == 0 || !bytes.Contains(data, []byte("Modified "+pinned.TransportModule)) || !bytes.HasSuffix(data, notice) {
+				t.Fatal("missing transport notice")
+			}
 		case f.Name == "licenses/LICENSE" || f.Name == "licenses/NOTICE":
 			original, err := os.ReadFile(filepath.Join(root, filepath.Base(f.Name)))
 			if err != nil || !bytes.Equal(original, data) {
@@ -92,7 +99,7 @@ func TestBuiltFullKit(t *testing.T) {
 				}
 			}
 			for _, name := range patches {
-				raw, err := os.ReadFile(filepath.Join(root, "upstream", "tailscale", name))
+				raw, err := os.ReadFile(filepath.Join(root, pinned.PatchPath(name)))
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -237,6 +244,9 @@ func checkBinary(t *testing.T, name string, data []byte) {
 	tags := "ts_omit_logtail"
 	if name == "bin/tailscaled" {
 		tags += ",observer_full"
+		if err := pinned.CheckFullTransport(info); err != nil {
+			t.Fatal(err)
+		}
 	}
 	for k, v := range map[string]string{"GOOS": "linux", "GOARCH": "amd64", "GOAMD64": "v1", "CGO_ENABLED": "0", "-trimpath": "true", "-tags": tags} {
 		if settings[k] != v {

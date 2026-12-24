@@ -295,6 +295,7 @@ func submitSnapshot(w http.ResponseWriter, r *http.Request, db *storage.Store, l
 	// a failed upload. Only the private listener supplies this callback.
 	if authorized == nil {
 		writer.reports.record(writer.agent, len(data), time.Now().UTC())
+		ack.PassiveV1 = ingest.FullCollector(writer.agent) && ack.QuarantinedCount == 0
 	}
 	if writer.reportSeconds != nil && authorized == nil && !ingest.EmbeddedCollector(writer.agent) {
 		if ack.ClockExchange != nil && ack.DuplicateCount == 0 && ack.QuarantinedCount == 0 {

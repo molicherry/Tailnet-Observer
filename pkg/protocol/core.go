@@ -6,7 +6,8 @@ import (
 	"errors"
 )
 
-// CoreSnapshot contains cumulative MagicSock counters only. The daemon
+// CoreSnapshot contains cumulative MagicSock counters and optional, bounded
+// interval evidence from the same Full daemon. The daemon
 // chooses a new opaque source at startup. Generation identifies one endpoint
 // lifetime within the source. Zero and an absent peer are different evidence.
 // The server, never the sender, computes deltas for a continuous window.
@@ -22,6 +23,7 @@ type CorePeer struct {
 	Generation uint64                    `json:"generation"`
 	Selected   PathType                  `json:"selected"`
 	Paths      map[PathType]PathCounters `json:"paths"`
+	Passive    *PassiveInterval          `json:"passive,omitempty"`
 }
 
 type PathCounters struct {

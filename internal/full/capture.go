@@ -18,6 +18,7 @@ type Frame struct {
 	Revision, Self, Source string
 	Cursor, Dropped        uint64
 	Peers                  map[string]protocol.CorePeer
+	Quality                map[string]Reading `json:",omitempty"`
 	Events                 []Change
 	// Populated inside the Embedded adapter only. A daemon response
 	// cannot add a new telemetry field or arbitrary underlay records.
@@ -62,7 +63,12 @@ func (f Frame) valid(self string, embedded bool) bool {
 		return false
 	}
 	for id, p := range f.Peers {
-		if id == self || !ingest.ValidID(id) || !ingest.ValidCounter(p) {
+		if id == self || !ingest.ValidID(id) || !ingest.ValidCounter(p) || p.Passive != nil {
+			return false
+		}
+	}
+	for id, r := range f.Quality {
+		if embedded || f.Peers[id].Generation == 0 || !r.valid() {
 			return false
 		}
 	}
@@ -82,8 +88,10 @@ func (f Frame) valid(self string, embedded bool) bool {
 // Start with a baseline. A service restart must never adopt journal entries
 // from before the new authorization, session or target.
 type Cursor struct {
-	source        string
-	last, dropped uint64
+	IncludePassive bool
+	baseline       *passiveBaseline
+	source         string
+	last, dropped  uint64
 }
 
 // Attach receives a freshly captured private envelope. No path or activity
@@ -187,9 +195,11 @@ func (c *Cursor) AttachAt(b *protocol.TelemetryBatch, f Frame, captured time.Tim
 	} else if c.source != "" {
 		core.EventGap = true
 	}
+	next := c.observePassive(b, f)
 	if !ingest.ValidBatchForChannel(b, d.TransportMode) {
 		return ErrCore
 	}
+	c.baseline = next
 	c.source, c.last, c.dropped = f.Source, f.Cursor, f.Dropped
 	return nil
 }

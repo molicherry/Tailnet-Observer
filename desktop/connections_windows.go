@@ -1,18 +1,15 @@
 package main
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"crypto/rand"
-	"encoding/json"
-	"io"
-	"net/http"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/molicherry/Tailnet-Observer/internal/full"
+	"github.com/molicherry/Tailnet-Observer/internal/history"
 	"github.com/molicherry/Tailnet-Observer/internal/ingest"
 	"github.com/molicherry/Tailnet-Observer/internal/statuspath"
 	"github.com/molicherry/Tailnet-Observer/pkg/protocol"
@@ -63,20 +60,21 @@ func (v *ConnectionView) markMeasurement(s controlState, current *linkBaseline, 
 }
 
 type ConnectionRow struct {
-	Slot        string            `json:"slot"`
-	Measurement int               `json:"measurement,omitempty"` // 1 or 2 in this snapshot only
-	Name        string            `json:"name"`
-	Online      bool              `json:"online"`
-	Active      bool              `json:"active"`
-	Exit        bool              `json:"exit,omitempty"`
-	Path        protocol.PathType `json:"path"`
-	Handshake   *time.Time        `json:"handshake,omitempty"`
-	LastSend    *time.Time        `json:"lastSend,omitempty"`
-	Bytes       *LinkBytes        `json:"bytes,omitempty"`
-	Delta       *LinkBytes        `json:"delta,omitempty"`
-	Transfers   []TransportBytes  `json:"transfers,omitempty"`
-	Packets     *LinkPackets      `json:"packets,omitempty"`
-	Changes     []LinkChange      `json:"changes,omitempty"`
+	Slot        string                `json:"slot"`
+	Measurement int                   `json:"measurement,omitempty"` // 1 or 2 in this snapshot only
+	Name        string                `json:"name"`
+	Online      bool                  `json:"online"`
+	Active      bool                  `json:"active"`
+	Exit        bool                  `json:"exit,omitempty"`
+	Path        protocol.PathType     `json:"path"`
+	Handshake   *time.Time            `json:"handshake,omitempty"`
+	LastSend    *time.Time            `json:"lastSend,omitempty"`
+	Bytes       *LinkBytes            `json:"bytes,omitempty"`
+	Delta       *LinkBytes            `json:"delta,omitempty"`
+	Transfers   []TransportBytes      `json:"transfers,omitempty"`
+	Packets     *LinkPackets          `json:"packets,omitempty"`
+	Passive     *history.PassiveStats `json:"passive,omitempty"`
+	Changes     []LinkChange          `json:"changes,omitempty"`
 }
 
 type LinkChange struct {
@@ -163,11 +161,12 @@ type linkSample struct {
 	frame   full.Frame
 }
 type linkBaseline struct {
-	slots  map[string]string
-	owner  controlState
-	at     time.Time
-	source string
-	peers  map[string]protocol.CorePeer
+	quality map[string]full.Reading
+	slots   map[string]string
+	owner   controlState
+	at      time.Time
+	source  string
+	peers   map[string]protocol.CorePeer
 }
 
 func safeShortName(s string) bool {
@@ -233,27 +232,8 @@ func (lc localCore) completeLinks(ctx context.Context, s *controlState) bool {
 }
 
 func (lc localCore) linkFrame(ctx context.Context, node string) (full.Frame, bool) {
-	const url = "http://local-tailscaled.sock/localapi/v0/observer/full"
-	var f full.Frame
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return f, false
-	}
-	res, err := lc.DoLocalRequest(req)
-	if err != nil {
-		return f, false
-	}
-	body, err := io.ReadAll(io.LimitReader(res.Body, protocol.MaxUncompressedBatchBytes+1))
-	defer clear(body)
-	if res.Body.Close() != nil || err != nil || ctx.Err() != nil || res.StatusCode != http.StatusOK || len(body) > protocol.MaxUncompressedBatchBytes {
-		return f, false
-	}
-	dec := json.NewDecoder(bytes.NewReader(body))
-	dec.DisallowUnknownFields()
-	if dec.Decode(&f) != nil || dec.Decode(new(json.RawMessage)) != io.EOF || !f.ValidOn(node, "windows") {
-		return full.Frame{}, false
-	}
-	return f, true
+	frame, err := full.ReadLocalFrame(ctx, lc.DoLocalRequest, node, "windows")
+	return frame, err == nil
 }
 
 // Do not round large integers through JavaScript, infer rates from totals,
@@ -369,6 +349,7 @@ func linkView(s controlState, prev *linkBaseline) (*ConnectionView, *linkBaselin
 		v.Measured = true
 		changes = recentChanges(o.frame, o.at)
 		next.source, next.peers = o.frame.Source, o.frame.Peers
+		next.quality = o.frame.Quality
 		if prev != nil && sameOwner(s, prev.owner) && prev.source == next.source {
 			if elapsed := next.at.Sub(prev.at); elapsed >= time.Second && elapsed <= 75*time.Second {
 				v.Seconds = elapsed.Seconds()
@@ -382,6 +363,12 @@ func linkView(s controlState, prev *linkBaseline) (*ConnectionView, *linkBaselin
 			r.Bytes, r.Delta, r.Transfers = traffic(p, prior[peer.id])
 			if r.Delta != nil {
 				r.Packets = intervalPackets(p, prior[peer.id])
+				if v.Seconds < 60 {
+					// The desktop and uploader maintain independent cursors.
+					// No monitoring grant or network requests are needed here.
+					evidence := full.PassiveDelta(prev.quality[peer.id], next.quality[peer.id], 0)
+					r.Passive = history.LatestPassive(evidence, 0)
+				}
 			}
 			r.Changes = changes[peer.id]
 			if selected := peer.activePath(next.peers); selected != "" && selected != r.Path {

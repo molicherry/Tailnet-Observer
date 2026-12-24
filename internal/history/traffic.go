@@ -11,6 +11,7 @@ import (
 // CounterFrame is local storage data. No counter source, generation, raw
 // sequence, network address or session identifier leaves the query.
 type CounterFrame struct {
+	Passive             *protocol.PassiveInterval
 	Generation, Changes uint64
 	Paths               [4]protocol.PathCounters
 }
@@ -31,14 +32,15 @@ type PathTotal struct {
 	RxPackets uint64            `json:"rx_packets,string"`
 }
 type TrafficReport struct {
-	Paths         []PathTotal  `json:"paths"`
-	Intervals     int          `json:"intervals"`
-	CoveredMS     int64        `json:"covered_ms"`
-	Breaks        int          `json:"breaks"`
-	Resets        int          `json:"resets"`
-	Events        []CoreChange `json:"events"`
-	EventsLimited bool         `json:"events_limited"`
-	EventGaps     int          `json:"event_gaps"`
+	Passive       *PassiveStats `json:"passive,omitempty"`
+	Paths         []PathTotal   `json:"paths"`
+	Intervals     int           `json:"intervals"`
+	CoveredMS     int64         `json:"covered_ms"`
+	Breaks        int           `json:"breaks"`
+	Resets        int           `json:"resets"`
+	Events        []CoreChange  `json:"events"`
+	EventsLimited bool          `json:"events_limited"`
+	EventGaps     int           `json:"event_gaps"`
 }
 
 // CoreTraffic recomputes complete intervals in event-time order. A query is
@@ -59,6 +61,7 @@ func CoreTraffic(ctx context.Context, samples []Sample, events []CoreChange, sta
 		r.EventsLimited = true
 	}
 	var totals [4]PathTotal
+	var passive passiveSummary
 	for i, p := range protocol.CorePaths() {
 		totals[i].Path = p
 	}
@@ -104,12 +107,14 @@ func CoreTraffic(ctx context.Context, samples []Sample, events []CoreChange, sta
 			continue
 		}
 		totals = next
+		passive.add(b.Counters.Passive, a.OffsetNS)
 		high = b.At
 		r.Intervals++
 		r.CoveredMS += min(elapsed, b.At.Sub(a.At)).Milliseconds()
 	}
 	if r.Intervals > 0 {
 		r.Paths = totals[:]
+		r.Passive = passive.finish()
 	}
 	return r, nil
 }

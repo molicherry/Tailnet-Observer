@@ -21,6 +21,7 @@ func TestEmbeddedMigrationsUseLF(t *testing.T) {
 	for name, script := range map[string]string{
 		"server_v1.sql": serverV1, "server_v2.sql": serverV2,
 		"server_v3.sql": serverV3, "server_v4.sql": serverV4,
+		"server_v5.sql":     serverV5,
 		"collectors_v2.sql": collectorsV2, "collectors_v3.sql": collectorsV3,
 	} {
 		if strings.ContainsRune(script, '\r') {
@@ -403,7 +404,8 @@ func TestConcurrentRetry(t *testing.T) {
 
 func TestRefuseUnknownDatabase(t *testing.T) {
 	for name, sqlText := range map[string]string{
-		"newer":                 "PRAGMA application_id=0x544F5356; PRAGMA user_version=5",
+		"newer":                 "PRAGMA application_id=0x544F5356; PRAGMA user_version=6",
+		"missing passive":       serverV1 + serverV2 + serverV3 + serverV4 + "PRAGMA user_version=5",
 		"missing counters":      serverV1 + serverV2 + serverV3 + "PRAGMA user_version=4",
 		"missing event release": serverV1 + serverV2 + serverV3 + serverV4 + "DROP TRIGGER release_full_events",
 		"missing rollups":       serverV1 + serverV2 + "PRAGMA user_version=3",

@@ -1,4 +1,5 @@
 import { probeTrend, trendText, utcNanos } from '../../../ui/measurement.ts'
+import { validPassive, type PassiveQuality } from '../../../ui/passive.ts'
 import { transition, type Change } from '../../../ui/transition.ts'
 import type { Report } from './model'
 
@@ -15,6 +16,7 @@ interface Subtotal {
 export interface Row {
   slot: string
   measurement?: 1 | 2
+  passive?: PassiveQuality
   name: string
   active: boolean
   online: boolean
@@ -95,6 +97,7 @@ function validRow(row: Row, v: Connections, at: number) {
   if (row.changes !== undefined && (!v.measured || !Array.isArray(row.changes) || row.changes.length > 3 ||
       !row.changes.every(e => e && typeof e.at === 'string' && date(e.at, at) && path(e.from) && path(e.to)
         && e.from !== e.to && e.from !== 'unknown' && e.to !== 'unknown'))) return false
+  if (row.passive !== undefined && (!row.delta || !v.seconds || v.seconds >= 60 || !validPassive(row.passive))) return false
   if (row.delta === undefined) return row.transfers === undefined && row.packets === undefined
   if (row.packets !== undefined && !numbers(row.packets)) return false
   if (!v.seconds || !row.bytes || !numbers(row.delta) ||

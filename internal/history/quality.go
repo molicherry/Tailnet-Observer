@@ -13,6 +13,7 @@ import (
 // Quality is evidence for exactly one observed direction. Never add the reverse
 // direction's counters or use a receive/transmit difference to infer loss.
 type Quality struct {
+	Passive *PassiveStats    `json:"passive,omitempty"`
 	Traffic *IntervalTraffic `json:"traffic,omitempty"`
 	Probes  *ProbeStats      `json:"probes,omitempty"`
 }

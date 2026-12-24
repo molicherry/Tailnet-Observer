@@ -3,6 +3,16 @@
 [CI 验收与发布预检](CI.md)列出自动检查、覆盖率摘要、主干验收回执和两条版本流程。
 AT01–AT35 的矩阵校验只验证编号、完整性和优先级。真实环境、长测、签名与分发证据仍按本文件逐项核对。
 
+## Full 被动连接质量
+
+按 [ADR-0075](adr/0075-passive-link-quality.md) 核对 D04、T11、T37、T40、T77、AT06。所有离线用例只使用临时状态和合成样本。
+
+- 执行根模块测试，重点看 `internal/full` 的旧版协商，`internal/lite` 的当前和过期回执，`internal/storage` 的 v4 迁移与失败恢复，`internal/history` 的加权、缺失和抖动分段，以及 `internal/server` 在方案 A、C 下的补传去重。
+- Linux 断网容器的 [双端收发测试](../test/phase3a/testdata/transport_test.go) 在 `read` 和 `blocked` 模式中通过只读 LocalAPI 比较传输首尾，验证已结算的接收位置确实增加，缺口计数不回退。经过中继时允许没有首选路径心跳。
+- 按 [上游重放步骤](UPSTREAM.md) 构建两套 Full。原生测试包含 `TestObserverChannelDelivery`，使用内存隧道实际收发。漏交 1 个包，第 63 个后续包仍不能产生缺口，累计 100 个位置结算 1 个缺口。另验换代、大跳变、乱序恢复、首选心跳过滤和并发读写。检查最终守护进程依赖、补丁摘要及第三方声明。
+- 在 `desktop/frontend`、`web` 运行前端单元测试、构建和浏览器验收。检查未开采集也能看本机样本，清空后的区间不复用旧值，主动探测仍需确认，主动超时与入站估算分别展示。运行 `python3 -I -B test/phase3a/passive_client_test.py` 核对 Linux 展示逻辑，GTK 实机另测。
+- 实网验收时先备份升级接收端，再更新两端 Full 和采集器。在可控测试链路分别记录有流量、空闲、单方向缺口、乱序、直连切换和中继。核对设备、方向与采样边界相同后比较分子分母。不得将内存用例、主动探测结果或业务层重传当作实网入站估算验收。
+
 ## 同机采集、重新绑定和镜像交付
 
 按 [ADR-0072](adr/0072-local-collection-and-rebind.md) 验证 D04、D06、T11、T35、T40、T65、T68、T73、T75、T76 与 AT01、AT13、AT24。
