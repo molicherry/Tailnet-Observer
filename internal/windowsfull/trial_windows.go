@@ -127,6 +127,14 @@ func (l *TrialLock) Close() error {
 }
 
 func (l *TrialLock) pin(ctx context.Context, dir string, names []string) error {
+	return l.pinInventory(ctx, dir, names, false)
+}
+
+func (l *TrialLock) pinFull(ctx context.Context, dir string) error {
+	return l.pinInventory(ctx, dir, OwnershipFiles(), true)
+}
+
+func (l *TrialLock) pinInventory(ctx context.Context, dir string, names []string, readSecurity bool) error {
 	if originalLocation(ctx, dir, true) != "present" {
 		return errTrial
 	}
@@ -137,7 +145,13 @@ func (l *TrialLock) pin(ctx context.Context, dir string, names []string) error {
 	// Attribute-only handles do not reliably participate in Windows share
 	// checks. Request directory read access so a concurrent rename cannot
 	// move an otherwise empty vault out from under the lock.
-	h, err := windows.CreateFile(name, windows.FILE_LIST_DIRECTORY|windows.FILE_READ_ATTRIBUTES, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, nil, windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+	access := uint32(windows.FILE_LIST_DIRECTORY | windows.FILE_READ_ATTRIBUTES)
+	if readSecurity {
+		// ProtectedFull reads the owner and DACL from this exact handle.
+		// File handles already include READ_CONTROL via GENERIC_READ.
+		access |= windows.READ_CONTROL
+	}
+	h, err := windows.CreateFile(name, access, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, nil, windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
 	if err != nil {
 		return errTrial
 	}
@@ -209,7 +223,7 @@ func (l *TrialLock) verify(ctx context.Context, p TrialPaths, key ed25519.Public
 		return "", "", errTrial
 	}
 	if l.full == "" {
-		if err := l.pin(ctx, p.FullDir, OwnershipFiles()); err != nil {
+		if err := l.pinFull(ctx, p.FullDir); err != nil {
 			return "", "", errTrial
 		}
 		l.full = p.FullDir

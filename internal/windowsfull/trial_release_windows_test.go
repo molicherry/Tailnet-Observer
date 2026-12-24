@@ -47,6 +47,7 @@ func TestWindowsMigrationRelease(t *testing.T) {
 	if err != nil || len(full) != 64 {
 		t.Fatal("signed trial failed the runtime identity and driver checks", err)
 	}
+	checkFullSecurityHandles(t, &pins, paths.FullDir)
 	dir := filepath.Join(*releaseRoot, "Recovery")
 	programs := []string{"BUILD.txt", "Go-LICENSE.txt", "Sys-LICENSE.txt", "WinIO-LICENSE.txt", "observer-migrate.exe"}
 	if err := pins.pin(ctx, dir, append(programs, release.Manifest, release.Signature, release.Sums)); err != nil {
