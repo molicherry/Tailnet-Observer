@@ -33,47 +33,50 @@ type ConnectionView struct {
 	Unlisted        *LinkSubtotal   `json:"unlisted,omitempty"`
 }
 
-// The selection belongs to one active collector and must resolve to a
-// currently eligible label. Never display an ID or retain it across a stop.
-func (d *Desktop) measuring() (first, second string) {
-	if d.monitor == nil || d.last == nil {
-		return "", ""
+// Bind a preview only to its own peer in this inspection. Short names are
+// display labels, never join keys. An eligible peer outside the recent list
+// still has a named preview, but no other row inherits its results.
+func (v *ConnectionView) markMeasurement(s controlState, current *linkBaseline, id string, index int) string {
+	if id == "" || id == string(s.node) {
+		return ""
 	}
-	m := d.monitor
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	c := m.child
-	if c == nil || c != d.last.monitor || !c.probing || !d.last.canPassive || !sameOwner(c.owner, d.last.state) {
-		return "", ""
-	}
-	for _, p := range d.last.state.peers {
-		if p.id == "" || !safeShortName(p.label) {
-			continue
-		}
-		switch string(p.id) {
-		case c.focus:
-			first = p.label
-		case c.second:
-			second = p.label
+	var name string
+	for _, p := range s.peers {
+		if string(p.id) == id {
+			if name != "" || !safeShortName(p.label) {
+				return ""
+			}
+			name = p.label
 		}
 	}
-	return first, second
+	if name == "" || current == nil || !sameOwner(s, current.owner) || current.slots[id] == "" {
+		return name
+	}
+	for i := range v.Rows {
+		r := &v.Rows[i]
+		if r.Slot == current.slots[id] && r.Online && r.Name == name {
+			r.Measurement = index
+			break
+		}
+	}
+	return name
 }
 
 type ConnectionRow struct {
-	Slot      string            `json:"slot"`
-	Name      string            `json:"name"`
-	Online    bool              `json:"online"`
-	Active    bool              `json:"active"`
-	Exit      bool              `json:"exit,omitempty"`
-	Path      protocol.PathType `json:"path"`
-	Handshake *time.Time        `json:"handshake,omitempty"`
-	LastSend  *time.Time        `json:"lastSend,omitempty"`
-	Bytes     *LinkBytes        `json:"bytes,omitempty"`
-	Delta     *LinkBytes        `json:"delta,omitempty"`
-	Transfers []TransportBytes  `json:"transfers,omitempty"`
-	Packets   *LinkPackets      `json:"packets,omitempty"`
-	Changes   []LinkChange      `json:"changes,omitempty"`
+	Slot        string            `json:"slot"`
+	Measurement int               `json:"measurement,omitempty"` // 1 or 2 in this snapshot only
+	Name        string            `json:"name"`
+	Online      bool              `json:"online"`
+	Active      bool              `json:"active"`
+	Exit        bool              `json:"exit,omitempty"`
+	Path        protocol.PathType `json:"path"`
+	Handshake   *time.Time        `json:"handshake,omitempty"`
+	LastSend    *time.Time        `json:"lastSend,omitempty"`
+	Bytes       *LinkBytes        `json:"bytes,omitempty"`
+	Delta       *LinkBytes        `json:"delta,omitempty"`
+	Transfers   []TransportBytes  `json:"transfers,omitempty"`
+	Packets     *LinkPackets      `json:"packets,omitempty"`
+	Changes     []LinkChange      `json:"changes,omitempty"`
 }
 
 type LinkChange struct {

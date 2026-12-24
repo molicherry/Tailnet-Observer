@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import {
   Activity, ArrowDown, ArrowDownToLine, ArrowUp, Check, ChevronRight,
   CircleAlert, CircleHelp, Clock3, Cpu, FileCheck2, Fingerprint, FolderOpen, FolderPlus,
@@ -9,10 +9,12 @@ import {
 } from '@lucide/vue'
 import { controlView, monitorView, responseText, summarize, type LocalAction, type MonitorAction, type Report } from './model'
 import ConnectionPanel from './ConnectionPanel.vue'
+import QualitySummary from './QualitySummary.vue'
 import HelpPage from './HelpPage.vue'
 import DeviceDirectory from './DeviceDirectory.vue'
 import ProbeTrend from '../../../ui/ProbeTrend.vue'
-import { bytes, connectionView, echoView, intervalSummary, machineLabel } from './links'
+import { bytes, connectionView, intervalSummary, machineLabel, recentLinkEvents } from './links'
+import { previewsFor, recordLinks, type History } from './quality'
 import observerLogo from '../../../web/public/observer.svg?no-inline'
 
 const data = shallowRef<Report>()
@@ -36,14 +38,20 @@ function setupMonitor() {
   navigate('monitor')
   void control('monitor-configure')
 }
-const echo = computed(() => monitor.value?.canPassive ? echoView(data.value) : undefined)
-const secondEcho = computed(() => monitor.value?.paired ? echoView(data.value, true) : undefined)
 // Only verified control of a running managed service permits showing local links.
 const managed = computed(() => !!controls.value && view.value.connected)
 const links = computed(() => connectionView(data.value, managed.value))
-const previews = computed(() => {
-  const first = { name: links.value?.measuring || '第一台设备', data: echo.value }
-  return monitor.value?.paired ? [first, { name: links.value?.secondMeasuring || '第二台设备', data: secondEcho.value }] : [first]
+const previews = computed(() => previewsFor(data.value, links.value, monitor.value))
+const history = shallowRef<History>()
+watch(data, snapshot => {
+  history.value = recordLinks(history.value, links.value, snapshot?.at)
+}, { flush: 'sync' })
+const recentActivity = computed(() => {
+  if (!links.value || !history.value || !data.value) return
+  const items = links.value.rows.map(row => ({ row, label: row.name }))
+  const paths = new Set(recentLinkEvents(items, data.value.at).map(event => event.slot)).size
+  const presence = items.filter(({ row }) => history.value?.traces.get(row.slot)?.changes.length).length
+  return paths || presence ? { paths, presence } : undefined
 })
 // Keep navigation available even when the entire snapshot must be withheld.
 // Only render fixed explanations here. Never fall back to raw peer data.
@@ -79,6 +87,7 @@ const pages = [
 ] as const
 type Page = typeof pages[number]['key']
 const section = ref<Page>('overview')
+const initialChanges = ref<'events' | 'presence'>()
 const title = computed(() => pages.find(p => p.key === section.value)!.title)
 const heading = ref<HTMLHeadingElement>()
 const compact = window.matchMedia('(max-width: 890px)')
@@ -103,8 +112,9 @@ let current = true
 let generation = 0
 let offTray: (() => void) | undefined
 let requested = ''
-function navigate(page: Page) {
+function navigate(page: Page, changes?: 'events' | 'presence') {
   if (section.value !== page && !pending.value) message.value = ''
+  initialChanges.value = changes
   section.value = page
   void nextTick(() => {
     if (!current || document.hidden || section.value !== page) return
@@ -372,6 +382,16 @@ function exportReport() {
             </button>
           </div>
         </section>
+        <section v-if="links" class="overview-quality" aria-label="本机连接质量">
+          <QualitySummary :previews="previews" :monitor="monitor" :busy="busy"
+            @select="control('monitor-probe')" @details="navigate('monitor')">
+            <div v-if="recentActivity" class="recent-activity" role="group" aria-label="近期连接变化">
+              近 15 分钟
+              <button v-if="recentActivity.presence" @click="navigate('connections', 'presence')">上下线 {{ recentActivity.presence }} 台<ChevronRight/></button>
+              <button v-if="recentActivity.paths" @click="navigate('connections', 'events')">路径切换 {{ recentActivity.paths }} 台<ChevronRight/></button>
+            </div>
+          </QualitySummary>
+        </section>
         <div class="overview-grid" v-if="view.connected">
           <section class="traffic-summary">
             <div class="card-head">
@@ -409,7 +429,11 @@ function exportReport() {
         </div>
       </template>
       <section v-else-if="section === 'connections'" class="connections" aria-label="本机对端连接">
-        <ConnectionPanel v-if="links && data" :links="links" :at="data.at">
+        <ConnectionPanel v-if="links && data" :links="links" :at="data.at" :history="history" :previews="previews" :initial-changes="initialChanges">
+          <template #quality>
+            <QualitySummary inline :previews="previews" :monitor="monitor" :busy="busy"
+              @select="control('monitor-probe')" @details="navigate('monitor')"/>
+          </template>
           <button v-if="controls?.devices" class="device-directory" @click="navigate('devices')"
             title="打开网络设备，查看本机可见的设备、地址和密钥状态">查看全部设备<ChevronRight/></button>
         </ConnectionPanel>
@@ -484,7 +508,7 @@ function exportReport() {
             <p v-if="monitor.excluded">不能测量本机或监控接收端。仍在被动采集，请选择其他在线设备。</p>
             <p v-else-if="monitor.canProbe">被动采集中。选择一台在线设备可加测延迟和探测丢包率。</p>
             <p v-if="monitor.paired">轮换测量两台设备，共享每小时 12 次上限。已送达的记录可在服务端分别查看。</p>
-            <p v-else-if="monitor.probing">正在低频测量{{ links?.measuring ? ' ' + links.measuring : '所选设备' }}。{{ echo ? '服务端链路详情可查看已送达的记录。' : '等待本机 ICMP 结果。仅在满足授权、在线和频率限制时测量。' }}</p>
+            <p v-else-if="monitor.probing">正在低频测量{{ links?.measuring ? ' ' + links.measuring : '所选设备' }}。{{ previews[0]?.data ? '服务端链路详情可查看已送达的记录。' : '等待本机 ICMP 结果。仅在满足授权、在线和频率限制时测量。' }}</p>
           </div>
           <div class="inline-actions">
             <button v-if="monitor.canProbe" class="primary" :disabled="busy" @click="control('monitor-probe')">选择测量对端</button>

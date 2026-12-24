@@ -126,6 +126,10 @@ section,.tool {
 .metrics strong,.presence strong { font-size:26px; font-weight:620; display:block; margin-top:3px }
 .warn strong { color:var(--amber) }
 .overview-grid,.panels { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:18px }
+.recent-activity { display:flex; align-items:center; flex-wrap:wrap; gap:3px 7px; font-size:12px; color:var(--muted) }
+.recent-activity button { border:0; padding:3px 5px; min-height:28px; gap:2px; font-size:12px; color:var(--teal); background:#edf7f5 }
+.recent-activity button:hover:not(:disabled) { background:#def1ea }
+.recent-activity button svg { width:13px; height:13px }
 .transfer-pair { display:grid; grid-template-columns:1fr 1fr; margin:20px 0 13px }
 .transfer-pair > div + div { padding-left:clamp(11px,2.4cqi,26px) }
 .transfer-pair > div:first-child { padding-right:7px }
@@ -309,7 +313,19 @@ details p { margin-bottom:10px; max-width:86ch }
   .echo-metrics { grid-template-columns:1fr; gap:6px }
   .preference .inline-actions { flex-shrink:1; justify-content:flex-start }
 }
+@media(max-height:800px) {
+  .page[data-page="overview"] { padding-block:16px; gap:12px }
+  .overview-quality,.overview-grid section { padding-block:15px }
+  .connection { padding-block:16px }
+  .metrics { padding-block:14px }
+  .transfer-pair { margin-block:12px 7px }
+  .bar { margin-block:15px 12px }
+  .shortcuts button { padding-block:10px }
+}
 @media(max-height:670px) {
+  .overview-quality,.overview-grid section { padding-block:11px }
+  .metrics,.connection { padding-block:10px }
+  .shortcuts button { padding-block:6px }
   .brand { min-height:64px }
   .preference { padding-block:12px }
   .preferences .card-head { margin-bottom:8px }

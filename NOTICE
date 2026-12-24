@@ -1,0 +1,20 @@
+Tailnet Observer
+Copyright (c) 2026 molicherry and Tailnet Observer contributors
+https://github.com/molicherry/Tailnet-Observer
+
+The project's original code and documentation, including the SDK, are
+licensed under the MIT License. See LICENSE for the full text.
+
+Tailnet Observer is an independent project. Third-party material retains
+its own copyright and license terms, including code in upstream patches.
+
+The following paths refer to the source repository.
+
+Tailscale and its MetaCubeX fork
+Copyright (c) 2020 Tailscale Inc & contributors.
+See upstream/licenses/Tailscale-LICENSE and upstream/licenses/Tailscale-PATENTS.
+
+Mihomo, the FlClash core and its Clash.Meta submodule
+See upstream/licenses/GPL-3.0.txt.
+
+See docs/UPSTREAM.md for the pinned sources and distribution notes.

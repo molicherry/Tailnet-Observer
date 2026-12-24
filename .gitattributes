@@ -37,6 +37,10 @@ deploy/full/** text eol=lf
 deploy/systemd/** text eol=lf
 deploy/docker/** text eol=lf
 .github/release-template.md text eol=lf
+# Preserve the exact notice texts in source checkouts and distribution files.
+/LICENSE text eol=lf
+/NOTICE text eol=lf
+upstream/licenses/* text eol=lf
 scripts/sign-windows-migration.sh text eol=lf
 scripts/sign-windows-setup.sh text eol=lf
 test/phase3a/*.sh text eol=lf

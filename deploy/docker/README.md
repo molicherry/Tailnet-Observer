@@ -1,54 +1,65 @@
-# Docker 多架构构建与私网部署
+[English](README.en.md) | [简体中文](README.md) · [项目首页](../../docs/zh-CN/README.md)
 
-依据 [PRD v1.4](../../PRD.md) 第 11.3 节、D02、D04、D06、D10、T27、T40、T55–T57、A05 及 [ADR-0063](../../docs/adr/0063-container-platforms.md)。
-同机部署依据 [ADR-0072](../../docs/adr/0072-local-collection-and-rebind.md)。先核对目标提交的 [GHCR 工作流](../../.github/workflows/ghcr.yml)是否已成功交付。合入代码或推送分支不会发布镜像，示例地址不可拉取。原有 [Linux Full 开发 ZIP](../full/README.md) 只含 amd64 程序，在解压目录按原说明使用。
+# 用 Docker Compose 部署 Tailnet Observer
 
-## 先选用途
+默认方案启动 **Full 核心和 Server** 两个容器。Full 登录一次 Tailscale，Server 复用它的节点和私网地址。面板内置在 Server 中，无需反向代理、域名或公网端口。
 
-| 要做什么 | 镜像名与 Compose 文件 | 权限和数据 |
-|---|---|---|
-| 默认在一个节点上使用 Full 与接收端 | `observer-full-core` 和 `observer-server` · [合装](compose.yml) | 一个 Full VPN 身份。Server 仅在组合内共享网络与 PID 命名空间，UID 10002，只读挂载本地接口，独占自己的状态卷 |
-| 部署带面板的独立接收端 | `observer-server` · [server](compose.server.yml) | UID 10002，以独立 tsnet 身份入网。私有卷挂在 `/var/lib/observer-server` |
-| 保留已有的 Linux 容器版 Tailscale | `observer-agent-lite` · [lite](compose.lite.yml) | UID 10003，复用指定容器的网络和 LocalAPI 目录。独立卷挂在 `/var/lib/observer-lite` |
-| 新建隔离 Full 节点 | `observer-full-core` 和 `observer-agent-full` · [full](compose.full.yml) | 只有核心使用 TUN、NET_ADMIN、NET_RAW 和 VPN 状态卷。采集器 UID 10001，独立保存 `/var/lib/observer-writer/profile` |
+> **开发预览** · 首次配对还需要同一 Tailnet 上一台可信的 **Windows x64** 设备作为面板读取端。暂时没有发布镜像时直接[本地构建](#本地构建)。推送代码不会自动发布镜像。
 
-每个镜像使用同一项目标签，包含 `linux/amd64` 和 `linux/arm64`。[Docker 根据主机架构选择平台](https://docs.docker.com/build/building/multi-platform/)。Full 的两个镜像分别承担 VPN 和采集，必须同版配对。Lite 与 Full 采集器共用私网运行程序，默认命令、账户和卷独立。
-DERP Manager 尚未实现，不提供占位镜像。正式首版仍需通过包含它的[完整矩阵检查](../../docs/RELEASING.md#docker-怎么计数)。
+[准备镜像](#准备镜像) · [默认合装](#默认合装) · [首次配对](#配对-windows-读取端) · [打开面板](#打开面板) · [排查问题](#排查问题) · [更新与回退](#更新与回退)
 
-## GitHub Container Registry 开发镜像
+## 选一种部署方式
 
-在受保护的 `main` 上，先等待该提交最近一次主干推送 CI 完整成功。仓库维护者可在 Actions 手动运行 **GHCR development images**。发布环境名为 `ghcr-development`，建议限制到受保护的 `main` 并设置独立审批。按 [GitHub 的 GHCR 权限说明](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry)确认工作流对各包有写权限、部署账号有读取权限。凭据只交给平台或本机凭据存储，勿放在 Compose 文件和环境文件中。
+| 目标 | Compose 配置 | 会发生什么 |
+| --- | --- | --- |
+| [在一台机器上运行 VPN 和面板](#默认合装) | [compose.yml](compose.yml) | `core` 和 `server` 共用一个容器内的节点，支持在面板开启本机采集 |
+| [只要独立接收端](#独立-server) | [compose.server.yml](compose.server.yml) | `server` 以独立身份入网，无需 TUN 或宿主 VPN |
+| [为已有接收端增加 Full 节点](#增加-full-采集器) | [compose.full.yml](compose.full.yml) | 新建 VPN 节点，用 `collector` 向另一台 Server 上报 |
+| [采集已有容器的状态](#增加-lite-采集器) | [compose.lite.yml](compose.lite.yml) | `lite` 复用指定 Tailscale 容器的网络和 LocalAPI 目录卷 |
 
-- 交付位置统一为 `ghcr.io/molicherry/tailnet-observer/<镜像名>:sha-<40位提交号>`。共四个索引，每个都包含 Linux amd64 和 arm64。没有 `latest`、版本标签或 Docker Hub 副本。
-- 构建作业核对最新主干和 CI 回执，生成并回读 OCI 目录及程序 SBOM。独立发布作业再次核对回执、布局与摘要，通过 [Skopeo](https://github.com/containers/skopeo/blob/main/docs/skopeo-copy.1.md) 保留多平台摘要并逐个回读。已存在且摘要一致时跳过，不一致或无法确定时中止。四次推送并非原子操作。中断后优先重跑使用原构建产物的失败作业，勿用新摘要覆盖同名标签。
-- 成功结果 `ghcr-<提交号>-<运行尝试号>` 内的 `IMAGES.json` 与 `images.env` 提供四个已回读的父索引摘要。后者只含镜像引用。核对工作流、提交与摘要后下载到独立验证目录。仅供开发验证，正式版另需签名、合规及实机证据。
+容器内的 VPN 仅服务该组合。已有 [Linux Full 开发 ZIP](../full/README.md) 的用户按包内说明操作，该包仅含 amd64 程序。如果要让 Linux 宿主机上其他程序也能使用 VPN，或复用宿主机原有的节点，请选[原生安装](../../docs/SYSTEMD.md)。不要挂载宿主机的 VPN 状态、Docker 管理套接字或使用宿主网络。`compose.example.yml` 仅用于架构说明。
 
-## 在一个容器网络内使用 Full 和 Server
+## 开始前
 
-使用支持 TUN 的 Linux Docker 主机和支持 `pid: service:core` 的 [Compose v2](https://docs.docker.com/reference/compose-file/services/)。仅用于新的独立项目。先核对项目名、同名卷和路由。以下在仓库根目录的私密终端执行，`images.env` 来自上述同一次验收，避免已有环境变量覆盖文件中的引用。先检查 `config --images` 只出现预期的两个固定摘要。
+- 在 Linux amd64 或 arm64 上使用 Docker Engine 和 Compose v2。合装要求 `/dev/net/tun`、`NET_ADMIN`、`NET_RAW` 以及支持 `pid: service:core` 的 Compose。只有核心容器获得这些设备与能力。
+- 准备 Git 和一份包含所选 Compose 文件的可信源码。以下 Shell 命令从仓库根目录、同一个私密终端分段执行。先检查目标 Docker 环境，使用空闲的项目名和新卷。遇到错误先停下。
+- Windows 读取端需已登录官方 Tailscale。按网络访问策略允许该节点和计划上报的设备连接接收端的 Tailnet IPv4 TCP `8080`。无需发布宿主机端口。这里使用默认私网 HTTP，若需[自有证书 HTTPS](../../docs/PRIVATE-RUNTIME.md)，须在首次配对前另行准备。
+- 登录链接、配对行和令牌只在可信交互终端内处理，不写进日志、工单、环境文件或 CI。不要提供 `TS_AUTHKEY` 等隐式登录变量。
 
-```sh
-observer_compose() { docker compose -p observer-combined --env-file ./images.env -f deploy/docker/compose.yml "$@"; }
-observer_compose config --images
-observer_compose up -d core
-observer_compose exec core tailscale up
-```
-
-通过官方页面登录一次。确认这个容器里的 VPN 节点在线，再在相同终端执行下一步。配合另一台可信 Windows Lite 完成[首次绑定](../../docs/PRIVATE-RUNTIME.md#双终端首次绑定)。已配对的安装直接启动服务，无需重复初始化。
+若还没有源码，把 `COMMIT_SHA` 换成已核验、包含这些 Compose 文件的 40 位提交号。已有对应源码可跳过这段。
 
 ```sh
-observer_compose run --rm server server-init /var/lib/observer-server --mode host
-observer_compose up -d server
-observer_compose ps
+git clone --no-checkout https://github.com/molicherry/Tailnet-Observer.git
+cd Tailnet-Observer
+git switch --detach COMMIT_SHA
 ```
 
-在读取端核对私网面板的「设置 → 接收端身份」。需要采集这个节点时，在「接收端本机采集」选择 Full 并确认，检查最近样本和下一批的流量。不要再启动一个向自身上报的 `observer-agent-full`。这里的 `host` 指组合内的核心，VPN 只服务该网络命名空间。要让物理主机本身也使用 VPN，请用[原生安装](../../docs/SYSTEMD.md)。
+在仓库根目录核对当前版本和 Docker 目标环境。
 
-只有核心容器获得 TUN、NET_ADMIN、NET_RAW 和 VPN 状态卷。核心使用 init，让 Server 能核验 Unix 对端的非 1 进程号。Server 不读取 VPN 状态，不能请求安装宿主服务。更新前暂停写入，备份独立的 `vpn-state` 和 `server-state` 并保存原摘要。重建核心后同步重建 Server，核对配对、历史及首报。回退时使用相互匹配的程序与状态备份。切勿执行带 `-v` 的销毁命令或将相同身份同时挂给两个核心。
+```sh
+docker compose version
+docker context show
+git rev-parse HEAD
+```
 
-## 构建前检查
+## 准备镜像
 
-从仓库根目录执行。使用 `integrations/tsnetserver/go.mod` 对应的 Go 工具链和 Node.js 24。先构建面板，再准备仅含两套静态程序、校验文件和许可证的目录。目录参数是 `build/` 下未占用的名称。不要把源码根目录、用户目录、已登录身份或真实配置交给构建器。
+选择下列一种来源。两条路径最后都会设置 `images` 变量。开发镜像仅用于隔离验证。生产使用前应从独立可信渠道核对发布公钥，验证清单签名、`IMAGES.json` 摘要和对应平台的实机验收结果。切换终端后，按原路径恢复该变量和下文的 Compose 函数。
+
+### 使用 GHCR 镜像
+
+1. 找到与所选提交匹配、已成功运行的 [GHCR development images 工作流](../../.github/workflows/ghcr.yml)。下载 `ghcr-<40 位提交号>-<运行尝试号>`，将 `images.env` 和 `IMAGES.json` 放在仓库的 `build/ghcr/` 内。核实运行来源和提交，确认使用同一提交的 Compose 文件。
+2. 对照 `IMAGES.json` 逐项核对 `images.env` 的四个 `ghcr.io/molicherry/tailnet-observer/...@sha256:...` 引用。使用多平台父索引摘要。私有包需要读取权限，凭据交给 Docker 凭据存储。没有 `latest` 标签。
+3. 在本机执行下面两行，然后跳到[准备 Windows 读取端](#准备-windows-读取端)。没有经过核验的产物时，使用下面的源码方案。
+
+```sh
+images=./build/ghcr/images.env
+test -r "$images"
+```
+
+### 本地构建
+
+准备 Git、Go **1.27.4**、Node.js **24**、npm 和 Docker Buildx。首次构建需要访问 npm、Go 模块源、基础镜像和 Debian 软件源。选用干净的工作区，确保 `build/image-input` 和 `build/local-images.env` 尚不存在。
 
 ```sh
 npm --prefix web ci --ignore-scripts --no-audit
@@ -56,45 +67,288 @@ npm --prefix web run build
 go run -mod=readonly ./scripts/build-linux-full -docker-dir image-input
 ```
 
-脚本重放固定版本的上游补丁，验证 ELF 平台、静态链接、程序入口、工具链和构建选项。每个架构的 `SHA256SUMS` 覆盖 `tailscale`、`tailscaled`、`observer-agent-full`、`observer-server`。程序编译成功不能替代镜像或实机验证。
+上一步重放固定的上游补丁，检查 Linux 两个架构的静态程序，生成仅含白名单程序、摘要和许可文件的构建目录。下面只为本机架构[构建并加载](https://docs.docker.com/reference/cli/docker/buildx/build/)四个本地镜像，不向仓库推送。不要把源码根目录作为 Docker 构建上下文。
 
-## GitHub CI 中的实际镜像验收
+```sh
+(
+  set -euC
+  case "$(uname -m)" in
+    x86_64) platform=linux/amd64 ;;
+    aarch64|arm64) platform=linux/arm64 ;;
+    *) exit 1 ;;
+  esac
+  revision=$(git rev-parse --short=12 HEAD)
+  tag="local-$revision"
+  observer_build_image() {
+    docker buildx build --load --platform "$platform" \
+      --file deploy/docker/Dockerfile --target "$1" \
+      --tag "tailnet-observer/$2:$tag" build/image-input
+  }
+  observer_build_image server observer-server
+  observer_build_image core observer-full-core
+  observer_build_image collector observer-agent-full
+  observer_build_image lite observer-agent-lite
+  cat > ./build/local-images.env <<EOF
+OBSERVER_SERVER_IMAGE=tailnet-observer/observer-server:$tag
+OBSERVER_FULL_CORE_IMAGE=tailnet-observer/observer-full-core:$tag
+OBSERVER_FULL_IMAGE=tailnet-observer/observer-agent-full:$tag
+OBSERVER_LITE_IMAGE=tailnet-observer/observer-agent-lite:$tag
+EOF
+)
+images=./build/local-images.env
+```
 
-[Linux 任务](../../.github/workflows/ci.yml)使用支持两种架构的独立 Buildx 构建器、GNU tar 和 Compose v2。基础系统按多架构索引摘要固定，安装系统软件包仍需访问受信任的上游源。只允许在已获授权的隔离构建环境执行这一步。下列命令展示 CI 如何在运行器内导出和回读 [OCI 目录](https://docs.docker.com/build/exporters/oci-docker/)。
+### 准备 Windows 读取端
+
+已有同一构建的可信 `observer-lite.exe` 可直接使用。否则在同一份源码的 Linux 终端交叉编译。需要 Go 1.27.4、GNU `sha256sum` 和未占用的输出路径。
+
+```sh
+(
+  set -eu
+  mkdir -p build
+  test ! -e build/observer-lite.exe
+  cd integrations/tsnetserver
+  CGO_ENABLED=0 GOOS=windows GOARCH=amd64 GOAMD64=v1 \
+    go build -mod=readonly -trimpath -buildvcs=false -tags=ts_omit_logtail \
+    -ldflags='-s -w' -o ../../build/observer-lite.exe .
+  sha256sum ../../build/observer-lite.exe
+)
+```
+
+通过可信通道把程序传到 Windows 本地专用目录。在该目录用日常 Windows 账号打开 PowerShell，比对两端摘要，保留窗口用于配对。请勿复制已有配对目录。
+
+```powershell
+Get-FileHash -Algorithm SHA256 .\observer-lite.exe
+```
+
+## 选择并检查配置
+
+在 Linux 终端定义以下函数，随后仅执行一种部署方式。它使用当前选择的 `images`、`project` 和 `stack`。按 [Compose 变量优先级](https://docs.docker.com/compose/how-tos/environment-variables/variable-interpolation/)，已导出的同名变量会覆盖镜像文件。函数仅在子 Shell 中清除这四个变量，不改变当前终端的设置。
+
+```sh
+observer_compose() (
+  set -eu
+  unset OBSERVER_SERVER_IMAGE OBSERVER_FULL_CORE_IMAGE OBSERVER_FULL_IMAGE OBSERVER_LITE_IMAGE
+  docker compose --env-file "$images" -p "$project" -f "$stack" "$@"
+)
+```
+
+### 默认合装
+
+```sh
+test -c /dev/net/tun
+project=observer-combined
+stack=deploy/docker/compose.yml
+observer_compose config --images
+```
+
+确认 TUN 存在，输出中只有预期的 `observer-full-core` 和 `observer-server`。GHCR 部署需先拉取，本地构建跳过此命令。
+
+```sh
+observer_compose pull
+```
+
+启动核心，根据终端提示在 Tailscale 官方页面登录，与读取端选择同一 Tailnet。确认最后一行返回该容器节点的私网 IPv4。
+
+```sh
+observer_compose up -d --pull never core
+observer_compose exec core tailscale up
+observer_compose exec core tailscale ip -4
+```
+
+首次部署时运行下条命令，看到等待 Windows 配对请求的提示后，跳到[配对 Windows 读取端](#配对-windows-读取端)。这里的 `host` 指组合内的 Full 核心。已配对的实例直接[启动服务](#启动服务)，无需重新初始化。
+
+```sh
+observer_compose run --rm --pull never server \
+  server-init /var/lib/observer-server --mode host
+```
+
+### 独立 Server
+
+仅当选择独立节点时使用。此配置只需要 `observer-server`，无需启动 `core`。
+
+```sh
+project=observer-server
+stack=deploy/docker/compose.server.yml
+observer_compose config --images
+```
+
+确认镜像引用，使用 GHCR 时执行 `observer_compose pull`。首次部署时运行下条命令，再按下一节配对。已配对时直接[启动服务](#启动服务)。
+
+```sh
+observer_compose run --rm --pull never server \
+  server-init /var/lib/observer-server --mode standalone
+```
+
+## 配对 Windows 读取端
+
+在 Linux 端保持 `server-init` 前台运行。使用交互终端，勿加 `-T` 或重定向输入输出。在 Windows PowerShell 里执行以下命令。目录由程序创建，已有配对请先查看[重新绑定指南](../../docs/SERVER-MODES.md#4-保持原客户端目录并更换接收端)。
+
+```powershell
+$dir = Join-Path $env:LOCALAPPDATA 'TailnetObserverLite'
+.\observer-lite.exe lite-init $dir
+```
+
+| 顺序 | 操作 |
+| --- | --- |
+| 1 | Windows → Linux，传递 `TOP1W.` 整行 |
+| 2 | 仅独立模式需要在此时批准新的 `observer-server` 节点。合装沿用刚才的登录 |
+| 3 | Linux → Windows，传递 `TOP1L.` 整行，保留空格后的校验值 |
+| 4 | Windows → Linux，传递 `TOP1OK.` 整行，等两边都显示成功后再继续 |
+
+首次配对限时 20 分钟，其中入网授权最多等待 10 分钟。若中断，先核对[已有状态](../../docs/PRIVATE-RUNTIME.md#双终端首次绑定)，不要反复初始化或删卷。
+
+## 启动服务
+
+在刚才的 Linux 终端执行。合装应看到 `selected=host`，独立应看到 `selected=standalone`。确认 `pending=none`、`failed=none`。
+
+```sh
+observer_compose up -d --pull never server
+observer_compose ps
+observer_compose exec server observer-server server-mode /var/lib/observer-server status
+```
+
+在 Windows 配对窗口中执行，保持前台采集运行。重新打开终端时须先按配对时的路径恢复 `$dir`。
+
+```powershell
+.\observer-lite.exe lite-check $dir
+if ($LASTEXITCODE -eq 0) { .\observer-lite.exe lite-run $dir }
+```
+
+## 打开面板
+
+看到 `Lite snapshot acknowledged` 后，在同一用户、同一程序目录另开一个 PowerShell 窗口。核对浏览器直连私网地址，避免代理改变请求来源。
+
+```powershell
+$dir = Join-Path $env:LOCALAPPDATA 'TailnetObserverLite'
+.\observer-lite.exe lite-status $dir
+$url = .\observer-lite.exe lite-web $dir
+if ($LASTEXITCODE -eq 0 -and $url) { Start-Process -FilePath $url }
+```
+
+首次建号时，查看自己打开的浏览器页面。把下面的 `BROWSER_FINGERPRINT` 替换为页面显示的 **32 位十六进制指纹**，在 Linux 终端运行。容器默认已经使用服务账号，无需 `sudo`、`runuser` 或切换到 root。
+
+```sh
+observer_compose exec server observer-server \
+  web-approve /var/lib/observer-server BROWSER_FINGERPRINT
+```
+
+1. 回到原浏览器创建管理员账号。浏览器申请和管理授权均有时限，重启 Server 后原会话会失效。
+2. 在「网络概览」看采集状态。等一个上报周期后再次执行 `.\observer-lite.exe lite-status $dir`，核对采样与接收时间均已推进。默认周期 30 秒。
+3. **合装**可在「设置 → 接收端本机采集」中选择 Full 并用管理员密码确认，等两个连续样本后再看流量。不要再启动向自身上报的采集容器。独立 Server 在「采集器」中接入其他节点。
+
+## 向已有接收端增加设备
+
+下面两种方式部署在**另一个节点**上。使用新的终端和独立项目，准备同版本镜像，重新设置 `images` 并定义[上面的函数](#选择并检查配置)。从接收端「采集器 → 添加采集器」核对地址、接收端节点 ID 和 Tailnet ID，替换相应占位符。每台采集器只获得上报权限。
+
+### 增加 Full 采集器
+
+```sh
+project=observer-full
+stack=deploy/docker/compose.full.yml
+observer_compose --profile monitor config --images
+```
+
+核对 `observer-full-core` 与 `observer-agent-full`。GHCR 部署先执行 `observer_compose --profile monitor pull`。启动核心并登录相同的 Tailnet。
+
+```sh
+observer_compose up -d --pull never core
+observer_compose exec core tailscale up
+observer_compose exec core tailscale ip -4
+```
+
+把 `COLLECTOR_NODE_ID` 替换为**新 Full 节点**的稳定 ID。若已有采集器能看到该设备，可在「节点列表」中核对。先检查本机身份、网卡和核心。
+
+```sh
+observer_compose --profile monitor run --rm --pull never collector \
+  full-inspect COLLECTOR_NODE_ID TAILNET_ID
+```
+
+检查通过后向**接收端**提交申请，`SERVER_NODE_ID` 填写接收端的节点 ID。
+
+```sh
+observer_compose --profile monitor run --rm --pull never collector \
+  full-join /var/lib/observer-writer/profile SERVER_IP SERVER_NODE_ID TAILNET_ID
+```
+
+在面板核对申请 ID、节点与模式，10 分钟内批准。随后启动采集器，确认首报。仅停采可执行 `observer_compose --profile monitor stop collector`，核心继续运行。
+
+```sh
+observer_compose --profile monitor up -d --pull never collector
+observer_compose --profile monitor ps
+```
+
+### 增加 Lite 采集器
+
+目标容器需运行内核模式 Tailscale 并拥有 `tailscale0`。下方两个变量分别填写现有容器名和它挂载在 `/run/tailscale` 的**命名卷**。确认 UID 10003 可以执行所需的只读 LocalAPI 请求。只读挂载本身不能限制套接字可调用的方法。
+
+```sh
+project=observer-lite
+stack=deploy/docker/compose.lite.yml
+export TAILSCALE_CONTAINER=EXISTING_CONTAINER
+export TAILSCALE_API_VOLUME=EXISTING_SOCKET_VOLUME
+observer_compose config --images
+```
+
+核对 `observer-agent-lite`。GHCR 部署先执行 `observer_compose pull`，然后提交申请。
+
+```sh
+observer_compose run --rm --pull never lite \
+  lite-join /var/lib/observer-lite SERVER_IP SERVER_NODE_ID TAILNET_ID
+```
+
+核对并批准申请后启动 Lite，确认上报时间推进。
+
+```sh
+observer_compose up -d --pull never lite
+observer_compose ps
+```
+
+## 排查问题
+
+| 现象 | 先检查 |
+| --- | --- |
+| 镜像拉不到或提示变量缺失 | 检查工作流是否成功、包读取权限、`images` 的路径和 `config --images` 输出。无交付时走本地构建 |
+| `core` 启动失败或无私网地址 | 检查 Linux TUN、核心容器权限、登录和设备批准。不能提供 TUN 时可选独立 Server |
+| 初始化提示需要可信终端 | 使用支持 TTY 的私密终端运行 `docker compose run --rm`，不通过管道或后台任务配对 |
+| 宿主身份校验失败 | 确认 `core` 在线，使用同版 Compose，共享其网络、PID 和 LocalAPI 目录，保留 `init: true`。不要改成特权模式 |
+| `peer rejected` 或浏览器打不开 | 用原配对的 Windows 节点运行 `lite-web`，核对网络策略和浏览器代理。不要访问 `localhost:8080`、主机公网 IP 或映射端口 |
+| 浏览器授权失败 | 确认项目和模式正确、Server 已启动，使用当前页面指纹和容器默认账号。已建号时直接登录 |
+| 看见设备却没有收发计数 | Lite 不提供流量计数。检查 Full 是否已授权并收到连续样本，以及「按用途查看流量」的混合链路筛选 |
+
+## 更新与回退
+
+| 卷 | 保存的内容 | 所属账号 |
+| --- | --- | --- |
+| `server-state` | 接收端身份、配对信息、授权、账户和历史 | UID 10002 |
+| `vpn-state` | 容器内 Full 的 VPN 身份 | root，仅 `core` |
+| `writer-state` / `lite-state` | 向其他接收端上报的配置和队列 | 分别为 UID 10001 / 10003 |
+| `local-api` | 套接字目录，Lite 组合使用外部卷 | 由对应核心管理 |
+
+各私有状态目录归对应服务账号所有，权限保持为 `0700`。套接字目录单独管理。
+
+1. 保留原提交、镜像引用、Compose 文件和项目名。暂停写入并停止对应服务，为持久卷做一致备份，保留属主和权限。`observer_compose stop` 也会停止合装节点的 VPN。独立 Full 采集器项目用 `observer_compose --profile monitor stop`。需预留独立管理通道。切勿用 `down -v` 清理数据。
+2. 用新配置核对摘要和目标项目。合装时核心与 Server 必须同版。重建核心后同步重建共享其命名空间的服务。已配对的实例不要再次运行 `server-init`。
+3. 复查接收端身份、面板登录、原历史和两批连续样本。失败时先停新实例，恢复成套的旧程序及匹配的状态备份。不要同时启动同一身份的两个副本。
+4. 若要**更换接收端身份**，另按[切换与重新绑定](../../docs/SERVER-MODES.md)操作。历史、账号和队列按身份隔离，切回原身份后可查原历史。
+
+## GitHub Container Registry 开发镜像
+
+以下供维护者使用。依据 [PRD](../../PRD.md) 第 11.3 节、D02、D04、D06、D10、T27、T40、T55–T57、A05 及 [ADR-0063](../../docs/adr/0063-container-platforms.md)、[ADR-0072](../../docs/adr/0072-local-collection-and-rebind.md)。
+
+- 受保护的 `main` 当前提交最近一次主干推送 CI 全部通过后，维护者可手动运行 **GHCR development images**。建议为 `ghcr-development` 环境设置主干限制及独立审批。核对 [GHCR 访问权限](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry)，仅发布作业需要包写权限。
+- 交付位置为 `ghcr.io/molicherry/tailnet-observer/<镜像名>:sha-<40位提交号>`。`observer-server`、`observer-full-core`、`observer-agent-full`、`observer-agent-lite` 各提供 Linux amd64 和 arm64 双架构索引。Lite 与 Full 采集镜像共用程序，运行账号、默认参数和状态卷独立。没有 Docker Hub 副本。
+- 四个镜像共用的构建阶段将[项目许可证](../../LICENSE)、[版权声明](../../NOTICE)及随附的第三方许可复制到 `/usr/share/doc/tailnet-observer/licenses/`。CI 在构建前核对 `LICENSE` 和 `NOTICE` 与目标提交的文件逐字节一致。
+- 构建和发布作业分别复核主干 CI 回执与 OCI 目录，再通过 [Skopeo](https://github.com/containers/skopeo/blob/main/docs/skopeo-copy.1.md) 保留多架构摘要并逐一回读。相同标签只允许相同摘要。四次推送并非原子操作，部分成功时优先使用原产物重试失败作业，勿覆盖原标签。
+- Git 标签不触发开发镜像发布。正式候选需核实签名、许可证、对应源码、物料清单和实机测试。DERP Manager 尚未实现，不提供占位镜像。详见[完整发布矩阵](../../docs/RELEASING.md#docker-怎么计数)。
+
+### GitHub CI 中的实际镜像验收
+
+[Linux 任务](../../.github/workflows/ci.yml)使用双架构 Buildx 构建器、GNU tar 和 Compose v2，在隔离运行器上使用[本地构建](#本地构建)第一步生成的目录。下面的示例命名空间无法拉取，仅演示如何导出并回读 [OCI 目录](https://docs.docker.com/build/exporters/oci-docker/)。
 
 ```sh
 node scripts/ci/docker.mjs build image-input image-output registry.example.invalid/observer v0.0.0-beta.1
 node scripts/ci/docker.mjs verify image-input image-output registry.example.invalid/observer v0.0.0-beta.1
 ```
 
-- `build` 检查白名单和输入摘要，针对四个角色分别生成双架构镜像。输出到新的 `build/image-output/`。不会登录、推送或加载到本地 Docker 镜像库。
-- `verify` 不重建镜像。核对标签、Buildx 返回的索引摘要、平台清单和配置、层摘要、运行身份、入口参数，以及应用层内每个程序与原始输入的字节。构建证明与平台镜像分开检查。CI 还逐个生成并回读 8 份程序 SBOM，校验四份 Compose 配置。
-- `IMAGES.json` 使用 `observer-images-v1` 格式。顶层包括 `schema`、`namespace`、`tag`、`images`。每项记录 `name`、父索引 `digest` 和 `platforms` 下两个平台的清单摘要。CI 使用示例仓库和示例标签，这份结果只用于检查。
-- 正式候选需要用实际命名空间和标签构建，核实基础系统及依赖、各平台启动与断报恢复、镜像仓库回读和构建来源。按[候选制品流程](../../docs/CI.md#本地核验候选制品)核对真实文件并独立签发。任何一项缺失都不能将 CI 结果当作可部署版本。
-
-## 有已核验镜像后如何选配置
-
-1. 从独立可信渠道确认发布公钥，复核发布清单签名和 `IMAGES.json` 文件摘要。仅使用同一版本清单中的 `<namespace>/<name>@<digest>`，其中 `digest` 是带 `sha256:` 前缀的父索引摘要。不要将索引文件摘要或平台子摘要当作父索引。
-2. 根据所选角色设置下表变量。在独立项目中使用新的私有卷，状态目录权限为 0700，所有者与容器 UID 一致。始终用同一项目名和配置文件管理该角色，避免把另一个环境的卷接进来。
-3. 配置检查不会启动服务。以下命令按需选一条。生产操作前核对现有服务与网络、恢复路径和授权窗口，禁止直接复用现有 VPN 状态。
-
-| 配置 | 所需变量 |
-|---|---|
-| 合装 | `OBSERVER_FULL_CORE_IMAGE` 和 `OBSERVER_SERVER_IMAGE` |
-| Server | `OBSERVER_SERVER_IMAGE` |
-| Full | `OBSERVER_FULL_CORE_IMAGE` 和 `OBSERVER_FULL_IMAGE` |
-| Lite | `OBSERVER_LITE_IMAGE`、已有容器名 `TAILSCALE_CONTAINER` 和对应的 LocalAPI 目录卷名 `TAILSCALE_API_VOLUME` |
-
-```sh
-docker compose -p observer-server -f deploy/docker/compose.server.yml config --quiet
-docker compose -p observer-full -f deploy/docker/compose.full.yml --profile monitor config --quiet
-docker compose -p observer-lite -f deploy/docker/compose.lite.yml config --quiet
-```
-
-**Server** 首次配对沿用[私有运行指南](../../docs/PRIVATE-RUNTIME.md)。仅在不录制的可信交互终端执行 `docker compose -p observer-server -f deploy/docker/compose.server.yml run --rm server server-init /var/lib/observer-server --mode standalone`，完成同网配对后用相同配置启动 `server`。勿把登录链接、配对行或令牌写进参数、日志、环境文件和 CI。请勿为复用宿主机而挂载守护进程套接字或使用 host 网络，需要复用时用[原生 Linux 方案](../../docs/SERVER-MODES.md)。
-
-**Full** 先单独启动 `core`，在私密终端完成入网。按 [Full 隔离验证](../full/README.md#隔离-docker-验证)进行 `full-inspect` 和 `full-join`，命令使用上表中的项目名和本目录的 `compose.full.yml`，略过旧开发包的本地 build 步骤。确认授权后启动 `monitor` 配置下的 `collector`。单独停止采集应保留核心通信。重建核心容器后需同步重建采集容器。
-
-**Lite** 需要已获授权、带 `tailscale0` 的内核模式客户端和对应的 LocalAPI 目录卷。使用 `lite-join` 将独立采集身份登记在 `/var/lib/observer-lite`，审批通过后运行 `lite-run`。只读挂载只限制文件系统写入，LocalAPI 仍依赖独立 UID 和上游授权。更换目标或客户端须重新核实身份与隔离数据。
-
-四个配置均不映射宿主端口，不挂载 Docker 管理套接字，不接入公网 Tunnel 或共享控制平面。首次配对、管理审批和真实网络验证独立于上述 CI。
+`build` 校验输入白名单，在新目录 `build/image-output/` 中生成四个双架构索引，不向本机镜像库或注册表写入。`verify` 复核索引、平台清单、配置、层摘要、运行账号、入口参数和程序字节。CI 校验四份 Compose 文件和八份程序 SBOM。`IMAGES.json` 使用 `observer-images-v1`，记录命名空间、标签、父索引和各平台子摘要。发布前还须按[候选制品流程](../../docs/CI.md#本地核验候选制品)核验真实产物。

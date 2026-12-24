@@ -145,6 +145,16 @@ func Desktop23c() map[string]string {
 	return files
 }
 
+// Desktop23d pins the signed desktop with the integrated device list.
+// Keep the original collector and notices in the same inventory.
+func Desktop23d() map[string]string {
+	files := Desktop23c()
+	files[desktopName] = "842cbb5a1b6ff08d10eed2849b6df19c92d323e2ba14566188ca003dd78e5847"
+	files[monitorName] = "111dec6912769734275ba7bb094b90a07d944fb057295a9f6e8d5f00e2cfe999"
+	files["BUILD.txt"] = "a63c1172ed77959a1b7532284f7d655154f8f89d3929647e8deb86f735e55942"
+	return files
+}
+
 func desktopRelease(files map[string]string) (string, error) {
 	switch {
 	case maps.Equal(files, Desktop21h()):
@@ -161,6 +171,8 @@ func desktopRelease(files map[string]string) (string, error) {
 		return "23b", nil
 	case maps.Equal(files, Desktop23c()):
 		return "23c", nil
+	case maps.Equal(files, Desktop23d()):
+		return "23d", nil
 	default:
 		return "", errTrial
 	}

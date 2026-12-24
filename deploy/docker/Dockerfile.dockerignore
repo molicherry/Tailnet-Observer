@@ -12,6 +12,8 @@
 !amd64/tailscaled
 !arm64/tailscaled
 !licenses/
+!licenses/LICENSE
+!licenses/NOTICE
 !licenses/Go-LICENSE
 !licenses/Tailscale-LICENSE
 !licenses/Tailscale-PATENTS

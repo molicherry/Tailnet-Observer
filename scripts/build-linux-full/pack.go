@@ -60,6 +60,8 @@ func pack(ctx context.Context, work, src, bin, output string, transfer bool) err
 	}
 	members = append(members,
 		member{"BUILD.txt", "", []byte(info.String()), 0644},
+		member{"licenses/LICENSE", "LICENSE", nil, 0644},
+		member{"licenses/NOTICE", "NOTICE", nil, 0644},
 		member{"licenses/Go-LICENSE", filepath.Join(runtime.GOROOT(), "LICENSE"), nil, 0644},
 		member{"licenses/Tailscale-LICENSE", filepath.Join(src, "LICENSE"), nil, 0644},
 		member{"licenses/Tailscale-PATENTS", filepath.Join(src, "PATENTS"), nil, 0644},

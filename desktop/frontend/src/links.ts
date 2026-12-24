@@ -1,4 +1,4 @@
-import { probeTrend, utcNanos } from '../../../ui/measurement.ts'
+import { probeTrend, trendText, utcNanos } from '../../../ui/measurement.ts'
 import { transition, type Change } from '../../../ui/transition.ts'
 import type { Report } from './model'
 
@@ -14,6 +14,7 @@ interface Subtotal {
 }
 export interface Row {
   slot: string
+  measurement?: 1 | 2
   name: string
   active: boolean
   online: boolean
@@ -192,10 +193,6 @@ export interface EchoSample {
   outcome: keyof typeof outcomes
   rttMs?: number
 }
-function delay(ms: number) {
-  return ms < .1 ? '<0.1 ms' : Number(ms.toFixed(1)) + ' ms'
-}
-
 // Only the locally validated, recent frames for this authorized focus.
 // Keep the denominator explicit, never treat a skipped check as a lost packet.
 export function echoView(data?: Report, second = false) {
@@ -207,13 +204,13 @@ export function echoView(data?: Report, second = false) {
       !m.revision || !m.probing || !m.canPassive || m.canProbe || !Array.isArray(samples) ||
       samples.length < 1 || samples.length > 12) return
   const now = Date.parse(data.at)
-  let previous = now - 3600000
   if (!Number.isFinite(now)) return
+  // probeTrend checks ordering and the open lower bound at Go timestamp
+  // precision. Rounding the first sample to milliseconds can drop the group.
   for (const s of samples) {
-    if (!s || !s.at || !date(s.at, now) || Date.parse(s.at) <= previous ||
+    if (!s || !s.at || !date(s.at, now) ||
         typeof s.outcome !== 'string' || !Object.hasOwn(outcomes, s.outcome) ||
         (s.outcome === 'received' ? typeof s.rttMs !== 'number' || !(s.rttMs > 0 && s.rttMs <= 3000) : s.rttMs !== undefined)) return
-    previous = Date.parse(s.at)
   }
   const received = samples.filter(s => s.outcome === 'received').length
   const timeouts = samples.filter(s => s.outcome === 'timeout').length
@@ -222,10 +219,16 @@ export function echoView(data?: Report, second = false) {
   const unavailable = samples.length - valid - canceled
   const rows = samples.map(s => ({
     id: s.at, at: moment(data.at, s.at), outcome: s.outcome, label: outcomes[s.outcome],
-    value: s.rttMs !== undefined ? delay(s.rttMs) : outcomes[s.outcome],
+    value: s.rttMs !== undefined ? trendText(s.rttMs, 'latency') : outcomes[s.outcome],
   }))
   const trend = probeTrend(samples.map(s => ({ at: s.at, method: 'icmp', path: 'unknown', outcome: s.outcome, rtt_ms: s.rttMs ?? null })), data.at)
   if (!trend) return
-  return { rows, trend, last: rows[rows.length - 1]!, valid, received, timeouts, unavailable, canceled,
+  const stats = trend.series[0]?.stats // ICMP has one series, without path attribution.
+  let trailingTimeouts = 0
+  for (let i = rows.length - 1; i >= 0 && rows[i].outcome === 'timeout'; i--) trailingTimeouts++
+  return { rows, trend, last: rows[rows.length - 1]!, valid, received, timeouts, unavailable, canceled, trailingTimeouts,
+    jitter: trendText(stats?.jitter ?? null, 'jitter'),
+    median: trendText(stats?.p50 ?? null, 'latency'),
+    p95: trendText(stats?.p95 ?? null, 'latency'),
     loss: valid > 0 ? Number((timeouts * 100 / valid).toFixed(1)) + '%' : '暂无有效样本' }
 }

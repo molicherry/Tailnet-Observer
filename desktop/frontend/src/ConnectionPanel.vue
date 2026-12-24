@@ -2,17 +2,24 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import { ArrowDown, ArrowRight, ArrowUp, ChevronDown, ChevronRight, CircleHelp, Clock3, Laptop, Network, Search, X } from '@lucide/vue'
 import { bytes, intervalSummary, moment, moving, pathNames, rate, recentLinkEvents, type Connections, type Traffic } from './links'
+import { readingState, readingText, stateLabels, traceLabel, type History, type Preview } from './quality'
 
-const props = defineProps<{ links: Connections; at: string }>()
+const props = defineProps<{
+  links: Connections
+  at: string
+  history?: History
+  previews: Preview[]
+  initialChanges?: 'presence' | 'events'
+}>()
 const query = ref('')
-const which = ref<'recent' | 'active' | 'flow' | 'events'>('recent')
+const which = ref<'recent' | 'active' | 'flow' | 'events' | 'presence'>(props.initialChanges ?? 'recent')
 const entries = ref<HTMLElement>()
 const expanded = ref('')
 const guidance = ref(false)
 const pinnedOrder = ref<string[]>([])
 const filters = [
   { id: 'recent', label: '全部' }, { id: 'active', label: '活跃' }, { id: 'flow', label: '有收发' },
-  { id: 'events', label: '路径事件' },
+  { id: 'presence', label: '上下线' }, { id: 'events', label: '路径事件' },
 ] as const
 const rows = computed(() => {
   const ordered = props.links.rows.slice()
@@ -27,15 +34,20 @@ const rows = computed(() => {
     const n = (seen.get(row.name) ?? 0) + 1
     seen.set(row.name, n)
     const name = row.name || '未命名设备'
-    return { row, key: row.slot, label: totals.get(row.name)! > 1 ? name + ' · ' + n : name }
+    const trace = props.history?.traces.get(row.slot)
+    const preview = props.previews.find(p => p.row === row)
+    return { row, key: row.slot, label: totals.get(row.name)! > 1 ? name + ' · ' + n : name, trace, preview }
   })
 })
 const visible = computed(() => {
   const term = query.value.trim().toLowerCase()
-  return rows.value.filter(({ row, label }) => (which.value === 'recent' || which.value === 'events' || (which.value === 'active' ? row.active : moving(row))) &&
+  return rows.value.filter(({ row, label }) => (which.value === 'active' ? row.active : which.value === 'flow' ? moving(row) : true) &&
     label.toLowerCase().includes(term))
 })
 const events = computed(() => recentLinkEvents(visible.value, props.at))
+const presence = computed(() => visible.value.flatMap(({ key, label, trace }) =>
+  trace?.changes.map(change => ({ key, label, ...change })) ?? []
+).sort((a, b) => a.stamp === b.stamp ? 0 : a.stamp > b.stamp ? -1 : 1))
 const eventTitles = { 'path.degraded': '转为中继', 'path.recovered': '恢复直连', 'path.changed': '路径变化', 'path.selected': '路径选择' }
 async function showConnection(slot: string) {
   if (!visible.value.some(item => item.key === slot)) return
@@ -114,7 +126,9 @@ function amountDetail(label: string, n?: number) {
     这里只显示本机活跃、最近 15 分钟有握手或发送记录、或本次区间有流量的设备。其他可见设备和地址请看「网络设备」。在线由控制服务报告，活跃由本机核心报告。
     发送和接收以本机为准，均速按实际采样时长计算。合计包含筛选前所有具有连续计数的对端，包括超过列表上限的部分。
     缺少连续计数的不计入，包数不完整时不显示包数合计。横线表示未知。当前路径可能与区间收发路径不同。刷新不会发起探测。
+    状态带从左到右，每格取该分钟最后一次观察。控制服务报告离线时优先标为离线。窗口隐藏、检查中断或设备移出列表时清除对应记录。
   </p>
+  <slot name="quality"/>
   <div class="link-tools">
     <div class="pills" role="group" aria-label="筛选对端">
       <button v-for="f in filters" :key="f.id" :aria-pressed="which === f.id" @click="which = f.id">{{ f.label }}</button>
@@ -124,7 +138,19 @@ function amountDetail(label: string, n?: number) {
       <button v-if="query" aria-label="清空搜索" @click="query = ''"><X/></button>
     </div>
   </div>
-  <template v-if="which === 'events'">
+  <template v-if="which === 'presence'">
+    <p class="event-scope">近 15 分钟 · 每台最多 12 条。记录本窗口发现在线状态变化的时间，不能据此确定中断时长。</p>
+    <div v-if="presence.length" class="entries" role="group" aria-label="本机近期上下线记录">
+      <button v-for="event in presence" :key="event.key + event.at" class="status-event" @click="showConnection(event.key)">
+        <time :datetime="event.at">{{ moment(at, event.at) }}</time>
+        <strong :title="event.label">{{ event.label }}</strong>
+        <span :class="event.online ? 'back' : 'away'">{{ event.online ? '重新上线' : '转为离线' }}</span>
+        <ChevronRight class="expand" aria-hidden="true"/>
+      </button>
+    </div>
+    <p v-else class="empty">{{ query ? '符合搜索条件的设备没有近期上下线记录。' : '本窗口尚未观察到设备上下线。隐藏窗口或检查中断后重新记录。' }}</p>
+  </template>
+  <template v-else-if="which === 'events'">
     <p class="event-scope">近 15 分钟 · 每台设备最多 3 条。选择一条记录查看连接详情。路径切换不代表业务中断。</p>
     <div v-if="events.length" class="entries" role="group" aria-label="本机近期路径事件">
       <button v-for="event in events" :key="[event.slot,event.stamp,event.from,event.to].join('/')"
@@ -145,12 +171,16 @@ function amountDetail(label: string, n?: number) {
     <p v-else class="empty">{{ query ? '符合搜索条件的设备没有近期路径记录。' : '本机近期没有可核实的路径切换记录。' }}</p>
   </template>
   <template v-else>
+  <div v-if="visible.length && history" class="state-key">
+    <span title="每格取该分钟最后一次观察，右侧为当前分钟">近 15 分钟</span>
+    <span v-for="(text, state) in stateLabels" :key="state"><i :class="state"/>{{ text }}</span>
+  </div>
   <div class="columns caption" aria-hidden="true">
     <span>设备 / 状态</span><span>当前路径</span><span class="speed up"><ArrowUp/>发送</span><span class="speed down"><ArrowDown/>接收</span>
     <span>包数 · 发 / 收</span><span class="last">最近握手</span>
   </div>
   <div v-if="visible.length" ref="entries" class="entries">
-    <article v-for="{ row, key, label } in visible" :key="key">
+    <article v-for="{ row, key, label, trace, preview } in visible" :key="key">
       <button class="columns link-row" :aria-expanded="expanded === key" @click="toggle(key, $event)">
         <span class="device">
           <span class="avatar" :class="{ live: row.online }"><Laptop/></span>
@@ -171,9 +201,31 @@ function amountDetail(label: string, n?: number) {
         </span>
         <span class="last">{{ moment(at, row.handshake) }}</span>
         <ChevronDown class="expand"/>
+        <span v-if="trace || preview" class="state-line">
+          <span v-if="trace" class="trail" role="img" :aria-label="traceLabel(trace)">
+            <i v-for="(sample, i) in trace.minutes" :key="i" :class="readingState(sample)"
+              :title="sample ? moment(at, sample.at) + ' · ' + readingText(sample) : '无记录'"/>
+          </span>
+          <span v-if="trace?.changes.length" :class="trace.changes[0].online ? 'back' : 'away'">
+            {{ moment(at, trace.changes[0].at) }} {{ trace.changes[0].online ? '重新上线' : '转为离线' }}
+          </span>
+          <span v-if="preview?.data" class="quality-line">
+            <span :class="{ away: preview.data.trailingTimeouts }">最近探测 {{ preview.data.last.at }} · <b>{{ preview.data.last.value }}</b></span>
+            <span>抖动 <b>{{ preview.data.jitter }}</b></span>
+            <span :class="{ away: preview.data.timeouts }">探测丢包率 <b>{{ preview.data.valid ? preview.data.loss : '—' }}</b>
+              {{ preview.data.valid ? ' (' + preview.data.timeouts + '/' + preview.data.valid + ' 超时)' : '无有效样本' }}</span>
+          </span>
+          <span v-else-if="preview">等待本轮 ICMP 样本</span>
+          <span v-else-if="previews.length" class="unmeasured">暂无测量结果</span>
+        </span>
       </button>
       <div v-if="expanded === key" class="inspection">
         <h4>{{ label }}</h4>
+        <p v-if="preview?.data" class="quality-detail">
+          近 1 小时 ICMP · RTT 中位数 {{ preview.data.median }}，P95 {{ preview.data.p95 }}。回包 {{ preview.data.received }} 次，超时 {{ preview.data.timeouts }} 次。
+          <span v-if="preview.data.received < 2">抖动至少需要两次回包。</span>
+          <span v-if="preview.data.trailingTimeouts > 1">最近连续 {{ preview.data.trailingTimeouts }} 次超时。</span>
+        </p>
         <div class="facts">
           <span>最近握手 <b>{{ moment(at, row.handshake) }}</b></span><span>最近发送 <b>{{ moment(at, row.lastSend) }}</b></span>
           <span>累计发送 <b>{{ bytes(row.bytes?.sent) }}</b></span><span>累计接收 <b>{{ bytes(row.bytes?.received) }}</b></span>
@@ -243,8 +295,35 @@ function amountDetail(label: string, n?: number) {
 .search:focus-within { outline: 2px solid var(--teal); outline-offset: 1px; }
 input { border: 0; min-width: 0; flex: 1; font: inherit; font-size: 13px; color: inherit; background: transparent; outline: none; }
 input::placeholder { color: #667a84; }
-.entries { max-height: 358px; overflow-y: auto; scrollbar-width: thin; }
+.entries { max-height: clamp(380px, 100dvh - 410px, 720px); overflow-y: auto; scrollbar-width: thin; }
 .event-scope { font-size: 12px; margin: 0 0 9px; color: var(--muted); }
+.status-event {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto 15px; gap: 10px;
+  width: 100%; padding: 10px; text-align: left; border: 0; border-top: 1px solid #eaf0f2; border-radius: 0;
+}
+.status-event time { font-size: 12px; color: var(--muted); font-weight: 500; }
+.status-event:focus-visible { outline-offset: -3px; }
+.state-key, .state-line, .quality-line {
+  display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; font-size: 12px; color: var(--muted);
+}
+.state-key { margin-bottom: 9px; font-size: 11px; }
+.state-key span { display: inline-flex; gap: 4px; align-items: center; }
+.state-line { grid-column: 1 / -1; margin-top: 7px; }
+.trail { display: flex; flex: none; gap: 2px; }
+.trail i, .state-key i { display: block; width: 8px; height: 8px; border-radius: 2px; }
+.trail i { height: 9px; }
+i.direct { background: #14826b; }
+i.relay { background: #c17c19; }
+i.unknown { background: #7b72b6; }
+i.idle { background: #85a2b1; }
+i.offline { background: #c35b49; }
+i.missing { background: #ecf1f3; border: 1px solid #dce6e8; }
+.back { color: #036b53; }
+.away { color: #a54926; }
+.quality-line { margin-left: auto; color: #385561; }
+.quality-line b { font-weight: 650; }
+.unmeasured { margin-left: auto; font-size: 11px; }
+.inspection .quality-detail { color: #215866; margin: 0 0 9px; }
 .event-row {
   display: grid; grid-template-columns: 68px minmax(0, 1fr) 88px minmax(195px, 1.2fr) 15px;
   align-items: center; gap: 10px; width: 100%; padding: 12px 10px; text-align: left;
@@ -306,6 +385,8 @@ h4 { overflow-wrap: anywhere; margin: 0 0 8px; font-size: 13px; }
 .inspection p, .limited { font-size: 12px; }
 .empty { padding: 22px 8px; text-align: center; }
 @container (max-width: 710px) {
+  .quality-line { margin-left: 0; }
+  .pills button { padding-inline: 10px; }
   .columns { grid-template-columns: minmax(125px, 1.8fr) minmax(82px, 1fr) repeat(2,minmax(72px, 1fr)) minmax(85px, 1.2fr) 15px; gap: 6px; padding-inline: 5px; }
   .device { gap: 7px; }
   .last { display: none; }
@@ -313,6 +394,8 @@ h4 { overflow-wrap: anywhere; margin: 0 0 8px; font-size: 13px; }
   .facts { grid-template-columns: repeat(2, 1fr); }
 }
 @container (max-width: 528px) {
+  .state-line { margin-top: 0; }
+  .status-event { gap: 6px; padding-inline: 4px; }
   .event-row { grid-template-columns: minmax(0,1fr) auto 15px; gap: 6px; padding: 10px 5px; }
   .event-row time { grid-area: 1 / 2; }
   .event-kind { grid-area: 2 / 2; }

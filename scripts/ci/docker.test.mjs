@@ -17,6 +17,9 @@ test('CI builds local indexes, checks staged applications and preserves the Full
   const dockerfile = source('deploy/docker/Dockerfile')
   assert.match(dockerfile, /debian:bookworm-slim@sha256:[a-f0-9]{64}/)
   assert.ok(dockerfile.includes('COPY ${TARGETARCH}/ /checked/'))
+  assert.ok(dockerfile.includes('COPY licenses/ /usr/share/doc/tailnet-observer/licenses/'))
+  const include = source('deploy/docker/Dockerfile.dockerignore').split('\n')
+  for (const name of ['LICENSE', 'NOTICE']) assert.ok(include.includes('!licenses/' + name))
   assert.match(dockerfile, /sha256sum --strict -c SHA256SUMS/)
   assert.doesNotMatch(dockerfile, /^\s*(?:ADD|EXPOSE|VOLUME)\s|COPY\s+\.\s/m)
   const workflow = source('.github/workflows/ci.yml')
@@ -70,6 +73,7 @@ test('reject unexpected context files, mislabeled architectures and modified byt
   for (const file of ['Go-LICENSE', 'Tailscale-LICENSE', 'Tailscale-PATENTS', 'tailscale.md', 'web-licenses.txt', 'web-notices.txt']) {
     writeFileSync(join(dir, 'licenses', file), 'synthetic notice')
   }
+  for (const name of ['LICENSE', 'NOTICE']) writeFileSync(join(dir, 'licenses', name), source(name))
   for (const arch of arches) {
     const folder = join(dir, arch)
     mkdirSync(folder)
@@ -86,6 +90,12 @@ test('reject unexpected context files, mislabeled architectures and modified byt
   }
   const hashes = await checkContext(dir)
   assert.notEqual(hashes.amd64.tailscale, hashes.arm64.tailscale)
+  for (const name of ['LICENSE', 'NOTICE']) {
+    const notice = join(dir, 'licenses', name)
+    writeFileSync(notice, 'wrong notice')
+    await assert.rejects(checkContext(dir), { message: 'Incorrect project notice: ' + name })
+    writeFileSync(notice, source(name))
+  }
   const file = join(dir, 'arm64', 'tailscaled')
   const data = readFileSync(file)
   data[39] ^= 1

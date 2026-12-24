@@ -83,3 +83,5 @@
 - [0070-host-server.md](0070-host-server.md) — Linux 接收端优先复用宿主机并保留独立模式
 - [0071-server-full-install.md](0071-server-full-install.md) — 原生 Linux 默认合装 Server 和 Full，私网面板受限加装
 - [0072-local-collection-and-rebind.md](0072-local-collection-and-rebind.md) — 同机采集、用途统计、重新绑定与 GHCR
+- [0073-project-license.md](0073-project-license.md) — 主项目与 SDK 统一采用 MIT 许可证
+- [0074-windows-link-health.md](0074-windows-link-health.md) — Windows 本机连接状态记录与探测结果关联

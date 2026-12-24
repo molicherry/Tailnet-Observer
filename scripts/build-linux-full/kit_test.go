@@ -45,6 +45,7 @@ func TestBuiltFullKit(t *testing.T) {
 		"bin/observer-migrate": 0755, "MIGRATION.md": 0644,
 		"bin/tailnet-observer": 0755, "client.py": 0644, "tailnet-observer.desktop": 0644,
 		"BUILD.txt": 0644, "SHA256SUMS": 0644, "licenses/Go-LICENSE": 0644, "licenses/Tailscale-LICENSE": 0644,
+		"licenses/LICENSE": 0644, "licenses/NOTICE": 0644,
 		"licenses/Tailscale-PATENTS": 0644, "licenses/tailscale.md": 0644,
 		"README.md": 0644, "preflight.sh": 0755, "check-full.sh": 0755, "setup.sh": 0755,
 		"systemd/observer-tailscaled.service": 0644, "systemd/observer-agent-full.service": 0644,
@@ -77,6 +78,11 @@ func TestBuiltFullKit(t *testing.T) {
 		switch {
 		case strings.HasPrefix(f.Name, "bin/"):
 			checkBinary(t, f.Name, data)
+		case f.Name == "licenses/LICENSE" || f.Name == "licenses/NOTICE":
+			original, err := os.ReadFile(filepath.Join(root, filepath.Base(f.Name)))
+			if err != nil || !bytes.Equal(original, data) {
+				t.Fatalf("%s differs from repository copy: %v", f.Name, err)
+			}
 		case f.Name == "BUILD.txt":
 			info := string(data)
 			for _, part := range []string{revision, moduleSum, upstream, toolchain,

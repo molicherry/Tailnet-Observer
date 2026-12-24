@@ -152,6 +152,16 @@ func checkDesktopDelivery(t *testing.T, o options) {
 		t.Fatal(err)
 	}
 	source := filepath.Join(work, "payload", "Desktop")
+	record, err := os.ReadFile(filepath.Join(source, "BUILD.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"LICENSE", "NOTICE"} {
+		original, err := os.ReadFile(name)
+		if err != nil || len(original) == 0 || !bytes.Contains(record, original) {
+			t.Fatal("missing project terms in desktop delivery", name, err)
+		}
+	}
 	files := os.DirFS(source)
 	body, err := os.ReadFile(filepath.Join(*deliveryDir, windowsfull.SetupName))
 	if err != nil {

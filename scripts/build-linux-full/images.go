@@ -29,6 +29,8 @@ func stageDocker(ctx context.Context, work, src, dest string) error {
 		return err
 	}
 	for name, path := range map[string]string{
+		"LICENSE":           "LICENSE",
+		"NOTICE":            "NOTICE",
 		"Go-LICENSE":        filepath.Join(runtime.GOROOT(), "LICENSE"),
 		"Tailscale-LICENSE": filepath.Join(src, "LICENSE"),
 		"Tailscale-PATENTS": filepath.Join(src, "PATENTS"),

@@ -50,7 +50,7 @@ trusted_dir() {
 # The downloaded archive must already have been checked against a trusted
 # digest. Copy only these paths, in the exact order emitted by the builder.
 files='bin/tailscaled bin/tailscale bin/observer-agent-full bin/observer-migrate bin/tailnet-observer
-BUILD.txt licenses/Go-LICENSE licenses/Tailscale-LICENSE licenses/Tailscale-PATENTS licenses/tailscale.md
+BUILD.txt licenses/LICENSE licenses/NOTICE licenses/Go-LICENSE licenses/Tailscale-LICENSE licenses/Tailscale-PATENTS licenses/tailscale.md
 README.md MIGRATION.md systemd/observer-tailscaled.service systemd/observer-agent-full.service
 systemd/observer-migrate-recover.service systemd/observer-migrate-recover.timer
 .dockerignore Dockerfile compose.yaml preflight.sh check-full.sh setup.sh client.py tailnet-observer.desktop'

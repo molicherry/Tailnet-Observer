@@ -9,6 +9,10 @@ Format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Licensing
+
+- Adopted the [MIT License](LICENSE) for the project's original code and documentation, including the SDK. Added [attributions](NOTICE) and copies of the [upstream license texts](upstream/README.md).
+
 ### Linux receiver
 
 - Added [local collection](docs/PRIVATE-RUNTIME.md#接收端本机采集) under a separate administrator grant, checked the Linux listener and daemon identity, and separated business, monitoring and mixed usage. Collector rebinds verify registration before switching and retain the old profile and queue for rollback.
@@ -28,6 +32,8 @@ Format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Added separate read-only Beta and stable workflows. Beta plans use Pre-release and never request Latest. Stable plans require a clean scan, independent signature and P0 evidence. Neither workflow creates tags, publishes assets or deploys software.
 
 ### Full clients and private dashboard
+
+- Windows Full shows [connection quality](docs/adr/0074-windows-link-health.md) on the overview and beside the measured peer. The desktop records recent presence changes and observed paths while visible. Optional ICMP measurements show latency, jitter, timeouts and the number of valid probes. Traffic counters alone cannot establish packet loss. Setup recognizes the signed 23d desktop for upgrade and rollback and includes the project license and notices in the desktop build record.
 
 - The Windows [device directory](docs/adr/0067-inline-device-directory.md) now opens inside the main window. Filter active peers and see their current paths next to their online status. Search, filtering and copying stay in native controls. Refreshes preserve a selection by identity and clear it if the device disappears. Setup can verify and archive the complete signed 23c desktop.
 

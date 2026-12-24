@@ -12,7 +12,8 @@ const oci = 'application/vnd.oci.image.'
 const manifestType = oci + 'manifest.v1+json'
 const indexType = oci + 'index.v1+json'
 const programs = ['tailscale', 'tailscaled', 'observer-agent-full', 'observer-server']
-const licenses = ['Go-LICENSE', 'Tailscale-LICENSE', 'Tailscale-PATENTS', 'tailscale.md', 'web-licenses.txt', 'web-notices.txt']
+const projectNotices = ['LICENSE', 'NOTICE']
+const licenses = ['Go-LICENSE', ...projectNotices, 'Tailscale-LICENSE', 'Tailscale-PATENTS', 'tailscale.md', 'web-licenses.txt', 'web-notices.txt']
 
 function file(path, limit) {
   const st = lstatSync(path)
@@ -43,6 +44,10 @@ export async function checkContext(dir) {
   directory(notices)
   assert.deepEqual(readdirSync(notices).sort(), licenses)
   for (const name of licenses) file(join(notices, name), 4 << 20)
+  for (const name of projectNotices) {
+    const original = readFileSync(new URL('../../' + name, import.meta.url))
+    assert.ok(readFileSync(join(notices, name)).equals(original), 'Incorrect project notice: ' + name)
+  }
   const inputs = {}
   for (const arch of arches) {
     const folder = join(dir, arch)

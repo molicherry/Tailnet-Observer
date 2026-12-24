@@ -73,6 +73,12 @@ func sameOwner(s, t controlState) bool {
 // uses the particular run, so it survives loss of VPN control and cannot
 // terminate an older command-line collector or a subsequent GUI run.
 func (d *Desktop) monitorView() *MonitorView {
+	return d.monitorSnapshot(nil)
+}
+
+// Copy samples and associate rows under the same lock. A subsequent stop
+// or replacement must not join one collector's results to another's targets.
+func (d *Desktop) monitorSnapshot(links *ConnectionView) *MonitorView {
 	m := d.monitor
 	if m == nil {
 		return nil
@@ -106,6 +112,12 @@ func (d *Desktop) monitorView() *MonitorView {
 					now := time.Now().UTC()
 					v.Samples = m.child.echo.snapshot(now)
 					v.Paired = m.child.second != ""
+					if links != nil && m.child.focus != m.child.second {
+						links.Measuring = links.markMeasurement(d.last.state, d.previous, m.child.focus, 1)
+						if v.Paired {
+							links.SecondMeasuring = links.markMeasurement(d.last.state, d.previous, m.child.second, 2)
+						}
+					}
 					if v.Paired {
 						v.SecondSamples = m.child.other.snapshot(now)
 					} else {

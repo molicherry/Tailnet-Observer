@@ -1,0 +1,94 @@
+<script setup lang="ts">
+import { computed } from 'vue'
+import { Activity, ChevronRight, Radio } from '@lucide/vue'
+import type { monitorView } from './model'
+import { measurementHint, readingText, type Preview } from './quality'
+
+const props = defineProps<{
+  previews: Preview[]
+  monitor: ReturnType<typeof monitorView>
+  busy: boolean
+  inline?: boolean
+}>()
+defineEmits<{ select: []; details: [] }>()
+// On the connections page, show matched results beside the actual traffic.
+// An inactive target outside the recent rows still needs a visible reading.
+const shown = computed(() => props.inline ? props.previews.filter(p => !p.row) : props.previews)
+</script>
+
+<template>
+  <div class="quality" :class="{ inline }">
+    <div class="card-head">
+      <h3><Activity/>连接质量<span v-if="previews.length" class="tag">ICMP · 近 1 小时</span></h3>
+      <slot/>
+      <button v-if="monitor?.canProbe" class="select" :disabled="busy" @click="$emit('select')">
+        <Radio/>选择测量对端
+      </button>
+      <button v-else class="page-link" @click="$emit('details')">
+        {{ previews.length ? '查看测量趋势' : '查看采集状态' }}<ChevronRight/>
+      </button>
+    </div>
+    <p v-if="!previews.length">{{ measurementHint(monitor) }}</p>
+    <div v-for="{ name, row, data } in shown" :key="name" class="quality-reading">
+      <div class="target">
+        <strong :title="name">{{ name }}</strong>
+        <small>{{ row ? readingText(row) : '未匹配近期连接' }}</small>
+      </div>
+      <template v-if="data">
+        <div>
+          <small>最近探测 · {{ data.last.at }}</small>
+          <strong :class="{ warn: data.trailingTimeouts }">{{ data.trailingTimeouts > 1 ? '连续 ' + data.trailingTimeouts + ' 次超时' : data.last.value }}</strong>
+        </div>
+        <div>
+          <small>RTT 中位数</small>
+          <strong>{{ data.median }}</strong>
+        </div>
+        <div>
+          <small>抖动</small>
+          <strong :title="data.received < 2 ? '至少需要两次有效回包' : undefined">{{ data.jitter }}</strong>
+        </div>
+        <div>
+          <small>探测丢包率</small>
+          <strong :class="{ warn: data.timeouts }">{{ data.valid ? data.loss : '—' }}
+            <span v-if="data.valid">{{ data.timeouts }}/{{ data.valid }} 超时</span>
+            <span v-else>无有效样本</span>
+          </strong>
+        </div>
+      </template>
+      <p v-else>等待本轮 ICMP 样本，仅在对端在线、授权及频率条件满足时测量。</p>
+    </div>
+    <p v-if="previews.length && !inline" class="footnote">路径显示当前状态。探测丢包率只统计本机发出的有效 ICMP 请求，无法据此判断业务丢包率。</p>
+  </div>
+</template>
+
+<style scoped>
+.quality { container-type: inline-size; }
+.card-head { gap: 4px 10px; }
+.card-head button { min-height: 30px; font-size: 12px; color: var(--teal); }
+.select { padding: 5px 10px; background: #f3fbf8; border-color: #c2e1d8; }
+.card-head button svg { width: 15px; height: 15px; }
+.inline { margin-top: 13px; }
+.inline h3 { font-size: 14px; }
+.quality p { margin-top: 5px; }
+.inline p, .footnote { font-size: 12px; }
+.quality-reading {
+  display: grid; grid-template-columns: minmax(0,1.4fr) 1.12fr .87fr .75fr 1.12fr; align-items: center;
+  gap: 8px; padding: 12px 0 6px; margin-top: 6px; border-top: 1px solid #e8eff0;
+}
+.quality-reading > div { min-width: 0; }
+.quality-reading small { display: block; color: var(--muted); font-size: 12px; }
+.quality-reading strong { color: #154451; font-size: 16px; font-weight: 620; overflow-wrap: anywhere; }
+.quality-reading .target strong { display: block; color: #173842; font-size: 15px; }
+.quality-reading .warn { color: var(--amber); }
+.quality-reading strong span { font-size: 11px; font-weight: 500; color: var(--muted); white-space: nowrap; }
+.quality-reading p { grid-column: 2 / -1; margin: 0; }
+@container (max-width: 660px) {
+  .quality-reading { grid-template-columns: 1.35fr 1fr 1fr 1.2fr; }
+  .target { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 3px 10px; }
+  .quality-reading p { grid-column: 1 / -1; }
+}
+@container (max-width: 445px) {
+  .quality-reading { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .quality-reading strong { font-size: 14px; }
+}
+</style>

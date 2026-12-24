@@ -48,7 +48,7 @@ func embedDesktop(ctx context.Context, work string) error {
 	}
 	js, err := os.ReadFile(assets[0])
 	if err != nil || !hasDesktopFeatures(js) {
-		return errors.New("rebuild the desktop frontend with enrollment, tray, local connections, measurements and file/account actions")
+		return errors.New("rebuild the desktop frontend with enrollment, tray, connection quality, measurements and file/account actions")
 	}
 	marks, err := filepath.Glob(filepath.Join(filepath.Dir(assets[0]), "observer-*.svg"))
 	if err != nil || len(marks) != 1 || !bytes.Contains(js, []byte(filepath.Base(marks[0]))) {
@@ -125,6 +125,18 @@ func embedDesktop(ctx context.Context, work string) error {
 			return err
 		}
 	}
+	// Keep the project terms in the signed desktop inventory. The Vite
+	// notices must stay byte-identical to the UI for the SBOM check.
+	for _, name := range []string{"LICENSE", "NOTICE"} {
+		data, err := os.ReadFile(name)
+		if err != nil {
+			return fmt.Errorf("read project %s: %w", name, err)
+		}
+		if len(bytes.TrimSpace(data)) == 0 || len(data) > 1<<20 {
+			return release.ErrInvalid
+		}
+		fmt.Fprintf(&record, "\nTailnet Observer %s\n%s\n", name, data)
+	}
 	return os.WriteFile(filepath.Join(out, "BUILD.txt"), []byte(record.String()), 0600)
 }
 
@@ -199,6 +211,7 @@ func hasDesktopFeatures(js []byte) bool {
 		"connections", "handshake", "transfers", "rttMs", "canPassive", "account-switch",
 		"file-send", "file-receive", "drive-list", "drive-share", "drive-start", "drive-stop", "drive-unshare",
 		"data-page", "help-topics", "device-summary", "traffic-summary", "localName",
+		"quality-reading", "quality-line", "quality-detail",
 	} {
 		if !bytes.Contains(js, []byte(name)) {
 			return false

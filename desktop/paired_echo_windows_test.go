@@ -11,6 +11,72 @@ import (
 	"tailscale.com/ipn"
 )
 
+func TestMeasurementBindingUsesThisViewsIdentity(t *testing.T) {
+	now := time.Now().UTC()
+	state := controlState{state: "Running", node: "local-node", profile: "private-account", user: "private-user",
+		peers: []exitChoice{{id: "private-one", label: "studio"}, {id: "private-two", label: "office"}}}
+	c := &monitorChild{owner: state, probing: true, focus: "private-one", second: "private-two"}
+	c.echo.values = []windowsfull.EchoResult{{At: now, Outcome: "timeout"}}
+	c.other.values = []windowsfull.EchoResult{{At: now, Outcome: "received", RTT: time.Millisecond}}
+	m := &desktopMonitor{child: c, status: MonitorView{State: "running", Registration: "approved"}}
+	baseline := &linkBaseline{at: now, owner: state, slots: map[string]string{
+		"private-one": "AAAAAAAAAAAAAAAA", "private-two": "BBBBBBBBBBBBBBBB",
+	}}
+	d := &Desktop{monitor: m, last: &observation{state: state}, previous: baseline}
+	current := func() (*ConnectionView, *MonitorView) {
+		v := &ConnectionView{Rows: []ConnectionRow{
+			{Slot: "CCCCCCCCCCCCCCCC", Name: "studio", Online: true},
+			{Slot: "BBBBBBBBBBBBBBBB", Name: "office", Online: true},
+			{Slot: "AAAAAAAAAAAAAAAA", Name: "studio", Online: true},
+		}}
+		return v, d.monitorSnapshot(v)
+	}
+	v, monitor := current()
+	if v.Rows[0].Measurement != 0 || v.Rows[1].Measurement != 2 || v.Rows[2].Measurement != 1 ||
+		len(monitor.Samples) != 1 || len(monitor.SecondSamples) != 1 ||
+		monitor.Samples[0].Outcome != "timeout" || monitor.SecondSamples[0].RTTMs != 1 {
+		t.Fatal("measurement followed row order or display name")
+	}
+	raw, err := json.Marshal(v)
+	if err != nil || strings.Contains(string(raw), "private-") || strings.Count(string(raw), `"measurement":`) != 2 {
+		t.Fatal("unexpected projection")
+	}
+	for _, test := range []string{"unlisted", "stale-view", "changed-name", "duplicate-id", "ineligible", "no longer approved", "owner", "stopping", "passive"} {
+		t.Run(test, func(t *testing.T) {
+			defer func(last observation, previous linkBaseline, child monitorChild, status MonitorView) {
+				*d.last, *baseline, *c, m.status = last, previous, child, status
+			}(*d.last, *baseline, *c, m.status)
+			switch test {
+			case "unlisted":
+				baseline.slots = map[string]string{"private-two": "BBBBBBBBBBBBBBBB"}
+			case "stale-view":
+				baseline.owner.profile = "different"
+			case "changed-name":
+				d.last.state.peers = []exitChoice{{id: "private-one", label: "renamed"}}
+			case "duplicate-id":
+				d.last.state.peers = []exitChoice{state.peers[0], state.peers[0]}
+			case "ineligible":
+				d.last.state.peers = state.peers[1:]
+			case "no longer approved":
+				m.status.Registration = "rejected"
+			case "owner":
+				c.owner.user = "different"
+			case "stopping":
+				m.status.State = "stopping"
+			case "passive":
+				c.probing = false
+			}
+			v, preview := current()
+			if v.Rows[0].Measurement != 0 || v.Rows[2].Measurement != 0 {
+				t.Fatal("unverified attribution")
+			}
+			if !preview.CanPassive && (len(preview.Samples)+len(preview.SecondSamples) > 0 || v.Measuring != "" || v.SecondMeasuring != "" || v.Rows[1].Measurement != 0) {
+				t.Fatal("preview after loss of scope")
+			}
+		})
+	}
+}
+
 func TestDesktopPairedEchoConsent(t *testing.T) {
 	for _, tc := range []string{"accept", "cancel", "picker-cancel", "peer-gone", "first-renamed", "stale-account", "denied", "replaced-after-drain"} {
 		t.Run(tc, func(t *testing.T) {
@@ -90,8 +156,9 @@ func TestDesktopPairedEchoConsent(t *testing.T) {
 			if !v.Paired || v.CanPair || v.CanProbe || !v.CanPassive {
 				t.Fatal("continued adding peers")
 			}
-			firstName, secondName := d.measuring()
-			if firstName != "studio" || secondName != "notebook" {
+			var links ConnectionView
+			v = d.monitorSnapshot(&links)
+			if links.Measuring != "studio" || links.SecondMeasuring != "notebook" {
 				t.Fatal("wrong labels")
 			}
 			b, err := json.Marshal(v)

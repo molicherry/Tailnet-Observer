@@ -86,12 +86,10 @@ proxies:
 
 ## 4. 用户选型指引与防装错设计（4 层分流机制）
 
-为避免普通用户在 9 类发布产物中选错，项目采用以下 4 层分流与防误装机制（对应 [PRD.md](../PRD.md) 第 10 节、`T22`、`T75`）：
+以下按 [PRD.md](../PRD.md) 第 10 节、`T22`、`T75` 区分当前安装入口与后续发布计划。
 
-1. **单一入门入口**：首次安装只需在 1 台长期在线服务器启动 **`observer-server`**（`docker compose up -d`），无需预先理解其余组件。
-2. **Server Web 交互式添加向导**：
-   - 在 **Agents → 添加设备** 选择目标设备类型（Linux/Docker/Windows/Android FlClash/独立 Mihomo）与接入意图（保留原版 Tailscale → 推荐 `observer-agent-lite`；替换为增强核心 → `observer-agent-full` / `Observer-Setup-x64.exe`），系统直接给出**唯一对应下载链接、SHA-256 校验命令及带 `server_node_id` 的最小配置**；
-   - 在 **DERP → 添加候选 VPS** 仅在需要自建中继时提供 `observer-derp-runner` 引导命令。
-3. **场景分组 Release 页面**按[模板](../.github/release-template.md)列出四类常用下载和 Docker 入口，其他工具、校验与源码在折叠区域。发布前核对[已签名清单驱动的草稿](RELEASING.md#如何检查发布页)，`observer-derp-runner` 仅用于受管中继主机。
-4. **安装器与 `doctor` 冲突预检**：在已运行原版 `tailscaled` 的主机安装或启动 `observer-agent-full` 时，预检机制检测到已有核心即中止自动覆盖，明确提示「无侵入监控请改用 `observer-agent-lite`，或按 `T22` 安全迁移流程备份停旧后再切换」。
+1. **首次部署**　选择 [Docker Compose](../deploy/docker/README.md) 或 [Linux 原生安装](SYSTEMD.md)。在启动 Server 前，先用同一 Tailnet 上的 Windows x64 读取端完成配对。仅执行 `docker compose up -d` 无法完成首次配置。
+2. **接入设备**　在「采集器 → 添加采集器」按平台选择接入方式。保留原版客户端可用 Lite，需要收发计数可选 Full。同机复用节点时，在「设置 → 接收端本机采集」开启采集。详见[多采集器接入](PRIVATE-RUNTIME.md#多采集器接入)。
+3. **发布计划**　发布页按[模板](../.github/release-template.md)分组展示下载与 Docker 入口。发布前核对[已签名清单驱动的草稿](RELEASING.md#如何检查发布页)。按设备自动推荐已签名下载、DERP 候选 VPS 接入和 `observer-derp-runner` 引导仍属规划。
+4. **防止误覆盖**　已有系统 VPN 时优先复用现有客户端。要替换原版，先核对 [Linux 迁移](../deploy/full/README.md) 或 [Windows 迁移](../deploy/full/WINDOWS-MIGRATION.md) 的备份与回退条件。不使用全新安装路径覆盖已有状态。
 

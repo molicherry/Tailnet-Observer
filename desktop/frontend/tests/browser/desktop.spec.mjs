@@ -1344,6 +1344,237 @@ test('explicit file, share, account and measurement controls use only a local op
   expect(await page.evaluate(() => window.log.length)).toBe(commands.length)
 })
 
+test('link health follows only an approved measurement ordinal from overview to peer and back', async ({ page }) => {
+  await installExtension(page)
+  const button = name => page.getByRole('button', { name, exact: true })
+  const refresh = () => button('刷新').click()
+  const home = page.getByRole('region', { name: '本机连接质量' })
+  const shot = async name => {
+    if (process.env.OBSERVER_QUALITY_PREVIEW === '1') {
+      await page.screenshot({ path: resolve('../../build/quality24/' + name + '.png'), fullPage: true, animations: 'disabled' })
+    }
+  }
+  await openPage(page, '本机概览')
+  await expect(home).toContainText('探测丢包率')
+  await expect(home).not.toContainText('%')
+  await shot('passive')
+  await page.setViewportSize({ width: 730, height: 600 })
+  await shot('passive-730')
+  await home.getByRole('button', { name: '路径切换 1 台' }).click()
+  await expect(button('路径事件')).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.locator('.event-row')).toHaveCount(1)
+  await page.setViewportSize({ width: 1080, height: 770 })
+  await openPage(page, '本机概览')
+  await home.getByRole('button', { name: '选择测量对端' }).click()
+  await expect(page.getByRole('status')).toContainText('继续被动采集')
+  await page.evaluate(() => {
+    const m = window.current.monitor, v = window.current.connections
+    Object.assign(m, { probing: true, canProbe: false, canPassive: true, paired: true })
+    v.measuring = v.rows[0].name
+    v.secondMeasuring = v.rows[2].name
+    v.rows[0].measurement = 1
+    v.rows[2].measurement = 2
+  })
+  await refresh()
+  await expect(home.getByText(/等待本轮 ICMP/)).toHaveCount(2)
+  await expect(home).not.toContainText('%')
+  // A minute per observation. Two simulated offline readings, then a relay
+  // and a return to a direct path. No user network or local service involved.
+  for (let minute = 1; minute <= 14; minute++) {
+    await page.evaluate(i => {
+      const d = window.current
+      d.at = new Date(Date.parse(d.at) + 60000).toISOString()
+      const row = d.connections.rows[0]
+      if (i === 1) d.connections.rows[3].lastSend = d.at
+      row.online = row.active = i !== 4 && i !== 5
+      row.path = !row.online ? 'unknown' : i >= 6 && i < 10 ? 'derp' : 'direct_ipv4'
+      d.network.active = row.online ? 3 : 2
+      d.network.paths.direct4 = row.path === 'direct_ipv4' ? 1 : 0
+      d.network.paths.derp = row.path === 'derp' ? 2 : 1
+      d.network.online = row.online ? 12 : 11
+      d.network.offline = row.online ? 5 : 6
+      d.connections.rows[1].active = i < 7 || i > 9
+      d.connections.rows[1].path = d.connections.rows[1].active ? 'direct_ipv6' : 'unknown'
+      if (!d.connections.rows[1].active) {
+        d.network.active--
+        d.network.paths.direct6 = 0
+      } else d.network.paths.direct6 = 1
+    }, minute)
+    await refresh()
+  }
+  await page.evaluate(() => {
+    const d = window.current
+    const at = min => new Date(Date.parse(d.at) - min * 60000).toISOString()
+    const [desk, nas, laptop] = d.connections.rows
+    desk.changes = [{ at: at(4), from: 'derp', to: 'direct_ipv4' }]
+    desk.transfers = [{ path: 'direct_ipv4', bytes: desk.delta }]
+    desk.lastSend = at(.03)
+    desk.handshake = at(.5)
+    nas.handshake = at(1)
+    laptop.handshake = at(2)
+    nas.packets = { sent: 10972, received: 53926 }
+    laptop.packets = { sent: 0, received: 0 }
+    d.monitor.receipt = at(.1)
+    const series = (values, offset) => values.map((rttMs, i) => ({
+      at: at(50 - i * 10 + offset), ...(rttMs ? { outcome: 'received', rttMs } : { outcome: 'timeout' }),
+    }))
+    d.monitor.samples = series([21, 19, 24, 0, 18, 21], 0)
+    d.monitor.secondSamples = series([74, 72, 76, 73, 0, 0], 5)
+  })
+  await refresh()
+  const readings = home.locator('.quality-reading')
+  await expect(readings).toHaveCount(2)
+  await expect(readings.first()).toContainText('16.7%')
+  await expect(readings.first()).toContainText('1/6 超时')
+  await expect(readings.first()).toContainText('4 ms')
+  await expect(readings.last()).toContainText('33.3%')
+  await expect(readings.last()).toContainText('连续 2 次超时')
+  await expect(readings.last()).toContainText('在线 · DERP 中继')
+  await shot('overview')
+  await home.getByRole('button', { name: '上下线 1 台' }).click()
+  await expect(button('上下线')).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.locator('.status-event')).toHaveCount(2)
+  await openPage(page, '本机概览')
+  await button('查看测量趋势').click()
+  await expect(page.locator('.echo')).toHaveCount(2)
+  await openPage(page, '对端连接')
+  const rows = page.locator('.link-row')
+  await expect(rows.first().locator('.quality-line')).toContainText('1/6 超时')
+  await expect(rows.nth(1).locator('.quality-line')).toHaveCount(0)
+  await expect(rows.nth(2).locator('.quality-line')).toContainText('2/6 超时')
+  await expect(rows.first().locator('.trail i')).toHaveCount(15)
+  await expect(rows.first().locator('.trail .offline')).toHaveCount(2)
+  await expect(rows.first().locator('.trail .relay')).toHaveCount(4)
+  await expect(rows.nth(1).locator('.trail .idle')).toHaveCount(3)
+  await shot('connections')
+  await button('上下线').click()
+  const events = page.getByRole('group', { name: '本机近期上下线记录' })
+  await expect(events.getByRole('button')).toHaveCount(2)
+  await expect(events.getByRole('button').first()).toContainText('重新上线')
+  await expect(events.getByRole('button').last()).toContainText('转为离线')
+  await events.getByRole('button').last().click()
+  await expect(rows.first()).toBeFocused()
+  await expect(page.locator('.inspection')).toContainText('P95 24 ms')
+  await expect(page.locator('.inspection')).toContainText('回包 5 次，超时 1 次')
+  await rows.first().click()
+  for (const width of [930, 720, 580, 360, 1080]) {
+    await page.setViewportSize({ width, height: 770 })
+    expect(await page.evaluate(() => [document.documentElement, ...document.querySelectorAll('.state-line, .quality-line, .link-row')]
+      .every(el => el.scrollWidth <= el.clientWidth + 1))).toBe(true)
+    if (width === 360) await shot('compact')
+    await openPage(page, '本机概览')
+    expect(await home.evaluate(el => [el, ...el.querySelectorAll('.quality-reading')].every(v => v.scrollWidth <= v.clientWidth + 1))).toBe(true)
+    await openPage(page, '对端连接')
+  }
+  await page.evaluate(() => {
+    const rows = window.current.connections.rows
+    rows[1].name = rows[0].name
+    rows.reverse()
+  })
+  await refresh()
+  await expect(rows.last().locator('.quality-line')).toContainText('16.7%')
+  await expect(rows.nth(2).locator('.quality-line')).toHaveCount(0)
+  await page.evaluate(() => { window.current.connections.rows.pop() })
+  await refresh()
+  await expect(page.locator('.quality-reading')).toContainText('未匹配近期连接')
+  await expect(rows.last().locator('.quality-line')).toHaveCount(0)
+  await page.evaluate(() => { window.current.monitor.registration = 'rejected' })
+  await refresh()
+  await expect(page.locator('.quality-reading,.quality-line')).toHaveCount(0)
+  expect(await page.evaluate(() => window.log)).toEqual([['monitor-probe', extensionSample().controls.revision]])
+})
+
+test('link health discards history on hide or unverified views and passive refresh never triggers probes', async ({ page }) => {
+  await installExtension(page)
+  const refresh = () => page.getByRole('button', { name: '刷新', exact: true }).click()
+  const row = page.locator('.link-row').first()
+  const change = async () => {
+    await page.evaluate(() => {
+      const d = window.current
+      d.at = new Date(Date.parse(d.at) + 60000).toISOString()
+      d.connections.rows[0].online = !d.connections.rows[0].online
+    })
+    await refresh()
+  }
+  await change()
+  await expect(row).toContainText('转为离线')
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'hidden', { configurable: true, value: true })
+    document.dispatchEvent(new Event('visibilitychange'))
+  })
+  await expect(row).toHaveCount(0)
+  await page.evaluate(() => {
+    delete document.hidden
+    document.dispatchEvent(new Event('visibilitychange'))
+  })
+  await expect(row.locator('.trail i.missing')).toHaveCount(14)
+  await expect(row).not.toContainText('转为离线')
+  await change()
+  await expect(row).toContainText('重新上线')
+  await page.evaluate(() => { window.current.service.location = 'separate' })
+  await refresh()
+  await expect(row).toHaveCount(0)
+  await page.evaluate(() => { window.current.service.location = 'companion' })
+  await refresh()
+  await expect(row.locator('.trail i.missing')).toHaveCount(14)
+  await expect(row).not.toContainText('重新上线')
+  expect(await page.evaluate(() => window.log)).toEqual([])
+})
+
+test('full 128-peer window keeps a long named, measured peer isolated through filter, refresh and removal', async ({ page }) => {
+  await installExtension(page)
+  const refresh = () => page.getByRole('button', { name: '刷新', exact: true }).click()
+  const name = 'last-' + 'z'.repeat(58)
+  await page.evaluate(label => {
+    const d = window.current
+    d.connections = { measured: false, more: 3, measuring: label, rows: Array.from({ length: 128 }, (_, i) => ({
+      slot: 'A'.repeat(14) + String.fromCharCode(65 + Math.floor(i / 16), 65 + i % 16),
+      online: true, active: true, path: 'derp',
+      ...(i === 127 ? { name: label, measurement: 1 } : { name: 'peer-' + i }),
+    })) }
+    Object.assign(d.network, { peers: 131, active: 131, online: 131, offline: 0, expired: 0,
+      paths: { direct4: 0, direct6: 0, peerRelay: 0, derp: 131, unknown: 0 } })
+    Object.assign(d.monitor, { canProbe: false, probing: true, canPassive: true,
+      samples: [{ at: d.at, outcome: 'timeout' }] })
+  }, name)
+  await refresh()
+  const rows = page.locator('.link-row')
+  await expect(rows).toHaveCount(128)
+  await expect(page.locator('.trail i')).toHaveCount(128 * 15)
+  await expect(rows.last()).toContainText('100%')
+  await expect(rows.last().locator('.quality-line')).not.toContainText('0 ms')
+  const search = page.getByRole('textbox', { name: '搜索连接设备' })
+  await search.fill('last-')
+  await expect(rows).toHaveCount(1)
+  await rows.click()
+  await expect(page.locator('.inspection h4')).toHaveText(name)
+  await page.evaluate(() => {
+    window.current.connections.rows.reverse()
+    window.current.at = '2026-12-01T07:17:03Z'
+  })
+  await refresh()
+  await expect(rows).toHaveAttribute('aria-expanded', 'true')
+  await expect(rows.locator('.trail')).toHaveAccessibleName(/中继 2/)
+  await page.setViewportSize({ width: 360, height: 740 })
+  await expect(rows.locator('.quality-line')).toContainText('1/1 超时')
+  await expect(page.locator('.inspection')).toContainText('抖动至少需要两次回包')
+  await openPage(page, '本机概览')
+  const summary = page.getByRole('region', { name: '本机连接质量' })
+  await expect(summary).toContainText(name)
+  await expect(summary).toContainText('100%')
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  await page.evaluate(() => {
+    const v = window.current.connections
+    v.rows[0] = { ...v.rows[1], name: v.measuring, slot: 'ZZZZZZZZZZZZZZZZ' }
+  })
+  await refresh()
+  await expect(summary).toContainText('未匹配近期连接')
+  await openPage(page, '对端连接')
+  await expect(rows.first()).toContainText('暂无测量结果')
+  await expect(rows.locator('.quality-line')).toHaveCount(0)
+  expect(await page.evaluate(() => window.log)).toEqual([])
+})
+
 test('local echo history uses recent, scoped ICMP results and never confuses skipped checks with loss', async ({ page }) => {
   await installExtension(page)
   await openPage(page, '监控采集')

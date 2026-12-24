@@ -226,11 +226,8 @@ func (d *Desktop) Inspect() (Overview, error) {
 	if ctx.Err() != nil {
 		return d.withoutService("local check timed out")
 	}
-	out.Monitor = d.monitorView()
+	out.Monitor = d.monitorSnapshot(out.Connections)
 	d.showStartup(ctx, out.Monitor)
-	if out.Connections != nil {
-		out.Connections.Measuring, out.Connections.SecondMeasuring = d.measuring()
-	}
 	out.Setup = d.setup
 	out.Tray = d.attached.Load()
 	out.At = time.Now().UTC()

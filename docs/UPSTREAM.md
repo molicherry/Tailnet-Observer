@@ -95,9 +95,9 @@ CI 不从本机已安装的 VPN 提取驱动。更新时须同步审查[驱动�
 
 ## 2. 开源许可证与分发义务核对（`T55`, `T56`）
 
-- **主项目与 SDK**：`pkg/sdk` 建议采用 MIT（与目标上游兼容），主仓库许可建议 MIT 或 Apache-2.0（最终由项目负责人确认后发布 `LICENSE`）。
-- **Tailscale 上游（BSD-3-Clause）**：保留原始版权、许可与 `NOTICE` 声明，不得暗示为 Tailscale 官方发行。
-- **Mihomo / FlClash（GPL-3.0）**：衍生二进制与 `FlClash-Observer-arm64.apk` 必须按对应 GPL 义务同步公开对应修改源码、补丁、构建脚本与许可证声明。
+- **主项目与 SDK**　原创代码和文档统一采用 [MIT 许可证](../LICENSE)，见 [ADR-0073](adr/0073-project-license.md)。复制或分发软件的全部或实质性部分时保留版权和许可声明。单独分发 `pkg/sdk` 时也应附上根目录的许可正文。项目署名和第三方材料索引见 [NOTICE](../NOTICE)。
+- **Tailscale 与 MetaCubeX Tailscale**　保留原始版权、[BSD-3-Clause 许可](../upstream/licenses/Tailscale-LICENSE)、[专利声明](../upstream/licenses/Tailscale-PATENTS)及适用的第三方声明。不得暗示为 Tailscale 官方发行。
+- **Mihomo 与 FlClash**　按固定版本的 [GPLv3 原文](../upstream/licenses/GPL-3.0.txt)核对衍生制品。分发 `mihomo-observer` 或 `FlClash-Observer-arm64.apk` 时，按项目发布要求同时提供完整对应源码、补丁、构建脚本及许可声明。
 - **Windows Wintun（`wintun.dll`）**：核对 Wintun 分发许可条款；Windows 应用层可执行文件允许未签名发布，但必须同步交付可独立验证的签名发布清单、可信公钥与 SHA-256 校验和。
 
 ---

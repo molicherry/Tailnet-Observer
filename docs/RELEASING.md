@@ -64,6 +64,8 @@ Windows EXE 和 MSI 属于同一版本，用户按场景选一个。已有原版
 `CHANGELOG.md`、`COMPATIBILITY.md`、`CONTRIBUTING.md`、`LICENSE`、`NOTICE`、`PROVENANCE.json`、
 `RELEASE_PUBLIC_KEY.pem`、`SBOM.cdx.json`、`SECURITY.md`、`THIRD_PARTY_NOTICES.txt`、`UPGRADE.md`。
 
+从目标提交原样取出 [LICENSE](../LICENSE) 和 [NOTICE](../NOTICE)。单独分发 SDK 时附上同一份 MIT 正文。按[上游与分发说明](UPSTREAM.md)核对本次实际包含的组件，另行准备 `THIRD_PARTY_NOTICES.txt`、适用许可及完整对应源码。项目署名文件只列出主要上游来源。
+
 GA 交付目录合计 **32 或 33 个文件**。另在元数据目录保留 `RELEASE_MANIFEST.txt`、`RELEASE_MANIFEST.txt.sig` 和 `SHA256SUMS` 共 3 个文件。
 若一起分发，合计 35 或 36 个文件。这个口径不含 Git 托管平台的仓库快照、测试回执和容器仓库里的镜像。
 含 Mihomo 或 FlClash 就必须有对应 GPL 源码。Beta 或 `0.x` 有签名归档时，至少需要 11 个固定文件和 1 个实际产品，不能只交源码或镜像索引。

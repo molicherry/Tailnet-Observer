@@ -21,6 +21,10 @@ func TestRejectIncompatibleDesktopAssets(t *testing.T) {
 		t.Fatal("UI missing the local machine label accepted")
 	}
 	js = append(js, []byte(" localName")...)
+	if hasDesktopFeatures(js) {
+		t.Fatal("UI without overview and per-peer quality readings accepted")
+	}
+	js = append(js, []byte(" quality-reading quality-line quality-detail")...)
 	if !hasDesktopFeatures(js) {
 		t.Fatal("current actions missing")
 	}

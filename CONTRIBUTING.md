@@ -4,6 +4,8 @@
 
 Thank you for contributing to Tailnet Observer. Every contribution MUST respect the authoritative product baseline in [PRD.md](PRD.md) and the mandatory boundaries in [AGENTS.md](AGENTS.md).
 
+Please submit original contributions under the [MIT License](LICENSE). If you include third-party material, identify its source and license in the pull request and preserve its notices. Follow the [upstream patch guide](docs/UPSTREAM.md) for changes to other projects.
+
 ---
 
 ## 1. Branching & Commit Conventions
