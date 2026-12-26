@@ -14,7 +14,9 @@ import (
 
 func TestDesktopHoldNoticeAndRetry(t *testing.T) {
 	reasons := []error{desktopStarting, desktopInteractive, desktopChanged, desktopTray,
-		desktopWindow, desktopExiting, desktopImage, desktopAgent, errDesktopSession, errDesktopBusy, desktopUnresponsive}
+		desktopWindow, desktopExiting, desktopImage, desktopAgent, errDesktopSession, errDesktopBusy, desktopUnresponsive,
+		duplicateClients(3), checkProcessList, checkProcessImage, checkSession, otherSession, checkOwner, otherOwner,
+		elevatedClient, clientDisappeared, checkOldDesktop, checkFullHost}
 	codes := make(map[string]bool)
 	for _, reason := range reasons {
 		const secret = "private-window-title"
@@ -43,6 +45,12 @@ func TestDesktopHoldNoticeAndRetry(t *testing.T) {
 					!strings.Contains(s.text().footer, "MON14") || strings.Contains(s.text().footer, "开始菜单") ||
 					!strings.Contains(s.panels()[0].title, n.code) || s.panels()[0].note != n.help || runs != 1 {
 					t.Fatal("incorrect retry page", n.code)
+				}
+				if n.code == "MON15" && (!strings.Contains(n.title, "3 个桌面进程") ||
+					!strings.Contains(n.help, "保存工作") || !strings.Contains(n.help, "断开远程桌面") ||
+					!strings.Contains(s.panels()[1].note, "无需先打开旧客户端") ||
+					!strings.Contains(s.text().footer, "无需退出 Tailscale 账号")) {
+					t.Fatal("missing multi-process recovery guidance")
 				}
 				if questions == 1 {
 					return details, nil

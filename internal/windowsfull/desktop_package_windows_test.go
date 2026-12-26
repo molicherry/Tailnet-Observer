@@ -9,7 +9,7 @@ func TestDesktopReleaseMatchesWholeInventory(t *testing.T) {
 	inventory := map[string]map[string]string{
 		"21h": Desktop21h(), "22b": Desktop22b(), "22d": Desktop22d(), "22e": Desktop22e(),
 		"23a": Desktop23a(), "23b": Desktop23b(), "23c": Desktop23c(), "23d": Desktop23d(),
-		"23e": Desktop23e(), "23f": Desktop23f(), "24a": Desktop24a(), "24b": Desktop24b(),
+		"23e": Desktop23e(), "23f": Desktop23f(), "24a": Desktop24a(), "24b": Desktop24b(), "24c": Desktop24c(),
 	}
 	for revision, files := range inventory {
 		got, err := desktopRelease(files)
@@ -42,7 +42,8 @@ func TestDesktopReleaseMatchesWholeInventory(t *testing.T) {
 				}
 				mixed := maps.Clone(a)
 				mixed[name] = b[name]
-				if name == "BUILD.txt" && (left == "23f" && right == "24a" || left == "24a" && right == "23f") {
+				if name == "BUILD.txt" && (left == "23f" && right == "24a" || left == "24a" && right == "23f" ||
+					left == "24b" && right == "24c" || left == "24c" && right == "24b") {
 					if got, err := desktopRelease(mixed); !maps.Equal(a, mixed) || err != nil || got != left {
 						t.Fatal("identical build record must preserve the original revision", left, right)
 					}

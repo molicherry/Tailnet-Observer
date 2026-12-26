@@ -237,7 +237,21 @@ func TestCloseOnlyVerifiedWindowPair(t *testing.T) {
 			if tc.mode == "mismatch" {
 				e = askWindowToClose(step, windows.HWND(hwnd), windows.GetCurrentProcessId(), clientWindowClass, h)
 			} else {
-				e = requestClientExit(step, id, h)
+				if tc.mode == "tray" {
+					conflict := requestClientExit(step, id, h, func() error { return duplicateClients(2) })
+					if !errors.Is(conflict, duplicateClients(2)) || !isLiveClient(h) {
+						t.Fatal("late duplicate must prevent closing either window", conflict)
+					}
+					if current, err := clientWindowPair(id); err != nil || current.tray == 0 || current.main != windows.HWND(hwnd) {
+						t.Fatal("lost original windows on late conflict", err)
+					}
+				}
+				e = requestClientExit(step, id, h, func() error {
+					if current, err := windows.GetProcessId(h); err != nil || current != uint32(cmd.Process.Pid) {
+						t.Fatal("fixture no longer owns the process handle", err)
+					}
+					return step.Err()
+				})
 			}
 			if (tc.block == "") != (e == nil) || e != nil && (!errors.Is(e, errDesktopBusy) || !errors.Is(e, tc.block)) {
 				t.Fatalf("unverified exit result: %v", e)

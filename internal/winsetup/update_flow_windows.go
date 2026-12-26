@@ -63,7 +63,7 @@ func (s updateSession) execute(ctx context.Context) error {
 func (k Keys) closeUpdateClient(ctx context.Context, payload fs.FS, p windowsfull.TrialPaths, origin updateOrigin) error {
 	local, err := windowsfull.LocalTrialPaths()
 	if err != nil || local.FullDir != p.FullDir || !p.RunningFull(ctx) {
-		return errDesktopSession
+		return checkFullHost
 	}
 	companion := (desktopHost{paths: p}).directory()
 	location := windowsfull.TrialLocation(ctx, companion, true)
@@ -77,8 +77,11 @@ func (k Keys) closeUpdateClient(ctx context.Context, payload fs.FS, p windowsful
 		wait, cancel := context.WithTimeout(ctx, 25*time.Second)
 		defer cancel()
 		var pins windowsfull.TrialLock
-		if !k.pinBundledClient(wait, p, origin, &pins) || !p.RunningFull(wait) {
-			return errors.Join(errDesktopSession, pins.Close())
+		if !k.pinBundledClient(wait, p, origin, &pins) {
+			return errors.Join(checkOldDesktop, pins.Close())
+		}
+		if !p.RunningFull(wait) {
+			return errors.Join(checkFullHost, pins.Close())
 		}
 		if err := errors.Join(exitDesktopProcess(wait, p.FullDir), pins.Close()); err != nil {
 			return err
@@ -143,8 +146,11 @@ func closeCompanion(ctx context.Context, payload fs.FS, p windowsfull.TrialPaths
 	wait, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
 	var l windowsfull.TrialLock
-	if l.PinDesktop(wait, dir, files) != nil || !p.RunningFull(wait) {
-		return errors.Join(errDesktopSession, l.Close())
+	if l.PinDesktop(wait, dir, files) != nil {
+		return errors.Join(checkOldDesktop, l.Close())
+	}
+	if !p.RunningFull(wait) {
+		return errors.Join(checkFullHost, l.Close())
 	}
 	if err := errors.Join(exitDesktopProcess(wait, dir), l.Close()); err != nil {
 		return err

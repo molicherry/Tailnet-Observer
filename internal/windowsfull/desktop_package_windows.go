@@ -192,6 +192,15 @@ func Desktop24b() map[string]string {
 	return files
 }
 
+// Desktop24c kept 24b's notices and identical build record. Both new
+// executables were independently read back from the sealed setup.
+func Desktop24c() map[string]string {
+	files := Desktop24b()
+	files[desktopName] = "77903b6405325e8e16986fc28ea09ba5e72a520e1cff73c0589c70ea0a28c2f4"
+	files[monitorName] = "dc13e9416cbefff222d710a9f6f64a46d540188ce702f8e9a34768a0fa271090"
+	return files
+}
+
 func desktopRelease(files map[string]string) (string, error) {
 	switch {
 	case maps.Equal(files, Desktop21h()):
@@ -218,6 +227,8 @@ func desktopRelease(files map[string]string) (string, error) {
 		return "24a", nil
 	case maps.Equal(files, Desktop24b()):
 		return "24b", nil
+	case maps.Equal(files, Desktop24c()):
+		return "24c", nil
 	default:
 		return "", errTrial
 	}

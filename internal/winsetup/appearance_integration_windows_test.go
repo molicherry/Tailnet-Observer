@@ -148,7 +148,7 @@ func TestMaintenanceViews(t *testing.T) {
 	if !d.handle(hwnd, independentID) || d.selected != checkOwnership {
 		t.Fatal("must only request review")
 	}
-	for _, reason := range []error{desktopWindow, desktopExiting, desktopAgent, errDesktopSession} {
+	for _, reason := range []error{desktopWindow, desktopExiting, desktopAgent, errDesktopSession, duplicateClients(3), otherSession, checkOwner} {
 		n, ok := desktopAdvice(reason)
 		if !ok {
 			t.Fatal("missing desktop guidance")

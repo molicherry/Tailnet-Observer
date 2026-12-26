@@ -205,6 +205,12 @@ func (s setupSteps) panels() []setupPanel {
 			}
 		}
 	case desktopRetryStep:
+		if s.notice.code == "MON15" {
+			return []setupPanel{
+				{s.notice.code + "　" + s.notice.title, s.notice.help, "computer"},
+				{"重新登录后，直接打开安装包", "无需先打开旧客户端。选择“更新并打开”，向导会重新核对进程和文件。", "shield"},
+			}
+		}
 		return []setupPanel{
 			{s.notice.code + "　" + s.notice.title, s.notice.help, "computer"},
 			{"重试时会先核对文件", "确认旧版已退出，桌面和采集器文件均可替换后，才会备份并更新。", "shield"},
@@ -287,6 +293,9 @@ func (s setupSteps) text() pageText {
 		p.heading, p.next = "桌面更新已暂停", "重试更新(&R)"
 		p.description = "已保留旧版文件  /  无需停止系统 VPN"
 		p.footer = "托盘图标消失后，桌面进程仍可能在运行。点“诊断日志”查看 MON14 中的进程和窗口状态。"
+		if s.notice.code == "MON15" {
+			p.footer = "未发送关闭请求。可在“诊断日志”查看 MON14 的最新检查，无需退出 Tailscale 账号。"
+		}
 	case desktopStep:
 		p.heading, p.next = "Windows Full 已在运行", "配置监控(&M)"
 		p.description = "网络服务已就绪   /   Windows x64"

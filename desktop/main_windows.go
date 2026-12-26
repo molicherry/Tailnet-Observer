@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"embed"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -17,16 +18,28 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
 	"github.com/wailsapp/wails/v2/pkg/options/windows"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
+	win "golang.org/x/sys/windows"
 )
 
 //go:embed all:frontend/dist
 var assets embed.FS
 
 func main() {
+	if err := runDesktop(); err != nil {
+		fmt.Fprintln(os.Stderr, "desktop startup or shutdown failed")
+		os.Exit(1)
+	}
+}
+
+func runDesktop() (result error) {
+	instance, err := claimDesktop(desktopInstanceID)
+	if err != nil || instance == 0 {
+		return err
+	}
+	defer func() { result = errors.Join(result, win.CloseHandle(instance)) }()
 	root, err := fs.Sub(assets, "frontend/dist")
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "desktop assets unavailable")
-		os.Exit(1)
+		return err
 	}
 	app := newDesktop()
 	app.startup = &monitorStartup{run: installedMonitor}
@@ -35,19 +48,18 @@ func main() {
 	var quitting atomic.Bool
 	raise := make(chan struct{}, 1)
 	trayCtx, cancel := context.WithCancel(context.Background())
+	wakeDone := make(chan error, 1)
+	go func() { wakeDone <- receiveShows(trayCtx, instance, raise) }()
 	var once sync.Once
 	trayDone := make(chan struct{})
 	err = wails.Run(&options.App{
 		StartHidden: startInTray,
+		// Keep the legacy listener for older installed shortcuts. Current
+		// second launches exit in claimDesktop without starting Wails.
 		SingleInstanceLock: &options.SingleInstanceLock{
-			UniqueId: "e1457ec8-20d3-48ab-8d31-ba85bad7037c",
+			UniqueId: desktopInstanceID,
 			OnSecondInstanceLaunch: func(options.SecondInstanceData) {
-				// A second instance may only bring the current one forward.
-				// Never process command lines from another window.
-				select {
-				case raise <- struct{}{}:
-				default:
-				}
+				requestShow(raise)
 			},
 		},
 		OnBeforeClose: func(ctx context.Context) bool {
@@ -79,10 +91,7 @@ func main() {
 	cancel()
 	once.Do(func() { close(trayDone) })
 	<-trayDone
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "desktop startup failed")
-		os.Exit(1)
-	}
+	return errors.Join(err, <-wakeDone)
 }
 
 func desktopNotifications(app, ctx context.Context, owner *Desktop, raise <-chan struct{}, attached, quitting *atomic.Bool) {

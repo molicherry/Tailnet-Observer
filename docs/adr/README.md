@@ -89,3 +89,4 @@
 - [0076-windows-full-core-refresh.md](0076-windows-full-core-refresh.md) — 已保留身份的 Windows Full 核心更新
 - [0077-windows-managed-refresh.md](0077-windows-managed-refresh.md) — 独立安装与全新安装的 Windows Full 原地更新
 - [0078-windows-path-timeline.md](0078-windows-path-timeline.md) — Windows 托盘期间的路径记录和直连判读
+- [0079-windows-desktop-wakeup.md](0079-windows-desktop-wakeup.md) — Windows 桌面重复启动与升级时的进程核对
