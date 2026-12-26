@@ -62,6 +62,9 @@ func fullSample(parent context.Context, p windowsfull.TrialPaths) (windowsfull.I
 	defer rt.CloseIdleConnections()
 	a := sampleOriginal(ctx, rt, readAdapter)
 	b := sampleOriginal(ctx, rt, readAdapter)
+	if a.prefsErr == nil && b.prefsErr == nil && !a.prefs.ForceDaemon && !b.prefs.ForceDaemon {
+		return windowsfull.Installation{}, localSample{}, errors.Join(errIdentity, managedLoginCheck)
+	}
 	after, e := p.RunningFullOwner(ctx)
 	if e != nil || ctx.Err() != nil || owner != after || !networkPreserved(a, b, time.Now()) {
 		return windowsfull.Installation{}, localSample{}, errIdentity

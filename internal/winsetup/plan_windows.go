@@ -62,7 +62,7 @@ func (i inspection) choice() route {
 // Keep diagnostics finite. No paths, service arguments or raw errors leave
 // the process. Unknown permissions must not be treated as missing files.
 var reasons = map[string]string{
-	"independent":     "检测到独立安装登记。请在维护页检查客户端与签名，不要执行原版恢复。",
+	"independent":     "已登记为独立安装。请用完整安装包检查更新，勿卸载或恢复原版。",
 	"ownership":       "安装归属或原版文件无法确认。请在独立控制台核对服务、系统快照和安装记录。",
 	"inspection":      "当前无法核对本机环境，请检查平台和权限。",
 	"platform":        "需要受支持的 Windows x64 系统。",

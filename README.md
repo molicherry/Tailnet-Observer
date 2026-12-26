@@ -36,6 +36,7 @@ Which devices are talking to each other? Did a direct connection switch to DERP?
 | Use the Linux machine’s own VPN | [Native installation](docs/SYSTEMD.md) · reuses a running client or prepares Full on a clean x86_64 systemd host |
 | Give the receiver a separate device identity | [Standalone Server](deploy/docker/README.en.md#standalone-server) · userspace networking, no TUN device required |
 | Add a Windows or Linux device | [Collector setup](docs/PRIVATE-RUNTIME.md#多采集器接入) · approve each new writer in the dashboard |
+| Update Windows Full | [In-place upgrade guide](deploy/full/WINDOWS-MIGRATION.md#已确认的-full-更新) · the signed installer recognizes supported clean installs and migrated devices, with a 15-minute rollback window for core updates |
 | Move existing collectors to another receiver | [Switch and roll back](docs/SERVER-MODES.md) · keep each destination’s credentials, queue and history separate |
 
 ### First run with Docker

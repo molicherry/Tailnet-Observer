@@ -2,7 +2,8 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import { ArrowDown, ArrowRight, ArrowUp, ChevronDown, ChevronRight, CircleHelp, Clock3, Laptop, Network, Search, X } from '@lucide/vue'
 import { bytes, intervalSummary, moment, moving, pathNames, rate, recentLinkEvents, type Connections, type Traffic } from './links'
-import { readingState, readingText, stateLabels, traceLabel, type History, type Preview } from './quality'
+import { stateLabels, type History, type Preview } from './quality'
+import LinkTimeline from './LinkTimeline.vue'
 import PassiveQuality from '../../../ui/PassiveQuality.vue'
 
 const props = defineProps<{
@@ -16,6 +17,7 @@ const query = ref('')
 const which = ref<'recent' | 'active' | 'flow' | 'events' | 'presence'>(props.initialChanges ?? 'recent')
 const entries = ref<HTMLElement>()
 const expanded = ref('')
+const selectedEvent = ref<string>()
 const guidance = ref(false)
 const pinnedOrder = ref<string[]>([])
 const filters = [
@@ -49,14 +51,19 @@ const events = computed(() => recentLinkEvents(visible.value, props.at))
 const presence = computed(() => visible.value.flatMap(({ key, label, trace }) =>
   trace?.changes.map(change => ({ key, label, ...change })) ?? []
 ).sort((a, b) => a.stamp === b.stamp ? 0 : a.stamp > b.stamp ? -1 : 1))
-const eventTitles = { 'path.degraded': '转为中继', 'path.recovered': '恢复直连', 'path.changed': '路径变化', 'path.selected': '路径选择' }
-async function showConnection(slot: string) {
+const eventTitles = {
+  'path.first': '首次建立直连', 'path.direct': '转为直连', 'path.degraded': '转为中继',
+  'path.recovered': '恢复直连', 'path.changed': '路径变化', 'path.selected': '路径选择',
+}
+const details = computed(() => events.value.filter(event => event.slot === expanded.value))
+async function showConnection(slot: string, eventAt?: string) {
   if (!visible.value.some(item => item.key === slot)) return
   pinnedOrder.value = rows.value.map(item => item.key)
+  selectedEvent.value = eventAt
   expanded.value = slot
-  which.value = 'recent'
+  if (which.value === 'events' || which.value === 'presence') which.value = 'recent'
   await nextTick()
-  if (expanded.value !== slot || which.value !== 'recent') return
+  if (expanded.value !== slot) return
   const index = visible.value.findIndex(item => item.key === slot)
   const button = entries.value?.querySelectorAll<HTMLButtonElement>('.link-row')[index]
   button?.focus({ preventScroll: true })
@@ -70,6 +77,7 @@ watch(visible, list => {
 })
 async function toggle(key: string, event: MouseEvent) {
   const article = (event.currentTarget as HTMLElement).closest('article')
+  selectedEvent.value = undefined
   pinnedOrder.value = rows.value.map(item => item.key)
   expanded.value = expanded.value === key ? '' : key
   if (expanded.value) {
@@ -104,7 +112,7 @@ function amountDetail(label: string, n?: number) {
       <slot/>
     </div>
     <div class="period">
-      <Clock3/>{{ seconds ? '最近 ' + seconds + ' 秒' : links.measured ? '等待第二次采样' : '仅连接状态' }}
+      <Clock3/>{{ seconds ? '收发统计 · 最近 ' + seconds + ' 秒' : links.measured ? '收发统计等待连续采样' : '仅连接状态' }}
       <button class="explain" aria-label="连接数据说明" :aria-expanded="guidance" @click="guidance = !guidance"><CircleHelp/></button>
     </div>
   </div>
@@ -127,7 +135,7 @@ function amountDetail(label: string, n?: number) {
     这里只显示本机活跃、最近 15 分钟有握手或发送记录、或本次区间有流量的设备。其他可见设备和地址请看「网络设备」。在线由控制服务报告，活跃由本机核心报告。
     发送和接收以本机为准，均速按实际采样时长计算。合计包含筛选前所有具有连续计数的对端，包括超过列表上限的部分。
     缺少连续计数的不计入，包数不完整时不显示包数合计。横线表示未知。当前路径可能与区间收发路径不同。刷新不会发起探测。
-    状态带从左到右，每格取该分钟最后一次观察。控制服务报告离线时优先标为离线。窗口隐藏、检查中断或设备移出列表时清除对应记录。
+    时间条从左到右，每格一分钟。多色按观察顺序排列，颜色宽度不表示持续时间。展开设备可逐格查看。隐藏到托盘后继续记录，完全退出会释放本机缓存。
   </p>
   <slot name="quality"/>
   <div class="link-tools">
@@ -140,7 +148,7 @@ function amountDetail(label: string, n?: number) {
     </div>
   </div>
   <template v-if="which === 'presence'">
-    <p class="event-scope">近 15 分钟 · 每台最多 12 条。记录本窗口发现在线状态变化的时间，不能据此确定中断时长。</p>
+    <p class="event-scope">近 15 分钟 · 每台最多 12 条。这里记录本机发现状态变化的时间，无法确定中断时长。</p>
     <div v-if="presence.length" class="entries" role="group" aria-label="本机近期上下线记录">
       <button v-for="event in presence" :key="event.key + event.at" class="status-event" @click="showConnection(event.key)">
         <time :datetime="event.at">{{ moment(at, event.at) }}</time>
@@ -149,31 +157,34 @@ function amountDetail(label: string, n?: number) {
         <ChevronRight class="expand" aria-hidden="true"/>
       </button>
     </div>
-    <p v-else class="empty">{{ query ? '符合搜索条件的设备没有近期上下线记录。' : '本窗口尚未观察到设备上下线。隐藏窗口或检查中断后重新记录。' }}</p>
+    <p v-else class="empty">{{ query ? '符合搜索条件的设备没有近期上下线记录。' : '近 15 分钟内尚未观察到设备上下线。' }}</p>
   </template>
   <template v-else-if="which === 'events'">
-    <p class="event-scope">近 15 分钟 · 每台设备最多 3 条。选择一条记录查看连接详情。路径切换不代表业务中断。</p>
+    <p class="event-scope">近 15 分钟 · 每台最近 3 条。箭头从原路径指向当时选中的路径。点击记录查看当前连接。</p>
     <div v-if="events.length" class="entries" role="group" aria-label="本机近期路径事件">
-      <button v-for="event in events" :key="[event.slot,event.stamp,event.from,event.to].join('/')"
-        class="event-row" @click="showConnection(event.slot)">
+      <button v-for="event in events" :key="[event.slot,event.stamp,event.from,event.to,event.kind].join('/')"
+        class="event-row" @click="showConnection(event.slot, event.at)">
         <time :datetime="event.at" :title="event.at">{{ moment(at, event.at) }}</time>
         <strong :title="event.label">{{ event.label }}</strong>
-        <span class="event-kind" :class="{ worse: event.kind === 'path.degraded', better: event.kind === 'path.recovered' }">
+        <span class="event-kind" :class="{ worse: event.kind === 'path.degraded', better: event.kind === 'path.recovered' || event.kind === 'path.first' }">
           {{ eventTitles[event.kind] }}<span v-if="event.repeats > 1"> ×{{ event.repeats }}</span>
         </span>
         <span class="event-route">
-          <span class="route" :class="event.from">{{ pathNames[event.from] }}</span>
-          <ArrowRight aria-label="切换为"/>
+          <template v-if="event.from !== 'unknown'">
+            <span class="route" :class="event.from">{{ pathNames[event.from] }}</span>
+            <ArrowRight aria-label="切换为"/>
+          </template>
           <span class="route" :class="event.to">{{ pathNames[event.to] }}</span>
         </span>
         <ChevronRight class="expand" aria-hidden="true"/>
       </button>
     </div>
+    <p v-if="events.length" class="event-scope meaning">曾经直连、经过中继再连回才算恢复。缺少早期记录时只标「转为直连」。</p>
     <p v-else class="empty">{{ query ? '符合搜索条件的设备没有近期路径记录。' : '本机近期没有可核实的路径切换记录。' }}</p>
   </template>
   <template v-else>
   <div v-if="visible.length && history" class="state-key">
-    <span title="每格取该分钟最后一次观察，右侧为当前分钟">近 15 分钟</span>
+    <span title="左侧较早，每格一分钟，右侧最近。展开设备查看每格详情。">近 15 分钟</span>
     <span v-for="(text, state) in stateLabels" :key="state"><i :class="state"/>{{ text }}</span>
   </div>
   <div class="columns caption" aria-hidden="true">
@@ -203,10 +214,7 @@ function amountDetail(label: string, n?: number) {
         <span class="last">{{ moment(at, row.handshake) }}</span>
         <ChevronDown class="expand"/>
         <span v-if="trace || preview || row.passive" class="state-line">
-          <span v-if="trace" class="trail" role="img" :aria-label="traceLabel(trace)">
-            <i v-for="(sample, i) in trace.minutes" :key="i" :class="readingState(sample)"
-              :title="sample ? moment(at, sample.at) + ' · ' + readingText(sample) : '无记录'"/>
-          </span>
+          <LinkTimeline v-if="trace" :trace="trace" :at="at" @pick="showConnection(key, $event)"/>
           <span v-if="trace?.changes.length" :class="trace.changes[0].online ? 'back' : 'away'">
             {{ moment(at, trace.changes[0].at) }} {{ trace.changes[0].online ? '重新上线' : '转为离线' }}
           </span>
@@ -223,6 +231,7 @@ function amountDetail(label: string, n?: number) {
       </button>
       <div v-if="expanded === key" class="inspection">
         <h4>{{ label }}</h4>
+        <LinkTimeline v-if="trace && row.timeline" :trace="trace" :at="at" :focus-at="selectedEvent" detail @pick="selectedEvent = $event"/>
         <div v-if="row.passive" class="passive-detail">
           <PassiveQuality :data="row.passive" detail/>
           <p>入站为这台设备发往本机的隧道流量。序号缺口可能包含迟到包和发送端丢弃。心跳 RTT 取中位数，至少两次同路径回应才能计算抖动。</p>
@@ -247,12 +256,15 @@ function amountDetail(label: string, n?: number) {
         </template>
         <p v-else>{{ row.delta ? '本次采样区间未记录到字节增量。' : '缺少连续可比的计数，暂时无法计算速率。' }}</p>
         <p v-if="row.packets">本次区间发送 {{ row.packets.sent.toLocaleString('zh-CN') }} 包，接收 {{ row.packets.received.toLocaleString('zh-CN') }} 包。收发计数无法推算丢包率。</p>
-        <div v-if="row.changes?.length" class="changes">
-          <h5>最近路径切换 <span>近 15 分钟，最多 3 条</span></h5>
-          <div v-for="(change, i) in row.changes" :key="i">
+        <div v-if="details.length" class="changes">
+          <h5>最近路径事件 <span>近 15 分钟，最多 3 条</span></h5>
+          <div v-for="(change, i) in details" :key="i">
             <time>{{ moment(at, change.at) }}</time>
-            <span class="route" :class="change.from">{{ pathNames[change.from] }}</span>
-            <ArrowRight aria-label="切换为"/>
+            <b>{{ eventTitles[change.kind] }}{{ change.repeats > 1 ? ' ×' + change.repeats : '' }}</b>
+            <template v-if="change.from !== 'unknown'">
+              <span class="route" :class="change.from">{{ pathNames[change.from] }}</span>
+              <ArrowRight aria-label="切换为"/>
+            </template>
             <span class="route" :class="change.to">{{ pathNames[change.to] }}</span>
           </div>
         </div>
@@ -304,6 +316,7 @@ input { border: 0; min-width: 0; flex: 1; font: inherit; font-size: 13px; color:
 input::placeholder { color: #667a84; }
 .entries { max-height: clamp(380px, 100dvh - 410px, 720px); overflow-y: auto; scrollbar-width: thin; }
 .event-scope { font-size: 12px; margin: 0 0 9px; color: var(--muted); }
+.meaning { margin-top: 10px; }
 .status-event {
   display: grid; grid-template-columns: auto minmax(0, 1fr) auto 15px; gap: 10px;
   width: 100%; padding: 10px; text-align: left; border: 0; border-top: 1px solid #eaf0f2; border-radius: 0;
@@ -319,11 +332,10 @@ input::placeholder { color: #667a84; }
 .passive-row { margin-left: auto; }
 .passive-detail { padding: 12px; margin: 9px 0; border-radius: 9px; background: #f1f7f7; }
 .passive-detail p { font-size: 12px; }
-.trail { display: flex; flex: none; gap: 2px; }
-.trail i, .state-key i { display: block; width: 8px; height: 8px; border-radius: 2px; }
-.trail i { height: 9px; }
+.state-key i { display: block; width: 8px; height: 8px; border-radius: 2px; }
 i.direct { background: #14826b; }
 i.relay { background: #c17c19; }
+i.switched { background: linear-gradient(90deg, #c17c19 45%, white 45% 55%, #14826b 55%); }
 i.unknown { background: #7b72b6; }
 i.idle { background: #85a2b1; }
 i.offline { background: #c35b49; }
@@ -335,7 +347,7 @@ i.missing { background: #ecf1f3; border: 1px solid #dce6e8; }
 .unmeasured { margin-left: auto; font-size: 11px; }
 .inspection .quality-detail { color: #215866; margin: 0 0 9px; }
 .event-row {
-  display: grid; grid-template-columns: 68px minmax(0, 1fr) 88px minmax(195px, 1.2fr) 15px;
+  display: grid; grid-template-columns: 68px minmax(0, 1fr) 98px minmax(195px, 1.2fr) 15px;
   align-items: center; gap: 10px; width: 100%; padding: 12px 10px; text-align: left;
   color: #203d49; border: 0; border-top: 1px solid #eaf0f2; border-radius: 0; font-size: 12px;
 }

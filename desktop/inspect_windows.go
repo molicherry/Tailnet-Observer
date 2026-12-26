@@ -22,11 +22,13 @@ type Desktop struct {
 	ctx      context.Context
 	cancel   context.CancelFunc
 	busy     bool
+	serial   uint64       // invalidates in-flight tray reads before foreground work
 	closing  bool         // protected by mu, disallow new children once quit starts
 	panel    *devicePanel // d.mu guards attachment. Its message loop owns all native controls.
 	actions  *localActions
 	last     *observation  // accessed exclusively while busy
 	previous *linkBaseline // local counters only, never sent across the bridge
+	trail    linkHistory   // foreground while busy, otherwise under mu
 	attached atomic.Bool
 	tray     atomic.Pointer[trayView] // no identifiers, signals or IPC on the native menu thread
 }
@@ -214,7 +216,7 @@ func (d *Desktop) Inspect() (Overview, error) {
 	}
 	if out.Controls != nil && d.last != nil && d.last.state.links != nil {
 		out.Network = d.last.state.links.network
-		out.Connections, d.previous = linkView(d.last.state, d.previous)
+		out.Connections, d.previous = d.trail.collect(d.last.state, d.previous, true)
 		if out.Connections != nil {
 			out.Network.Paths = &out.Connections.paths
 			s := &d.last.state
@@ -222,6 +224,7 @@ func (d *Desktop) Inspect() (Overview, error) {
 		}
 	} else {
 		d.previous = nil
+		d.trail = linkHistory{}
 	}
 	if ctx.Err() != nil {
 		return d.withoutService("local check timed out")

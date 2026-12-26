@@ -617,6 +617,7 @@ func (d *Desktop) withoutService(message string) (Overview, error) {
 	d.tray.Store(nil)
 	d.last = nil
 	d.previous = nil
+	d.trail = linkHistory{}
 	if v := d.monitorView(); v != nil && (v.Action == "monitor-stop" || v.State == "stopping") {
 		return Overview{
 			At: time.Now().UTC(), Service: windowsfull.ServiceSnapshot{State: "unknown", Location: "unknown", Startup: "unknown"},

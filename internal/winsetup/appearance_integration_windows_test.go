@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -177,6 +178,35 @@ func TestMaintenanceViews(t *testing.T) {
 		t.Fatal("failed check cannot allow adoption")
 	}
 	shot("progress", setupSteps{page: progressStep, completed: "正在更新桌面客户端", finding: "正在备份旧版并检查新版文件。系统 VPN 保持连接。"})
+	shot("full-owner", setupSteps{page: updateStep, origin: convertedUpdate, eligible: prepareUpdate})
+	if !d.handle(hwnd, detailsID) || d.selected != details {
+		t.Fatal("diagnostics inaccessible")
+	}
+	shot("full-clean", setupSteps{page: updateStep, origin: cleanUpdate, eligible: prepareUpdate})
+	if !d.handle(hwnd, nextID) || d.selected != prepareUpdate {
+		t.Fatal("no clean upgrade")
+	}
+	shot("full-denied", setupSteps{page: updateStep, origin: convertedUpdate, eligible: blocked, finding: "UPD05　请在客户端设置中启用无人值守，保持连接后重新检查。"})
+	if !d.handle(hwnd, nextID) || d.selected != "" {
+		t.Fatal("unexpected action on a blocked update")
+	}
+	for _, p := range []struct {
+		name   string
+		page   setupStep
+		action route
+	}{
+		{"full-switch", updateSwitchStep, switchUpdate}, {"full-keep", updateKeepStep, keepUpdate}, {"full-recover", updateUndoStep, undoUpdate},
+	} {
+		shot(p.name, setupSteps{page: p.page, origin: convertedUpdate, eligible: p.action, deadline: time.Now().Add(14 * time.Minute)})
+		if d.handle(hwnd, nextID) || d.steps.acknowledged {
+			t.Fatal("accepted without checking", p.name)
+		}
+		sendControl.Call(control(hwnd, consentID), 0xf1, 1, 0)
+		if d.handle(hwnd, consentID) || !d.steps.acknowledged || !d.handle(hwnd, nextID) || d.selected != p.action {
+			t.Fatal("consent not applied", p.name)
+		}
+	}
+	shot("full-done", setupSteps{page: updateDoneStep, origin: cleanUpdate, eligible: desktopOnly})
 	d.contrast = true
 	shot("contrast", setupSteps{page: desktopStep, eligible: configure, migrated: true, updating: true})
 }

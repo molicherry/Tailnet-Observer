@@ -144,22 +144,14 @@ func desktopNotifications(app, ctx context.Context, owner *Desktop, raise <-chan
 func (d *Desktop) keepMenu(ctx context.Context) {
 	tick := time.NewTicker(30 * time.Second)
 	defer tick.Stop()
+	var last *trayView
 	for ctx.Err() == nil {
 		view := d.tray.Load()
-		session := d.sharing.Load()
-		if (view == nil || time.Since(view.at) >= 30*time.Second || session != nil) && d.actions != nil {
+		// A read ends slightly after a tick. Don't skip the next tick just
+		// because our own previous read is a few milliseconds younger.
+		if (view == nil || view == last || time.Since(view.at) >= 30*time.Second || d.sharing.Load() != nil) && d.actions != nil {
 			read, cancel := context.WithTimeout(ctx, 7*time.Second)
-			s, _, err := d.actions.read(read)
-			// The WebView does not poll while hidden. Fail closed only for
-			// the session observed before this read, never a replacement.
-			if session != nil && (err != nil || read.Err() != nil || !session.belongs(s)) {
-				session.cancel()
-			}
-			if err == nil && read.Err() == nil {
-				d.tray.CompareAndSwap(view, &trayView{time.Now(), s.state, s.view()})
-			} else {
-				d.tray.CompareAndSwap(view, nil)
-			}
+			last = d.refreshTray(read, view)
 			cancel()
 		}
 		select {

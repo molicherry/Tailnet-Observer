@@ -13,7 +13,7 @@ Format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - Windows and Linux Full now show estimated inbound tunnel loss, heartbeat RTT and jitter locally. The private dashboard shows these separately from active probe results. Missing evidence stays blank.
 - Upgrade the receiver first. It backs up the monitoring database before upgrading to v5. The new Full daemon and collector negotiate passive observations with the receiver. [Compatibility and rollback](docs/VERSIONING.md) apply.
-- The Windows installer can [refresh the core](docs/adr/0076-windows-full-core-refresh.md) on supported, confirmed same-device migrations. Preparation keeps the VPN online. The separately approved switch has a 15-minute rollback window. Previously installed standalone MSI products are outside this upgrade path.
+- The signed Windows installer now offers [in-place updates](docs/adr/0077-windows-managed-refresh.md) for supported clean installations and devices that switched from the official client to independent Full. It also retains the [original migration path](docs/adr/0076-windows-full-core-refresh.md). The wizard identifies the installation, prepares the update while the VPN stays online, then asks before interrupting the connection. Verify normal use within 15 minutes to keep the new core. Canceling or leaving the update unconfirmed triggers rollback. A matching core only needs desktop maintenance.
 
 ### Licensing
 
@@ -39,7 +39,10 @@ Format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Full clients and private dashboard
 
-- Windows Full shows [connection quality](docs/adr/0074-windows-link-health.md) on the overview and beside the measured peer. The desktop records recent presence changes and observed paths while visible. Optional ICMP measurements show latency, jitter, timeouts and the number of valid probes. Traffic counters alone cannot establish packet loss. Setup recognizes the signed 23d desktop for upgrade and rollback and includes the project license and notices in the desktop build record.
+- Windows Full keeps a [15-minute path timeline](docs/adr/0078-windows-path-timeline.md) in memory while the desktop runs in the tray. Select a minute to inspect brief switches. The client distinguishes a first direct connection from a return to direct and uses a neutral label if the earlier history is incomplete.
+- Windows setup verifies all ten desktop files from 24a before an in-place update and keeps that version for rollback. The packaging check rejects older frontend assets that lack the timeline.
+
+- Windows Full shows [connection quality](docs/adr/0074-windows-link-health.md) on the overview and beside the measured peer. Optional ICMP measurements show latency, jitter, timeouts and the number of valid probes. Traffic counters alone cannot establish packet loss. Setup recognizes the signed 23d desktop for upgrade and rollback and includes the project license and notices in the desktop build record.
 
 - The Windows [device directory](docs/adr/0067-inline-device-directory.md) now opens inside the main window. Filter active peers and see their current paths next to their online status. Search, filtering and copying stay in native controls. Refreshes preserve a selection by identity and clear it if the device disappears. Setup can verify and archive the complete signed 23c desktop.
 

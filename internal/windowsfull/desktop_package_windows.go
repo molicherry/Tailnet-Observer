@@ -164,6 +164,24 @@ func Desktop23e() map[string]string {
 	return files
 }
 
+func Desktop23f() map[string]string {
+	files := Desktop23e()
+	files[desktopName] = "61fd2d830103160ee2ed9999e25627d4d373186a58f5396737365bbc22024ce6"
+	files[monitorName] = "6add05588d587a79de545f429c91d1762ffc1b535e6de2b2ef9565c5249c4430"
+	files["Tailscale-Notices.md"] = "507dafb4b3d9785803896f2c4d785b99448258c2cddce2c5a25123f5b9848189"
+	files["BUILD.txt"] = "5bd043bd79496db1f67d5a50c971df71f22879515e6e8f26648bb76beec9e5b8"
+	return files
+}
+
+// Desktop24a shares the frontend and notices with 23f R2/R3. Both signed
+// Go executables changed together. Never accept just one of the two.
+func Desktop24a() map[string]string {
+	files := Desktop23f()
+	files[desktopName] = "5a80f9fe584c1d4ac3728d366e0e3637327d53450871bf8b6c4bbf4a56c28127"
+	files[monitorName] = "2151ce62001aa4bc68f55b3df043805660b4f471582fb9c2a4b24be1b7c05b35"
+	return files
+}
+
 func desktopRelease(files map[string]string) (string, error) {
 	switch {
 	case maps.Equal(files, Desktop21h()):
@@ -184,6 +202,10 @@ func desktopRelease(files map[string]string) (string, error) {
 		return "23d", nil
 	case maps.Equal(files, Desktop23e()):
 		return "23e", nil
+	case maps.Equal(files, Desktop23f()):
+		return "23f", nil
+	case maps.Equal(files, Desktop24a()):
+		return "24a", nil
 	default:
 		return "", errTrial
 	}

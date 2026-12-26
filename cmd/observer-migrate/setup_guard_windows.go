@@ -44,14 +44,25 @@ func (h nativeWindows) prepareWizardGuard(ctx context.Context, prior transaction
 	if err != nil || r != prior || ctx.Err() != nil {
 		return errState
 	}
+	return h.createRecoveryService(ctx)
+}
+
+func (h nativeWindows) createRecoveryService(ctx context.Context) (err error) {
+	name, display := h.paths.GuardName(), "Tailnet Observer Recovery"
+	if h.paths.UsesMaintenance() {
+		display = "Tailnet Observer Update Recovery"
+	}
 	m, e := mgr.Connect()
 	if e != nil {
 		return errWinGuard
 	}
 	defer func() { err = errors.Join(err, m.Disconnect()) }()
-	s, e := m.OpenService(windowsfull.RecoveryService)
+	s, e := m.OpenService(name)
 	if e == nil {
 		if s.Close() != nil {
+			return errWinGuard
+		}
+		if h.paths.UsesMaintenance() {
 			return errWinGuard
 		}
 		return h.guard(ctx)
@@ -61,9 +72,9 @@ func (h nativeWindows) prepareWizardGuard(ctx context.Context, prior transaction
 	}
 	cfg := mgr.Config{
 		ServiceType: windows.SERVICE_WIN32_OWN_PROCESS, StartType: windows.SERVICE_AUTO_START,
-		ErrorControl: windows.SERVICE_ERROR_NORMAL, DisplayName: "Tailnet Observer Recovery",
+		ErrorControl: windows.SERVICE_ERROR_NORMAL, DisplayName: display,
 	}
-	s, e = m.CreateService(windowsfull.RecoveryService, h.paths.Recovery, cfg, "windows", "guard")
+	s, e = m.CreateService(name, h.paths.Recovery, cfg, "windows", "guard")
 	if e != nil {
 		return errWinGuard
 	}

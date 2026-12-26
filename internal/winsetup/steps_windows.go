@@ -4,6 +4,7 @@ package winsetup
 
 import (
 	"strings"
+	"time"
 
 	"github.com/molicherry/Tailnet-Observer/internal/release"
 )
@@ -20,9 +21,16 @@ const (
 	desktopStep
 	ownershipStep
 	progressStep
+	updateStep
+	updateSwitchStep
+	updateKeepStep
+	updateUndoStep
+	updateDoneStep
 )
 
 type setupSteps struct {
+	origin       updateOrigin
+	deadline     time.Time
 	page         setupStep
 	eligible     route
 	viewing      route
@@ -74,7 +82,7 @@ func (s *setupSteps) choose(r route) bool {
 }
 
 func (s setupSteps) canCheck() bool {
-	return !s.preview && (s.page == welcomeStep || s.page == methodStep || s.page == reviewStep || s.page == desktopStep)
+	return !s.preview && (s.page == welcomeStep || s.page == methodStep || s.page == reviewStep || s.page == desktopStep || s.page == updateStep || s.page == updateUndoStep)
 }
 
 func (s setupSteps) condition() string {
@@ -119,6 +127,9 @@ func (s *setupSteps) back() {
 // A closed window, preview, failed check or unselected method cannot
 // authorize a write. Only the final action returns an executable route.
 func (s *setupSteps) next() (route, bool) {
+	if s.updatePage() {
+		return s.updateNext(time.Now())
+	}
 	switch s.page {
 	case welcomeStep:
 		s.page = methodStep
@@ -169,6 +180,9 @@ type pageText struct {
 type setupPanel struct{ title, note, symbol string }
 
 func (s setupSteps) panels() []setupPanel {
+	if s.updatePage() {
+		return s.updatePanels()
+	}
 	switch s.page {
 	case welcomeStep:
 		return []setupPanel{
@@ -205,6 +219,9 @@ func (s setupSteps) text() pageText {
 		title += " · 只读预览"
 	}
 	p := pageText{title: title, next: "下一步(&N) >"}
+	if s.updatePage() {
+		return s.updateText(p)
+	}
 	switch s.page {
 	case welcomeStep:
 		p.heading, p.step = "欢迎使用 Windows Full 安装向导", "1 / 3"
@@ -258,7 +275,10 @@ func (s setupSteps) text() pageText {
 		p.heading, p.next = "Windows Full 已在运行", "配置监控(&M)"
 		p.description = "网络服务已就绪   /   Windows x64"
 		if s.independent {
-			p.description = "独立安装   /   网络服务由 Tailnet Observer 管理"
+			p.description = "全新安装 · 独立运行   /   网络核心已就绪"
+			if s.migrated {
+				p.description = "独立安装 · 已从原版迁移   /   网络核心已就绪"
+			}
 		} else if s.migrated {
 			p.description = "保留身份迁移   /   原版安装仍保留"
 		}

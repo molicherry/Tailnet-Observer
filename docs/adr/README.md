@@ -87,3 +87,5 @@
 - [0074-windows-link-health.md](0074-windows-link-health.md) — Windows 本机连接状态记录与探测结果关联
 - [0075-passive-link-quality.md](0075-passive-link-quality.md) — Full 入站序号缺口估算和已有心跳时延
 - [0076-windows-full-core-refresh.md](0076-windows-full-core-refresh.md) — 已保留身份的 Windows Full 核心更新
+- [0077-windows-managed-refresh.md](0077-windows-managed-refresh.md) — 独立安装与全新安装的 Windows Full 原地更新
+- [0078-windows-path-timeline.md](0078-windows-path-timeline.md) — Windows 托盘期间的路径记录和直连判读

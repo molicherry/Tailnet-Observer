@@ -19,6 +19,11 @@ import (
 	"tailscale.com/types/key"
 )
 
+// Counter tests use independent views. The tray history has its own lifetime.
+func linkView(s controlState, prev *linkBaseline) (*ConnectionView, *linkBaseline) {
+	return new(linkHistory).collect(s, prev, true)
+}
+
 func connectionFixture(now time.Time) controlState {
 	st := &ipnstate.Status{BackendState: "Running", HaveNodeKey: true, Self: &ipnstate.PeerStatus{ID: "internal-self"},
 		Peer: map[key.NodePublic]*ipnstate.PeerStatus{

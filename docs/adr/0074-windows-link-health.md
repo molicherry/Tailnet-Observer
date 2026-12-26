@@ -2,6 +2,8 @@
 
 状态为采纳。依据 [PRD v1.4](../../PRD.md) D04、D05、T2、T9、T11、T37、T40、T67、T79、AT06、AT31 和第 6.5、6.6 节。延续 [ADR-0061](0061-windows-connections-and-sharing.md)、[ADR-0068](0068-paired-focus-and-quality.md) 和 [ADR-0069](0069-private-event-evidence.md)。
 
+后续修订见 [ADR-0078](0078-windows-path-timeline.md)。新版时间条在托盘期间继续记录，支持同分钟多次路径切换。
+
 ## 背景
 
 Windows 用户需要从本机概览和近期连接判断哪台设备出现变化、是否有超时。收发计数对应不同方向，无法从中计算丢包。之前只有采集页展示测量详情，两个设备短名也不能充当关联键。

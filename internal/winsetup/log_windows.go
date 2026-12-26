@@ -368,17 +368,39 @@ func (k Keys) collect(parent context.Context, payload fs.FS, trace attemptTrace)
 		r.cleanFull = eligibleDesktop && !desktop.migrated
 		r.ownedFull = eligibleDesktop && desktop.migrated && desktop.independent
 	}
-	r.machine(i, windows.RtlGetVersion().BuildNumber, isAdmin)
+	kind, managed := managedRoute(payload)
+	if isAdmin && managed {
+		r.section("Windows Full 原地更新")
+		r.note("SYS01", fmt.Sprintf("%s · Windows x64 构建 %d", originFor(kind).title(), windows.RtlGetVersion().BuildNumber))
+		r.good("SYS02", "当前窗口具有管理员权限。")
+		if !eligibleDesktop {
+			if _, err := k.managedSource(ctx, payload, kind); err != nil {
+				code, note := managedAdvice(err)
+				r.fail(code, note, err)
+			} else {
+				r.good("UPD01", "已核实本机安装登记、组件路径、原有程序和服务进程。")
+				r.good("UPD04", "已核对两次本机连接状态、网络地址和无人值守设置。")
+				if kind == windowsfull.ManagedOwner {
+					r.good("UPD07", "已核实原有恢复程序、已确认的迁移记录和备份文件。")
+				}
+				r.note("PLAN", "可以准备更新。切换前会核实受保护的状态并验证恢复能力。")
+			}
+			return r.view(start)
+		}
+		r.good("PLAN", "已核实当前网络核心与安装包匹配。桌面维护不会再次切换 VPN。")
+	} else {
+		r.machine(i, windows.RtlGetVersion().BuildNumber, isAdmin)
+	}
 	if isAdmin && i.stock.Layout == "other" && i.stock.Service == "running" && p.RunningFull(ctx) {
 		r.note("FULL", "已核实当前服务进程来自 Full 目录。")
 	}
-	if isAdmin && i.choice() == preserve {
+	if isAdmin && !managed && i.choice() == preserve {
 		r.section("原版运行检查")
 		r.original(ctx, p, i)
-	} else {
+	} else if !managed {
 		r.note("API00", "当前不适用原版预检，未读取本机偏好和原版状态内容。")
 	}
-	if isAdmin && ctx.Err() == nil {
+	if isAdmin && !managed && ctx.Err() == nil {
 		r.recovery(ctx, k, p, i, payload)
 	}
 	if eligibleDesktop && ctx.Err() == nil {

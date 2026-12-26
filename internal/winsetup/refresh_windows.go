@@ -29,29 +29,8 @@ type refreshSource struct {
 }
 
 func (k Keys) baseRecovery(ctx context.Context, l *windowsfull.TrialLock, p windowsfull.TrialPaths, full string) error {
-	dir := filepath.Dir(p.RecoverySlot(false).Recovery)
-	id := windowsfull.ManifestDigest(ctx, dir)
-	key := public(k.Migration)
-	switch {
-	case full == release.RevisionFullManifest && id == release.RevisionRecoveryManifest:
-		if l.VerifyWizard(ctx, dir, key) != nil {
-			return errPair
-		}
-	case release.ApprovedWindowsPair(full, id):
-		if l.VerifyPreviousWizard(ctx, dir, key) != nil && l.VerifyStableWizard(ctx, dir, key) != nil {
-			return errPair
-		}
-	default:
+	if l.VerifyBaseRecovery(ctx, p, full, public(k.Migration)) != nil {
 		return errPair
-	}
-	if windowsfull.ManifestDigest(ctx, dir) != id {
-		return errPair
-	}
-	if p.UsesUpdatedRecovery() {
-		v2 := filepath.Dir(p.Recovery)
-		if full == release.RevisionFullManifest || l.VerifyWizard(ctx, v2, key) != nil || windowsfull.ManifestDigest(ctx, v2) != release.RevisionRecoveryManifest {
-			return errPair
-		}
 	}
 	return ctx.Err()
 }
@@ -273,6 +252,14 @@ func (k Keys) stageFromConsole(ctx context.Context, payload fs.FS, stage bool) (
 	if err := pinLauncher(ctx, &lock, exe, k); err != nil {
 		return err
 	}
+	if kind, managed := managedRoute(payload); managed {
+		if !stage {
+			_, err := k.managedSource(ctx, payload, kind)
+			return err
+		}
+		_, err := k.prepareManaged(ctx, payload, kind)
+		return err
+	}
 	if !stage {
 		if !k.refreshAvailable(ctx, payload) {
 			return errChanged
@@ -303,64 +290,7 @@ func refreshPreparationWarning(err error) string {
 }
 
 func (k Keys) offerRefresh(ctx context.Context, payload fs.FS, logNow func(context.Context) error) error {
-	const approveUpdate = 6 // IDYES
-	const ask = windows.MB_YESNO | windows.MB_DEFBUTTON2 | windows.MB_ICONQUESTION
-	choice, err := Dialog("检测到可更新的 Windows Full。新版可在有样本时显示被动丢包估算、延迟和抖动。\n\n现在验证并准备新版核心与恢复程序吗？这一步只重启独立恢复服务，网络切换会另行确认。", ask)
-	if err != nil || choice != approveUpdate {
-		return err
-	}
-	var p windowsfull.TrialPaths
-	err = showProgress(ctx, "正在准备 Full 更新", "正在核对两代签名、身份、恢复服务和备份。原有 VPN 仍在运行。", func() error {
-		var e error
-		p, e = k.prepareRefresh(ctx, payload)
-		if e != nil {
-			return e
-		}
-		return k.refreshStep(ctx, payload, p, "update-check")
-	})
-	if err != nil {
-		_, e := Dialog(refreshPreparationWarning(err), windows.MB_ICONWARNING)
-		return errors.Join(e, logNow(ctx))
-	}
-	choice, err = Dialog("现在更新网络核心吗？\n\nVPN 将短暂中断，远程桌面可能断开。请先保存工作，确认有独立控制台和可还原快照。客户端将正常退出，原节点身份和注册目录保留。\n\n15 分钟内未确认或中途重启会自动恢复旧版 Full。", ask)
-	if err != nil || choice != approveUpdate {
-		return err
-	}
-	dir := (desktopHost{paths: p}).directory()
-	if windowsfull.TrialLocation(ctx, dir, true) != "missing" {
-		revision, e := previousDesktop(ctx, dir)
-		if e != nil {
-			return desktopProblem(e)
-		}
-		if idleDesktop(dir) != nil {
-			if err := closePriorDesktop(ctx, dir, revision); err != nil {
-				return desktopProblem(err)
-			}
-		}
-	}
-	err = showProgress(ctx, "正在更新 Full", "正在切换已签名的核心并重新核对当前连接。请勿手动停止或卸载 VPN。", func() error { return k.refreshStep(ctx, payload, p, "update-start") })
-	if err != nil {
-		return refreshWarning()
-	}
-	choice, err = Dialog("新版核心已启动，节点身份、地址和策略核对通过。请确认远程连接和常用业务已恢复。\n\n保留新版并更新桌面吗？选择“否”立即恢复旧版。超过 15 分钟将自动恢复。", ask)
-	if err != nil || choice != approveUpdate {
-		if e := k.refreshStep(context.WithoutCancel(ctx), payload, p, "update-rollback"); e != nil {
-			return refreshWarning()
-		}
-		_, e := Dialog("已核对旧版 Full 恢复运行。原桌面组件仍保留。", windows.MB_ICONINFORMATION)
-		return errors.Join(err, e)
-	}
-	if err := k.refreshStep(ctx, payload, p, "update-confirm"); err != nil {
-		return refreshWarning()
-	}
-	h, err := k.verifiedHost(ctx, payload)
-	if err != nil || !h.migrated || h.paths != p {
-		return refreshWarning()
-	}
-	if e := k.setupClient(ctx, payload, h); e != nil {
-		return desktopProblem(e)
-	}
-	return ErrClientOnly
+	return k.offerUpdate(ctx, payload, retainedUpdate, "", logNow, nil)
 }
 
 func refreshWarning() error {

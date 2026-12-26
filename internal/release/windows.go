@@ -60,6 +60,8 @@ const (
 const (
 	RevisionFullManifest     = "9f2f95d0f07867cc29df4d99e91f943c594bbade14e065199e4c0a1a6765ed1e"
 	RevisionRecoveryManifest = "77ab13cdc1c176f2f7d69f3e9b418b40538a9c092cb705a671c4c8747c4a78c6"
+	ManagedQualityFull       = "912d3c2004eda3da1ae00efda5bc817887d3f403d832c6aef8dd17e2d379b701"
+	MaintenanceMark          = "Managed Full update v1."
 )
 
 func RefreshSource(full string) bool {

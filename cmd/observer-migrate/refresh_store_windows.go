@@ -139,6 +139,13 @@ func (m *winMachine) receiptOwner(ctx context.Context, r coreRefresh) (bool, err
 }
 
 func (m *winMachine) bindStopped(ctx context.Context, r coreRefresh, next bool) error {
+	return m.rebindReceipt(ctx, r, next, m.checked)
+}
+
+// A converted installation has no stock program to measure. Its MSI, service
+// layout and original guard are verified separately, with the same stopped
+// service invariant immediately before replacing the handoff header.
+func (m *winMachine) rebindReceipt(ctx context.Context, r coreRefresh, next bool, checked func(context.Context, transaction) (winUnit, error)) error {
 	current, err := m.receiptOwner(ctx, r)
 	if err != nil || current == next {
 		return err
@@ -159,7 +166,7 @@ func (m *winMachine) bindStopped(ctx context.Context, r coreRefresh, next bool) 
 	if len(before) != receiptHead || len(after) != receiptHead || !bytes.Equal(before, data[:receiptHead]) {
 		return errStore
 	}
-	if u, err := m.checked(ctx, from); err != nil || !u.full || !u.automatic || u.running || ctx.Err() != nil {
+	if u, err := checked(ctx, from); err != nil || !u.full || !u.automatic || u.running || ctx.Err() != nil {
 		return errNative
 	}
 	copy(data[:receiptHead], after)

@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { connectionView } from '../src/links.ts'
 import { controlView, monitorView } from '../src/model.ts'
-import { previewsFor, readingState, readingText, recordLinks, traceLabel } from '../src/quality.ts'
+import { minuteText, previewsFor, readingState, readingText, recordLinks, traceLabel } from '../src/quality.ts'
 
 const start = Date.parse('2026-12-01T00:00:00Z')
 const stamp = seconds => new Date(start + seconds * 1000).toISOString()
@@ -126,7 +126,32 @@ test('minute history only records observations, separates activity from presence
   assert.equal(history.traces.get(first.slot).minutes.filter(Boolean).length, 15)
 })
 
-test('history is dropped on missing rows, hidden or invalid reports, long gaps, account change or rollback', () => {
+test('a fresh native snapshot restores the tray timeline and never merges a previous handle', () => {
+  const old = recordLinks(undefined, { rows: [second] }, stamp(10))
+  const row = {
+    ...first, slot: second.slot,
+    timeline: [
+      { ago: 0, at: stamp(900), states: ['direct_ipv4'], switches: 0 },
+      { ago: 3, at: stamp(692), states: ['direct_ipv6', 'peer_relay', 'derp', 'direct_ipv4'], switches: 3 },
+      { ago: 14, at: stamp(1), states: ['offline'], switches: 0 },
+    ],
+    presence: [{ at: stamp(100), online: true }],
+  }
+  const fresh = recordLinks(undefined, { rows: [row] }, stamp(900))
+  const trace = fresh.traces.get(row.slot)
+  assert.equal(trace.minutes.length, 15)
+  assert.equal(trace.minutes.filter(Boolean).length, 3)
+  assert.equal(readingState(trace.minutes[11]), 'switched')
+  assert.match(minuteText(stamp(900), trace.minutes[11]), /3 次切换 · IPv6 直连 → 设备中继 → DERP 中继 → IPv4 直连/)
+  assert.equal(minuteText(stamp(900), trace.minutes[12]), '无记录')
+  assert.equal(trace.changes[0].online, true)
+  assert.deepEqual(recordLinks(old, { rows: [row] }, stamp(900)), fresh)
+  const reset = recordLinks(fresh, { rows: [{ ...row, timeline: [row.timeline[0]], presence: undefined }] }, stamp(901))
+  assert.equal(reset.traces.get(row.slot).minutes.filter(Boolean).length, 1)
+  assert.equal(reset.traces.get(row.slot).changes.length, 0)
+})
+
+test('legacy window history is dropped on missing rows, hidden or invalid reports, long gaps, account change or rollback', () => {
   const before = recordLinks(undefined, { rows: [first, second] }, stamp(0))
   const after = recordLinks(before, { rows: [{ ...first, online: false }] }, stamp(30))
   assert.equal(after.traces.size, 1)

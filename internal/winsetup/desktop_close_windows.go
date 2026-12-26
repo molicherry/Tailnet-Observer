@@ -229,6 +229,10 @@ func exitPinnedClient(ctx context.Context, dir, revision string) (err error) {
 	if e != nil || have != revision {
 		return errDesktopSession
 	}
+	return exitDesktopProcess(ctx, dir)
+}
+
+func exitDesktopProcess(ctx context.Context, dir string) (err error) {
 	pid, h, e := clientProcess(ctx, filepath.Join(dir, desktopExe))
 	if e != nil {
 		return e

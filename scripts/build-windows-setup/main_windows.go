@@ -43,6 +43,7 @@ var (
 
 type options struct {
 	name, installer, migration string
+	maintenance                string
 	previous, stable           string
 	signed                     string
 	keys                       winsetup.Keys
@@ -57,6 +58,7 @@ func main() {
 	flag.BoolVar(&o.readOnly, "preview", false, "build only the non-elevated read-only compatibility viewer")
 	flag.StringVar(&o.installer, "msi", "", "verified clean MSI directory")
 	flag.StringVar(&o.migration, "migration", "", "independently signed preserve and recovery pair")
+	flag.StringVar(&o.maintenance, "maintenance", "", "signed side-by-side update guard for existing independent and clean installations")
 	flag.StringVar(&o.previous, "previous-migration", "", "optional prior signed pair with the identical daemon, for on-device reuse only")
 	flag.StringVar(&o.stable, "stable-migration", "", "optional signed 14-release pair predating measured revisions, for on-device reuse only")
 	flag.StringVar(&outer, "setup-pub", "", "separate setup signing public PEM")
@@ -91,6 +93,9 @@ func main() {
 }
 
 func (o options) valid() bool {
+	if o.maintenance != "" && (o.signed != "" || o.readOnly || o.installer == "" || o.migration == "") {
+		return false
+	}
 	if !regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$").MatchString(o.name) || !filepath.IsLocal(o.name) {
 		return false
 	}
@@ -121,6 +126,9 @@ func (o options) materialize(ctx context.Context, work string) (string, error) {
 		return "", err
 	}
 	paths := map[string]string{}
+	if o.maintenance != "" {
+		paths["Maintenance"] = o.maintenance
+	}
 	if o.installer != "" {
 		paths["Clean"] = o.installer
 	}
@@ -373,7 +381,10 @@ func build(parent context.Context, o options) (err error) {
 			}
 			fmt.Fprintf(&notes, "Ownership/%s SHA-256 %x\n", release.WindowsOwnerMSI, sha256.Sum256(msi))
 		}
-		for _, part := range []string{"Clean", "Full", "Recovery", "PreviousFull", "PreviousRecovery", "StableFull", "StableRecovery"} {
+		for _, part := range []string{"Clean", "Full", "Recovery", "Maintenance", "PreviousFull", "PreviousRecovery", "StableFull", "StableRecovery"} {
+			if part == "Maintenance" && o.maintenance == "" {
+				continue
+			}
 			if strings.HasPrefix(part, "Previous") && o.previous == "" || strings.HasPrefix(part, "Stable") && o.stable == "" {
 				continue
 			}

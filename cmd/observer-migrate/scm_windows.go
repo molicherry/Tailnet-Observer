@@ -145,7 +145,7 @@ func (h nativeWindows) replaceMissing(ctx context.Context, b []byte) error {
 }
 
 func withService(ctx context.Context, name string, rights uint32, fn func(*mgr.Service) error) (err error) {
-	if name != "Tailscale" && name != windowsfull.RecoveryService || ctx.Err() != nil {
+	if name != "Tailscale" && name != windowsfull.RecoveryService && name != windowsfull.MaintenanceService || ctx.Err() != nil {
 		return errNative
 	}
 	m, err := windows.OpenSCManager(nil, nil, windows.SC_MANAGER_CONNECT)
@@ -354,7 +354,7 @@ func reliableRecovery(config mgr.Config, actions []mgr.RecoveryAction, path stri
 }
 
 func (h nativeWindows) guardInstance(ctx context.Context) (instance string, err error) {
-	err = withService(ctx, windowsfull.RecoveryService, 0, func(s *mgr.Service) error {
+	err = withService(ctx, h.paths.GuardName(), 0, func(s *mgr.Service) error {
 		config, e1 := s.Config()
 		st, e2 := s.Query()
 		actions, e3 := s.RecoveryActions()

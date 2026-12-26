@@ -166,6 +166,13 @@ func (d *setupDialog) render(hwnd uintptr) bool {
 	back, cancel := "< 上一步(&B)", "取消"
 	working := s.page == progressStep
 	showBack := !done && !working && s.page != ownershipStep
+	if s.updatePage() {
+		showBack = false
+		done = s.page == updateDoneStep || s.page == updateStep && !s.updateAllowed()
+		if s.page == updateKeepStep {
+			cancel = "回退旧版(&R)"
+		}
+	}
 	if s.page == desktopStep {
 		back, cancel, showBack = "迁移与恢复(&R)", "跳过(&S)", s.migrated && !s.independent
 	}
@@ -181,6 +188,10 @@ func (d *setupDialog) render(hwnd uintptr) bool {
 	if s.page == ownershipStep {
 		ready = !s.availableConversion() || s.acknowledged
 	}
+	if s.updatePage() {
+		ready = done || s.updateAllowed() && (!s.needsConsent() || s.acknowledged)
+	}
+	review := pick || openClient || s.page == updateStep || s.page == updateUndoStep
 	tray := openClient && s.installed && !s.updating
 	panels := s.panels()
 	for j := 0; j < 3; j++ {
@@ -200,19 +211,19 @@ func (d *setupDialog) render(hwnd uintptr) bool {
 		!setControl(hwnd, descriptionID, p.description, true, true) ||
 		!setControl(hwnd, bodyID, p.body, !pick && len(panels) == 0, true) ||
 		!setControl(hwnd, footerID, p.footer, true, true) ||
-		!setControl(hwnd, recheckID, alternate, pick || openClient, pick || openClient) ||
+		!setControl(hwnd, recheckID, alternate, review, review) ||
 		!setControl(hwnd, detailsID, "诊断日志(&D)", s.canCheck(), s.canCheck()) ||
 		!setControl(hwnd, backID, back, showBack, s.page != welcomeStep && showBack) ||
 		!setControl(hwnd, independentID, "转为独立安装(&I)", s.canReviewConversion(), s.canReviewConversion()) ||
 		!setControl(hwnd, trayID, "登录时启动(&T)", tray, tray) ||
-		!setControl(hwnd, consentID, "已备份，有独立控制台，允许暂时断开 VPN 连接(&A)", s.availableConversion(), s.availableConversion()) ||
+		!setControl(hwnd, consentID, s.consentText(), s.needsConsent(), s.needsConsent()) ||
 		!setControl(hwnd, nextID, p.next, !working, ready && !working) ||
 		!setControl(hwnd, cancelID, cancel, !done && !working && (s.page != ownershipStep || s.availableConversion()), !done && !working) {
 		return false
 	}
 	invalidateWindow.Call(hwnd, 0, 1)
 	invalidateWindow.Call(control(hwnd, sidebarID), 0, 1)
-	if s.availableConversion() {
+	if s.needsConsent() {
 		checked := uintptr(0)
 		if s.acknowledged {
 			checked = 1
@@ -237,7 +248,7 @@ func (d *setupDialog) render(hwnd uintptr) bool {
 	}
 	// Enter after Next must never double as permission to install.
 	defaultID := uintptr(nextID)
-	if (s.page == reviewStep || s.page == desktopStep || s.availableConversion()) && !s.preview {
+	if (s.page == reviewStep || s.page == desktopStep || s.needsConsent() || s.updateAllowed()) && !s.preview {
 		focus = cancelID
 		defaultID = cancelID
 	}
@@ -252,7 +263,7 @@ func (d *setupDialog) handle(hwnd, id uintptr) (close bool) {
 	}
 	switch id {
 	case consentID:
-		if d.steps.availableConversion() {
+		if d.steps.needsConsent() {
 			checked, _, _ := sendControl.Call(control(hwnd, consentID), 0xf0, 0, 0)
 			d.steps.acknowledged = checked == 1
 			enableControl.Call(control(hwnd, nextID), checked&1)
@@ -278,7 +289,7 @@ func (d *setupDialog) handle(hwnd, id uintptr) (close bool) {
 			d.selected = desktopOnly
 			return true
 		}
-		if d.steps.page != methodStep {
+		if d.steps.page != methodStep && d.steps.page != updateStep && d.steps.page != updateUndoStep {
 			return false
 		}
 		d.selected = recheck
@@ -382,6 +393,20 @@ func dialogProcedure(hwnd, msg, wparam, lparam uintptr) uintptr {
 			return 1
 		}
 	case 0x113: // WM_TIMER
+		if d.steps.page == updateKeepStep {
+			remaining := time.Until(d.steps.deadline)
+			if remaining <= 0 {
+				break
+			}
+			seconds := int(remaining / time.Second)
+			if seconds != d.elapsed {
+				d.elapsed = seconds
+				if !textControl(control(hwnd, stepID), remainingLabel(remaining)) {
+					d.err = errDialog
+					break
+				}
+			}
+		}
 		if d.progress != nil {
 			select {
 			case d.workErr = <-d.progress:

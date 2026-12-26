@@ -21,6 +21,7 @@ import (
 )
 
 var trialPublicKey string
+var recoveryRole string
 
 func init() { windowsTrialEntry = runWindowsTrial }
 
@@ -34,12 +35,21 @@ const trialHelp = `observer-migrate.exe windows (separate local migration build,
   rollback RUN_ID --recovery-console
   update-check | update-start --recovery-console
   update-confirm --business-verified | update-rollback --recovery-console
+  managed-check | managed-current | managed-start RUN_ID --recovery-console
+  managed-confirm RUN_ID --business-verified | managed-rollback RUN_ID --recovery-console
+  managed-recover --recovery-console (rollback only)
   guard  (pre-installed independent Windows service only)
 No paths, login URLs, passwords or tokens. Use a separate recovery console.`
 
 var errTrialDenied = errors.New("the dedicated trusted Windows kit, local administrator and supported Windows x64 host are required")
 
 func trialCommand(args []string) (command, bool) {
+	if len(args) == 1 && (args[0] == "managed-check" || args[0] == "managed-current") || len(args) == 2 && args[0] == "managed-recover" && args[1] == "--recovery-console" {
+		return command{action: args[0]}, true
+	}
+	if len(args) == 3 && runID.MatchString(args[1]) && ((args[0] == "managed-start" || args[0] == "managed-rollback") && args[2] == "--recovery-console" || args[0] == "managed-confirm" && args[2] == "--business-verified") {
+		return command{action: args[0], id: args[1]}, true
+	}
 	if len(args) == 1 && args[0] == "update-check" ||
 		len(args) == 2 && ((args[0] == "update-start" || args[0] == "update-rollback") && args[1] == "--recovery-console" ||
 			args[0] == "update-confirm" && args[1] == "--business-verified") {
@@ -79,8 +89,11 @@ func localTrial(ctx context.Context, guard bool) (nativeWindows, error) {
 		p = p.RecoverySlot(true)
 	} else if err == nil && strings.EqualFold(exe, p.RefreshSlot().Recovery) {
 		p = p.RefreshSlot()
+	} else if err == nil && strings.EqualFold(exe, p.Maintenance().Recovery) {
+		p = p.Maintenance()
 	}
-	if err != nil || !strings.EqualFold(exe, p.Recovery) || windowsfull.TrialLocation(ctx, exe, false) != "present" {
+	if err != nil || !strings.EqualFold(exe, p.Recovery) || windowsfull.TrialLocation(ctx, exe, false) != "present" ||
+		p.UsesMaintenance() != (recoveryRole == "managed-v1") {
 		return nativeWindows{}, errTrialDenied
 	}
 	fromSCM, err := svc.IsWindowsService()
@@ -107,9 +120,16 @@ func localTrial(ctx context.Context, guard bool) (nativeWindows, error) {
 	if kitrelease.Verify(ctx, filepath.Dir(exe), kitrelease.Target{Version: kitrelease.WindowsRecovery, Arch: "amd64"}, key) != nil {
 		return nativeWindows{}, errTrialDenied
 	}
-	if p.UsesUpdatedRecovery() || p.UsesRefreshRecovery() {
+	if p.UsesUpdatedRecovery() || p.UsesRefreshRecovery() || p.UsesMaintenance() {
 		var pins windowsfull.TrialLock
-		verify := pins.VerifyWizard(ctx, filepath.Dir(exe), key)
+		verifyFn := pins.VerifyWizard
+		if p.UsesMaintenance() {
+			if qualityManifest != windowsfull.ManagedQualityFull {
+				return nativeWindows{}, errTrialDenied
+			}
+			verifyFn = pins.VerifyMaintenance
+		}
+		verify := verifyFn(ctx, filepath.Dir(exe), key)
 		if errors.Join(verify, pins.Close()) != nil || !windowsfull.TrialDirectory(ctx, access.principal, filepath.Dir(exe), false) {
 			return nativeWindows{}, errTrialDenied
 		}
@@ -136,6 +156,26 @@ func runWindowsTrial(args []string, w io.Writer) error {
 		if wizard {
 			return showWizardResult(transaction{}, errTrialDenied)
 		}
+		return errTrialDenied
+	}
+	if host.paths.UsesMaintenance() {
+		if cmd.action == "guard" {
+			if svc.Run(windowsfull.MaintenanceService, maintenanceGuard{host}) != nil {
+				return errWinGuard
+			}
+			return nil
+		}
+		if !strings.HasPrefix(cmd.action, "managed-") {
+			return errTrialDenied
+		}
+		if err := host.managedAction(ctx, cmd); err != nil {
+			_, outErr := fmt.Fprintln(w, "managed", managedReason(err))
+			return winOutput(winFailure(err), outErr)
+		}
+		_, outErr := fmt.Fprintln(w, cmd.action, "verified")
+		return winOutput(nil, outErr)
+	}
+	if strings.HasPrefix(cmd.action, "managed-") {
 		return errTrialDenied
 	}
 	if wizard {

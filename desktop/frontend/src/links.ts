@@ -7,6 +7,20 @@ export const pathNames = {
   direct_ipv4: 'IPv4 直连', direct_ipv6: 'IPv6 直连', peer_relay: '设备中继', derp: 'DERP 中继', unknown: '路径未确认',
 }
 export type Path = keyof typeof pathNames
+export type LinkState = Path | 'offline' | 'idle'
+export interface LinkMinute {
+  ago: number
+  at: string
+  states: LinkState[]
+  switches: number
+  truncated?: boolean
+}
+interface Selection {
+  at: string
+  from: Path
+  to: Path
+  direct?: 'first' | 'restored'
+}
 export interface Traffic { sent: number; received: number }
 interface Subtotal {
   peers: number
@@ -27,7 +41,9 @@ export interface Row {
   bytes?: Traffic
   delta?: Traffic
   packets?: Traffic
-  changes?: { at: string; from: Path; to: Path }[]
+  changes?: Selection[]
+  timeline?: LinkMinute[]
+  presence?: { at: string; online: boolean }[]
   transfers?: { path: Path; bytes: Traffic }[]
 }
 export interface Connections {
@@ -45,10 +61,23 @@ interface LinkEvent {
   label: string
   at: string
   stamp: bigint
-  kind: Change
+  kind: Change | 'path.first' | 'path.direct'
   from: Path
   to: Path
   repeats: number
+}
+
+// The general protocol describes a transition. Only the verified native
+// history knows if a direct path had already been established in this epoch.
+export function selectionKind(e: Selection): LinkEvent['kind'] | undefined {
+  if (e.to === 'unknown' || !path(e.from) || !path(e.to)) return
+  const kind = transition(e.from, e.to)
+  if (e.direct === 'first' && (kind === 'path.recovered' || e.from === 'unknown' &&
+    (e.to === 'direct_ipv4' || e.to === 'direct_ipv6'))) return 'path.first'
+  if (e.from === 'unknown') return
+  if (e.direct === 'restored' && kind === 'path.recovered') return kind
+  if (e.direct !== undefined) return
+  return kind === 'path.recovered' ? 'path.direct' : kind
 }
 
 // Rebuild from this snapshot only. Labels may collide or change between
@@ -58,12 +87,13 @@ export function recentLinkEvents(items: readonly { row: Row; label: string }[], 
   if (end === undefined) return []
   const records = new Map<string, LinkEvent>()
   for (const { row, label } of items) {
-    for (const { at, from, to } of row.changes ?? []) {
+    for (const change of row.changes ?? []) {
+      const { at, from, to } = change
       const stamp = utcNanos(at)
-      const kind = transition(from, to)
-      if (!kind || from === 'unknown' || to === 'unknown' || stamp === undefined ||
+      const kind = selectionKind(change)
+      if (!kind || stamp === undefined ||
           stamp > end || end - stamp > 900_000_000_000n) continue
-      const key = [row.slot, stamp, from, to].join('/')
+      const key = [row.slot, stamp, from, to, kind].join('/')
       const previous = records.get(key)
       if (previous) previous.repeats++
       else records.set(key, { slot: row.slot, at, label, stamp, from, to, kind, repeats: 1 })
@@ -89,14 +119,49 @@ function date(s: unknown, at: number) {
     && Date.parse(s) >= 0 && Date.parse(s) <= at
 }
 
+const minuteNS = 60_000_000_000n
+function validTimeline(row: Row, at: number) {
+  if (row.timeline === undefined) return row.presence === undefined
+  const list = row.timeline
+  if (!Array.isArray(list) || !list.length || list.length > 15 || list[0]?.ago !== 0 ||
+      !date(list[0].at, at) || at - Date.parse(list[0].at) > 75_000) return false
+  const end = utcNanos(list[0].at)
+  if (end === undefined) return false
+  const latest = !row.online ? 'offline' : !row.active ? 'idle' : row.path
+  let prior = -1, total = 0
+  for (const item of list) {
+    if (!item || !count(item.ago) || item.ago <= prior || item.ago >= 15 || !count(item.switches) ||
+        !Array.isArray(item.states) || !item.states.length || item.states.length > 8 ||
+        item.states.some((s, i) => (!path(s) && s !== 'idle' && s !== 'offline') || s === item.states[i - 1]) ||
+        (item.truncated !== undefined && (item.truncated !== true || item.states.length !== 8)) ||
+        (item.switches && (!row.changes?.length || item.states.length < 2)) ||
+        (item.ago === 0 && item.states.at(-1) !== latest)) return false
+    const stamp = utcNanos(item.at)
+    if (stamp === undefined || stamp > end || end - stamp > 15n * minuteNS ||
+        item.ago !== Math.min(14, Number((end - stamp) / minuteNS))) return false
+    prior = item.ago
+    total += item.switches
+  }
+  if (total > 100) return false
+  if (row.presence === undefined) return true
+  if (!Array.isArray(row.presence) || row.presence.length > 12) return false
+  let before = end + 1n
+  for (const entry of row.presence) {
+    const stamp = utcNanos(entry?.at)
+    if (stamp === undefined || stamp >= before || end - stamp >= 15n * minuteNS || typeof entry.online !== 'boolean') return false
+    before = stamp
+  }
+  return true
+}
+
 function validRow(row: Row, v: Connections, at: number) {
   if (!row || typeof row.slot !== 'string' || !/^[A-Z2-7]{16}$/.test(row.slot) || row.name !== '' && !label(row.name) || !path(row.path) || typeof row.active !== 'boolean' ||
       typeof row.online !== 'boolean' || (row.exit !== undefined && typeof row.exit !== 'boolean') ||
       (!row.active && row.path !== 'unknown') || !date(row.handshake, at) || !date(row.lastSend, at)) return false
   if (row.bytes !== undefined && (!v.measured || !numbers(row.bytes))) return false
   if (row.changes !== undefined && (!v.measured || !Array.isArray(row.changes) || row.changes.length > 3 ||
-      !row.changes.every(e => e && typeof e.at === 'string' && date(e.at, at) && path(e.from) && path(e.to)
-        && e.from !== e.to && e.from !== 'unknown' && e.to !== 'unknown'))) return false
+      !row.changes.every(e => e && typeof e.at === 'string' && date(e.at, at) && selectionKind(e)))) return false
+  if (!validTimeline(row, at)) return false
   if (row.passive !== undefined && (!row.delta || !v.seconds || v.seconds >= 60 || !validPassive(row.passive))) return false
   if (row.delta === undefined) return row.transfers === undefined && row.packets === undefined
   if (row.packets !== undefined && !numbers(row.packets)) return false

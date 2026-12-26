@@ -66,6 +66,11 @@
 必须在接收端 v5 完成验收后切换。保留已签名的旧目录和备份。独立 MSI 的包标识与文件时间戳会变化，
 两轮构建须复核内嵌文件内容、安装条件和最终签发清单。不得以一次构建的签名替代另一次构建的签名。
 
+按 [ADR-0077](adr/0077-windows-managed-refresh.md)，兼容独立接管和全新安装的单文件包另含已签名的
+`Maintenance`。此组件绑定本次目标 Full，与原有 `Recovery` 分开校验。首次安装的 MSI 和已接管的
+保留身份程序各有独立的文件清单及更新来源，不得互换。版本说明分别列出可接受的旧清单、
+已验证的安装来源、是否需要中断 VPN、业务确认窗口和现场实测边界。上游显示版本不能代替完整包摘要。
+
 ## 3. 发布产物清单、签名与上游合规（`PRD 11.3`, `11.4`, `T56`）
 
 每次正式发布（`v0.x` 里程碑制品及 `v1.0.0+`）统一使用 [.github/release-template.md](../.github/release-template.md) 模板，按统一命名规范（`<component>_vX.Y.Z_<os>_<arch>.tar.gz`/`.zip`、`Observer-Setup-vX.Y.Z-x64.exe`、`FlClash-Observer-vX.Y.Z-arm64-v8a.apk`）配套发布以下校验与合规文件：

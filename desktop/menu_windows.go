@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"slices"
 	"strings"
 	"time"
@@ -18,6 +19,43 @@ type trayView struct {
 	at      time.Time
 	state   string
 	control *ControlView
+}
+
+// The window stops polling while hidden. Reuse the menu's read of the
+// installed service, including the same post-frame profile verification.
+// A late result must never survive an intervening foreground action.
+func (d *Desktop) refreshTray(ctx context.Context, prior *trayView) *trayView {
+	d.mu.Lock()
+	serial, busy := d.serial, d.busy
+	d.mu.Unlock()
+	session := d.sharing.Load()
+	s, api, err := d.actions.read(ctx)
+	ok := err == nil && ctx.Err() == nil
+	if lc, installed := api.(localCore); ok && installed && s.links != nil {
+		ok = lc.completeLinks(ctx, &s)
+	}
+	// Fail closed only for the session observed before this read.
+	if session != nil && (!ok || ctx.Err() != nil || !session.belongs(s)) {
+		session.cancel()
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if busy || d.busy || d.serial != serial || d.closing || d.tray.Load() != prior {
+		return nil
+	}
+	if !ok || ctx.Err() != nil {
+		d.tray.Store(nil)
+		d.trail = linkHistory{}
+		return nil
+	}
+	v := &trayView{time.Now(), s.state, s.view()}
+	if v.control != nil {
+		d.trail.collect(s, nil, false)
+	} else {
+		d.trail = linkHistory{}
+	}
+	d.tray.Store(v)
+	return v
 }
 
 // Never perform IO on the notification thread. When the overview is stale,

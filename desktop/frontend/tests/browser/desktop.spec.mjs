@@ -834,7 +834,7 @@ const extensionSample = () => {
     monitor: { revision, state: 'running', action: 'monitor-stop', registration: 'approved', receipt: '2026-12-01T07:16:27Z', canProbe: true },
     connections: { measured: true, seconds: 30, rows: [
       { slot: 'AAAAAAAAAAAAAAAA', name: 'studio-pc', active: true, online: true, handshake: '2026-12-01T07:15:55Z', lastSend: '2026-12-01T07:16:31Z',
-        packets: { sent: 2184, received: 7825 }, changes: [{ at: '2026-12-01T07:16:12Z', from: 'derp', to: 'direct_ipv4' }],
+        packets: { sent: 2184, received: 7825 }, changes: [{ at: '2026-12-01T07:16:12Z', from: 'derp', to: 'direct_ipv4', direct: 'restored' }],
         path: 'direct_ipv4', bytes: { sent: 109780181, received: 81376103 }, delta: { sent: 3145728, received: 9911296 },
         transfers: [{ path: 'direct_ipv4', bytes: { sent: 3145728, received: 9910296 } }, { path: 'derp', bytes: { sent: 0, received: 1000 } }] },
       { slot: 'BBBBBBBBBBBBBBBB', name: 'home-nas', active: true, online: true, path: 'direct_ipv6', handshake: '2026-12-01T07:14:02Z',
@@ -1398,7 +1398,7 @@ test('link health follows only an approved measurement ordinal from overview to 
   await shot('passive')
   await page.setViewportSize({ width: 730, height: 600 })
   await shot('passive-730')
-  await home.getByRole('button', { name: '路径切换 1 台' }).click()
+  await home.getByRole('button', { name: '路径事件 1 台' }).click()
   await expect(button('路径事件')).toHaveAttribute('aria-pressed', 'true')
   await expect(page.locator('.event-row')).toHaveCount(1)
   await page.setViewportSize({ width: 1080, height: 770 })
@@ -1522,7 +1522,122 @@ test('link health follows only an approved measurement ordinal from overview to 
   expect(await page.evaluate(() => window.log)).toEqual([['monitor-probe', extensionSample().controls.revision]])
 })
 
-test('link health discards history on hide or unverified views and passive refresh never triggers probes', async ({ page }) => {
+test('tray history reopens under fresh handles and distinguishes first, restored and unproven selection', async ({ page }, info) => {
+  await installExtension(page)
+  const button = name => page.getByRole('button', { name, exact: true })
+  const rows = page.locator('.link-row')
+  const strip = rows.first().locator('.trail')
+  const panel = page.getByRole('region', { name: '本机对端连接' })
+  const shot = async name => {
+    if (process.env.OBSERVER_DESKTOP_PREVIEW === '1') {
+      await panel.screenshot({ path: info.outputPath(name + '.png'), animations: 'disabled' })
+    }
+  }
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'hidden', { configurable: true, value: true })
+    document.dispatchEvent(new Event('visibilitychange'))
+  })
+  await expect(rows).toHaveCount(0)
+  await expect(page.locator('body')).not.toContainText('studio-pc')
+  await page.evaluate(() => {
+    const d = window.current
+    d.at = '2026-12-01T07:23:00Z'
+    const at = seconds => new Date(Date.parse(d.at) - seconds * 1000).toISOString()
+    const [a, b, c, last] = d.connections.rows
+    a.slot = 'EEEEEEEEEEEEEEEE'
+    a.changes = [
+      { at: at(68), from: 'derp', to: 'direct_ipv4', direct: 'restored' },
+      { at: at(83), from: 'direct_ipv4', to: 'derp' },
+      { at: at(400), from: 'derp', to: 'direct_ipv4', direct: 'first' },
+    ]
+    a.timeline = Array.from({ length: 15 }, (_, ago) => ({
+      ago, at: at(ago * 60), switches: ago === 1 ? 2 : ago === 6 ? 1 : 0,
+      states: ago === 1 ? ['direct_ipv4','derp','direct_ipv4'] : ago === 6 ? ['derp','direct_ipv4']
+        : ago > 8 ? ['idle'] : ago > 6 ? ['derp'] : ['direct_ipv4'],
+    })).filter(m => m.ago !== 10)
+    b.changes = [{ at: at(36), from: 'unknown', to: 'direct_ipv6', direct: 'first' }]
+    b.timeline = [{ ago: 0, at: at(0), states: ['direct_ipv6'], switches: 0 }]
+    c.changes = [
+      { at: at(10), from: 'direct_ipv4', to: 'derp' },
+      { at: at(20), from: 'derp', to: 'direct_ipv4' },
+    ]
+    c.timeline = [{ ago: 0, at: at(0), states: ['derp','direct_ipv4','derp'], switches: 2 }]
+    last.timeline = [{ ago: 0, at: at(0), states: ['offline'], switches: 0 }]
+    last.presence = [{ at: at(12), online: false }]
+    // The verified 30-second interval now starts at the last tray read,
+    // not when the old window handle was last visible.
+    d.connections.seconds = 30
+    delete document.hidden
+    document.dispatchEvent(new Event('visibilitychange'))
+  })
+  await expect(rows).toHaveCount(4)
+  await expect(panel.locator('.period')).toContainText('收发统计 · 最近 30 秒')
+  await expect(panel.locator('.interval')).toContainText('已计入 3 / 4 个对端')
+  await expect(rows.first().locator('.route')).toHaveText('IPv4 直连')
+  await expect(rows.last()).toContainText('转为离线')
+  await expect(strip.locator('i')).toHaveCount(15)
+  await expect(strip.locator('.missing')).toHaveCount(1)
+  await expect(strip.locator('.switched')).toHaveCount(2)
+  await expect(strip.locator('i').nth(13)).toHaveAttribute('title', /2 次切换 · IPv4 直连 → DERP 中继 → IPv4 直连/)
+  expect(await strip.locator('i').nth(13).locator('span').evaluateAll(list => list.map(e => e.dataset.tone)))
+    .toEqual(['direct', 'relay', 'direct'])
+  await expect(strip).toHaveAccessibleName(/路径切换 2/)
+  await expect(rows.first().locator('.switch-count')).toHaveText('3 次切换')
+  await shot('minutes')
+  await button('活跃').click()
+  await strip.locator('i').nth(13).click()
+  await expect(button('活跃')).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.locator('.minute-info')).toContainText('2 次切换 · IPv4 直连 → DERP 中继 → IPv4 直连')
+  await rows.first().click()
+  await button('路径事件').click()
+  const events = page.locator('.event-row')
+  await expect(events.locator('.event-kind')).toHaveText(['转为中继','转为直连','首次建立直连','恢复直连','转为中继','首次建立直连'])
+  await expect(events.nth(2).locator('.route')).toHaveText(['IPv6 直连'])
+  await expect(events.last().locator('.route')).toHaveText(['DERP 中继', 'IPv4 直连'])
+  await shot('events')
+  await events.last().press('Enter')
+  await expect(rows.first()).toBeFocused()
+  const minutes = page.getByRole('group', { name: /左右键逐格查看/ }).getByRole('button')
+  await expect(minutes).toHaveCount(15)
+  await expect(minutes.nth(8)).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.locator('.minute-info')).toContainText('DERP 中继 → IPv4 直连')
+  await minutes.nth(13).click()
+  await expect(page.locator('.minute-info')).toContainText('2 次切换 · IPv4 直连 → DERP 中继 → IPv4 直连')
+  await shot('details')
+  await minutes.nth(13).press('ArrowRight')
+  await expect(minutes.last()).toBeFocused()
+  await expect(minutes.last()).toHaveAttribute('aria-pressed', 'true')
+  await minutes.last().press('Home')
+  await expect(minutes.first()).toBeFocused()
+  await minutes.nth(4).click()
+  await expect(page.locator('.minute-info')).toContainText('无记录')
+  for (const width of [1080, 820, 730, 580, 360]) {
+    await page.setViewportSize({ width, height: 770 })
+    expect(await page.evaluate(() => [document.documentElement, ...document.querySelectorAll('.link-row,.trail,.minutes,.minute-info,.state-line,.inspection')]
+      .every(el => el.scrollWidth <= el.clientWidth + 1))).toBe(true)
+  }
+  await button('刷新').click()
+  await expect(strip.locator('.switched')).toHaveCount(2)
+  await page.evaluate(() => {
+    const v = window.current.connections
+    const a = v.rows[0]
+    a.timeline = [a.timeline[0]]
+    delete a.changes
+    delete v.seconds
+    for (const r of v.rows) {
+      delete r.delta
+      delete r.packets
+      delete r.transfers
+    }
+  })
+  await button('刷新').click()
+  await expect(panel.locator('.period')).toContainText('收发统计等待连续采样')
+  await expect(strip.locator('.missing')).toHaveCount(14)
+  await expect(page.locator('.inspection .changes')).toHaveCount(0)
+  expect(await page.evaluate(() => window.log)).toEqual([])
+})
+
+test('legacy link health discards window history on hide or unverified views and never triggers probes', async ({ page }) => {
   await installExtension(page)
   const refresh = () => page.getByRole('button', { name: '刷新', exact: true }).click()
   const row = page.locator('.link-row').first()

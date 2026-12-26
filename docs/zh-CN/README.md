@@ -36,6 +36,7 @@
 | 使用 Linux 宿主机的 VPN | [原生安装](../SYSTEMD.md) · 复用运行中的客户端，干净的 x86_64 systemd 主机默认同时安装 Full |
 | 让接收端拥有独立的设备身份 | [独立 Server](../../deploy/docker/README.md#独立-server) · 使用用户态网络，无需 TUN 设备 |
 | 增加 Windows 或 Linux 设备 | [接入采集器](../PRIVATE-RUNTIME.md#多采集器接入) · 在面板中逐台审批 |
+| 升级 Windows Full | [原地更新指南](../../deploy/full/WINDOWS-MIGRATION.md#已确认的-full-更新) · 签名安装包可识别受支持的全新安装与迁移设备，核心更新有 15 分钟确认窗口 |
 | 已注册的采集器要换接收端 | [切换与回退](../SERVER-MODES.md) · 各目标的凭据、待发队列和历史分开保存 |
 
 ### 第一次用 Docker 部署

@@ -117,6 +117,32 @@ func (k Keys) desktopHost(parent context.Context, payload fs.FS, lock *windowsfu
 		return none, errDesktop
 	}
 	host := desktopHost{paths: p}
+	if kind, managed := managedRoute(payload); managed {
+		if kind == "" || managedPending(ctx, p) != "missing" {
+			return none, managedRecordCheck
+		}
+		switch windowsfull.TrialLocation(ctx, filepath.Join(p.MaintenanceVault(), windowsfull.MaintenanceCommitted), false) {
+		case "present":
+			return k.managedDesktop(ctx, payload, p, i, kind, lock)
+		case "missing":
+		default:
+			return none, managedRecordCheck
+		}
+		if kind == windowsfull.ManagedOwner && !samePart(ctx, payload, "Full", p.FullDir) {
+			return none, managedImageCheck
+		}
+		if kind == windowsfull.ManagedClean {
+			if !cleanDesktopCandidate(i) || !windowsfull.ManagedRegistration(ctx, p, kind, false) {
+				return none, managedProductCheck
+			}
+			id, _, _, e := lock.VerifyClean(ctx, p)
+			if e != nil || id != windowsfull.CleanQuality || !p.RunningFull(ctx) {
+				return none, managedImageCheck
+			}
+			host.independent = true
+			return host, ctx.Err()
+		}
+	}
 	switch {
 	case i.evidence == journalPresent && (i.choice() == resume || i.ownership == productInstalled) && k.Migration != "":
 		if i.ownership == productInstalled {

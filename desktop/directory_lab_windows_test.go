@@ -15,6 +15,9 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/molicherry/Tailnet-Observer/internal/full"
+	"github.com/molicherry/Tailnet-Observer/internal/ingest"
+	"github.com/molicherry/Tailnet-Observer/pkg/protocol"
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
@@ -59,9 +62,40 @@ func (lab *InlineLab) Inspect() Overview {
 	out.Service.Location = "companion"
 	five, three, one := 5, 3, 1
 	out.Network = Network{State: "Running", Peers: &five, Online: &three, Offline: &one, Expired: &one, Active: &three}
+	out.Network.Paths = &Paths{Direct4: 1, DERP: 1, Unknown: 1}
+	out.Connections = inlineLabConnections(s, out.Network, out.At)
 	out.Controls = s.view()
 	out.Controls.Revision = revision
 	return out
+}
+
+// Exercise the real Go projection and Wails JSON boundary before navigating
+// away. The next page must not retain even these synthetic connection labels.
+func inlineLabConnections(s controlState, n Network, at time.Time) *ConnectionView {
+	const direct, relay = protocol.PathTypeDirectIPv4, protocol.PathTypeDERP
+	p := protocol.CorePeer{Generation: 1, Selected: direct, Paths: map[protocol.PathType]protocol.PathCounters{}}
+	for _, path := range protocol.CorePaths() {
+		p.Paths[path] = protocol.PathCounters{}
+	}
+	f := full.Frame{Self: string(s.node), Source: "mc-" + strings.Repeat("a", 32), Revision: ingest.WindowsFullRevision,
+		Peers: map[string]protocol.CorePeer{"test-peer": p}}
+	prev := protocol.PathTypeUnknown
+	for i, next := range []protocol.PathType{relay, direct, relay, direct} {
+		age := time.Duration([]int{80, 73, 9, 3}[i]) * time.Second
+		f.Cursor++
+		f.Events = append(f.Events, full.Change{Peer: "test-peer", Sequence: f.Cursor, Initial: i == 0,
+			At: at.Add(-age), AgeNS: int64(age), Previous: prev, Current: next})
+		prev = next
+	}
+	s.links = &linkSample{at: at, network: n, frame: f}
+	for _, device := range s.devices {
+		if device.activePath != "" {
+			s.links.links = append(s.links.links, observedLink{id: device.id,
+				row: ConnectionRow{Name: device.name, Path: device.activePath, Active: true, Online: true}})
+		}
+	}
+	v, _ := new(linkHistory).collect(s, nil, true)
+	return v
 }
 
 func (lab *InlineLab) Directory(revision string, x, y, w, h, vw, vh int) string {
@@ -247,7 +281,7 @@ func TestWailsInlineDirectory(t *testing.T) {
 							return
 						}
 						report("complete")
-					case "binding", "navigation", "devices", "unavailable", "bounds", "inactive", "loading", "refresh", "collapse", "help", "leak", "reopen":
+					case "binding", "navigation", "timeline", "events", "minute", "devices", "unavailable", "bounds", "inactive", "loading", "refresh", "collapse", "help", "leak", "reopen":
 						report(data[0].(string))
 					default:
 						report("unexpected result")
@@ -264,6 +298,15 @@ func TestWailsInlineDirectory(t *testing.T) {
         document.querySelector('main .actions button').click()
         step='navigation'
         if(!await wait(()=>document.querySelector('nav button:nth-child(3)')&&!document.querySelector('main .actions button').disabled))return
+        document.querySelector('nav button:nth-child(2)').click()
+        step='timeline'
+        if(!await wait(()=>document.querySelector('.switch-count')?.textContent.trim()==='3 次切换'))return
+        document.querySelector('.pills button:last-child').click()
+        step='events'
+        if(!await wait(()=>[...document.querySelectorAll('.event-kind')].map(el=>el.textContent.trim()).join('/')==='恢复直连/转为中继/首次建立直连'))return
+        document.querySelector('.event-row').click()
+        step='minute'
+        if(!await wait(()=>document.querySelector('.minute-info')?.textContent.includes('2 次切换 · IPv4 直连 → DERP 中继 → IPv4 直连')))return
         document.querySelector('nav button:nth-child(3)').click()
         const card=()=>document.querySelector('.native-directory')
         step='devices'

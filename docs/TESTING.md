@@ -448,6 +448,52 @@ if ($LASTEXITCODE) { throw 'Windows same-device clock verification failed.' }
 使用合成状态和临时受限目录，覆盖两次目录切换的空档、凭据重新绑定、最新状态继续写入、超时、
 重启、重复确认、原程序被替换和身份变化。隔离通过后仍须单独核实实际服务、桌面和服务端收样。
 
+#### 独立安装与全新安装的原地更新
+
+依据 [ADR-0077](adr/0077-windows-managed-refresh.md) 和 T28、T40、T55、T56。以下检查适用于 Windows x64。
+第一组使用系统临时目录、合成状态和模拟服务，实际调用 Windows 的目录移动、锁与数据保护接口。第二组验证
+两类 MSI 的固定产品、服务和组件标识，按相反类别读取均须拒绝。第三组加载已验签 EXE 的对话框资源，不执行安装。
+另见 [24a 的历史安装包与隔离复核记录](../test/phase3c/MANAGED-UPDATE-2026-12-24.md)。
+
+```powershell
+go test -race -count=3 -tags 'ts_omit_logtail,observer_migration' -run 'TestManaged|TestUpgradeWindow|TestUpdateDecisions' ./cmd/observer-migrate ./internal/winsetup ./internal/windowsfull
+if ($LASTEXITCODE) { throw 'Update and recovery checks failed.' }
+go test -count=1 -run '^TestManagedMSIContract$' ./scripts/internal/winmsi
+if ($LASTEXITCODE) { throw 'MSI contract failed.' }
+go test -count=1 -tags 'integration,observer_setup_ui' -run '^Test(MaintenanceViews|SetupDialogResource|DiagnosticResource)$' ./internal/winsetup -args "-setup-resource=$signedSetup"
+if ($LASTEXITCODE) { throw 'Setup dialog check failed.' }
+```
+
+另行准备已验签的旧、新首次安装组件，按原始文件名将两套历史清单和目标清单的完整文件分别放入
+`$archives\early`、`$archives\prior` 与 `$archives\target`。使用绝对路径和经独立渠道固定的十六进制
+MSI 发布公钥。只读打开文件数据库，提取内嵌 CAB，对照 15 个文件、守护进程和驱动摘要。
+此项不会运行 Windows Installer 的安装、修复或卸载操作。
+
+```powershell
+go test -count=1 -tags 'integration,observer_msi_refresh' -run '^TestMSIUpgradeReadback$' ./internal/winsetup -args "-msi-inputs=$archives" "-msi-key=$publicHex"
+if ($LASTEXITCODE) { throw 'Signed MSI readback failed.' }
+```
+
+在带有正式服务的 Windows Server 上进行只读复核时，由父进程记录现有服务、采集器和恢复记录。
+在隔离子进程中核验成品及内嵌文件，只打开诊断、返回和取消。子进程退出后，父进程须同时核对退出码、
+逐组结果、原进程和恢复记录、受保护测试目录的清理结果。若测试副本短暂被占用，只能在有限时间内重试，
+每次核对同一目录和文件身份，按句柄检查常规文件、单链接、长度和摘要。文件被替换、内容变化或超时即停止。
+子检查通过而总命令失败时保留本轮失败记录，复核清理后再做完整复测。
+
+下面的回归只在 Windows 临时目录使用合成文件和真实句柄，覆盖短暂占用、超时、内容变化、同名替换、
+硬链接、目录替换及取消。需要测试目录支持硬链接，不运行安装程序或远程命令。
+
+```powershell
+go test -race -count=1 -tags 'integration,observer_setup_serverlab,observer_setup_ui,observer_stock_revision' -run '^TestReviewCopyRelease$' ./internal/winsetup
+if ($LASTEXITCODE) { throw 'Review copy cleanup failed.' }
+```
+
+实际更新分开记录保留原版、已转独立、从零安装三类。验收前核对可用快照和独立控制台。保存程序和登记清单，
+核对诊断与重新检查不会切换 VPN。对各安装类型分别验证成功保留、取消、未确认超时、未确认重启和已更新后重开。
+核对服务路径及自动启动、同一设备、地址和策略、正常业务、采集授权、最新回执、回退材料与临时服务撤销。
+独立安装保留原恢复服务和交接凭据，全新安装不能写入原版迁移记录。拒绝未知来源、占用、混装与不可信目录。
+目录副本验证、模拟服务和真实 VPN 运行的结果须分别记录，不得用其中一类替代另一类。
+
 ### 同机保留身份的隔离验证
 
 对应 T22、T28、T40、T42、G04、AT11、AT12。按 [ADR-0048](adr/0048-windows-preserve-identity.md)、
@@ -720,6 +766,10 @@ Windows 包使用自身的临时子进程和仅本机可用的命名管道核对
 短时刷新次数、隐藏和再次显示、过期回执与导出脱敏。桌面测试子进程仅收一次绑定消息，收到 EOF 退出。
 Windows 采集器测试使用独立的管道、受限目录与合成配置，核对拒绝未验证父进程、取消、批准、撤销、
 离线缓冲、背压与异常输入。上述用例不向现有客户端提交任何 VPN 操作。
+
+按 [ADR-0078](adr/0078-windows-path-timeline.md) 复核 Windows 路径时间条。桌面包用合成核心事件覆盖直接起步、中继起步、先直连再回切、只有残缺记录、同一分钟快速切换、环形记录重复读取和隐藏期间的检查。重新打开时应能保留仍可核实的历史，过期的收发计数和行键不得沿用。核对迟到的托盘读取不会覆盖新账号。浏览器测试用隔离数据核对时间格的顺序、缺口、键盘选择、当前路径和标题，切换视图不得发起探测。
+
+下方的 `TestWailsInlineDirectory` 将合成选路记录经 Go 和 Wails 传入真实 WebView2。在「对端连接」中核对首次建立直连、转为中继和恢复直连。点最近一次恢复事件，确认该分钟显示两次切换及「IPv4 直连 → DERP 中继 → IPv4 直连」顺序。切到「网络设备」后，页面不得保留连接列表里的设备名。合成数据不替代真实 VPN 路径切换验证。
 
 按 [ADR-0033](adr/0033-windows-build-status.md) 在构建后复查本机版本。使用自己刚刚从固定源码
 构建并核对过摘要的 x64 目录，执行 `tailscale.exe version --json` 和 `tailscaled.exe --version`。

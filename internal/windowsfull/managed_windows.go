@@ -1,0 +1,92 @@
+package windowsfull
+
+import (
+	"context"
+	"crypto/sha256"
+	"debug/buildinfo"
+	"encoding/hex"
+	"fmt"
+	"github.com/molicherry/Tailnet-Observer/internal/release"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+)
+
+// These are the sorted 15-file inventories from the independently verified
+// development x64 MSIs. The identical ProductVersion is not an identity.
+const (
+	CleanFirst           = "2590df48021a05ffad397e0f1cc7c19f048a7e3f97f5e995924ef845d5c131fa"
+	CleanDesktop         = "6663f28dbc8671ce35fdc1a048dc9a6696c9136e30d271adfc4fa70ef1fbcde9"
+	CleanQuality         = "a9dd0c9ad381fb1a9c7b538f4cbee4a18daf85a47d5f8735a254e19d43421987"
+	CleanQualityMSI      = "247f35703a4b49dd75ed27683d4d8b19f997654668893851202be0db811a8849"
+	ManagedQualityFull   = release.ManagedQualityFull
+	MaintenanceService   = "TailnetObserverMaintenance"
+	MaintenancePending   = "managed-update.pending"
+	MaintenanceCommitted = "quality-update.committed"
+	MaintenanceMark      = release.MaintenanceMark
+)
+
+func (p TrialPaths) Maintenance() TrialPaths {
+	p.Recovery = filepath.Join(filepath.Dir(p.FullDir), "Tailnet Observer Maintenance", "observer-migrate.exe")
+	return p
+}
+func (p TrialPaths) MaintenanceVault() string {
+	return filepath.Join(filepath.Dir(p.Private), "Tailnet Observer Maintenance")
+}
+func CleanFiles() []string { return slices.Clone(trialPayload) }
+
+func CleanSource(id string) bool { return id == CleanFirst || id == CleanDesktop }
+
+// CleanInventory covers every file, including notices and BUILD.txt, with
+// exact file names. It does not establish trust on its own.
+func CleanInventory(ctx context.Context, dir fs.FS) (id, kit, daemon string, err error) {
+	files, e := fs.ReadDir(dir, ".")
+	if e != nil || len(files) != len(trialPayload) {
+		return "", "", "", errTrial
+	}
+	names := CleanFiles()
+	slices.Sort(names)
+	hashes := make(map[string][sha256.Size]byte, len(names))
+	h := sha256.New()
+	for i, name := range names {
+		if files[i].Name() != name || files[i].Type() != 0 {
+			return "", "", "", errTrial
+		}
+		sum, e := desktopDigest(ctx, dir, name)
+		if e != nil {
+			return "", "", "", errTrial
+		}
+		hashes[name] = sum
+		if _, e = fmt.Fprintf(h, "%x  %s\n", sum, name); e != nil {
+			return "", "", "", errTrial
+		}
+	}
+	measure, e := trialInventory(hashes)
+	if e != nil || ctx.Err() != nil {
+		return "", "", "", errTrial
+	}
+	d := hashes["tailscaled.exe"]
+	return hex.EncodeToString(h.Sum(nil)), measure, hex.EncodeToString(d[:]), nil
+}
+
+// VerifyClean holds a non-writable pin on the complete MSI installation.
+// ACL checks are done against these same handles before an elevated switch.
+func (l *TrialLock) VerifyClean(ctx context.Context, p TrialPaths) (id, kit, daemon string, err error) {
+	if l == nil || len(l.files) != 0 || l.pinInventory(ctx, p.FullDir, trialPayload, true) != nil {
+		return "", "", "", errTrial
+	}
+	l.full = p.FullDir
+	if !l.protectedFiles(len(trialPayload), true) {
+		return "", "", "", errTrial
+	}
+	id, kit, daemon, err = CleanInventory(ctx, os.DirFS(p.FullDir))
+	if err != nil || (!CleanSource(id) && id != CleanQuality) {
+		return "", "", "", errTrial
+	}
+	info, e := buildinfo.ReadFile(p.Core(true))
+	if e != nil || info.GoVersion != "go1.27.4" || !kitBuild(info, "tailscale.com/cmd/tailscaled", "ts_omit_logtail,observer_full") || CheckPackageDriver(ctx, p.FullDir) != nil || ctx.Err() != nil {
+		return "", "", "", errTrial
+	}
+	return id, kit, daemon, nil
+}

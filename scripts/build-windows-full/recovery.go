@@ -5,19 +5,48 @@ import (
 	"context"
 	"crypto/sha256"
 	"debug/buildinfo"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 
 	"github.com/molicherry/Tailnet-Observer/internal/release"
 	"github.com/molicherry/Tailnet-Observer/scripts/internal/pinned"
 )
 
 func buildRecovery(ctx context.Context, root, key string, env []string) error {
-	dir := filepath.Join(root, "Recovery")
+	return compileRecovery(ctx, filepath.Join(root, "Recovery"), filepath.Join(root, "Full"), key, env, false)
+}
+
+// Produce an additional private recovery release without rebuilding either
+// previously accepted VPN core. The two modes never share a service path.
+func buildMaintenance(parent context.Context, name, full, public string) error {
+	if runtime.GOOS != "windows" || runtime.GOARCH != "amd64" || runtime.Version() != pinned.OfficialGo || public == "" || full == "" {
+		return release.ErrInvalid
+	}
+	ctx, cancel := context.WithTimeout(parent, 5*time.Minute)
+	defer cancel()
+	root, err := target(name, "amd64")
+	if err != nil {
+		return err
+	}
+	key, err := pinned.ReadReleasePublicKey(public)
+	if err != nil || key == "" {
+		return release.ErrInvalid
+	}
+	pub, err := hex.DecodeString(key)
+	if err != nil || release.Verify(ctx, full, release.Target{Version: release.WindowsPreserve, Arch: "amd64"}, pub) != nil {
+		return release.ErrInvalid
+	}
+	env := []string{"GOOS=windows", "GOARCH=amd64", "GOAMD64=v1", "GOARM64=v8.0", "CGO_ENABLED=0"}
+	return compileRecovery(ctx, root, full, key, env, true)
+}
+
+func compileRecovery(ctx context.Context, dir, full, key string, env []string, managed bool) error {
 	if err := os.Mkdir(dir, 0755); err != nil {
 		return err
 	}
@@ -25,23 +54,30 @@ func buildRecovery(ctx context.Context, root, key string, env []string) error {
 	exe := filepath.Join(dir, recovery.file)
 	ld := linkerFlags(recovery)
 	status := "No trust anchor. Live migration disabled."
+	mark := ""
 	if key != "" {
 		ld += " -X main.trialPublicKey=" + key
 		status = "Requires independent release verification and explicit local approval."
 		// A recovery executable may only refresh to its own independently
 		// signed Full. Non-preserving and standalone lab builds get no pin.
-		dir := filepath.Join(root, "Full")
-		record, err := os.ReadFile(filepath.Join(dir, "BUILD.txt"))
+		record, err := os.ReadFile(filepath.Join(full, "BUILD.txt"))
 		if err != nil && !os.IsNotExist(err) {
 			return err
 		}
 		if release.CurrentWindowsBuild(record, release.WindowsPreserve) && bytes.Contains(record, []byte("  wireguard-go/0001-passive-receive.patch\n")) {
-			manifest, err := os.ReadFile(filepath.Join(dir, release.Manifest))
+			manifest, err := os.ReadFile(filepath.Join(full, release.Manifest))
 			if err != nil {
 				return err
 			}
 			ld += fmt.Sprintf(" -X main.qualityManifest=%x", sha256.Sum256(manifest))
+			if managed && fmt.Sprintf("%x", sha256.Sum256(manifest)) == release.ManagedQualityFull {
+				mark = release.MaintenanceMark + "\n"
+				ld += " -X main.recoveryRole=managed-v1"
+			}
 		}
+	}
+	if managed && mark == "" {
+		return release.ErrInvalid
 	}
 	if err := pinned.Run(ctx, ".", env, nil, os.Stdout, "go", "build", "-mod=readonly", "-buildvcs=false", "-trimpath", "-tags="+recovery.tags, "-ldflags="+ld, "-o", exe, recovery.pkg); err != nil {
 		return err
@@ -53,7 +89,7 @@ func buildRecovery(ctx context.Context, root, key string, env []string) error {
 	if err != nil {
 		return err
 	}
-	meta := fmt.Sprintf("Tailnet Observer Windows Recovery %s\nPrivate development build. Unsigned. %s\nWindows migration journal versions 1,2.\n%s\n%s\n%s\n%s\n%s\n", release.WindowsRecovery, status, release.WindowsWizard, release.WindowsOriginalRecord(), release.WindowsRevisionRecord, release.WindowsPreparedRecord, info)
+	meta := fmt.Sprintf("Tailnet Observer Windows Recovery %s\nPrivate development build. Unsigned. %s\nWindows migration journal versions 1,2.\n%s\n%s\n%s\n%s\n%s%s\n", release.WindowsRecovery, status, release.WindowsWizard, release.WindowsOriginalRecord(), release.WindowsRevisionRecord, release.WindowsPreparedRecord, mark, info)
 	if err := os.WriteFile(filepath.Join(dir, "BUILD.txt"), []byte(meta), 0644); err != nil {
 		return err
 	}

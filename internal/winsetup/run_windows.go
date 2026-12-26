@@ -321,15 +321,23 @@ func Run(ctx context.Context, payload fs.FS, keys Keys) (err error) {
 	}
 	_, includesDesktop := desktopPayload(payload)
 	var initial desktopHost
-	if includesDesktop {
+	for includesDesktop {
 		if host, checkErr := keys.verifiedHost(ctx, payload); checkErr == nil {
 			initial = host
 			again, e := keys.offerDesktop(ctx, payload, host, false, logNow)
 			if !again || e != nil {
 				return e
 			}
+			break
+		} else if kind, managed := managedRoute(payload); managed {
+			err = keys.offerUpdate(ctx, payload, originFor(kind), kind, logNow, &trace)
 		} else if keys.refreshAvailable(ctx, payload) {
-			return keys.offerRefresh(ctx, payload, logNow)
+			err = keys.offerRefresh(ctx, payload, logNow)
+		} else {
+			break
+		}
+		if !errors.Is(err, errRecheck) || ctx.Err() != nil {
+			return errors.Join(err, ctx.Err())
 		}
 	}
 	var completed route

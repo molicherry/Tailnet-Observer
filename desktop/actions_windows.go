@@ -348,6 +348,10 @@ func (d *Desktop) Control(action, revision string) string {
 	}
 	write, stop := context.WithTimeout(ctx, 20*time.Second)
 	defer stop()
+	if action == "logout" || action == "login" || action == "disconnect" {
+		d.previous = nil
+		d.trail = linkHistory{}
+	}
 	switch action {
 	case "login":
 		if err := api.login(write); err != nil {
@@ -411,6 +415,7 @@ func (d *Desktop) begin(timeout time.Duration) (context.Context, func(), error) 
 	}
 	ctx, cancel := context.WithTimeout(d.ctx, timeout)
 	d.busy = true
+	d.serial++
 	return ctx, func() {
 		cancel()
 		d.mu.Lock()

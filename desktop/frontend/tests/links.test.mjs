@@ -38,7 +38,7 @@ test('recent path evidence is scoped to this frame, exact slot, transitions and 
   const view = report()
   const first = view.connections.rows[0]
   const sample = { at: '2026-12-01T00:00:58Z', from: 'direct_ipv4', to: 'derp' }
-  const second = { ...first, slot: 'BBBBBBBBBBBBBBBB', changes: [sample, { ...sample, at: '2026-12-01T00:00:58.000000001Z', from: 'derp', to: 'direct_ipv6' }] }
+  const second = { ...first, slot: 'BBBBBBBBBBBBBBBB', changes: [sample, { ...sample, at: '2026-12-01T00:00:58.000000001Z', from: 'derp', to: 'direct_ipv6', direct: 'restored' }] }
   first.changes = [sample, { ...sample, at: '2026-12-01T00:00:58.000Z' },
     { ...sample, at: '2026-11-30T23:46:00Z', to: 'direct_ipv6' }]
   const items = [first, second].map(row => ({ row, label: row.name }))
@@ -54,6 +54,55 @@ test('recent path evidence is scoped to this frame, exact slot, transitions and 
     { at: '2026-11-31T23:59:10Z' }, { at: '2026-12-01T00:01:00.000000001Z' }]) {
     first.changes = [{ ...sample, ...patch }]
     assert.deepEqual(recentLinkEvents(items.slice(0, 1), view.at), [])
+  }
+})
+
+test('only a verified first selection or prior direct path qualifies a relay transition', () => {
+  const v = report()
+  const row = v.connections.rows[0]
+  const at = '2026-12-01T00:00:58Z'
+  for (const [from, to, direct, kind] of [
+    ['unknown', 'direct_ipv6', 'first', 'path.first'],
+    ['derp', 'direct_ipv4', 'first', 'path.first'],
+    ['peer_relay', 'direct_ipv4', 'restored', 'path.recovered'],
+    ['derp', 'direct_ipv6', undefined, 'path.direct'],
+    ['direct_ipv6', 'direct_ipv4', undefined, 'path.changed'],
+    ['unknown', 'direct_ipv4', undefined], ['unknown', 'derp', 'first'],
+    ['unknown', 'direct_ipv4', 'restored'], ['direct_ipv6', 'direct_ipv4', 'first'],
+    ['direct_ipv6', 'derp', 'restored'], ['derp', 'direct_ipv4', 'invalid'],
+  ]) {
+    row.changes = [{ at, from, to, direct }]
+    assert.equal(!!connectionView(v, true), Boolean(kind))
+    const events = recentLinkEvents([{ row, label: row.name }], v.at)
+    assert.deepEqual(events.map(e => e.kind), kind ? [kind] : [])
+  }
+})
+
+test('native path minutes require bounded, chronological evidence for the current row', () => {
+  const v = report()
+  const row = v.connections.rows[0]
+  row.changes = [{ at: '2026-12-01T00:00:57Z', from: 'direct_ipv4', to: 'derp' }]
+  const current = { ago: 0, at: v.at, states: ['direct_ipv4', 'derp'], switches: 1 }
+  const older = { ago: 1, at: '2026-12-01T00:00:00Z', states: ['direct_ipv4'], switches: 0 }
+  row.timeline = [current, older]
+  row.presence = [{ at: v.at, online: true }]
+  assert.equal(connectionView(v, true), v.connections)
+  for (const patch of [
+    { timeline: undefined }, { timeline: [] }, { timeline: [null] }, { timeline: [older, current] },
+    { timeline: [current, older, older] }, { timeline: [current, { ...older, ago: 2 }] },
+    { timeline: [current, { ...older, ago: 14, at: '2026-11-30T23:45:59.999999999Z' }] },
+    { timeline: [{ ...current, states: ['derp'] }] }, { timeline: [{ ...current, states: ['derp', 'offline'] }] },
+    { timeline: [{ ...current, states: ['unknown', 'invalid', 'derp'] }] },
+    { timeline: [{ ...current, states: ['derp', 'derp'] }] },
+    { timeline: [{ ...current, states: Array(5).fill(['direct_ipv4', 'derp']).flat() }] },
+    { timeline: [{ ...current, switches: 101 }] }, { timeline: [{ ...current, truncated: true }] },
+    { changes: undefined }, { presence: Array(13).fill(row.presence[0]) },
+    { presence: [{ at: '2026-12-01T00:01:00.000000001Z', online: true }] },
+    { presence: [{ at: v.at, online: 'yes' }] },
+  ]) {
+    const invalid = structuredClone(v)
+    Object.assign(invalid.connections.rows[0], patch)
+    assert.equal(connectionView(invalid, true), undefined)
   }
 })
 

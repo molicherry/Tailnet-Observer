@@ -75,12 +75,15 @@ type ConnectionRow struct {
 	Packets     *LinkPackets          `json:"packets,omitempty"`
 	Passive     *history.PassiveStats `json:"passive,omitempty"`
 	Changes     []LinkChange          `json:"changes,omitempty"`
+	Timeline    []LinkMinute          `json:"timeline,omitempty"`
+	Presence    []LinkPresence        `json:"presence,omitempty"`
 }
 
 type LinkChange struct {
-	At   time.Time         `json:"at"`
-	From protocol.PathType `json:"from"`
-	To   protocol.PathType `json:"to"`
+	At     time.Time         `json:"at"`
+	From   protocol.PathType `json:"from"`
+	To     protocol.PathType `json:"to"`
+	Direct string            `json:"direct,omitempty"`
 }
 type LinkPackets struct {
 	Sent     uint64 `json:"sent"`
@@ -273,20 +276,6 @@ func traffic(current, prior protocol.CorePeer) (total, delta *LinkBytes, paths [
 	return total, delta, paths
 }
 
-// Only expose changes that happened on this machine. The ring can be
-// incomplete. Do not synthesize a duration, initial choice or gap event.
-func recentChanges(f full.Frame, now time.Time) map[string][]LinkChange {
-	result := make(map[string][]LinkChange)
-	for _, e := range slices.Backward(f.Events) {
-		if e.Initial || !e.Previous.IsCorePath() || !e.Current.IsCorePath() || e.Previous == e.Current ||
-			e.At.After(now) || now.Sub(e.At) > 15*time.Minute || e.AgeNS > int64(15*time.Minute) || len(result[e.Peer]) >= 3 {
-			continue
-		}
-		result[e.Peer] = append(result[e.Peer], LinkChange{e.At.UTC(), e.Previous, e.Current})
-	}
-	return result
-}
-
 // Call only when traffic has already established a continuous generation.
 // No packet counter is a measurement of application delivery or loss.
 func intervalPackets(now, prev protocol.CorePeer) *LinkPackets {
@@ -331,27 +320,32 @@ func lastActivity(r ConnectionRow) time.Time {
 	return at
 }
 
-func linkView(s controlState, prev *linkBaseline) (*ConnectionView, *linkBaseline) {
+// Background reads never allocate row handles or move a live foreground
+// baseline. One independently verified tray sample can replace an expired
+// baseline, subject to the same source, generation and elapsed-time checks.
+func (h *linkHistory) collect(s controlState, prev *linkBaseline, publish bool) (*ConnectionView, *linkBaseline) {
 	o := s.links
 	if o == nil || s.node == "" || s.profile == "" || s.state != "Running" || o.network.Paths == nil {
+		*h = linkHistory{}
 		return nil, nil
 	}
 	v := &ConnectionView{Rows: []ConnectionRow{}, paths: *o.network.Paths}
-	var changes map[string][]LinkChange
 	next := &linkBaseline{owner: controlState{node: s.node, profile: s.profile, user: s.user, service: s.service}, at: o.at, slots: make(map[string]string)}
 	var slots map[string]string
-	if prev != nil && sameOwner(s, prev.owner) && !o.at.Before(prev.at) && o.at.Sub(prev.at) <= 75*time.Second {
+	if prev != nil && sameOwner(s, prev.owner) && !o.at.Before(prev.at) && o.at.Sub(prev.at) <= linkFresh {
 		slots = prev.slots
+	}
+	if prev == nil || o.at.Sub(prev.at) > linkFresh {
+		prev = h.tray
 	}
 	rows := make([]observedLink, 0, len(o.links))
 	var prior map[string]protocol.CorePeer
 	if o.frame.ValidOn(string(s.node), "windows") {
 		v.Measured = true
-		changes = recentChanges(o.frame, o.at)
 		next.source, next.peers = o.frame.Source, o.frame.Peers
 		next.quality = o.frame.Quality
 		if prev != nil && sameOwner(s, prev.owner) && prev.source == next.source {
-			if elapsed := next.at.Sub(prev.at); elapsed >= time.Second && elapsed <= 75*time.Second {
+			if elapsed := next.at.Sub(prev.at); elapsed >= time.Second && elapsed <= linkFresh {
 				v.Seconds = elapsed.Seconds()
 				prior = prev.peers
 			}
@@ -370,14 +364,13 @@ func linkView(s controlState, prev *linkBaseline) (*ConnectionView, *linkBaselin
 					r.Passive = history.LatestPassive(evidence, 0)
 				}
 			}
-			r.Changes = changes[peer.id]
 			if selected := peer.activePath(next.peers); selected != "" && selected != r.Path {
 				adjustPath(&v.paths, r.Path, -1)
 				r.Path = selected
 				adjustPath(&v.paths, r.Path, 1)
 			}
 		}
-		if !r.Active && !moving(r) && o.at.Sub(lastActivity(r)) > 15*time.Minute {
+		if !r.Active && !moving(r) && o.at.Sub(lastActivity(r)) > linkWindow {
 			continue
 		}
 		rows = append(rows, observedLink{id: peer.id, row: r})
@@ -406,8 +399,17 @@ func linkView(s controlState, prev *linkBaseline) (*ConnectionView, *linkBaselin
 		}
 		rows = rows[:limit]
 	}
+	h.observe(next, o.frame, rows)
+	h.tray = nil
+	if !publish {
+		if v.Measured {
+			h.tray = next
+		}
+		return nil, nil
+	}
 	for _, peer := range rows {
 		r := peer.row
+		h.peers[peer.id].render(h.at, &r)
 		// Window-only Vue key. Independent of names and identity, too
 		// short to be a control revision and never accepted as an action.
 		r.Slot = slots[peer.id]

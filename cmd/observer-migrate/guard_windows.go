@@ -13,8 +13,6 @@ import (
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/svc"
 	"golang.org/x/sys/windows/svc/mgr"
-
-	"github.com/molicherry/Tailnet-Observer/internal/windowsfull"
 )
 
 type winPulse struct {
@@ -79,7 +77,7 @@ func (h nativeWindows) guard(ctx context.Context) error {
 	if err != nil {
 		return errWinGuard
 	}
-	err = withService(ctx, windowsfull.RecoveryService, windows.SERVICE_INTERROGATE, func(s *mgr.Service) error {
+	err = withService(ctx, h.paths.GuardName(), windows.SERVICE_INTERROGATE, func(s *mgr.Service) error {
 		_, e := s.Control(svc.Interrogate)
 		return e
 	})

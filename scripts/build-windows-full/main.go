@@ -29,13 +29,23 @@ func main() {
 	trial := flag.String("migration-wintun", "", "build separate x64 trial and recovery directories with the pinned Wintun zip (no MSI)")
 	preserve := flag.Bool("preserve-identity", false, "build a dedicated same-device trial (requires -migration-wintun)")
 	public := flag.String("migration-pub", "", "optional Ed25519 PUBLIC KEY PEM file for recovery, omission disables live trials")
+	managed := flag.String("maintenance-for", "", "build only the managed update guard pinned to a previously signed Full directory")
 	flag.Parse()
 	if flag.NArg() != 0 || *name == "" {
 		flag.Usage()
 		os.Exit(2)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-	err := buildWindowsMode(ctx, *name, *arch, *gui, *driver, *trial, *public, *preserve)
+	var err error
+	if *managed != "" {
+		if *arch != "amd64" || *gui || *driver != "" || *trial != "" || *preserve {
+			err = release.ErrInvalid
+		} else {
+			err = buildMaintenance(ctx, *name, *managed, *public)
+		}
+	} else {
+		err = buildWindowsMode(ctx, *name, *arch, *gui, *driver, *trial, *public, *preserve)
+	}
 	stop()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "build Windows Full:", err)

@@ -69,6 +69,20 @@ func CheckPayload(ctx context.Context, root string, keys Keys) (err error) {
 			return errPackage
 		}
 	}
+	maintenance := filepath.Join(root, "Maintenance")
+	switch windowsfull.TrialLocation(ctx, maintenance, true) {
+	case "missing":
+	case "present":
+		if keys.Migration == "" || keys.Installer == "" ||
+			lock.VerifyMaintenance(ctx, maintenance, public(keys.Migration)) != nil ||
+			windowsfull.ManifestDigest(ctx, filepath.Join(root, "Full")) != windowsfull.ManagedQualityFull ||
+			windowsfull.ManifestDigest(ctx, filepath.Join(root, "Recovery")) != windowsfull.ManagedQualityRecovery ||
+			windowsfull.ManifestDigest(ctx, filepath.Join(root, "Clean")) != windowsfull.CleanQualityMSI {
+			return errPackage
+		}
+	default:
+		return errPackage
+	}
 	return ctx.Err()
 }
 

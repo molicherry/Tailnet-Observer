@@ -373,6 +373,7 @@ func (x toolRun) switchAccount() string {
 		return "profile-halted"
 	}
 	x.d.previous = nil
+	x.d.trail = linkHistory{}
 	ctx, cancel := context.WithTimeout(x.ctx, 15*time.Second)
 	defer cancel()
 	if x.api.SwitchProfile(ctx, target.id) != nil {

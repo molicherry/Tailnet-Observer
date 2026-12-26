@@ -16,7 +16,7 @@ import (
 )
 
 func archiveRevisions() []string {
-	return []string{"21h", "22b", "22d", "22e", "23a", "23b", "23c", "23d", "23e"}
+	return []string{"21h", "22b", "22d", "22e", "23a", "23b", "23c", "23d", "23e", "23f", "24a"}
 }
 
 func previousDesktop(ctx context.Context, dir string) (string, error) {

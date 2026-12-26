@@ -66,7 +66,7 @@ func positionControls(hwnd uintptr, s setupSteps) bool {
 			place(trayID, box{trayLeft, 153, trayLeft + 86, 176}) &&
 			place(nextID, box{235, 237, 310, 260}) && place(recheckID, box{316, 237, 405, 260})
 	}
-	if s.availableConversion() {
+	if s.needsConsent() {
 		body.bottom = 157
 	}
 	return place(bodyID, body) && place(backID, box{262, 237, 326, 260}) &&
@@ -138,7 +138,7 @@ func (dc canvas) label(r box, value string, color uint32, h, weight int32, flags
 }
 
 func (s setupSteps) warning() bool {
-	return s.page == ownershipStep || s.page == reviewStep || s.eligible == blocked ||
+	return s.page == ownershipStep || s.page == reviewStep || s.eligible == blocked || s.page == updateSwitchStep || s.page == updateUndoStep ||
 		s.page == methodStep && validMethod(s.viewing) && s.viewing != s.eligible
 }
 
@@ -257,6 +257,15 @@ func (d *setupDialog) sidebar(hwnd uintptr, c *drawnControl) {
 	steps := []string{"准备安装", "选择方式", "确认操作"}
 	active := int(d.steps.page)
 	switch d.steps.page {
+	case updateStep, updateSwitchStep, updateKeepStep:
+		steps = []string{"检查更新", "切换核心", "验证连接"}
+		active = int(d.steps.page - updateStep)
+	case updateDoneStep:
+		steps = []string{"检查更新", "切换核心", "验证连接"}
+		active = 3
+	case updateUndoStep:
+		steps = []string{"更新恢复"}
+		active = 0
 	case completeStep:
 		active = 3
 	case desktopStep:

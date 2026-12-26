@@ -25,6 +25,10 @@ func TestRejectIncompatibleDesktopAssets(t *testing.T) {
 		t.Fatal("UI without overview and per-peer quality readings accepted")
 	}
 	js = append(js, []byte(" quality-reading quality-line quality-detail")...)
+	if hasDesktopFeatures(js) {
+		t.Fatal("UI without the path timeline and first-direct classification accepted")
+	}
+	js = append(js, []byte(" switch-count minute-info path.first path.direct")...)
 	if !hasDesktopFeatures(js) {
 		t.Fatal("current actions missing")
 	}

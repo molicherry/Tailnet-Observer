@@ -388,7 +388,7 @@ function exportReport() {
             <div v-if="recentActivity" class="recent-activity" role="group" aria-label="近期连接变化">
               近 15 分钟
               <button v-if="recentActivity.presence" @click="navigate('connections', 'presence')">上下线 {{ recentActivity.presence }} 台<ChevronRight/></button>
-              <button v-if="recentActivity.paths" @click="navigate('connections', 'events')">路径切换 {{ recentActivity.paths }} 台<ChevronRight/></button>
+              <button v-if="recentActivity.paths" @click="navigate('connections', 'events')">路径事件 {{ recentActivity.paths }} 台<ChevronRight/></button>
             </div>
           </QualitySummary>
         </section>

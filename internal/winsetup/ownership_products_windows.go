@@ -7,7 +7,6 @@ import (
 	"errors"
 	"path/filepath"
 	"strings"
-	"unsafe"
 
 	"github.com/molicherry/Tailnet-Observer/internal/release"
 	"github.com/molicherry/Tailnet-Observer/internal/windowsfull"
@@ -17,9 +16,6 @@ import (
 
 var (
 	ownerMSI      = windows.NewLazySystemDLL("msi.dll")
-	productInfo   = ownerMSI.NewProc("MsiGetProductInfoExW")
-	componentPath = ownerMSI.NewProc("MsiGetComponentPathExW")
-	listPatches   = ownerMSI.NewProc("MsiEnumPatchesExW")
 	errProduct    = errors.New("unverified Windows Installer ownership")
 	errManaged    = errors.New("another installer or policy owns the original installation")
 	errHandoff    = errors.New("cannot verify current migration and backups")
@@ -29,95 +25,21 @@ var (
 	errOwnerBusy  = errors.New("another session or application is using the original client")
 )
 
-const machineContext = 4
-
-type productState byte
-
 const (
-	productMissing productState = iota
-	productInstalled
-	productUncertain
+	productMissing   = windowsfull.ProductMissing
+	productInstalled = windowsfull.ProductInstalled
+	productUncertain = windowsfull.ProductUncertain
 )
 
-func readProduct(code string, scope uintptr, name string) (string, error) {
-	c, e1 := windows.UTF16PtrFromString(code)
-	key, e2 := windows.UTF16PtrFromString(name)
-	if e1 != nil || e2 != nil || productInfo.Find() != nil {
-		return "", errProduct
-	}
-	var value [512]uint16
-	n := uint32(len(value))
-	rc, _, _ := productInfo.Call(uintptr(unsafe.Pointer(c)), 0, scope, uintptr(unsafe.Pointer(key)), uintptr(unsafe.Pointer(&value[0])), uintptr(unsafe.Pointer(&n)))
-	if rc != 0 {
-		return "", windows.Errno(rc)
-	}
-	if n >= uint32(len(value)) {
-		return "", errProduct
-	}
-	return windows.UTF16ToString(value[:n]), nil
-}
+type productState = windowsfull.ProductState
 
-func registration(code string) productState {
-	value, e := readProduct(code, machineContext, "State")
-	if errors.Is(e, windows.ERROR_UNKNOWN_PRODUCT) {
-		return productMissing
-	}
-	if e == nil && value == "5" {
-		return productInstalled
-	}
-	return productUncertain
-}
-
-// Do not let MsiConfigureProductEx select a per-user advertisement instead
-// of the machine product checked above. Ignore no patches or transforms.
-func plainProduct(code string) bool {
-	for _, scope := range []uintptr{1, 2} {
-		if _, e := readProduct(code, scope, "State"); !errors.Is(e, windows.ERROR_UNKNOWN_PRODUCT) {
-			return false
-		}
-	}
-	value, e := readProduct(code, machineContext, "Transforms")
-	if e != nil && !errors.Is(e, windows.ERROR_UNKNOWN_PROPERTY) || value != "" {
-		return false
-	}
-	if listPatches.Find() != nil {
-		return false
-	}
-	ptr, e := windows.UTF16PtrFromString(code)
-	if e != nil {
-		return false
-	}
-	var patch, product [39]uint16
-	var target uint32
-	rc, _, _ := listPatches.Call(uintptr(unsafe.Pointer(ptr)), 0, machineContext, 15, 0,
-		uintptr(unsafe.Pointer(&patch[0])), uintptr(unsafe.Pointer(&product[0])), uintptr(unsafe.Pointer(&target)), 0, 0)
-	return windows.Errno(rc) == windows.ERROR_NO_MORE_ITEMS
-}
-
+func registration(code string) productState { return windowsfull.Registration(code) }
+func plainProduct(code string) bool         { return windowsfull.PlainProduct(code) }
 func registeredPath(code, component, expected string) bool {
-	p, e1 := windows.UTF16PtrFromString(code)
-	id, e2 := windows.UTF16PtrFromString(component)
-	if e1 != nil || e2 != nil || componentPath.Find() != nil {
-		return false
-	}
-	var actual [1024]uint16
-	n := uint32(len(actual))
-	state, _, _ := componentPath.Call(uintptr(unsafe.Pointer(p)), uintptr(unsafe.Pointer(id)), 0, machineContext,
-		uintptr(unsafe.Pointer(&actual[0])), uintptr(unsafe.Pointer(&n)))
-	return state == 3 && n < uint32(len(actual)) && strings.EqualFold(windows.UTF16ToString(actual[:n]), expected)
+	return windowsfull.RegisteredPath(code, component, expected)
 }
-
 func productValues(code, name, publisher, packageID string) bool {
-	for _, item := range [][2]string{{"Publisher", publisher}, {"InstalledProductName", name}, {"VersionString", release.WindowsCoreBase}, {"PackageCode", packageID}} {
-		if item[1] == "" {
-			continue
-		}
-		got, e := readProduct(code, machineContext, item[0])
-		if e != nil || !strings.EqualFold(got, item[1]) {
-			return false
-		}
-	}
-	return true
+	return windowsfull.ProductValues(code, name, publisher, packageID, release.WindowsCoreBase)
 }
 
 func absentReg(key string, view uint32) bool {
@@ -201,20 +123,5 @@ func stockRegistered(ctx context.Context, p windowsfull.TrialPaths) error {
 }
 
 func ownerRegistered(ctx context.Context, p windowsfull.TrialPaths) bool {
-	const code = release.WindowsOwnerProduct
-	if ctx.Err() != nil || registration(code) != productInstalled || registration(release.WindowsStock1066Product) != productMissing ||
-		!productValues(code, release.WindowsOwnerName, "Tailnet Observer", "") || !plainProduct(code) {
-		return false
-	}
-	for _, name := range windowsfull.OwnershipFiles() {
-		if ctx.Err() != nil || !registeredPath(code, release.WindowsOwnerComponent(name), filepath.Join(p.FullDir, name)) {
-			return false
-		}
-	}
-	for _, name := range []string{"tailscaled.exe", "tailscale.exe", "wintun.dll", "tailscale-ipn.exe"} {
-		if windowsfull.TrialLocation(ctx, filepath.Join(filepath.Dir(p.Original), name), false) != "missing" {
-			return false
-		}
-	}
-	return ctx.Err() == nil
+	return windowsfull.ManagedRegistration(ctx, p, windowsfull.ManagedOwner, false)
 }

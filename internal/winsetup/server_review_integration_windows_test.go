@@ -526,9 +526,16 @@ func TestServerSetupReview(t *testing.T) {
 	run := func(t *testing.T, base string, source windowsfull.TrialPaths, host bool) {
 		unpackServerReview(t, dir, base)
 		var pins windowsfull.TrialLock
+		var copyToRelease *reviewedSetup
 		defer func() {
 			if pins.Close() != nil {
 				t.Error("customer lock close")
+				return
+			}
+			if copyToRelease != nil {
+				if err := copyToRelease.release(t.Context()); err != nil {
+					t.Error("could not release the verified test copy")
+				}
 			}
 		}()
 		target := verifyLabCustomer(t, base, k, &pins)
@@ -539,6 +546,11 @@ func TestServerSetupReview(t *testing.T) {
 				defer cancel()
 				assertCommittedLog(t, k.collect(ctx, os.DirFS(base), attemptTrace{}).text)
 			})
+			image, err := rememberReviewCopy(base, labImageDigest)
+			if err != nil {
+				t.Fatal("test copy identity")
+			}
+			copyToRelease = &image
 			t.Run("signed-setup-diagnostics", func(t *testing.T) { readLabDialog(t, target) })
 		}
 	}
@@ -567,5 +579,7 @@ func TestServerSetupReview(t *testing.T) {
 	if inspectHostLab(t) != before {
 		t.Fatal("existing service processes or installation changed")
 	}
-	t.Log("Full service and child, guard process, existing journal route and recovery slot unchanged")
+	if !t.Failed() {
+		t.Log("Full service and child, guard process, existing journal route and recovery slot unchanged")
+	}
 }

@@ -1,5 +1,5 @@
 import { utcNanos } from '../../../ui/measurement.ts'
-import { echoView, pathNames, type Connections, type Row } from './links.ts'
+import { echoView, moment, pathNames, type Connections, type LinkMinute, type LinkState, type Row } from './links.ts'
 import type { monitorView, Report } from './model'
 
 type Monitor = ReturnType<typeof monitorView>
@@ -38,16 +38,17 @@ export function measurementHint(m: Monitor) {
   return '本机查看无需上报。启用已获批的监控采集后，还可以加测 ICMP。'
 }
 
-// This is strictly window-local evidence. Never keep a report, display name,
-// core identity, traffic or probe result in the history.
+// Older snapshots have no tray history. Keep only their window-local states,
+// never a report, display name, core identity, traffic or probe result.
 interface Reading {
   at: string
   online: boolean
   active: boolean
   path: Row['path']
 }
+export type Minute = Reading | LinkMinute | undefined
 export interface Trace {
-  minutes: (Reading | undefined)[]
+  minutes: Minute[]
   changes: { at: string; stamp: bigint; online: boolean }[]
 }
 export interface History {
@@ -59,8 +60,9 @@ const minute = 60_000_000_000n
 const bins = 15
 const maxGap = 75_000_000_000n
 
-// Last observation per minute, including the current minute. Keep separately
-// the observed changes even when two inspections fall in the same minute.
+// A verified native snapshot is self-contained, even if the window was
+// hidden, the view handle changed or the last inspection is >75 seconds old.
+// Do not append stale WebView data to this freshly scoped history.
 export function recordLinks(previous: History | undefined, links?: Connections, at?: string): History | undefined {
   if (!links || !at) return
   const stamp = utcNanos(at)
@@ -68,14 +70,22 @@ export function recordLinks(previous: History | undefined, links?: Connections, 
   if (previous && (stamp < previous.stamp || stamp - previous.stamp > maxGap)) previous = undefined
   const shift = previous ? Number(stamp / minute - previous.stamp / minute) : 0
   const traces = new Map<string, Trace>()
-  for (const { slot, online, active, path } of links.rows) {
+  for (const { slot, online, active, path, timeline, presence } of links.rows) {
+    if (timeline) {
+      const minutes = new Array<Minute>(bins).fill(undefined)
+      for (const item of timeline) minutes[bins - 1 - item.ago] = item
+      const changes = (presence ?? []).map(c => ({ at: c.at, stamp: utcNanos(c.at)!, online: c.online }))
+      traces.set(slot, { minutes, changes })
+      continue
+    }
     const prior = previous?.traces.get(slot)
     const last = prior?.minutes.at(-1)
-    const minutes = prior ? prior.minutes.slice(shift) : new Array<Reading | undefined>(bins).fill(undefined)
+    const legacy = last && 'online' in last ? prior : undefined
+    const minutes = legacy ? legacy.minutes.slice(shift) : new Array<Minute>(bins).fill(undefined)
     while (minutes.length < bins) minutes.push(undefined)
     minutes[bins - 1] = { at, online, active, path }
-    const changes = prior?.changes.filter(c => stamp - c.stamp < BigInt(bins) * minute) ?? []
-    if (previous && last && stamp > previous.stamp && last.online !== online) {
+    const changes = legacy?.changes.filter(c => stamp - c.stamp < BigInt(bins) * minute) ?? []
+    if (previous && last && 'online' in last && stamp > previous.stamp && last.online !== online) {
       changes.unshift({ at, stamp, online })
       if (changes.length > 12) changes.pop()
     }
@@ -84,12 +94,18 @@ export function recordLinks(previous: History | undefined, links?: Connections, 
   return { stamp, traces }
 }
 
-export function readingState(sample?: Reading) {
+export function stateGroup(state: LinkState) {
+  if (state === 'derp' || state === 'peer_relay') return 'relay'
+  if (state === 'direct_ipv4' || state === 'direct_ipv6') return 'direct'
+  return state
+}
+
+export function readingState(sample?: Minute) {
   if (!sample) return 'missing'
+  if ('states' in sample) return sample.switches ? 'switched' : stateGroup(sample.states.at(-1)!)
   if (!sample.online) return 'offline'
   if (!sample.active) return 'idle'
-  if (sample.path === 'unknown') return 'unknown'
-  return sample.path === 'derp' || sample.path === 'peer_relay' ? 'relay' : 'direct'
+  return stateGroup(sample.path)
 }
 
 export function readingText(sample: Pick<Reading, 'online' | 'active' | 'path'>) {
@@ -97,7 +113,17 @@ export function readingText(sample: Pick<Reading, 'online' | 'active' | 'path'>)
 }
 
 export const stateLabels = {
-  direct: '直连', relay: '中继', unknown: '路径未知', idle: '未活跃', offline: '离线', missing: '无记录',
+  direct: '直连', relay: '中继', switched: '路径切换', unknown: '路径未知', idle: '未活跃', offline: '离线', missing: '无记录',
+}
+
+export const stateName = (s: LinkState) => s === 'idle' || s === 'offline' ? stateLabels[s] : pathNames[s]
+
+export function minuteText(at: string, sample: Minute) {
+  if (!sample) return '无记录'
+  if (!('states' in sample)) return moment(at, sample.at) + ' · ' + readingText(sample)
+  const order = (sample.truncated ? '… → ' : '') + sample.states.map(stateName).join(' → ')
+  const count = sample.switches ? ' · ' + sample.switches + ' 次切换' : ''
+  return '最近观察 ' + moment(at, sample.at) + count + ' · ' + order
 }
 
 export function traceLabel(trace: Trace) {
