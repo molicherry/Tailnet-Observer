@@ -37,6 +37,7 @@ func TestExitWindowHelper(t *testing.T) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	var main, tray uintptr
+	var add func(string) uintptr
 	quit := ui.NewProc("PostQuitMessage")
 	destroy := ui.NewProc("DestroyWindow")
 	def := ui.NewProc("DefWindowProcW")
@@ -44,15 +45,29 @@ func TestExitWindowHelper(t *testing.T) {
 		switch msg {
 		case 0x10:
 			if hwnd == tray {
+				if mode == "tray-busy" {
+					return 0
+				}
 				destroy.Call(hwnd)
 				tray = 0
 				fmt.Println("TRAY")
+				switch mode {
+				case "dialog-after-tray":
+					enableControl.Call(main, 0)
+				case "both-gone":
+					destroy.Call(main)
+					main = 0
+					quit.Call(0)
+				}
 			} else if hwnd == main {
 				if tray != 0 {
 					fmt.Println("WRONG ORDER")
 				}
 				fmt.Println("MAIN")
-				if mode != "timeout" {
+				if mode == "finishing" {
+					destroy.Call(hwnd)
+					main = 0
+				} else if mode != "timeout" {
 					quit.Call(0)
 				}
 			}
@@ -60,13 +75,22 @@ func TestExitWindowHelper(t *testing.T) {
 		case 0x8001: // fixture shutdown
 			quit.Call(0)
 			return 0
+		case 0x8002: // startup or a transient interaction finished
+			if mode == "starting" && main == 0 {
+				main = add(clientWindowClass)
+			} else if mode == "tray-late" && tray == 0 {
+				tray = add(clientTrayClass)
+			} else if mode == "released" {
+				enableControl.Call(main, 1)
+			}
+			return 0
 		}
 		v, _, _ := def.Call(hwnd, msg, w, l)
 		return v
 	})
 	module, _, _ := moduleHandle.Call(0)
 	classes := map[string]uintptr{}
-	add := func(name string) uintptr {
+	add = func(name string) uintptr {
 		class, e := windows.UTF16PtrFromString(name)
 		if e != nil {
 			t.Fatal(e)
@@ -87,17 +111,38 @@ func TestExitWindowHelper(t *testing.T) {
 		}
 		return hwnd
 	}
-	main = add(clientWindowClass)
-	if mode != "main" {
+	if mode != "starting" && mode != "tray-only" {
+		main = add(clientWindowClass)
+	}
+	if mode != "main" && mode != "tray-late" {
 		tray = add(clientTrayClass)
 	}
-	if mode == "disabled" {
+	if mode == "disabled" || mode == "released" {
 		enableControl.Call(main, 0)
 	}
 	if mode == "duplicate" {
 		add(clientTrayClass)
 	}
-	fmt.Printf("READY %d\n", main)
+	target := main
+	if target == 0 {
+		target = tray
+	}
+	if mode == "finishing" {
+		// A separate hidden fixture control remains addressable after
+		// both client windows have actually been destroyed.
+		target = add("ObserverExitFixtureControl")
+	}
+	if mode == "released" || mode == "starting" || mode == "tray-late" {
+		timer := time.AfterFunc(350*time.Millisecond, func() {
+			closeMessage.Call(target, 0x8002, 0, 0)
+		})
+		defer timer.Stop()
+	}
+	fmt.Printf("READY %d\n", target)
+	if mode == "unresponsive" {
+		// Do not pump WM_NULL until the bounded readiness check expires.
+		time.Sleep(2100 * time.Millisecond)
+	}
 	for {
 		var m struct {
 			hwnd    uintptr
@@ -116,17 +161,25 @@ func TestExitWindowHelper(t *testing.T) {
 	if tray != 0 {
 		destroy.Call(tray)
 	}
-	destroy.Call(main)
+	if main != 0 {
+		destroy.Call(main)
+	}
 }
 
 func TestCloseOnlyVerifiedWindowPair(t *testing.T) {
 	for _, tc := range []struct {
 		mode, want string
-		exit       bool
+		block      desktopBlock
 	}{
-		{"tray", "TRAY MAIN", true}, {"main", "MAIN", true},
-		{"disabled", "", false}, {"duplicate", "", false},
-		{"timeout", "TRAY MAIN", false}, {"canceled", "", false}, {"mismatch", "", false},
+		{"tray", "TRAY MAIN", ""}, {"main", "MAIN", ""},
+		{"starting", "TRAY MAIN", ""}, {"released", "TRAY MAIN", ""},
+		{"tray-late", "TRAY MAIN", ""}, {"both-gone", "TRAY", ""},
+		{"disabled", "", desktopInteractive}, {"duplicate", "", desktopChanged},
+		{"dialog-after-tray", "TRAY", desktopInteractive},
+		{"unresponsive", "", desktopUnresponsive},
+		{"tray-only", "", desktopStarting}, {"tray-busy", "", desktopTray},
+		{"timeout", "TRAY MAIN", desktopWindow}, {"finishing", "TRAY MAIN", desktopExiting},
+		{"canceled", "", desktopStarting}, {"mismatch", "", desktopChanged},
 	} {
 		t.Run(tc.mode, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
@@ -176,7 +229,7 @@ func TestCloseOnlyVerifiedWindowPair(t *testing.T) {
 			switch tc.mode {
 			case "canceled":
 				stop()
-			case "timeout":
+			case "timeout", "tray-busy", "finishing":
 				var short context.CancelFunc
 				step, short = context.WithTimeout(ctx, 550*time.Millisecond)
 				defer short()
@@ -186,10 +239,10 @@ func TestCloseOnlyVerifiedWindowPair(t *testing.T) {
 			} else {
 				e = requestClientExit(step, id, h)
 			}
-			if tc.exit != (e == nil) || e != nil && !errors.Is(e, errDesktopBusy) {
+			if (tc.block == "") != (e == nil) || e != nil && (!errors.Is(e, errDesktopBusy) || !errors.Is(e, tc.block)) {
 				t.Fatalf("unverified exit result: %v", e)
 			}
-			if !tc.exit {
+			if tc.block != "" {
 				var current uint32
 				if _, err := windows.GetWindowThreadProcessId(windows.HWND(hwnd), &current); err != nil || current != id || !isLiveClient(h) {
 					t.Fatal("busy fixture was closed")

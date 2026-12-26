@@ -176,6 +176,9 @@ func (d *setupDialog) render(hwnd uintptr) bool {
 	if s.page == desktopStep {
 		back, cancel, showBack = "迁移与恢复(&R)", "跳过(&S)", s.migrated && !s.independent
 	}
+	if s.page == desktopRetryStep {
+		cancel, showBack = "稍后再试(&S)", false
+	}
 	ready := !pick || s.eligible == blocked || s.chosen == s.eligible
 	alternate := "重新检查(&T)"
 	openClient := s.page == desktopStep && s.eligible == configure && !s.preview
@@ -248,7 +251,7 @@ func (d *setupDialog) render(hwnd uintptr) bool {
 	}
 	// Enter after Next must never double as permission to install.
 	defaultID := uintptr(nextID)
-	if (s.page == reviewStep || s.page == desktopStep || s.needsConsent() || s.updateAllowed()) && !s.preview {
+	if (s.page == reviewStep || s.page == desktopStep || s.page == desktopRetryStep || s.needsConsent() || s.updateAllowed()) && !s.preview {
 		focus = cancelID
 		defaultID = cancelID
 	}

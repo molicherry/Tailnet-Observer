@@ -252,12 +252,12 @@ func (k Keys) installDesktop(parent context.Context, payload fs.FS, expected des
 }
 
 func desktopProblem(cause error) error {
+	if errors.Is(cause, ErrExplained) {
+		return cause
+	}
 	message := "桌面客户端未准备完成。请保留桌面目录、原版和恢复记录，打开诊断日志查看 MON02。无需停止系统 VPN。"
-	switch {
-	case errors.Is(cause, errDesktopBusy):
-		message = "旧版客户端尚未完成退出，安装程序保留了原有文件。请完成客户端内的弹窗或文件传输，再重试更新。系统 VPN 无需停止。"
-	case errors.Is(cause, errDesktopSession):
-		message = "无法确认占用文件的是当前用户的桌面客户端。请检查其他用户会话或单独运行的采集程序。已停止更新，未强制结束任何进程。"
+	if notice, ok := desktopAdvice(cause); ok {
+		message = notice.detail() + "无需停止系统 VPN。"
 	}
 	_, err := Dialog(message, windows.MB_ICONWARNING)
 	return errors.Join(ErrExplained, err)
@@ -273,21 +273,23 @@ func (h desktopHost) maintenance(ctx context.Context, files fs.FS, fresh bool) s
 	return s
 }
 
-func (k Keys) setupClient(ctx context.Context, payload fs.FS, h desktopHost) error {
-	return showProgress(ctx, "正在准备桌面客户端", "正在验证新版文件并核对当前用户。如果旧版正在运行，将请求它正常退出。\r\n\r\n本次操作不停止系统 VPN，不修改登录身份。", func() error {
-		return k.installDesktop(ctx, payload, h)
-	})
+func (k Keys) setupClient(ctx context.Context, payload fs.FS, h desktopHost, log func(context.Context) error, trace *attemptTrace) error {
+	return withDesktopRetry(ctx, trace, func() error {
+		return showProgress(ctx, "正在准备桌面客户端", "正在核对新版和当前用户。旧版退出后会等待桌面与采集器文件释放，托盘图标可能先消失。\r\n\r\n本次操作不停止系统 VPN，不修改登录身份。", func() error {
+			return k.installDesktop(ctx, payload, h)
+		})
+	}, showSteps, log)
 }
 
 // Fresh installs and updates never silently change a machine-wide login
 // preference. Editing the tray is a separate, explicit maintenance action.
-func (k Keys) offerDesktop(ctx context.Context, payload fs.FS, h desktopHost, fresh bool, log func(context.Context) error) (again bool, err error) {
+func (k Keys) offerDesktop(ctx context.Context, payload fs.FS, h desktopHost, fresh bool, log func(context.Context) error, trace *attemptTrace) (again bool, err error) {
 	files, ok := desktopPayload(payload)
 	if !ok {
 		return false, desktopProblem(errDesktop)
 	}
 	if fresh {
-		if e := k.setupClient(ctx, payload, h); e != nil {
+		if e := k.setupClient(ctx, payload, h, log, trace); e != nil {
 			return false, desktopProblem(e)
 		}
 	}
@@ -331,7 +333,7 @@ func (k Keys) offerDesktop(ctx context.Context, payload fs.FS, h desktopHost, fr
 			h = next
 		case configure, desktopOnly:
 			if !fresh {
-				if e := k.setupClient(ctx, payload, h); e != nil {
+				if e := k.setupClient(ctx, payload, h, log, trace); e != nil {
 					return false, desktopProblem(e)
 				}
 			}

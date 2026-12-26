@@ -138,7 +138,7 @@ func (dc canvas) label(r box, value string, color uint32, h, weight int32, flags
 }
 
 func (s setupSteps) warning() bool {
-	return s.page == ownershipStep || s.page == reviewStep || s.eligible == blocked || s.page == updateSwitchStep || s.page == updateUndoStep ||
+	return s.page == ownershipStep || s.page == reviewStep || s.page == desktopRetryStep || s.eligible == blocked || s.page == updateSwitchStep || s.page == updateUndoStep ||
 		s.page == methodStep && validMethod(s.viewing) && s.viewing != s.eligible
 }
 
@@ -268,7 +268,7 @@ func (d *setupDialog) sidebar(hwnd uintptr, c *drawnControl) {
 		active = 0
 	case completeStep:
 		active = 3
-	case desktopStep:
+	case desktopStep, desktopRetryStep:
 		steps = []string{"客户端维护"}
 		active = 0
 	case ownershipStep:

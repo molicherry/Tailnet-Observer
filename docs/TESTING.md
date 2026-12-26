@@ -71,11 +71,14 @@ Windows x64 上先编译前端，再按[安装向导说明](../deploy/full/WINDO
 go test -race -count=1 ./internal/winsetup ./internal/windowsfull ./scripts/internal/winmsi ./scripts/build-windows-setup
 go test -count=1 -tags integration,msisearchfixture ./scripts/internal/winmsi -run '^TestOwner'
 go test -race -count=1 -tags integration,observer_setup_ui ./internal/winsetup -args -setup-resource $AbsolutePreviewPath
+go -C desktop test -race -count=3 -tags integration,observer_setup_ui,desktoplab -run '^Test(Tray|WithoutTray)' .
 go -C desktop test -race -count=100 -run '^Test(DriveCloseDuringConnect|DriveAcceptKeepsFailures|ShareStopsOnAccountOrVPNChange|DriveConcurrentStop)$' .
 ```
 
 - 安装资源以数据文件方式载入。核对高对比度、焦点、取消、转换前确认与只读日志。模拟不同账号和设备名，检查刷新、退出登录、侧栏折叠与诊断导出。
 - 用已签发的旧客户端副本核对文件占用、托盘正常退出、同用户重新打开、归档、损坏、占用和发布失败回退。检查其他会话及交互弹窗保持不动。共享管道取消测试不得创建外网监听。
+- 对退出中的桌面分开核实主窗口响应、托盘、主进程和两个程序文件的独占访问。覆盖托盘先于主窗口出现、窗口迟到、仅有主窗口、托盘消失后新增对话框、进程未结束与文件延迟释放。确保重试重新核验，查看诊断不会自动重试。隐藏窗口测试只操作测试子进程。退出过程与现场上报分别记录。
+- Windows CI 的 `setup` 和 `desktop` 组要求这些检查逐项通过。桌面组通过 `clientcontract` 加载托盘测试，只创建测试窗口，不注册真实图标。用真实旧版验证时，另测一次托盘丢失后隐藏窗口、从同一账号再次启动能否唤回原窗口。检查退出后临时 WebView2 目录是否仍有延迟写入。
 - 合成安装表、原生条件计算、模拟事务和真实原版的只读登记检查各自记录。签发后应从最终文件复核安装资源、桌面清单和内嵌维护 MSI。维护 MSI 不单独分发。
 - **真实验收**只在授权的可恢复目标上进行。验证空机安装、现有直接 MSI 保留身份迁移、未确认回退、确认后转独立、故障回滚、重启、登录自启、RDP、收发与系统卸载。核对不同服务或账号不会被接管，原版注册及启动项无冲突。只读检查和隔离结果不得代替该项。
 

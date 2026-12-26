@@ -182,6 +182,16 @@ func Desktop24a() map[string]string {
 	return files
 }
 
+// Desktop24b is the last signed desktop that detaches the notification
+// window before the main process has acknowledged a normal exit.
+func Desktop24b() map[string]string {
+	files := Desktop24a()
+	files[desktopName] = "b909b6bc52e62fcb7504b37022eb2c7b3832646fee70de58189256ff8241e652"
+	files[monitorName] = "56ad49cc24cf928fa77fab14372f184bebdc83551bc158dbae7b2c33079f857a"
+	files["BUILD.txt"] = "4684ec352b57949e7ef860ba06dc336898a96df7b7fd3a2c3460400914382cfd"
+	return files
+}
+
 func desktopRelease(files map[string]string) (string, error) {
 	switch {
 	case maps.Equal(files, Desktop21h()):
@@ -206,6 +216,8 @@ func desktopRelease(files map[string]string) (string, error) {
 		return "23f", nil
 	case maps.Equal(files, Desktop24a()):
 		return "24a", nil
+	case maps.Equal(files, Desktop24b()):
+		return "24b", nil
 	default:
 		return "", errTrial
 	}

@@ -410,8 +410,10 @@ func (k Keys) collect(parent context.Context, payload fs.FS, trace attemptTrace)
 			r.note("MON02", "桌面组件尚未安装。选择“打开客户端”或“配置监控”即可安装，不切换 VPN。")
 		} else if pinDesktop(ctx, desktop.directory(), files) == nil {
 			r.good("MON02", "桌面组件与本次安装包一致。")
+			r.note("MON14", desktopPresence(ctx, desktop.directory()))
 		} else if revision, err := previousDesktop(ctx, desktop.directory()); err == nil {
 			r.note("MON02", "已核实 "+revision+" 桌面组件。选择“更新并打开”后，会请求当前用户的旧版正常退出，备份并启动新版。请先完成交互操作，系统 VPN 将保持运行。")
+			r.note("MON14", desktopPresence(ctx, desktop.directory()))
 		} else {
 			r.fail("MON02", "无法核对现有桌面组件。保留原有文件，不覆盖或重复迁移。", errLiveCheck)
 		}

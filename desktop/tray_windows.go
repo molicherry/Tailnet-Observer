@@ -41,6 +41,7 @@ const (
 	trayEvent     = 0x8002
 	trayStop      = 0x8003
 	trayRestore   = 0x8004
+	trayClose     = 0x8005
 	trayID        = 1
 	wmClose       = 0x10
 	wmCancelMode  = 0x1f
@@ -125,7 +126,9 @@ func notificationProc(hwnd, msg, w, l uintptr) uintptr {
 		post.Call(hwnd, trayEvent, w, l)
 		return 0
 	case wmClose:
-		post.Call(hwnd, trayStop, 0, 0)
+		// A request to close the client is not proof that it has exited.
+		// Keep the icon available until Wails actually starts shutdown.
+		post.Call(hwnd, trayClose, 0, 0)
 		return 0
 	}
 	if id := taskbarCreated.Load(); id != 0 && msg == uintptr(id) {
@@ -267,6 +270,7 @@ func runTray(ctx context.Context, send func(trayAction), attach func(*notifyData
 			<-stopped
 		}
 	}()
+	requested := false
 	for ctx.Err() == nil {
 		var m windowMessage
 		ok, _, _ := getMessage.Call(uintptr(unsafe.Pointer(&m)), 0, 0, 0)
@@ -277,6 +281,15 @@ func runTray(ctx context.Context, send func(trayAction), attach func(*notifyData
 			switch m.ID {
 			case trayStop:
 				return nil
+			case trayClose:
+				if len(owner) != 1 || owner[0] == nil {
+					return nil
+				}
+				if !requested && ctx.Err() == nil {
+					requested = true
+					send(trayExit)
+				}
+				continue
 			case trayRestore:
 				if !attach(&data) {
 					return errTray
@@ -303,4 +316,20 @@ func runTray(ctx context.Context, send func(trayAction), attach func(*notifyData
 		dispatch.Call(uintptr(unsafe.Pointer(&m)))
 	}
 	return nil
+}
+
+// The single-instance lock lives as long as the WebView. Even if the
+// notification area fails, a later launch must still reveal this window.
+func withoutTray(ctx context.Context, raise <-chan struct{}, show func()) {
+	for ctx.Err() == nil {
+		show()
+		select {
+		case <-ctx.Done():
+			return
+		case _, ok := <-raise:
+			if !ok {
+				return
+			}
+		}
+	}
 }

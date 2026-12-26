@@ -82,6 +82,9 @@ func managedAdvice(err error) (string, string) {
 	case managedRollbackCheck:
 		return "UPD12", "尚未核实旧版恢复运行。请使用独立控制台检查 VPN、服务及恢复记录。"
 	case managedCompanionCheck:
+		if notice, ok := desktopAdvice(err); ok {
+			return "UPD13", notice.detail()
+		}
 		return "UPD13", "桌面组件不完整或正在使用。请先完成文件传输，保留原有文件和备份。"
 	case managedTrialCheck:
 		return "UPD14", "存在尚未确认的更新。可返回原窗口确认业务，或在此恢复旧版 Full。"

@@ -19,6 +19,7 @@ const (
 	reviewStep
 	completeStep
 	desktopStep
+	desktopRetryStep
 	ownershipStep
 	progressStep
 	updateStep
@@ -30,6 +31,7 @@ const (
 
 type setupSteps struct {
 	origin       updateOrigin
+	notice       desktopNotice
 	deadline     time.Time
 	page         setupStep
 	eligible     route
@@ -82,7 +84,7 @@ func (s *setupSteps) choose(r route) bool {
 }
 
 func (s setupSteps) canCheck() bool {
-	return !s.preview && (s.page == welcomeStep || s.page == methodStep || s.page == reviewStep || s.page == desktopStep || s.page == updateStep || s.page == updateUndoStep)
+	return !s.preview && (s.page == welcomeStep || s.page == methodStep || s.page == reviewStep || s.page == desktopStep || s.page == desktopRetryStep || s.page == updateStep || s.page == updateUndoStep)
 }
 
 func (s setupSteps) condition() string {
@@ -154,6 +156,11 @@ func (s *setupSteps) next() (route, bool) {
 		return "", !s.availableConversion()
 	case progressStep:
 		return "", false
+	case desktopRetryStep:
+		if !s.preview && s.notice.code != "" {
+			return recheck, true
+		}
+		return "", true
 	case desktopStep:
 		if !s.preview && s.eligible == configure {
 			return configure, true
@@ -196,6 +203,11 @@ func (s setupSteps) panels() []setupPanel {
 				{"移除官方安装，保留本机身份", "由 Observer 管理服务和驱动文件。提交前再次核对节点、地址和网络设置。", "switch"},
 				{"准备独立控制台和可还原的系统快照", "转换后不能再通过迁移向导恢复原版。请先保存工作，确认可以临时中断网络。", "shield"},
 			}
+		}
+	case desktopRetryStep:
+		return []setupPanel{
+			{s.notice.code + "　" + s.notice.title, s.notice.help, "computer"},
+			{"重试时会先核对文件", "确认旧版已退出，桌面和采集器文件均可替换后，才会备份并更新。", "shield"},
 		}
 	case desktopStep:
 		first := setupPanel{"桌面客户端", "首次打开时会安装桌面组件。可管理连接、查看设备和流量统计。", "computer"}
@@ -271,6 +283,10 @@ func (s setupSteps) text() pageText {
 		p.description = "Windows Installer 已完成安装。"
 		p.body = s.completed
 		p.footer = "采集器需要单独注册。登录 VPN 不会自动开通监控上报。"
+	case desktopRetryStep:
+		p.heading, p.next = "桌面更新已暂停", "重试更新(&R)"
+		p.description = "已保留旧版文件  /  无需停止系统 VPN"
+		p.footer = "托盘图标消失后，桌面进程仍可能在运行。点“诊断日志”查看 MON14 中的进程和窗口状态。"
 	case desktopStep:
 		p.heading, p.next = "Windows Full 已在运行", "配置监控(&M)"
 		p.description = "网络服务已就绪   /   Windows x64"

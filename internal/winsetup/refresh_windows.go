@@ -289,10 +289,6 @@ func refreshPreparationWarning(err error) string {
 	}
 }
 
-func (k Keys) offerRefresh(ctx context.Context, payload fs.FS, logNow func(context.Context) error) error {
-	return k.offerUpdate(ctx, payload, retainedUpdate, "", logNow, nil)
-}
-
 func refreshWarning() error {
 	_, e := Dialog("更新结果尚未核实。请从独立控制台检查恢复服务与 VPN 连接，保留程序和备份，不要手动切换服务或重新登录。", windows.MB_ICONWARNING)
 	return errors.Join(ErrExplained, e)

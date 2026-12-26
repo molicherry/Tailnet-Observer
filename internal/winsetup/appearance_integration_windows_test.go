@@ -148,6 +148,20 @@ func TestMaintenanceViews(t *testing.T) {
 	if !d.handle(hwnd, independentID) || d.selected != checkOwnership {
 		t.Fatal("must only request review")
 	}
+	for _, reason := range []error{desktopWindow, desktopExiting, desktopAgent, errDesktopSession} {
+		n, ok := desktopAdvice(reason)
+		if !ok {
+			t.Fatal("missing desktop guidance")
+		}
+		shot("pause-"+n.code, setupSteps{page: desktopRetryStep, notice: n})
+		def, _, _ := sendControl.Call(hwnd, 0x400, 0, 0)
+		if def&0xffff != cancelID || d.handle(hwnd, recheckID) || d.handle(hwnd, independentID) || d.handle(hwnd, trayID) {
+			t.Fatal("paused desktop must not default to retry, enrollment or migration")
+		}
+		if !d.handle(hwnd, detailsID) || d.selected != details || !d.handle(hwnd, nextID) || d.selected != recheck {
+			t.Fatal("missing diagnostic or retry route")
+		}
+	}
 	s.updating = false
 	s.installed = true
 	shot("maintenance", s)

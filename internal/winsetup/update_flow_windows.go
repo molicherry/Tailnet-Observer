@@ -83,15 +83,20 @@ func (k Keys) closeUpdateClient(ctx context.Context, payload fs.FS, p windowsful
 		if err := errors.Join(exitDesktopProcess(wait, p.FullDir), pins.Close()); err != nil {
 			return err
 		}
-		if err := waitClient(wait, func() bool { return idleDesktop(p.FullDir) == nil }); err != nil {
+		if err := waitDesktopIdle(wait, p.FullDir); err != nil {
 			return err
 		}
 	}
 	if err := closeCompanion(ctx, payload, p); err != nil {
 		return err
 	}
-	if idleDesktop(p.FullDir) != nil || location == "present" && idleDesktop(companion) != nil {
-		return errDesktopBusy
+	if err := idleDesktop(p.FullDir); err != nil {
+		return err
+	}
+	if location == "present" {
+		if err := idleDesktop(companion); err != nil {
+			return err
+		}
 	}
 	return ctx.Err()
 }
@@ -144,7 +149,7 @@ func closeCompanion(ctx context.Context, payload fs.FS, p windowsfull.TrialPaths
 	if err := errors.Join(exitDesktopProcess(wait, dir), l.Close()); err != nil {
 		return err
 	}
-	return waitClient(wait, func() bool { return idleDesktop(dir) == nil })
+	return waitDesktopIdle(wait, dir)
 }
 
 func waitRetired(ctx context.Context) error {
@@ -313,7 +318,10 @@ func (k Keys) offerUpdate(ctx context.Context, payload fs.FS, origin updateOrigi
 	if err != nil || h.paths != p || managed != h.independent || !managed && !h.migrated {
 		return refreshWarning()
 	}
-	if e := k.setupClient(ctx, payload, h); e != nil {
+	if e := k.setupClient(ctx, payload, h, logNow, trace); e != nil {
+		if errors.Is(e, ErrExplained) {
+			return e
+		}
 		_, warn := Dialog("新版网络核心已保留，桌面客户端更新尚未完成。请保留原有文件，重新打开安装包即可重试桌面更新，无需再次切换 VPN。", windows.MB_ICONWARNING)
 		return errors.Join(ErrExplained, warn)
 	}

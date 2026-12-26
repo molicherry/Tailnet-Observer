@@ -18,6 +18,7 @@ var (
 	errDesktopBusy    = errors.New("a verified desktop could not close normally")
 	errDesktopSession = errors.New("another session or application holds the desktop")
 	closeMessage      = ui.NewProc("PostMessageW")
+	probeWindow       = ui.NewProc("SendMessageTimeoutW")
 	windowEnabled     = ui.NewProc("IsWindowEnabled")
 	enumClientWindows = windows.NewCallback(scanClientWindow)
 )
@@ -28,9 +29,9 @@ const (
 )
 
 type clientWindows struct {
-	pid        uint32
-	main, tray windows.HWND
-	busy       bool
+	pid                    uint32
+	main, tray             windows.HWND
+	interactive, ambiguous bool
 }
 
 func windowClass(h windows.HWND) string {
@@ -53,20 +54,19 @@ func scanClientWindow(hwnd uintptr, data *clientWindows) uintptr {
 	switch windowClass(h) {
 	case clientWindowClass:
 		enabled, _, _ := windowEnabled.Call(hwnd)
-		if data.main != 0 || enabled == 0 {
-			data.busy = true
-		}
+		data.ambiguous = data.ambiguous || data.main != 0
+		data.interactive = data.interactive || enabled == 0
 		data.main = h
 	case clientTrayClass:
 		if data.tray != 0 {
-			data.busy = true
+			data.ambiguous = true
 		}
 		data.tray = h
 	default:
 		// An open native dialog (file picker, transfer, approval, etc.)
 		// must be resolved by its owner. Never answer it here.
 		if windows.IsWindowVisible(h) {
-			data.busy = true
+			data.interactive = true
 		}
 	}
 	return 1
@@ -74,8 +74,13 @@ func scanClientWindow(hwnd uintptr, data *clientWindows) uintptr {
 
 func clientWindowPair(pid uint32) (clientWindows, error) {
 	w := clientWindows{pid: pid}
-	if pid == 0 || windows.EnumWindows(enumClientWindows, unsafe.Pointer(&w)) != nil || w.busy || w.main == 0 {
-		return w, errDesktopBusy
+	switch {
+	case pid == 0 || windows.EnumWindows(enumClientWindows, unsafe.Pointer(&w)) != nil || w.ambiguous:
+		return w, desktopChanged
+	case w.interactive:
+		return w, desktopInteractive
+	case w.main == 0:
+		return w, desktopStarting
 	}
 	return w, nil
 }
@@ -104,14 +109,6 @@ func sameInteractiveUser(process windows.Handle, pid uint32) (ok bool) {
 
 // The snapshot name is only a filter. Keep the exact process handle open
 // through exit. Only SYNCHRONIZE and query rights are needed.
-func clientProcess(ctx context.Context, path string) (pid uint32, process windows.Handle, err error) {
-	pid, process, err = matchingClient(ctx, path, false)
-	if err == nil && pid == 0 {
-		return 0, 0, errDesktopSession
-	}
-	return pid, process, err
-}
-
 func matchingClient(ctx context.Context, path string, strict bool) (pid uint32, process windows.Handle, err error) {
 	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
 	if err != nil {
@@ -159,15 +156,49 @@ func matchingClient(ctx context.Context, path string, strict bool) (pid uint32, 
 	return pid, process, nil
 }
 
-func askWindowToClose(ctx context.Context, h windows.HWND, pid uint32, class string, process windows.Handle) error {
+func verifiedWindow(h windows.HWND, pid uint32, class string, process windows.Handle) bool {
 	var found uint32
-	if _, err := windows.GetWindowThreadProcessId(h, &found); err != nil || pid == 0 || found != pid ||
-		windowClass(h) != class || !isLiveClient(process) || ctx.Err() != nil {
-		return errDesktopBusy
+	id, e := windows.GetProcessId(process)
+	_, err := windows.GetWindowThreadProcessId(h, &found)
+	return e == nil && err == nil && pid != 0 && found == pid && id == pid && windowClass(h) == class && isLiveClient(process)
+}
+
+func askWindowToClose(ctx context.Context, h windows.HWND, pid uint32, class string, process windows.Handle) error {
+	if !verifiedWindow(h, pid, class, process) || ctx.Err() != nil {
+		return desktopChanged
 	}
 	ok, _, _ := closeMessage.Call(uintptr(h), 0x10, 0, 0) // WM_CLOSE, never a command or a forced shutdown
 	if ok == 0 {
-		return errDesktopBusy
+		return desktopChanged
+	}
+	return nil
+}
+
+// Legacy clients remove their icon first. Never ask them to do so if
+// their main thread cannot even process a no-op. No title or UI content
+// crosses the process boundary. Recheck the pair after the bounded wait.
+func checkMainWindow(ctx context.Context, w clientWindows, h windows.Handle) error {
+	if !verifiedWindow(w.main, w.pid, clientWindowClass, h) || ctx.Err() != nil {
+		return desktopChanged
+	}
+	ms := int64(1200)
+	if end, ok := ctx.Deadline(); ok {
+		ms = min(ms, time.Until(end).Milliseconds())
+	}
+	if ms <= 0 {
+		return desktopUnresponsive
+	}
+	var result uintptr
+	const flags = 0x01 | 0x02 | 0x20 // SMTO_BLOCK | ABORTIFHUNG | ERRORONEXIT
+	if ok, _, _ := probeWindow.Call(uintptr(w.main), 0, 0, 0, flags, uintptr(ms), uintptr(unsafe.Pointer(&result))); ok == 0 {
+		return desktopUnresponsive
+	}
+	again, err := clientWindowPair(w.pid)
+	if err != nil {
+		return err
+	}
+	if again != w {
+		return desktopChanged
 	}
 	return nil
 }
@@ -188,34 +219,132 @@ func waitClient(ctx context.Context, ready func() bool) error {
 	return errDesktopBusy
 }
 
-// 22e/23a hide the WebView while their notification window exists.
-// Closing the notification window first detaches it; WM_CLOSE on the main
-// window then follows Wails' normal shutdown, including the user's collector.
-func requestClientExit(ctx context.Context, pid uint32, h windows.Handle) error {
+func clientExited(h windows.Handle) bool {
+	v, err := windows.WaitForSingleObject(h, 0)
+	return err == nil && v == windows.WAIT_OBJECT_0
+}
+
+// Read-only diagnostic on an already verified desktop directory. Never
+// test responsiveness by sending messages from the diagnostic view.
+func desktopPresence(ctx context.Context, dir string) string {
+	const unknown = "未能核实当前会话的桌面进程或窗口，未发送关闭请求。"
+	pid, h, err := matchingClient(ctx, filepath.Join(dir, desktopExe), false)
+	if err != nil {
+		return unknown
+	}
+	if pid == 0 {
+		return "未发现此目录的桌面进程。文件是否可替换将在更新时单独检查。"
+	}
 	w, err := clientWindowPair(pid)
+	visible := w.main != 0 && windows.IsWindowVisible(w.main)
+	live := isLiveClient(h)
+	if windows.CloseHandle(h) != nil || !live || ctx.Err() != nil || errors.Is(err, desktopChanged) {
+		return unknown
+	}
+	return describeDesktop(w, visible)
+}
+
+func describeDesktop(w clientWindows, visible bool) string {
+	switch {
+	case w.interactive:
+		return "桌面进程仍在运行，存在其他可见窗口或主窗口正忙。请先处理客户端内的操作。"
+	case w.main == 0 && w.tray == 0:
+		return "桌面进程仍在运行，未检测到主窗口和托盘窗口。请等待启动或退出完成。"
+	case w.main == 0:
+		return "桌面进程和托盘窗口仍在，未检测到主窗口。"
+	case w.tray == 0 && !visible:
+		return "桌面进程仍在运行，主窗口已隐藏，未检测到托盘窗口。确认没有传输后可直接重试更新。"
+	case w.tray == 0:
+		return "桌面进程和主窗口仍在，未检测到托盘窗口。"
+	case !visible:
+		return "桌面进程仍在运行，主窗口已隐藏，检测到托盘窗口。"
+	default:
+		return "桌面进程、主窗口和托盘窗口均在。"
+	}
+}
+
+// The WebView and the tray are created on different threads. During
+// startup the process can own only one of them. A snapshot is not a
+// request to close anything; never post to a busy or ambiguous pair.
+func readyClient(ctx context.Context, pid uint32, h windows.Handle) (clientWindows, error) {
+	check, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	var w clientWindows
+	var reason error
+	var aloneSince time.Time
+	err := waitClient(check, func() bool {
+		if clientExited(h) {
+			return true
+		}
+		prev := w.main
+		w, reason = clientWindowPair(pid)
+		if reason != nil {
+			aloneSince = time.Time{}
+			return errors.Is(reason, desktopChanged)
+		}
+		if w.tray != 0 {
+			return true
+		}
+		// A stable single main window is supported by older clients.
+		if aloneSince.IsZero() || prev != w.main {
+			aloneSince = time.Now()
+		}
+		return time.Since(aloneSince) >= 700*time.Millisecond
+	})
+	if reason != nil {
+		return w, reason
+	}
+	if err != nil {
+		return w, desktopStarting
+	}
+	return w, nil
+}
+
+// New clients route the tray request to normal application shutdown.
+// Through 24b the tray just detaches. Only that surviving, verified main
+// window needs its own WM_CLOSE to exit Wails and its collector.
+func requestClientExit(ctx context.Context, pid uint32, h windows.Handle) error {
+	w, err := readyClient(ctx, pid, h)
+	if err == nil && !clientExited(h) {
+		err = checkMainWindow(ctx, w, h)
+	}
+	if clientExited(h) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
 	if w.tray != 0 {
-		if askWindowToClose(ctx, w.tray, pid, clientTrayClass, h) != nil ||
-			waitClient(ctx, func() bool { return !windows.IsWindow(w.tray) }) != nil {
-			return errDesktopBusy
+		if err := askWindowToClose(ctx, w.tray, pid, clientTrayClass, h); err != nil {
+			return err
+		}
+		if waitClient(ctx, func() bool { return clientExited(h) || !windows.IsWindow(w.tray) }) != nil {
+			return desktopTray
 		}
 	}
-	if v, e := windows.WaitForSingleObject(h, 0); e == nil && v == windows.WAIT_OBJECT_0 {
+	if clientExited(h) {
 		return nil
 	}
 	again, err := clientWindowPair(pid)
-	if err != nil || again.main != w.main || again.tray != 0 {
-		return errDesktopBusy
+	if errors.Is(err, desktopInteractive) {
+		return err
 	}
-	if askWindowToClose(ctx, w.main, pid, clientWindowClass, h) != nil {
-		return errDesktopBusy
+	if err == nil && again.main == w.main && again.tray == 0 {
+		if err := askWindowToClose(ctx, w.main, pid, clientWindowClass, h); err != nil && windows.IsWindow(w.main) {
+			return err
+		}
+	} else if !errors.Is(err, desktopStarting) || again.tray != 0 {
+		return desktopChanged
 	}
-	return waitClient(ctx, func() bool {
-		v, e := windows.WaitForSingleObject(h, 0)
-		return e == nil && v == windows.WAIT_OBJECT_0
-	})
+	// An app already shutting down can lose both HWNDs before the
+	// second snapshot. Only the pinned process handle confirms exit.
+	if waitClient(ctx, func() bool { return clientExited(h) }) == nil {
+		return nil
+	}
+	if verifiedWindow(w.main, pid, clientWindowClass, h) {
+		return desktopWindow
+	}
+	return desktopExiting
 }
 
 func exitPinnedClient(ctx context.Context, dir, revision string) (err error) {
@@ -233,8 +362,11 @@ func exitPinnedClient(ctx context.Context, dir, revision string) (err error) {
 }
 
 func exitDesktopProcess(ctx context.Context, dir string) (err error) {
-	pid, h, e := clientProcess(ctx, filepath.Join(dir, desktopExe))
-	if e != nil {
+	// An already-exited desktop can leave a collector or other open
+	// handle behind. Do not signal anything else. Release our pins and
+	// require exclusive access to BOTH files before proceeding.
+	pid, h, e := matchingClient(ctx, filepath.Join(dir, desktopExe), false)
+	if e != nil || pid == 0 {
 		return e
 	}
 	defer func() { err = errors.Join(err, windows.CloseHandle(h)) }()
@@ -247,5 +379,5 @@ func closePriorDesktop(parent context.Context, dir, revision string) error {
 	if err := exitPinnedClient(ctx, dir, revision); err != nil {
 		return err
 	}
-	return waitClient(ctx, func() bool { return idleDesktop(dir) == nil })
+	return waitDesktopIdle(ctx, dir)
 }

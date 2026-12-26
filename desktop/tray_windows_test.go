@@ -6,10 +6,30 @@ import (
 	"errors"
 	"image/png"
 	"testing"
+	"time"
 	"unsafe"
 
 	"github.com/molicherry/Tailnet-Observer/internal/branding"
 )
+
+func TestWithoutTrayKeepsSecondLaunchReachable(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	raise := make(chan struct{}, 1)
+	calls := 0
+	withoutTray(ctx, raise, func() {
+		calls++
+		if calls < 3 {
+			raise <- struct{}{}
+		} else {
+			cancel()
+		}
+	})
+	if calls != 3 || !errors.Is(ctx.Err(), context.Canceled) {
+		t.Fatal("window must remain reachable after icon loss", calls)
+	}
+	withoutTray(ctx, raise, func() { t.Fatal("show after shutdown") })
+}
 
 func TestTrayEvents(t *testing.T) {
 	for v, want := range map[uintptr]trayAction{

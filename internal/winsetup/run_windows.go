@@ -324,7 +324,7 @@ func Run(ctx context.Context, payload fs.FS, keys Keys) (err error) {
 	for includesDesktop {
 		if host, checkErr := keys.verifiedHost(ctx, payload); checkErr == nil {
 			initial = host
-			again, e := keys.offerDesktop(ctx, payload, host, false, logNow)
+			again, e := keys.offerDesktop(ctx, payload, host, false, logNow, &trace)
 			if !again || e != nil {
 				return e
 			}
@@ -332,7 +332,7 @@ func Run(ctx context.Context, payload fs.FS, keys Keys) (err error) {
 		} else if kind, managed := managedRoute(payload); managed {
 			err = keys.offerUpdate(ctx, payload, originFor(kind), kind, logNow, &trace)
 		} else if keys.refreshAvailable(ctx, payload) {
-			err = keys.offerRefresh(ctx, payload, logNow)
+			err = keys.offerUpdate(ctx, payload, retainedUpdate, "", logNow, &trace)
 		} else {
 			break
 		}
@@ -407,7 +407,7 @@ func Run(ctx context.Context, payload fs.FS, keys Keys) (err error) {
 		if err == nil && includesDesktop && completed != "" {
 			host, e := keys.verifiedHost(ctx, payload)
 			if e == nil && host.migrated == (completed == preserve) {
-				_, e = keys.offerDesktop(ctx, payload, host, true, logNow)
+				_, e = keys.offerDesktop(ctx, payload, host, true, logNow, &trace)
 				return e
 			}
 			// A canceled migration may leave the original running. It is

@@ -107,10 +107,10 @@ func desktopNotifications(app, ctx context.Context, owner *Desktop, raise <-chan
 	for {
 		select {
 		case <-done:
-			// Leave the window usable if the notification area disappeared.
+			// A notification failure must not disable second-instance wakeup.
 			attached.Store(false)
 			if ctx.Err() == nil && !quitting.Load() {
-				show()
+				withoutTray(ctx, raise, show)
 			}
 			return
 		case <-raise:
@@ -129,8 +129,9 @@ func desktopNotifications(app, ctx context.Context, owner *Desktop, raise <-chan
 				owner.hideDirectory()
 				runtime.WindowHide(app)
 			case trayExit:
-				quitting.Store(true)
-				runtime.Quit(app)
+				if quitting.CompareAndSwap(false, true) {
+					runtime.Quit(app)
+				}
 			default:
 				if route := trayDestination(a); route != "" {
 					show()

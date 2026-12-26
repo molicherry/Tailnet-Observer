@@ -16,7 +16,7 @@ import (
 )
 
 func archiveRevisions() []string {
-	return []string{"21h", "22b", "22d", "22e", "23a", "23b", "23c", "23d", "23e", "23f", "24a"}
+	return []string{"21h", "22b", "22d", "22e", "23a", "23b", "23c", "23d", "23e", "23f", "24a", "24b"}
 }
 
 func previousDesktop(ctx context.Context, dir string) (string, error) {
@@ -35,6 +35,13 @@ func idleDesktop(dir string) error {
 		}
 		h, err := windows.CreateFile(path, windows.GENERIC_READ|windows.GENERIC_WRITE, 0, nil, windows.OPEN_EXISTING, windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
 		if err != nil {
+			if errors.Is(err, windows.ERROR_SHARING_VIOLATION) || errors.Is(err, windows.ERROR_LOCK_VIOLATION) ||
+				errors.Is(err, windows.ERROR_USER_MAPPED_FILE) || errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+				if name == desktopExe {
+					return desktopImage
+				}
+				return desktopAgent
+			}
 			return errDesktop
 		}
 		if windows.CloseHandle(h) != nil {
@@ -42,6 +49,50 @@ func idleDesktop(dir string) error {
 		}
 	}
 	return nil
+}
+
+// All read pins owned by the close operation must be released first.
+// A missing or invalid file is not a transient lock. Never wait it out.
+func waitDesktopIdle(ctx context.Context, dir string) error {
+	var last error
+	err := waitClient(ctx, func() bool {
+		last = idleDesktop(dir)
+		return !errors.Is(last, errDesktopBusy)
+	})
+	if last != nil {
+		return last
+	}
+	return err
+}
+
+// A reader can acquire the executable again between process exit and the
+// final inventory check. Wait only on a sharing conflict. After waiting,
+// check the directory identity and the entire release again, including
+// notices and build records. A failed move is never repeated here.
+func verifyIdleRelease(ctx context.Context, dir, revision string, verify func(context.Context, string) (string, error)) error {
+	original, err := directoryID(dir)
+	if err != nil {
+		return errDesktop
+	}
+	for attempt := 0; ; attempt++ {
+		if found, e := verify(ctx, dir); e != nil || found != revision {
+			return errDesktop
+		}
+		if current, e := directoryID(dir); e != nil || !os.SameFile(original, current) || ctx.Err() != nil {
+			return errDesktop
+		}
+		if err = idleDesktop(dir); !errors.Is(err, errDesktopBusy) || attempt >= 3 {
+			return err
+		}
+		if attempt == 0 {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(ctx, 4*time.Second)
+			defer cancel()
+		}
+		if err = waitDesktopIdle(ctx, dir); err != nil {
+			return err
+		}
+	}
 }
 
 // The old desktop is archived outside the ephemeral stage. If power fails
@@ -56,8 +107,11 @@ func exchangeDesktop(ctx context.Context, src, live, revision string, validate f
 	if _, e := os.Lstat(archive); !errors.Is(e, os.ErrNotExist) {
 		return errDesktop
 	}
-	if validate(ctx, src, false) != nil || validate(ctx, live, true) != nil {
+	if validate(ctx, src, false) != nil {
 		return errDesktop
+	}
+	if err := validate(ctx, live, true); err != nil {
+		return errors.Join(errDesktop, err)
 	}
 	oldID, e := directoryID(live)
 	if e != nil {
@@ -123,10 +177,7 @@ func updateDesktop(ctx context.Context, live string, files fs.FS) error {
 		}
 		return exchangeDesktop(ctx, src, live, revision, func(c context.Context, path string, old bool) error {
 			if old {
-				if found, err := previousDesktop(c, path); err != nil || found != revision || idleDesktop(path) != nil {
-					return errDesktop
-				}
-				return nil
+				return verifyIdleRelease(c, path, revision, previousDesktop)
 			}
 			return pinDesktop(c, path, files)
 		})
