@@ -387,6 +387,11 @@ Lite 的 `lc-`、`li-` 保持不变。管理接口按模式接受相应标识，
 原读取端权限不转移。8.6 的公网读接口排除 Full，备用投递不接受 Full 或带 `core_ref` 的 Lite。
 
 - 固定上游的 `agent-full` 被动快照按系统限制版本。Linux 使用 `linux`、`full-1`，Windows 见 8.9。
+  [独立 Android Full](adr/0083-android-full-parity.md) 按 T29 使用 `android`。仅接受以下两组搭配。
+  旧版 `full-android-1` 对应固定 v1.106.4，新版 `full-android-2` 对应 Windows Full 同一固定 v1.106.6 修订。
+  同一队列中升级前已封装的请求保持原写入版本，接收端逐批核验。客户端界面的 Observer 版本与这里的写入版本分别记录。
+  采集游标绑定平台，切换系统不可沿用原游标。接收端按系统、写入版本和核心修订组合核验。旧服务端需先升级，禁止伪装为 Linux 或 Embedded 兼容上报。
+  应用只连接已核实的 Tailnet IPv4 对端的 8080 端口。首次申请和后续投递均核对接收端身份，账号、本机、网络或目标改变时隔离凭据和队列。
   `node.core` 含运行标识 `source_id`、
   可选的 `event_gap` 和按当前可见对端稳定 ID 索引的 `peers`。每项含正整数 `generation`、`selected` 及
   `paths`。四个必需键为 `direct_ipv4`、`direct_ipv6`、`peer_relay`、`derp`。
@@ -475,6 +480,17 @@ CLI 与开发包边界见[桌面说明](../desktop/README.md)。
 `sent = received + timed_out`。未发送、不可用、取消计入 `excluded`。分母为零时比例为 null，完全没有样本时不返回统计。
 成功回显按实测路径使用最近秩法计算 P50/P95/P99 毫秒，Full ICMP 的路径始终为未知。不得用未配对的字节差替代业务丢包。
 每组 `jitter_ms` 按观测时间计算相邻有效 RTT 的平均绝对差，少于两次回应为 `null`，相邻值相等可实测为零。旧响应可无此字段。
+
+## Observer 版本与中继名称
+
+按 [ADR-0080](adr/0080-observer-versions.md) 和 [ADR-0081](adr/0081-observed-relays.md) 扩展 D04、T11、T30、T37、T40、T67 对应的 v1 私网传输。
+
+- 当前进程采集的私网批次可带单值头 `X-Observer-Client-Version`。服务端对有效版本在成功提交且未隔离后返回 `X-Observer-Server-Version`。仅允许 [版本白名单](../pkg/protocol/observer_version.go) 中最多 32 字节的短编号或版本标签。缺失、重复、非法均按未知。注册、公网备用和上一会话的补传不携带版本。版本不写入批次、不参与摘要或授权，原 `agent_version` 含义不变。
+- 客户端只用当前目标、当前会话、及时且最新的已确认样本更新服务端版本。Windows 管道 `TOV1` 至 `TOV6` 与同序号 `TOF` 请求体相同，协商后才允许返回 `V` 加 32 字节零填充的版本。只有完整合法的帧可作回执。普通 `K` 不附版本。Linux 服务的 `StatusText` 只接受当前活动主进程最近 90 秒的有效版本记录。
+- 私网管理员的 `roster.server_version` 和 `roster.sources[].client_version` 分别表示接收端和该采集器最新快照的版本。监控库 v5 只在最新快照写入可选的 `observer_client_version`。未获选的新旧会话、重复和隔离批次不能改写，授权撤销后不再展示。
+- Full 本机只读请求附带 `X-Observer-Relays: 1`。私网写入端从当前有效批次的成功响应中收到这个能力头后，后续快照可带 `node.core.peers[peer].relay_name`，选路事件可带 `path.previous_relay` 和 `path.current_relay`。同机 Full 直接启用。私网只读命令查询方向和历史时显式请求同一能力，旧读端仍取原格式。
+- 命令行的链路列表在已核实的当前中继后显示 `via` 和短名。历史查询按 UTC 时间单列带有中继名的选路事件，切换前后各取该时刻的名称。没有名称的事件仍计入总数。
+- DERP 只取成功写入所在连接的节点短名，可加区域代码组成 `区域/节点`。设备中继只取已核实中继设备的短名。短名最多 63 个 ASCII 字母、数字或内部连字符，区域代码最多 16 个字符。禁止端点、完整域名、凭据与节点公钥。当前名称须与活跃且新鲜的同向 Full 观测一致。历史事件各自保留当时的名称，证据不全则省略。流量和心跳按类别聚合，不归给当前中继。
 
 ## Full 被动连接质量
 

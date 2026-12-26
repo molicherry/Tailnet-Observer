@@ -36,6 +36,7 @@ func (v dashboardView) diagnose() diagnostics.Report {
 
 type dashboardCollector struct {
 	dashboardPresence
+	clientVersion  string                      // projected explicitly only for the administrator
 	Underlay       *dialSummary                `json:"underlay,omitempty"`
 	Mode           protocol.AgentMode          `json:"mode"`
 	ProbeMode      protocol.ProbeMode          `json:"probe_mode,omitempty"`
@@ -74,6 +75,7 @@ type dashboardLink struct {
 	HostReceiver   bool                      `json:"host_receiver,omitempty"`
 	Activity       protocol.ActivityState    `json:"activity"`
 	Path           protocol.PathType         `json:"path"`
+	RelayName      string                    `json:"relay_name,omitempty"`
 	Source         protocol.EvidenceSource   `json:"source"`
 	Confidence     protocol.CausalConfidence `json:"confidence"`
 	ObservedAt     *time.Time                `json:"observed_at"`
@@ -131,6 +133,7 @@ func projectSnapshot(nodes []storage.Node, cfg PrivateConfig, now time.Time) (da
 		if s.AgentMode != c.Mode || ingest.CoreCollector(n.AgentID) != (s.Core != nil) || s.Binding.TailnetID != ns.TailnetID || s.Binding.NodeID != n.NodeID {
 			return dashboardView{}, errors.New("unexpected dashboard source")
 		}
+		c.clientVersion = n.ClientVersion
 		c.ProbeMode = s.ProbeMode
 		c.Hostname, c.OS, c.ReceivedAt, c.CanReadPath = s.Hostname, s.OS, n.ReceivedAt, s.Capabilities.CanReadPathKind
 		for _, ip := range []string{s.Binding.TailnetIPv4, s.Binding.TailnetIPv6} {
@@ -181,6 +184,11 @@ func projectSnapshot(nodes []storage.Node, cfg PrivateConfig, now time.Time) (da
 					}
 					if now.Before(end) {
 						l.Path, l.Source, l.Confidence = p.PathType, p.Source, p.Confidence
+						if s.Core != nil && s.AgentMode == protocol.AgentModeFull {
+							if peer := s.Core.Peers[l.Target]; peer.Selected == l.Path && l.Path.ValidRelayName(peer.RelayName) {
+								l.RelayName = peer.RelayName
+							}
+						}
 						l.ObservedAt, l.PathUntil = &p.LastSeenAt, &end
 					}
 				}

@@ -1,0 +1,28 @@
+diff --git a/feature/taildrop/fileops_fs.go b/feature/taildrop/fileops_fs.go
+--- a/feature/taildrop/fileops_fs.go
++++ b/feature/taildrop/fileops_fs.go
+@@ -1,6 +1,6 @@
+ // Copyright (c) Tailscale Inc & contributors
+ // SPDX-License-Identifier: BSD-3-Clause
+-//go:build !android
++//go:build !android || observer_full
+ 
+ package taildrop
+ 
+diff --git a/feature/taildrop/ext.go b/feature/taildrop/ext.go
+--- a/feature/taildrop/ext.go
++++ b/feature/taildrop/ext.go
+@@ -216,6 +216,13 @@
+ 		return "", false
+ 	}
+ 
++	// Observer's Android client uses an account-scoped, staged inbox
++	// under its private, non-backed-up tsnet directory. Export requires
++	// a separate document picker. Never use a login name as a path.
++	if runtime.GOOS == "android" {
++		return filepath.Join(varRoot, "files", fmt.Sprintf("uid-%d", uid)), false
++	}
++
+ 	baseDir := fmt.Sprintf("%s-uid-%d",
+ 		strings.ReplaceAll(activeLogin, "@", "-"),
+ 		uid)

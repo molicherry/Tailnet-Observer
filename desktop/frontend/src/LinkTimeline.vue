@@ -96,4 +96,5 @@ button i { width: 100%; height: 14px; }
 button[aria-pressed=true] i { margin-inline: 2px; width: calc(100% - 4px); }
 .minute-info { flex-wrap: wrap; line-height: 1.6; font-size: 12px; font-variant-numeric: tabular-nums; }
 .minute-info b { color: #254754; }
+.minute-info span { overflow-wrap: anywhere; }
 </style>

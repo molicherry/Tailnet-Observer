@@ -138,7 +138,7 @@ func TestContinuousUpgradeHasNoSyntheticBackfill(t *testing.T) {
 			VALUES('agent','session',1,?,?,?)`, digest, start.Format(time.RFC3339Nano), start.UnixNano()); err != nil {
 			return err
 		}
-		return publishSnapshot(ctx, tx, b, start, start)
+		return publishSnapshot(ctx, tx, b, start, start, "")
 	}); err != nil {
 		t.Fatal(err)
 	}

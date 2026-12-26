@@ -94,7 +94,7 @@ func build(parent context.Context, race bool, transfer, images string) (err erro
 		args = append(args, "-race")
 		env = []string{"CGO_ENABLED=1"}
 	}
-	if err := pinned.Run(ctx, src, env, nil, os.Stdout, "go", append(args, "./wgengine/magicsock", "./ipn/localapi", "github.com/tailscale/wireguard-go/device")...); err != nil {
+	if err := pinned.Run(ctx, src, env, nil, os.Stdout, "go", append(args, "./wgengine/magicsock", "./derp/derphttp", "./ipn/localapi", "github.com/tailscale/wireguard-go/device")...); err != nil {
 		return err
 	}
 	if images != "" {

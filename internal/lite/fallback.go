@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/molicherry/Tailnet-Observer/internal/buildversion"
 	"github.com/molicherry/Tailnet-Observer/internal/ingest"
 	"github.com/molicherry/Tailnet-Observer/pkg/protocol"
 	"github.com/molicherry/Tailnet-Observer/pkg/sdk"
@@ -36,8 +37,10 @@ type deliveryState struct {
 	now                         func() time.Time
 }
 type deliveryResult struct {
+	serverVersion string
 	reportSeconds int
 	passiveV1     bool
+	relaysV1      bool
 	private       bool
 	err           error
 	notice        string
@@ -174,19 +177,29 @@ func (s *deliveryState) deliver(ctx context.Context, c *ContinuousConfig, b prot
 	if s.controller != nil && (!s.matches(c) || !s.now().Before(s.expires)) {
 		s.scrub()
 	}
-	ack, err := reportInterval(ctx, c.Policy, c.Token, b, period)
+	var version string
+	if s.session != "" && b.IdempotencyKey.SessionID == s.session {
+		version = buildversion.Current
+	}
+	ack, err := reportInterval(ctx, c.Policy, c.Token, b, period, version)
+	var serverVersion string
+	if err == nil && version != "" && ack.QuarantinedCount == 0 {
+		serverVersion = ack.ServerVersion
+	}
 	var seconds int
 	if err == nil && b.IdempotencyKey.SessionID == s.session && !ingest.EmbeddedCollector(c.AgentID) {
 		seconds = ack.ReportSeconds
 	}
 	if !eligibleMode(c, b) {
 		s.scrub()
-		return deliveryResult{err: err, private: err == nil, reportSeconds: seconds,
+		return deliveryResult{err: err, private: err == nil, reportSeconds: seconds, serverVersion: serverVersion,
+			relaysV1:  err == nil && version != "" && ack.RelaysV1 && ack.QuarantinedCount == 0 && ingest.FullCollector(c.AgentID),
 			passiveV1: err == nil && ack.PassiveV1 && ack.QuarantinedCount == 0 && ingest.FullCollector(c.AgentID) && b.IdempotencyKey.SessionID == s.session}
 	}
 	if err == nil {
 		result := s.onPrivate(ctx, c)
 		result.reportSeconds = seconds
+		result.serverVersion = serverVersion
 		return result
 	}
 	d := s.afterFailure(ctx, c, b, err)

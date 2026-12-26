@@ -22,6 +22,7 @@ type PathObservation struct {
 	Agent      string             `json:"agent"`
 	Mode       protocol.AgentMode `json:"mode"`
 	Path       protocol.PathType  `json:"path"`
+	RelayName  string             `json:"relay_name,omitempty"`
 	ObservedAt *time.Time         `json:"observed_at"`
 	PathUntil  *time.Time         `json:"path_until"`
 }
@@ -95,7 +96,7 @@ func selectEvidence(e []pathEvidence, now time.Time) *SelectionView {
 		if b.Direction != w.Direction {
 			s.Comparable = false
 		}
-		s.Observations = append(s.Observations, PathObservation{b.Agent, b.Mode, l.Path, l.ObservedAt, l.PathUntil})
+		s.Observations = append(s.Observations, PathObservation{Agent: b.Agent, Mode: b.Mode, Path: l.Path, RelayName: l.RelayName, ObservedAt: l.ObservedAt, PathUntil: l.PathUntil})
 		if l.ObservedAt == nil || l.PathUntil == nil || !now.Before(*l.PathUntil) {
 			continue
 		}

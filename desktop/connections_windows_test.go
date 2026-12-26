@@ -77,10 +77,18 @@ func TestDirectoryActivityMatchesVerifiedConnection(t *testing.T) {
 		!slices.Equal(d.filterRows("STUDIO"), []int{2}) || len(d.filterRows("直连")) != 0 {
 		t.Fatal("active filter confused names or guessed a path")
 	}
+	peer := baseline.peers["internal-id"]
+	peer.RelayName = "lab/1a"
+	baseline.peers["internal-id"] = peer
+	view = directoryConnections(view, s.links.links, baseline.peers)
+	d.devices = view
+	if view[2].activityLabel() != "活跃 · DERP 中继 · lab/1a" || view[1].relayName != "" || !slices.Equal(d.filterRows("LAB/1A"), []int{2}) {
+		t.Fatal("relay unavailable or joined by display name")
+	}
 	// A lost core snapshot discards previous evidence. Only an independently
 	// observed endpoint can still establish the selected path.
 	next := directoryConnections(view, s.links.links, nil)
-	if next[2].activityLabel() != "活跃 · IPv4 直连" || view[2].activePath != protocol.PathTypeDERP {
+	if next[2].activityLabel() != "活跃 · IPv4 直连" || next[2].relayName != "" || view[2].activePath != protocol.PathTypeDERP {
 		t.Fatal("stale relay or changed previous frame")
 	}
 	for _, row := range directoryConnections(next, nil, baseline.peers) {
@@ -393,7 +401,7 @@ func TestPrivateCounterReadRechecksOwner(t *testing.T) {
 			tr := localOnly{mockIPC(func(r *http.Request) (*http.Response, error) {
 				switch r.Method + " " + r.URL.RequestURI() {
 				case "GET /localapi/v0/observer/full":
-					if r.Header.Get(full.PassiveHeader) != "1" {
+					if r.Header.Get(full.PassiveHeader) != "1" || r.Header.Get(protocol.RelaysHeader) != "1" {
 						t.Fatal("missing passive read opt-in")
 					}
 					res := mockResponse(200, string(record))

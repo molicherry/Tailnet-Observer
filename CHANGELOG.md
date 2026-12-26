@@ -9,8 +9,17 @@ Format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Standalone Android preview
+
+- [Android Full](docs/ANDROID-FULL.md) uses the same pinned Tailscale 1.106.6 core as Windows Full. The ARM64 preview adds per-profile network preferences, connection history, optional probes, notifications, account switching, Taildrop, Taildrive and same-signer upgrades. The receiver accepts both Android writer revisions.
+- Android Full now stops collection and probes when the receiver revokes access. The VPN stays connected. A new request requires user action and cannot replay the previous grant’s backlog. See the [Android 10 test record](test/android/FULL-24F.md).
+- Verified app startup, navigation and VPN consent on Android 10. Reporting tests used an in-memory transport. Live sign-in and tunnel traffic are pending. FlClash development is paused.
+
 ### Full connection quality
 
+- Search Windows connections by the current route or relay name. The desktop and dashboard label heartbeat samples separately when their path differs from the current route or multiple paths contributed.
+- The Windows connection quality summary now shows each peer's current route alongside interval measurements. Windows and Linux Full identify a confirmed DERP node or peer relay. The private dashboard keeps relay names separate by direction and observation time. Traffic totals remain grouped by path type. See [relay evidence](docs/adr/0081-observed-relays.md).
+- The private collector list shows each reporting client's Observer build. Clients show their own version and the receiver version from a verified private receipt. Older clients and reports without a version remain unidentified. See [upgrade order](docs/VERSIONING.md).
 - Windows and Linux Full now show estimated inbound tunnel loss, heartbeat RTT and jitter locally. The private dashboard shows these separately from active probe results. Missing evidence stays blank.
 - Upgrade the receiver first. It backs up the monitoring database before upgrading to v5. The new Full daemon and collector negotiate passive observations with the receiver. [Compatibility and rollback](docs/VERSIONING.md) apply.
 - The signed Windows installer now offers [in-place updates](docs/adr/0077-windows-managed-refresh.md) for supported clean installations and devices that switched from the official client to independent Full. It also retains the [original migration path](docs/adr/0076-windows-full-core-refresh.md). The wizard identifies the installation, prepares the update while the VPN stays online, then asks before interrupting the connection. Verify normal use within 15 minutes to keep the new core. Canceling or leaving the update unconfirmed triggers rollback. A matching core only needs desktop maintenance.

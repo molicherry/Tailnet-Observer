@@ -4,7 +4,7 @@ import { AlertTriangle, ArrowRight, ArrowUpRight, ChevronLeft, ChevronRight, Lis
 import { activity, activitiesIn } from './activity'
 import { changes } from './history'
 import { ui } from './locale'
-import { modeName, paths, timeText, type Source } from './model'
+import { modeName, pathLabel, timeText, type Source } from './model'
 import { expirations, type NetworkSnapshot } from './network'
 
 const props = defineProps<{data: NetworkSnapshot; now: number}>()
@@ -123,7 +123,7 @@ watch(() => props.data, () => {
             <b>{{ name(row.evidence.event) }}</b>
             <small v-if="row.evidence.method">{{ row.evidence.method === 'icmp' ? 'ICMP · IPv4' : 'Tailscale Disco Ping' }}</small>
             <small v-else-if="row.evidence.previous && row.evidence.current">
-              {{ paths[row.evidence.previous].label }} → {{ paths[row.evidence.current].label }}
+              {{ pathLabel(row.evidence.previous, row.evidence.previous_relay) }} → {{ pathLabel(row.evidence.current, row.evidence.current_relay) }}
             </small>
             <small v-if="row.occurrences>1">{{ ui('时间相同且证据一致，合并显示') }} × {{ row.occurrences }}</small>
           </div>

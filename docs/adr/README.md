@@ -90,3 +90,8 @@
 - [0077-windows-managed-refresh.md](0077-windows-managed-refresh.md) — 独立安装与全新安装的 Windows Full 原地更新
 - [0078-windows-path-timeline.md](0078-windows-path-timeline.md) — Windows 托盘期间的路径记录和直连判读
 - [0079-windows-desktop-wakeup.md](0079-windows-desktop-wakeup.md) — Windows 桌面重复启动与升级时的进程核对
+- [0080-observer-versions.md](0080-observer-versions.md) — 采集器与接收端的 Observer 版本
+- [0081-observed-relays.md](0081-observed-relays.md) — 按实际选路显示中继名称
+- [0082-android-full-and-embedded.md](0082-android-full-and-embedded.md) — Android Full 独立应用与 FlClash 暂停范围
+- [0083-android-full-parity.md](0083-android-full-parity.md) — Android Full 共用核心、系统 VPN、个人工具和升级边界
+- [0084-android-collector-rejection.md](0084-android-collector-rejection.md) — Android 采集撤权、停止和重新申请

@@ -6,7 +6,7 @@ import { jitterText, rttText } from './history'
 import { timeText } from './model'
 import { display } from './preferences'
 import PassiveQuality from '../../ui/PassiveQuality.vue'
-defineProps<{ data: Quality; compact?: boolean }>()
+defineProps<{ data: Quality; compact?: boolean; currentPath?: string }>()
 </script>
 
 <template>
@@ -19,7 +19,7 @@ defineProps<{ data: Quality; compact?: boolean }>()
       <span :title="ui('接收 ') + data.traffic.rx_bytes + ' B · ' + data.traffic.rx_packets + ui(' 个包')"><ArrowDown/>{{ byteText(data.traffic.rx_bytes) }}</span>
       <span v-if="!compact">{{ data.traffic.tx_packets }} / {{ data.traffic.rx_packets }} {{ ui('包') }}</span>
     </template>
-    <PassiveQuality v-if="data.passive" :data="data.passive" :english="display.locale === 'en'"/>
+    <PassiveQuality v-if="data.passive" :data="data.passive" :current-path="currentPath" :english="display.locale === 'en'"/>
     <span v-if="data.probes" :class="{ 'has-loss': data.probes.timed_out > 0 }"
       :title="ui('最近一小时 · ') + data.probes.method.toUpperCase() + ui(' · 排除 ') + data.probes.excluded + ui(' 次')">
       <Activity/>{{ ui('探测丢包') }} {{ lossText(data.probes) }} ({{ data.probes.timed_out }}/{{ data.probes.sent }}){{ data.probes.limited ? ui(' · 截断') : '' }}

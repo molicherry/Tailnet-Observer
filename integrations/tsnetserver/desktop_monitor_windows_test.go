@@ -66,7 +66,7 @@ func TestDesktopMonitorOnlyPairedFull(t *testing.T) {
 }
 
 func TestDesktopMonitorPipeLifecycle(t *testing.T) {
-	for _, name := range []string{"normal", "denied", "status-failure", "wrong-version", "short", "unexpected-input", "private-output", "cancel", "no-profile", "backpressure"} {
+	for _, name := range []string{"normal", "legacy-ack", "versioned-ack", "denied", "status-failure", "wrong-version", "short", "unexpected-input", "private-output", "cancel", "no-profile", "backpressure"} {
 		t.Run(name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
 			defer cancel()
@@ -98,6 +98,10 @@ func TestDesktopMonitorPipeLifecycle(t *testing.T) {
 						return errors.New("wrong hello")
 					}
 					switch name {
+					case "legacy-ack", "versioned-ack":
+						notify("active")
+						notify("receipt/24e")
+						notify("receipt/")
 					case "denied":
 						return errDenied
 					case "private-output":
@@ -122,6 +126,9 @@ func TestDesktopMonitorPipeLifecycle(t *testing.T) {
 				})
 			}()
 			input := bytes.Clone(hello[:])
+			if name == "versioned-ack" {
+				input[2] = 'V'
+			}
 			if name == "wrong-version" {
 				input[3] = '2'
 			}
@@ -142,7 +149,7 @@ func TestDesktopMonitorPipeLifecycle(t *testing.T) {
 					t.Fatal("worker did not start")
 				}
 				switch name {
-				case "normal":
+				case "normal", "legacy-ack", "versioned-ack":
 					if err := writer.Close(); err != nil {
 						t.Fatal(err)
 					}
@@ -156,7 +163,7 @@ func TestDesktopMonitorPipeLifecycle(t *testing.T) {
 			}
 			select {
 			case err := <-respond:
-				if (err == nil) != (name == "normal" || name == "cancel") {
+				if (err == nil) != (name == "normal" || name == "cancel" || name == "legacy-ack" || name == "versioned-ack") {
 					t.Fatalf("wrong close result %v", err)
 				}
 			case <-time.After(4 * time.Second):
@@ -164,6 +171,11 @@ func TestDesktopMonitorPipeLifecycle(t *testing.T) {
 			}
 			if name != "backpressure" {
 				want := map[string]string{"normal": "PAGKD", "cancel": "PAGKD", "unexpected-input": "PAGKD", "denied": "X", "private-output": "U", "no-profile": "N"}[name]
+				if name == "versioned-ack" {
+					want = "A" + string(windowsfull.ReceiptFrame("24e")) + "K"
+				} else if name == "legacy-ack" {
+					want = "AKK"
+				}
 				if wire.String() != want {
 					t.Fatalf("unexpected event sequence, event count %d", wire.Len())
 				}

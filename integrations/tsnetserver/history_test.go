@@ -19,6 +19,25 @@ import (
 	"tailscale.com/net/memnet"
 )
 
+func TestHistoryPrintsNamedSelectionsWithoutRelabelingOlderEvents(t *testing.T) {
+	at := time.Date(2026, 2, 1, 2, 0, 0, 0, time.UTC)
+	events := []history.CoreChange{
+		{At: at, Previous: protocol.PathTypeDirectIPv4, Current: protocol.PathTypeDERP, Event: protocol.EventPathDegraded},
+		{At: at.Add(time.Second), Previous: protocol.PathTypeDERP, PreviousRelay: "lab/1a", Current: protocol.PathTypePeerRelay, CurrentRelay: "test-hop", Event: protocol.EventPathChanged},
+		{At: at.Add(2 * time.Second), Previous: protocol.PathTypePeerRelay, PreviousRelay: "test-hop", Current: protocol.PathTypeDirectIPv4, Event: protocol.EventPathRecovered},
+	}
+	r := server.LinkHistory{Report: history.Report{Start: at.Add(-time.Second), End: at.Add(time.Minute), Traffic: &history.TrafficReport{Events: events}}}
+	var buf strings.Builder
+	if !validTraffic(r, true) || printRelayChanges(&buf, events) != nil || buf.String() !=
+		"2026-02-01T02:00:01Z  derp via lab/1a -> peer_relay via test-hop\n2026-02-01T02:00:02Z  peer_relay via test-hop -> direct_ipv4\n" {
+		t.Fatal("history missing observed relay or changed earlier event")
+	}
+	events[2].CurrentRelay = "incorrect"
+	if validTraffic(r, true) {
+		t.Fatal("relay name leaked onto direct path")
+	}
+}
+
 func TestHistoryDirectionAndTotals(t *testing.T) {
 	ns := protocol.NamespaceBinding{LocalNodeID: "local", ServerNodeID: "monitor"}
 	report, err := history.Build(t.Context(), nil, time.Now(), false)

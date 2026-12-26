@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ui } from './locale'
-import { modeName, paths, timeText, type Comparison } from './model'
+import { modeName, pathTitle, timeText, type Comparison } from './model'
 defineProps<{ selection: Comparison; from: string; to: string }>()
 const outcomes = { conflict: ui('观测冲突'), dual_corroborated: ui('观测一致'), single_observed: ui('单一有效观测') }
 </script>
@@ -16,7 +16,7 @@ const outcomes = { conflict: ui('观测冲突'), dual_corroborated: ui('观测�
     <ul>
       <li v-for="item in selection.observations" :key="item.agent">
         <b>{{ modeName({ agent_id: item.agent, mode: item.mode }) }}</b>
-        <span>{{ paths[item.path].label }}</span>
+        <span>{{ pathTitle(item.path, item.relay_name) }}</span>
         <span>{{ timeText(item.observed_at) }}</span>
         <span v-if="item.agent === selection.preferred" class="badge green">{{ ui('优先参考') }}</span>
       </li>

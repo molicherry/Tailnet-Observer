@@ -23,6 +23,7 @@ func ReadLocalCore(ctx context.Context, request func(*http.Request) (*http.Respo
 	}
 	if kind == "observer/full" {
 		req.Header.Set(PassiveHeader, "1")
+		req.Header.Set(protocol.RelaysHeader, "1")
 	}
 	res, err := request(req)
 	if err != nil || res == nil || res.Body == nil {

@@ -3,6 +3,40 @@
 [CI 验收与发布预检](CI.md)列出自动检查、覆盖率摘要、主干验收回执和两条版本流程。
 AT01–AT35 的矩阵校验只验证编号、完整性和优先级。真实环境、长测、签名与分发证据仍按本文件逐项核对。
 
+## Android Full 独立预览
+
+依据 T26、T29、T40、T55、T56、T67、AT28 和 [ADR-0083](adr/0083-android-full-parity.md) 执行[独立应用验收](ANDROID-FULL.md)。
+在 `integrations/tsnetserver` 下运行 `go test -race -count=1 ./androidfull`，核对路由、被动样本、旧隧道句柄、目标身份和换账号隔离。
+`TestFullAndroidPrivateReceiver` 在内存网络中区分匿名证明、审批、注册和批次。让第一次上传返回 503，比较重发内容摘要，再核对入库版本和撤销。按 [ADR-0084](adr/0084-android-collector-rejection.md) 检查终止拒绝后停采，用户重新申请须产生独立授权和队列，VPN 保持运行。
+APK 另验 ARM64、包名、许可、签名、系统 VPN 授权及重启。真机登录、路由和流量须独立验收，禁止用源代码测试或系统授权结果代替。
+在同一集成模块用构建生成的 `-modfile` 和 `-tags=observer_full,ts_omit_logtail` 重跑竞态测试，并单独运行
+`go test -count=1 -mod=readonly -modfile=<暂存目录>/full.mod -tags=observer_full,ts_omit_logtail -run '^TestObserverEchoTuple$' tailscale.com/wgengine`。
+检查旧版与新版的写入版本、系统、固定修订不能混用。覆盖升级和回退须核对同一证书、递增安装序号以及实际保留的身份与偏好。
+
+敏感设置在内存 LocalAPI 中测试。将 `<暂存目录>` 换成本次构建输出对应的核心目录，在 `integrations/tsnetserver` 运行
+`go test -race -mod=readonly -modfile=<暂存目录>/full.mod -tags=integration,ts_omit_logtail,observer_full -shuffle=on -count=4 -run '^TestAndroidLocalAPI' ./androidfull`。
+用合成身份逐项写入并读回偏好，检查账号之间不串用设置、没有共享权限时拒绝、移除共享后不可访问。此过程不连接控制面，不更改主机路由。
+
+用 JDK 17 在仓库根目录单独验证开机与包更新的恢复条件。仅编译正式的广播接收器和 [JVM 测试替身](../test/android/resume/ConnectionPolicyTest.java)。这些替身不得加入 APK。
+
+```powershell
+$sources = (Get-ChildItem test/android/resume -Recurse -File -Filter '*.java').FullName
+javac -encoding UTF-8 '-J-Duser.language=en' -Xlint:all -Werror -d build/android-resume-tests android/full/src/org/tailnetobserver/full/ConnectionPolicy.java @sources
+if ($LASTEXITCODE) { throw 'compile resume test' }
+java -cp build/android-resume-tests org.tailnetobserver.full.ConnectionPolicyTest
+if ($LASTEXITCODE) { throw 'resume test failed' }
+```
+
+测试覆盖主动断开、关闭自动恢复、已有 VPN、授权失效和后台服务启动被拒。Android 设备是否实际投递广播、是否允许常驻仍需在授权测试机上验证。实测范围见 [24f 验收记录](../test/android/FULL-24F.md)。
+
+## 客户端版本与中继名称
+
+依据 [ADR-0080](adr/0080-observer-versions.md)、[ADR-0081](adr/0081-observed-relays.md) 核对 T11、T26、T30、T37、T40、T67。
+
+- `TestReportingChangeThroughPrivateACK` 检查回执晚于更新采样时的隔离。用 `TestFullPrivateEndToEnd` 在方案 A、C 覆盖版本、旧读端、采集器隔离、历史乱序、重复、拒绝写入、当时与当前的服务器名不同。核对同机采集器、过期上报和没有回执的界面。
+- 在两套已应用补丁的固定源码中运行 `go test -race -count=1 -tags=ts_omit_logtail,observer_full -run '^TestObserver' ./wgengine/magicsock ./ipn/localapi ./derp/derphttp github.com/tailscale/wireguard-go/device`。本机 TLS 测试需选中同一区域的第二台服务器。另测队列写入失败、首次写入晚于换区、并发切换、证据过期和同一地址的中继身份变化。
+- 桌面和网页分别运行构建、单元测试及浏览器验收。用不同名称核对概览、设备、对端、时间格、拓扑、历史和版本。旧内核只显示有证据的路径类别。实网另核对两个不同中继和直连的切换，不能以首选区域或模拟数据代替。
+
 ## Full 被动连接质量
 
 按 [ADR-0075](adr/0075-passive-link-quality.md) 核对 D04、T11、T37、T40、T77、AT06。所有离线用例只使用临时状态和合成样本。

@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/molicherry/Tailnet-Observer/internal/buildversion"
 	"github.com/wailsapp/go-webview2/webviewloader"
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
@@ -172,7 +173,7 @@ func TestWailsLocalBinding(t *testing.T) {
              !['unknown','automatic','delayed','manual','disabled'].includes(s.startup)) return;
          step = 'versions';
          const v = report.versions;
-         if (v.desktop !== 'v0.0.0-dev' || v.base !== '1.106.6' ||
+         if (v.desktop !== '`+buildversion.Current+`' || v.base !== '1.106.6' ||
              !['unknown','observer-dev','unstamped','reported'].includes(v.kind) ||
              (v.kind === 'unknown' ? v.core !== '' : !/^1\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})$/.test(v.core)) ||
              (['observer-dev','unstamped'].includes(v.kind) && v.core !== v.base) ||

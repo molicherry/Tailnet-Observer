@@ -20,6 +20,12 @@
 
 经项目负责人确认，已 root 和未 root 的 Android 真机均可用于验收，无须分别测试两种设备。应用仍须以普通应用权限运行。见 [ADR-0042](docs/adr/0042-android-device-eligibility.md)。
 
+**2026-12-26 · v1.4 Android 双客户端开发修订**
+
+项目负责人决定本轮 Android 只开发独立 Full（T29），提前实现 ARM64 开发预览并单独验收。FlClash 路线（T33）暂停，保留原有实现、发行门槛和 D07 约束。独立应用不共用其他应用的登录和队列。见 [ADR-0082](docs/adr/0082-android-full-and-embedded.md)。
+
+后续按 [ADR-0083](docs/adr/0083-android-full-parity.md) 对齐 Windows Full 的上游修订、客户端设置、路径时间条与主动测量、后台连接、账号与文件、覆盖升级及回退。Android 仍按系统权限与单独证据验收。
+
 ## 目录
 
 1. [项目背景与目标](#1-项目背景与目标)
@@ -78,7 +84,7 @@
 
 本项目不自研 WireGuard、Tailscale 控制协议、协调服务器、代理协议或 NAT 穿透算法；不替代用户现有 Headscale；不提供通用运维 Shell、集中接管 VPN、自动购买 VPS、SaaS 多租户或自动修复客户端网络；不将 DERP Manager/Runner 暴露至公网。Observer 不实现 Tailscale 官方 HTTPS 证书申请/续期集成或自建私有 CA/自签名信任管理；不要求用户修改 Android 系统 CA。MagicDNS 作为 VPN 原有功能和诊断对象保留，但不作为 Observer 部署前置条件。
 
-首版不开发独立 Android VPN 应用，不重写 FlClash 代理主界面，不实现 Headscale 控制平面适配（降级为 P1），不自动配置 Peer Relay，不同时管理多个 Tailnet。macOS 完整客户端、iOS、其他代理核心及更大规模数据库属于后续扩展；不得影响首版架构可扩展性。
+首版保留 FlClash 代理主界面，独立 Android VPN 应用按 T29 单独开发和验证。不实现 Headscale 控制平面适配（降级为 P1），不自动配置 Peer Relay，不同时管理多个 Tailnet。macOS 完整客户端、iOS、其他代理核心及更大规模数据库属于后续扩展；不得影响首版架构可扩展性。
 
 ---
 
@@ -219,7 +225,7 @@ flowchart TB
 | 存储 | SQLite WAL；版本化迁移；Server 与 Manager 分库 |
 | 前端 | Vue 3 + TypeScript + Vite；ECharts；Cytoscape.js |
 | Windows | Wails + Vue 3；受限 IPC / Named Pipe；上游 VPN 服务/驱动 |
-| Android | 保留 FlClash Flutter UI；重新构建 Go 内核及 APK |
+| Android | 本轮独立 Full 使用单独包名、原生界面和系统 VpnService。FlClash 路线暂停，保留原 Flutter UI |
 | 交付 | Docker Compose、systemd、跨平台安装包（含签名 APK / SHA-256 校验）、GitHub Actions、GHCR 或等效制品仓库 |
 
 实际框架版本与依赖须在 Phase 0 固定。首版不要求 Redis、Kafka、Kubernetes 或独立时序数据库。
@@ -267,7 +273,7 @@ flowchart TB
 | T26 | P0 | VPN 与监控故障隔离 | Server 不可达、队列满、SDK 上报超时不阻塞正常业务转发 |
 | T27 | P0 | 上游安全更新 | 固定上游版本，记录补丁，及时评估和发布安全修复；有兼容 CI 与回滚 |
 | T28 | P0 | Windows GUI 与系统服务 | x64 安装包；应用层可未签名，提供签名发布清单、SHA-256 与构建溯源；驱动层复用合规的上游签名 `wintun.dll`；登录、连接、托盘、本地设置、服务、无人值守及卸载测试；Headscale 入口仅预留，P1 正式兼容 |
-| T29 | P2 | 独立 Android VPN 客户端 | 首版不实现；不得与 FlClash 集成混淆 |
+| T29 | P2 | 独立 Android VPN 客户端 | 提前开发 ARM64 预览，支持官方登录、系统 VPN、设备与路径、区间流量、被动质量和私网采集注册。独立签名与验收，不修改 FlClash 或复用其他应用凭据 |
 | T30 | P0 | 客户端升级回滚 | 保留可恢复版本与状态；明确不兼容的状态格式，禁止不安全降级 |
 
 ### 5.3 SDK、Mihomo 与移动端
@@ -503,7 +509,7 @@ Path MTU 与 DNS 诊断必须声明适用层级、实际探测方法、包大小
 | 逐对端逐路径计数 | 原生接口受限 | 核心补丁目标 | 核心补丁目标 | 无 |
 | 主动 RTT/Netcheck | 视权限和版本 | 授权后支持 | 视实例能力和版本 | 只能被其他节点探测 |
 | 代理底层诊断 | 无 | 原生网络 | 可观测的上游拨号与代理 | 无 |
-| 移动端生命周期 | 受限 | 首版非独立 Android | 视宿主可提供事件 | 仅推断 |
+| 移动端生命周期 | 受限 | Android Full 按系统 VPN 生命周期核验 | 视宿主可提供事件 | 仅推断 |
 | 官方 Tailscale / Headscale | 官方 v1.0 兼容；Headscale P1 | 官方 v1.0 兼容；Headscale P1 | 官方 v1.0 兼容；Headscale P1 | 不要求修改 |
 
 表中的核心补丁能力是发布目标，不能据此认为上游公开接口已提供所有指标。

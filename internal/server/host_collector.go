@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/molicherry/Tailnet-Observer/internal/buildversion"
 	"github.com/molicherry/Tailnet-Observer/internal/ingest"
 	"github.com/molicherry/Tailnet-Observer/internal/storage"
 	"github.com/molicherry/Tailnet-Observer/pkg/protocol"
@@ -126,7 +127,7 @@ func (h *HostCollector) store(ctx context.Context, cfg PrivateConfig, db *storag
 			return err
 		}
 		var ingestErr error
-		ack, ingestErr = db.Ingest(ctx, b)
+		ack, ingestErr = db.IngestWithClientVersion(ctx, b, buildversion.Current)
 		return ingestErr
 	})
 	if err != nil {

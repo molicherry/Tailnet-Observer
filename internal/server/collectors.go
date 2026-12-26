@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/molicherry/Tailnet-Observer/internal/buildversion"
 	"github.com/molicherry/Tailnet-Observer/internal/ingest"
 	"github.com/molicherry/Tailnet-Observer/internal/storage"
 	"github.com/molicherry/Tailnet-Observer/pkg/protocol"
@@ -14,6 +15,7 @@ import (
 // CollectorSummary describes one approved identity, including the time
 // before registration and the interval before its first valid sample.
 type CollectorSummary struct {
+	ClientVersion  string             `json:"client_version,omitempty"`
 	SampleSeconds  int                `json:"sample_seconds,omitempty"`
 	Mode           protocol.AgentMode `json:"mode,omitempty"`
 	AgentID        string             `json:"agent_id"`
@@ -38,10 +40,11 @@ type collectorTarget struct {
 // CollectorRoster is shared by the web and reader projections. Only the
 // authenticated administrator gets pending requests and the join parameters.
 type CollectorRoster struct {
-	ServerTime time.Time                `json:"server_time"`
-	Sources    []CollectorSummary       `json:"sources"`
-	Pending    []storage.CollectorGrant `json:"pending,omitempty"`
-	Target     *collectorTarget         `json:"target,omitempty"`
+	ServerVersion string                   `json:"server_version,omitempty"`
+	ServerTime    time.Time                `json:"server_time"`
+	Sources       []CollectorSummary       `json:"sources"`
+	Pending       []storage.CollectorGrant `json:"pending,omitempty"`
+	Target        *collectorTarget         `json:"target,omitempty"`
 }
 
 func sources(ctx context.Context, cfg PrivateConfig, now time.Time) ([]PrivateConfig, []storage.CollectorGrant, error) {
@@ -122,11 +125,27 @@ func summarizeCollector(c PrivateConfig, primary string, source *dashboardCollec
 }
 
 func sourceSnapshot(ctx context.Context, db *storage.Store, cfg PrivateConfig, agent string, clock func() time.Time, admin bool) (dashboardView, error) {
+	return sourceSnapshotWithRelays(ctx, db, cfg, agent, clock, admin, admin)
+}
+
+// Withhold server labels before collecting reverse and cross-source
+// evidence, so the public and legacy projections cannot recover them.
+func (v *dashboardView) omitRelays() {
+	for i := range v.Links {
+		v.Links[i].RelayName = ""
+	}
+}
+
+func sourceSnapshotWithRelays(ctx context.Context, db *storage.Store, cfg PrivateConfig, agent string, clock func() time.Time, admin, relays bool) (dashboardView, error) {
 	if cfg.Collectors == nil {
 		if agent != "" {
 			return dashboardView{}, storage.ErrLinkUnavailable
 		}
-		return currentSnapshot(ctx, db, cfg, clock)
+		v, err := currentSnapshot(ctx, db, cfg, clock)
+		if !relays {
+			v.omitRelays()
+		}
+		return v, err
 	}
 	active, pending, err := sources(ctx, cfg, clock())
 	if err != nil {
@@ -153,6 +172,7 @@ func sourceSnapshot(ctx context.Context, db *storage.Store, cfg PrivateConfig, a
 	now := clock().UTC()
 	roster := &CollectorRoster{ServerTime: now}
 	if admin {
+		roster.ServerVersion = buildversion.Current
 		roster.Pending = pending
 		ns := cfg.Namespace
 		roster.Target = &collectorTarget{ServerNodeID: ns.ServerNodeID, ServerIP: cfg.ServerIP, TailnetID: ns.TailnetID, ServerURL: ns.ServerURL}
@@ -164,7 +184,14 @@ func sourceSnapshot(ctx context.Context, db *storage.Store, cfg PrivateConfig, a
 		if err != nil {
 			return dashboardView{}, err
 		}
-		roster.Sources = append(roster.Sources, summarizeCollector(c, cfg.AgentID, v.Collector))
+		summary := summarizeCollector(c, cfg.AgentID, v.Collector)
+		if admin && v.Collector != nil {
+			summary.ClientVersion = v.Collector.clientVersion
+		}
+		roster.Sources = append(roster.Sources, summary)
+		if !relays {
+			v.omitRelays()
+		}
 		recordEvidence(evidence, nodes, v, c)
 		if c.AgentID == agent {
 			view = v

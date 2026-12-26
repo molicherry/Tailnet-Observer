@@ -10,6 +10,25 @@ import (
 	"github.com/molicherry/Tailnet-Observer/pkg/protocol"
 )
 
+func TestClientVersionRequiresPrivateChannel(t *testing.T) {
+	for _, channel := range []TransportChannel{ChannelVerifiedTailnet, ChannelAuthorizedPublicFallback, ""} {
+		for _, version := range []string{"24e", "v1.0.1", "test.invalid", "24e\r\n", "24a,24b"} {
+			client := &VerifiedHTTPClient{HTTPClient: &http.Client{}, BaseURL: &url.URL{Scheme: "https", Host: "server.example.test"}, Channel: channel}
+			token := protocol.NewSecretString(rand.Text())
+			up, err := NewHTTPUploader(HTTPUploaderConfig{Client: client, Credentials: protocol.CredentialInput{Token: token}, PrivateClientVersion: version})
+			token.Clear()
+			if protocol.ValidObserverVersion(version) && channel == ChannelVerifiedTailnet {
+				if err != nil || up.clientVersion != version {
+					t.Fatal("private client version lost")
+				}
+				up.Scrub()
+			} else if up != nil || !errors.Is(err, ErrInvalidDialPolicy) {
+				t.Fatal("invalid client version or public version accepted")
+			}
+		}
+	}
+}
+
 func TestSamplingHeaderRequiresPrivateChannel(t *testing.T) {
 	for _, channel := range []TransportChannel{ChannelVerifiedTailnet, ChannelAuthorizedPublicFallback, ""} {
 		for _, seconds := range []int{-1, 0, 1, 10, 15, 30, 60} {

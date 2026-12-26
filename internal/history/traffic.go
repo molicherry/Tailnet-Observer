@@ -17,10 +17,12 @@ type CounterFrame struct {
 }
 
 type CoreChange struct {
-	At       time.Time          `json:"at"`
-	Previous protocol.PathType  `json:"previous"`
-	Current  protocol.PathType  `json:"current"`
-	Event    protocol.EventType `json:"event"`
+	At            time.Time          `json:"at"`
+	Previous      protocol.PathType  `json:"previous"`
+	Current       protocol.PathType  `json:"current"`
+	PreviousRelay string             `json:"previous_relay,omitempty"`
+	CurrentRelay  string             `json:"current_relay,omitempty"`
+	Event         protocol.EventType `json:"event"`
 }
 
 // Decimal strings preserve the full uint64 range in browsers.

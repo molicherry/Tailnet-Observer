@@ -2,6 +2,10 @@ import { display } from './preferences.ts'
 
 // Only application-authored strings are looked up. Names, IDs and API responses remain verbatim.
 const english: Readonly<Record<string, string>> = {
+  "服务端版本": "Server version",
+  "客户端版本": "Client version",
+  "上次上报": "Last reported",
+  "中继名称未确认": "Relay name unconfirmed",
   "接入方式": "Enrollment type",
   "首次接入": "First connection",
   "切换接收端": "Change receiver",

@@ -7,10 +7,13 @@ import (
 	"net/netip"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/molicherry/Tailnet-Observer/internal/buildversion"
 	"github.com/molicherry/Tailnet-Observer/internal/ingest"
+	"github.com/molicherry/Tailnet-Observer/internal/statuspath"
 	"github.com/molicherry/Tailnet-Observer/pkg/protocol"
 	"tailscale.com/ipn"
 	"tailscale.com/ipn/ipnstate"
@@ -29,6 +32,7 @@ var (
 )
 
 type device struct {
+	Route           string `json:"Route,omitempty"`
 	Name, IP, State string
 	Exit, Selected  bool
 	Passive         *localReading `json:"Passive,omitempty"`
@@ -38,12 +42,32 @@ type settings struct {
 	HasExit                                      bool
 }
 type snapshot struct {
-	State     string
-	Self      device
-	Devices   []device
-	Prefs     *settings
-	Collector string
-	Probe     string
+	ClientVersion string
+	ServerVersion string
+	ServerReceipt string
+	State         string
+	Self          device
+	Devices       []device
+	Prefs         *settings
+	Collector     string
+	Probe         string
+}
+
+// systemd can retain status text from the last run. Require a live MainPID,
+// a recent ACK and an exact numeric record before displaying any part of it.
+func (s *snapshot) receipt(status string, pid int, now time.Time) {
+	s.ServerVersion, s.ServerReceipt = "", ""
+	f := strings.Split(status, " ")
+	if s.Collector != "active" || s.State != "Running" || pid < 2 || len(f) != 4 || f[0] != "Observer" ||
+		f[1] != strconv.Itoa(pid) || !protocol.ValidObserverVersion(f[3]) {
+		return
+	}
+	seconds, err := strconv.ParseInt(f[2], 10, 64)
+	if err != nil || strconv.FormatInt(seconds, 10) != f[2] || seconds > now.Unix() || seconds < now.Unix()-90 {
+		return
+	}
+	s.ServerVersion = f[3]
+	s.ServerReceipt = time.Unix(seconds, 0).Local().Format("2006-01-02 15:04:05")
 }
 
 func tailIP(s string) (netip.Addr, bool) {
@@ -79,10 +103,37 @@ func peer(p *ipnstate.PeerStatus, now time.Time) device {
 }
 
 func summarize(st *ipnstate.Status, p *ipn.Prefs, now time.Time) (snapshot, error) {
-	return summarizeWithLinks(st, p, now, nil)
+	return summarizeWithLinks(st, p, now, nil, nil)
 }
 
-func summarizeWithLinks(st *ipnstate.Status, p *ipn.Prefs, now time.Time, quality map[string]*localReading) (snapshot, error) {
+func deviceRoute(p *ipnstate.PeerStatus, sample protocol.CorePeer) string {
+	if !p.Active {
+		return "当前未活跃"
+	}
+	path := sample.Selected
+	if !path.IsCorePath() {
+		path = statuspath.Selected(p.CurAddr, p.PeerRelay)
+	}
+	var title string
+	switch path {
+	case protocol.PathTypeDirectIPv4:
+		return "IPv4 直连"
+	case protocol.PathTypeDirectIPv6:
+		return "IPv6 直连"
+	case protocol.PathTypeDERP:
+		title = "DERP 中继"
+	case protocol.PathTypePeerRelay:
+		title = "设备中继"
+	default:
+		return "路径未确认"
+	}
+	if sample.Selected == path && sample.RelayName != "" && path.ValidRelayName(sample.RelayName) {
+		return title + " · " + sample.RelayName
+	}
+	return title + " · 名称未确认"
+}
+
+func summarizeWithLinks(st *ipnstate.Status, p *ipn.Prefs, now time.Time, quality map[string]*localReading, paths map[string]protocol.CorePeer) (snapshot, error) {
 	if st == nil || st.Version != version || !st.TUN {
 		return snapshot{}, errCore
 	}
@@ -91,7 +142,7 @@ func summarizeWithLinks(st *ipnstate.Status, p *ipn.Prefs, now time.Time, qualit
 	default:
 		return snapshot{}, errCore
 	}
-	v := snapshot{State: st.BackendState, Devices: []device{}, Collector: "unknown"}
+	v := snapshot{State: st.BackendState, Devices: []device{}, Collector: "unknown", ClientVersion: buildversion.Current}
 	if st.Self != nil {
 		v.Self = peer(st.Self, now)
 	}
@@ -106,6 +157,9 @@ func summarizeWithLinks(st *ipnstate.Status, p *ipn.Prefs, now time.Time, qualit
 			d := peer(other, now)
 			if d.State != "expired" && !other.ShareeNode && other.AltSharerUserID == 0 {
 				d.Passive = quality[string(other.ID)]
+				if d.State == "online" || other.Active {
+					d.Route = deviceRoute(other, paths[string(other.ID)])
+				}
 			}
 			v.Devices = append(v.Devices, d)
 		}

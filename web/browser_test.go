@@ -413,7 +413,7 @@ func seedCore(t *testing.T, db *storage.Store, id string, ns protocol.NamespaceB
 		t.Fatal(err)
 	}
 	start := time.Now().UTC().Add(-61 * time.Second)
-	cursor := full.Cursor{IncludePassive: true}
+	cursor := full.Cursor{IncludePassive: true, IncludeRelays: ingest.FullCollector(id)}
 	save := func(i int, at time.Time) {
 		t.Helper()
 		bid := fmt.Sprintf("full-frame-%d", i)
@@ -450,14 +450,24 @@ func seedCore(t *testing.T, db *storage.Store, id string, ns protocol.NamespaceB
 		if i == 1 || i == 2 {
 			f.Events = []full.Change{{Peer: peer, Sequence: 1, At: start.Add(25 * time.Second), AgeNS: int64(at.Sub(start.Add(25 * time.Second))), Previous: protocol.PathTypeDirectIPv4, Current: protocol.PathTypeDERP}}
 		}
-		f.Peers = map[string]protocol.CorePeer{peer: {Selected: path, Generation: 1, Paths: counts}}
+		var relay, version string
+		if ingest.FullCollector(id) {
+			version = "v1.3.0-beta.2"
+			if path == protocol.PathTypeDERP {
+				relay = "lab/2c"
+			}
+			if len(f.Events) > 0 {
+				f.Events[0].CurrentRelay = "lab/1b"
+			}
+		}
+		f.Peers = map[string]protocol.CorePeer{peer: {Selected: path, Generation: 1, Paths: counts, RelayName: relay}}
 		if err := cursor.Attach(b, f); err != nil {
 			t.Fatal(err)
 		}
 		if ingest.EmbeddedCollector(id) && i == 2 {
 			seedProbeHistory(t, b, peer)
 		}
-		if _, err := db.Ingest(t.Context(), b); err != nil {
+		if _, err := db.IngestWithClientVersion(t.Context(), b, version); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -784,9 +784,11 @@ func ComputeCounterDelta(prevObserved bool, prevTxB, prevRxB, prevTxP, prevRxP, 
 
 // PathTransition captures overlay path state transitions for an event (PROTOCOL.md §1).
 type PathTransition struct {
-	Previous     PathType `json:"previous"`
-	Current      PathType `json:"current"`
-	DERPRegionID int      `json:"derp_region_id,omitempty"`
+	Previous      PathType `json:"previous"`
+	Current       PathType `json:"current"`
+	PreviousRelay string   `json:"previous_relay,omitempty"`
+	CurrentRelay  string   `json:"current_relay,omitempty"`
+	DERPRegionID  int      `json:"derp_region_id,omitempty"`
 }
 
 // TrafficDelta captures per-event packet/byte counter increments.
@@ -1074,6 +1076,9 @@ func (e *Event) Validate() error {
 		return fmt.Errorf("%w: unknown activity %q", ErrInvalidEvent, e.Activity)
 	}
 	if e.Path != nil {
+		if !e.Path.Previous.ValidRelayName(e.Path.PreviousRelay) || !e.Path.Current.ValidRelayName(e.Path.CurrentRelay) {
+			return fmt.Errorf("%w: invalid relay name", ErrInvalidEvent)
+		}
 		if !e.Path.Current.IsValid() || (e.Path.Previous != "" && !e.Path.Previous.IsValid()) {
 			return fmt.Errorf("%w: invalid path transition enum", ErrInvalidEvent)
 		}
@@ -1142,6 +1147,13 @@ func (b *TelemetryBatch) Validate() error {
 	}
 	if !b.Node.Presence.IsValid() {
 		return fmt.Errorf("%w: invalid node presence", ErrInvalidBatchPayload)
+	}
+	if b.Node.Core != nil {
+		for _, sample := range b.Node.Core.Peers {
+			if !sample.Selected.ValidRelayName(sample.RelayName) {
+				return fmt.Errorf("%w: invalid relay name", ErrInvalidBatchPayload)
+			}
+		}
 	}
 	for i := range b.Node.Peers {
 		if !b.Node.Peers[i].Presence.IsValid() {
@@ -1246,6 +1258,10 @@ func DecodeBatchJSON(r io.Reader) (*TelemetryBatch, error) {
 
 // BatchAck represents Server persistence confirmation returned on HTTP 200/202 (PROTOCOL.md §6.2).
 type BatchAck struct {
+	// ServerVersion is optional metadata from the verified response header.
+	// A JSON body or a public fallback cannot supply it.
+	ServerVersion    string             `json:"-"`
+	RelaysV1         bool               `json:"-"`
 	PassiveV1        bool               `json:"passive_v1,omitempty"`
 	ReportSeconds    int                `json:"report_seconds,omitempty"`
 	SchemaVersion    int                `json:"schema_version"`

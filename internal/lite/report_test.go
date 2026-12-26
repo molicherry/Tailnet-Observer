@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/molicherry/Tailnet-Observer/internal/buildversion"
 	"github.com/molicherry/Tailnet-Observer/internal/lite"
 	"github.com/molicherry/Tailnet-Observer/internal/server"
 	"github.com/molicherry/Tailnet-Observer/internal/storage"
@@ -102,8 +103,14 @@ func TestReportPersistsAndRejectsConflictingReplay(t *testing.T) {
 			policy := serve(t, cfg.Namespace, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
 				case "/api/v1/agents/register":
+					if r.Header.Get(protocol.ClientVersionHeader) != "" {
+						t.Error("registration must not advertise a running client version")
+					}
 					registrations.Add(1)
 				case "/api/v1/telemetry/batch":
+					if r.Header.Get(protocol.ClientVersionHeader) != buildversion.Current {
+						t.Error("missing observer version in private upload")
+					}
 					if r.Header.Get("Content-Encoding") != "gzip" || registrations.Load() != uploads.Add(1) {
 						t.Error("expected registration followed by one gzip batch")
 					}
@@ -111,7 +118,7 @@ func TestReportPersistsAndRejectsConflictingReplay(t *testing.T) {
 				h.ServeHTTP(w, r)
 			}))
 			ack, err := lite.Report(ctx, policy, token, batch)
-			if err != nil || ack.BatchID != batch.BatchID || ack.IdempotencyKey != batch.IdempotencyKey ||
+			if err != nil || ack.ServerVersion != buildversion.Current || ack.RelaysV1 || ack.BatchID != batch.BatchID || ack.IdempotencyKey != batch.IdempotencyKey ||
 				ack.AckedThroughSeq != 1 || ack.ClockExchange == nil || registrations.Load() != 1 || uploads.Load() != 1 {
 				t.Fatalf("missing or invalid persistence ACK (registrations=%d uploads=%d): %v", registrations.Load(), uploads.Load(), err)
 			}
@@ -126,7 +133,7 @@ func TestReportPersistsAndRejectsConflictingReplay(t *testing.T) {
 			}
 			nodes, err := db.Nodes(ctx, cfg.Namespace.TailnetID)
 			if err != nil || len(nodes) != 1 || nodes[0].ReceivedAt == nil || nodes[0].ReceivedAt.IsZero() ||
-				!reflect.DeepEqual(nodes[0].Snapshot, &batch.Node) {
+				nodes[0].ClientVersion != buildversion.Current || !reflect.DeepEqual(nodes[0].Snapshot, &batch.Node) {
 				t.Fatalf("persisted snapshot missing or changed: %v", err)
 			}
 			if phase == "initial" {

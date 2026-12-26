@@ -30,6 +30,84 @@ func captureInput(at time.Time, seq uint64) (*protocol.TelemetryBatch, Frame) {
 		Cursor: 1, Events: []Change{{Initial: true, Peer: "peer", At: at.Add(-time.Second), AgeNS: int64(time.Second), Sequence: 1, Previous: protocol.PathTypeUnknown, Current: protocol.PathTypeDERP}}}
 }
 
+func TestAndroidFullHasItsOwnProfile(t *testing.T) {
+	for revision, profile := range map[string]string{
+		ingest.FullRevision:        ingest.AndroidLegacyVersion,
+		ingest.WindowsFullRevision: ingest.AndroidFullVersion,
+	} {
+		b, f := captureInput(time.Now().UTC(), 1)
+		f.Revision, b.Node.OS = revision, "android"
+		if err := new(Cursor).Attach(b, f); err != nil || !ingest.ValidBatch(b) ||
+			b.Node.AgentMode != protocol.AgentModeFull || b.Node.AgentVersion != profile ||
+			b.Node.UpstreamCommit != revision || b.Node.Underlay != nil {
+			t.Fatalf("invalid Android Full profile %s: %v", profile, err)
+		}
+		for _, other := range []string{ingest.FullVersion, ingest.WindowsFullVersion, ingest.EmbeddedVersion, ingest.AndroidLegacyVersion, ingest.AndroidFullVersion} {
+			b.Node.AgentVersion = other
+			if other != profile && ingest.ValidBatch(b) {
+				t.Fatal("accepted another profile", other)
+			}
+		}
+		b.Node.AgentVersion = profile
+		for _, other := range []string{ingest.FullRevision, ingest.WindowsFullRevision, ingest.EmbeddedRevision, ""} {
+			b.Node.UpstreamCommit = other
+			if other != revision && ingest.ValidBatch(b) {
+				t.Fatal("accepted an incompatible core", other)
+			}
+		}
+	}
+	if ingest.FullRevisionFor("android", ingest.EmbeddedRevision) || ingest.FullRevisionFor("android", "") {
+		t.Fatal("accepted a foreign Android core")
+	}
+}
+
+func TestFullPlatformDoesNotChangeWithinASession(t *testing.T) {
+	for _, pair := range [][2]string{{"android", "linux"}, {"linux", "android"}, {"windows", "android"}, {"android", "windows"}} {
+		var cursor Cursor
+		b, f := captureInput(time.Now().UTC(), 1)
+		b.Node.OS = pair[0]
+		if err := cursor.Attach(b, f); err != nil {
+			t.Fatal(pair, err)
+		}
+		b, f = captureInput(time.Now().UTC(), 2)
+		b.Node.OS = pair[1]
+		if cursor.Attach(b, f) != ErrCore || b.Node.Core != nil || cursor.platform != pair[0] {
+			t.Fatal("platform switch in one process", pair)
+		}
+	}
+}
+
+func TestRelayCaptureRequiresPrivateNegotiationAndActivePeer(t *testing.T) {
+	now := time.Now().UTC()
+	for _, enabled := range []bool{false, true} {
+		c := Cursor{IncludeRelays: enabled}
+		b, f := captureInput(now, 1)
+		if err := c.Attach(b, f); err != nil {
+			t.Fatal(err)
+		}
+		b, f = captureInput(now, 2)
+		p := f.Peers["peer"]
+		p.RelayName = "lab/1a"
+		f.Peers["peer"], f.Peers["idle"] = p, p
+		f.Cursor = 2
+		f.Events = []Change{{Peer: "peer", Sequence: 2, At: now, Previous: protocol.PathTypePeerRelay, PreviousRelay: "hop", Current: protocol.PathTypeDERP, CurrentRelay: "lab/1b"}}
+		if err := c.Attach(b, f); err != nil || !ingest.ValidBatch(b) || len(b.Events) != 1 {
+			t.Fatal("unexpected capture error", err)
+		}
+		e := b.Events[0].Path
+		if (b.Node.Core.Peers["peer"].RelayName == "lab/1a") != enabled || b.Node.Core.Peers["idle"].RelayName != "" ||
+			(e.CurrentRelay == "lab/1b") != enabled || (e.PreviousRelay == "hop") != enabled {
+			t.Fatal("legacy, idle or historical selection received another path's label")
+		}
+		if !enabled {
+			raw, err := json.Marshal(b)
+			if err != nil || strings.Contains(string(raw), "relay_name") || strings.Contains(string(raw), "previous_relay") || strings.Contains(string(raw), "current_relay") {
+				t.Fatal("legacy envelope gained relay fields")
+			}
+		}
+	}
+}
+
 func TestCursorFilteringAndNewCoreBaseline(t *testing.T) {
 	now := time.Now().UTC()
 	b, f := captureInput(now, 1)

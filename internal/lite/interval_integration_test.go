@@ -16,6 +16,7 @@ import (
 	"testing/fstest"
 	"time"
 
+	"github.com/molicherry/Tailnet-Observer/internal/buildversion"
 	collector "github.com/molicherry/Tailnet-Observer/internal/full"
 	"github.com/molicherry/Tailnet-Observer/internal/ingest"
 	"github.com/molicherry/Tailnet-Observer/internal/server"
@@ -26,7 +27,7 @@ import (
 func TestOnlyLatestReceiptSchedules(t *testing.T) {
 	now := time.Now()
 	s := sampler{lastBatch: "latest", lastSample: now}
-	result := deliveryResult{private: true, reportSeconds: 15, passiveV1: true}
+	result := deliveryResult{private: true, reportSeconds: 15, passiveV1: true, relaysV1: true, serverVersion: "24e"}
 	for _, tc := range []struct {
 		batch  string
 		age    time.Duration
@@ -36,7 +37,8 @@ func TestOnlyLatestReceiptSchedules(t *testing.T) {
 		{"latest", time.Second, true}, {"latest", 30 * time.Second, false},
 	} {
 		d := s.liveReceipt(tc.batch, now.Add(tc.age), 30*time.Second, result)
-		if d.private != tc.accept || d.passiveV1 != tc.accept || (d.reportSeconds == 15) != tc.accept || d.err != nil {
+		if d.private != tc.accept || d.passiveV1 != tc.accept || d.relaysV1 != tc.accept || (d.serverVersion == "24e") != tc.accept ||
+			(d.reportSeconds == 15) != tc.accept || d.err != nil {
 			t.Fatal("invalid live decision", tc)
 		}
 	}
@@ -63,6 +65,9 @@ func TestReportingChangeThroughPrivateACK(t *testing.T) {
 				cfg.ReadCore = func(ctx context.Context) (collector.Frame, error) {
 					f, err := core.ReadCore(ctx)
 					sample++
+					peer := f.Peers["other"]
+					peer.Selected, peer.RelayName = protocol.PathTypePeerRelay, "lab-hop"
+					f.Peers["other"] = peer
 					f.Quality = map[string]collector.Reading{"other": {
 						Received: 98 * sample, Missing: 2 * sample, Path: protocol.PathTypePeerRelay,
 						Pongs: 2 * sample, RTTUS: []uint32{17000, 21000},
@@ -179,7 +184,11 @@ func TestReportingChangeThroughPrivateACK(t *testing.T) {
 							cancel()
 							return
 						}
-						p := nodes[0].Snapshot.Core.Peers["other"].Passive
+						other := nodes[0].Snapshot.Core.Peers["other"]
+						if nodes[0].ClientVersion != buildversion.Current || (other.RelayName == "lab-hop") != (acks == 3) {
+							t.Error("client version or private relay negotiation inconsistent", acks)
+						}
+						p := other.Passive
 						if acks < 3 && p != nil {
 							t.Error("used a stale receipt to enable the extension")
 						}
@@ -202,6 +211,12 @@ func TestReportingChangeThroughPrivateACK(t *testing.T) {
 						cancel()
 					}
 				}
+			}
+			cfg.Acknowledged = func(version string) {
+				if acks == 0 && version != "" || acks > 0 && version != buildversion.Current {
+					t.Error("stale or missing server version in live acknowledgement", acks)
+				}
+				cfg.Notify("snapshot acknowledged")
 			}
 			err = scheduled(ctx, cfg, ticks, func(d time.Duration) { intervals = append(intervals, d) })
 			if !errors.Is(err, context.Canceled) || acks != 3 || count.Load() != 3 || !slices.Equal(intervals, []time.Duration{15 * time.Second}) {

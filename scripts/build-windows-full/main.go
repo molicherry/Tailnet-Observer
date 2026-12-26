@@ -222,7 +222,7 @@ func buildWindowsMode(parent context.Context, name, arch string, desktop bool, d
 	env := []string{"GOOS=windows", "GOARCH=" + arch, "GOAMD64=v1", "GOARM64=v8.0", "CGO_ENABLED=0"}
 	if runtime.GOOS == "windows" && runtime.GOARCH == arch {
 		if err := pinned.Run(ctx, src, env, nil, os.Stdout, "go", "test", "-mod=readonly", "-count=1",
-			"-tags=ts_omit_logtail,observer_full", "-run", "^TestObserver", "./wgengine/magicsock", "./ipn/localapi", "github.com/tailscale/wireguard-go/device"); err != nil {
+			"-tags=ts_omit_logtail,observer_full", "-run", "^TestObserver", "./wgengine/magicsock", "./derp/derphttp", "./ipn/localapi", "github.com/tailscale/wireguard-go/device"); err != nil {
 			return err
 		}
 	}

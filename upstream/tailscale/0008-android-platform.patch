@@ -1,0 +1,39 @@
+diff --git a/tsnet/tsnet.go b/tsnet/tsnet.go
+--- a/tsnet/tsnet.go
++++ b/tsnet/tsnet.go
+@@ -924,7 +924,7 @@
+ 	if buildfeatures.HasDNS {
+ 		s.dialer.SetUserDialResolver(s.userDialResolve)
+ 	}
+-	eng, err := wgengine.NewUserspaceEngine(tsLogf, wgengine.Config{
++	engineConfig := wgengine.Config{
+ 		Tun:           s.Tun,
+ 		EventBus:      sys.Bus.Get(),
+ 		ListenPort:    s.Port,
+@@ -935,7 +935,15 @@
+ 		HealthTracker: sys.HealthTracker.Get(),
+ 		ExtraRootCAs:  sys.ExtraRootCAs,
+ 		Metrics:       sys.UserMetricsRegistry(),
+-	})
++	}
++	platform, hasPlatform := s.Tun.(interface {
++		ObserverPlatform(*wgengine.Config, *tsd.System)
++		ObserverInitialPrefs(*ipn.Prefs)
++	})
++	if hasPlatform {
++		platform.ObserverPlatform(&engineConfig, sys)
++	}
++	eng, err := wgengine.NewUserspaceEngine(tsLogf, engineConfig)
+ 	if err != nil {
+ 		return err
+ 	}
+@@ -1030,6 +1038,9 @@
+ 	prefs.ControlURL = s.getControlURL()
+ 	prefs.RunWebClient = s.RunWebClient
+ 	prefs.AdvertiseTags = s.AdvertiseTags
++	if hasPlatform {
++		platform.ObserverInitialPrefs(prefs)
++	}
+ 	authKey, err := s.resolveAuthKey()
+ 	if err != nil {
+ 		return fmt.Errorf("error resolving auth key: %w", err)

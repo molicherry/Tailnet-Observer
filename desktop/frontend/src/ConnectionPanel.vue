@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import { ArrowDown, ArrowRight, ArrowUp, ChevronDown, ChevronRight, CircleHelp, Clock3, Laptop, Network, Search, X } from '@lucide/vue'
-import { bytes, intervalSummary, moment, moving, pathNames, rate, recentLinkEvents, type Connections, type Traffic } from './links'
+import { bytes, intervalSummary, moment, moving, rate, recentLinkEvents, routeText, type Connections, type Traffic } from './links'
+import RouteBadge from './RouteBadge.vue'
 import { stateLabels, type History, type Preview } from './quality'
 import LinkTimeline from './LinkTimeline.vue'
 import PassiveQuality from '../../../ui/PassiveQuality.vue'
@@ -42,10 +43,12 @@ const rows = computed(() => {
     return { row, key: row.slot, label: totals.get(row.name)! > 1 ? name + ' · ' + n : name, trace, preview }
   })
 })
+const searchCurrentPath = computed(() => which.value !== 'events' && which.value !== 'presence')
 const visible = computed(() => {
   const term = query.value.trim().toLowerCase()
   return rows.value.filter(({ row, label }) => (which.value === 'active' ? row.active : which.value === 'flow' ? moving(row) : true) &&
-    label.toLowerCase().includes(term))
+    (label.toLowerCase().includes(term) || (searchCurrentPath.value && row.active &&
+      routeText(row.path, row.relayName).toLowerCase().includes(term))))
 })
 const events = computed(() => recentLinkEvents(visible.value, props.at))
 const presence = computed(() => visible.value.flatMap(({ key, label, trace }) =>
@@ -143,7 +146,8 @@ function amountDetail(label: string, n?: number) {
       <button v-for="f in filters" :key="f.id" :aria-pressed="which === f.id" @click="which = f.id">{{ f.label }}</button>
     </div>
     <div class="search">
-      <Search/><input aria-label="搜索连接设备" v-model="query" maxlength="63" spellcheck="false" autocomplete="off" placeholder="搜索设备" />
+      <Search/><input aria-label="搜索连接设备" v-model="query" maxlength="80" spellcheck="false" autocomplete="off"
+        :placeholder="searchCurrentPath ? '搜索设备或当前路径' : '搜索设备'" />
       <button v-if="query" aria-label="清空搜索" @click="query = ''"><X/></button>
     </div>
   </div>
@@ -162,7 +166,7 @@ function amountDetail(label: string, n?: number) {
   <template v-else-if="which === 'events'">
     <p class="event-scope">近 15 分钟 · 每台最近 3 条。箭头从原路径指向当时选中的路径。点击记录查看当前连接。</p>
     <div v-if="events.length" class="entries" role="group" aria-label="本机近期路径事件">
-      <button v-for="event in events" :key="[event.slot,event.stamp,event.from,event.to,event.kind].join('/')"
+      <button v-for="event in events" :key="[event.slot,event.stamp,event.from,event.to,event.kind,event.fromRelay,event.toRelay].join('|')"
         class="event-row" @click="showConnection(event.slot, event.at)">
         <time :datetime="event.at" :title="event.at">{{ moment(at, event.at) }}</time>
         <strong :title="event.label">{{ event.label }}</strong>
@@ -171,10 +175,10 @@ function amountDetail(label: string, n?: number) {
         </span>
         <span class="event-route">
           <template v-if="event.from !== 'unknown'">
-            <span class="route" :class="event.from">{{ pathNames[event.from] }}</span>
+            <RouteBadge :path="event.from" :relay="event.fromRelay"/>
             <ArrowRight aria-label="切换为"/>
           </template>
-          <span class="route" :class="event.to">{{ pathNames[event.to] }}</span>
+          <RouteBadge :path="event.to" :relay="event.toRelay"/>
         </span>
         <ChevronRight class="expand" aria-hidden="true"/>
       </button>
@@ -201,7 +205,7 @@ function amountDetail(label: string, n?: number) {
             <small><i :class="{ live: row.online }"/>{{ row.online ? '在线' : '离线' }} · {{ row.active ? '活跃' : moving(row) ? '区间有收发' : '近期联系' }}{{ row.exit ? ' · 出口' : '' }}</small>
           </span>
         </span>
-        <span class="route" :class="row.path">{{ row.active ? pathNames[row.path] : '当前未活跃' }}</span>
+        <RouteBadge current :path="row.path" :relay="row.relayName" :inactive="row.active ? undefined : '当前未活跃'"/>
         <span v-for="dir in directions" :key="dir.key" class="volume" :class="dir.color"
           :title="amountDetail(dir.label, row.delta?.[dir.key])">
           <span class="speed"><component :is="dir.icon"/><span class="sr-only">{{ dir.label }}</span>{{ bytes(row.delta?.[dir.key]) }}</span>
@@ -218,7 +222,7 @@ function amountDetail(label: string, n?: number) {
           <span v-if="trace?.changes.length" :class="trace.changes[0].online ? 'back' : 'away'">
             {{ moment(at, trace.changes[0].at) }} {{ trace.changes[0].online ? '重新上线' : '转为离线' }}
           </span>
-          <PassiveQuality v-if="row.passive" :data="row.passive" class="passive-row"/>
+          <PassiveQuality v-if="row.passive" :data="row.passive" :current-path="row.active ? row.path : 'unknown'" class="passive-row"/>
           <span v-if="preview?.data" class="quality-line">
             <span :class="{ away: preview.data.trailingTimeouts }">最近探测 {{ preview.data.last.at }} · <b>{{ preview.data.last.value }}</b></span>
             <span>抖动 <b>{{ preview.data.jitter }}</b></span>
@@ -231,6 +235,7 @@ function amountDetail(label: string, n?: number) {
       </button>
       <div v-if="expanded === key" class="inspection">
         <h4>{{ label }}</h4>
+        <p v-if="row.active && (row.path === 'peer_relay' || row.path === 'derp') && !row.relayName">当前中继名称未确认。需要支持该功能的 Full 核心和实际转发记录。</p>
         <LinkTimeline v-if="trace && row.timeline" :trace="trace" :at="at" :focus-at="selectedEvent" detail @pick="selectedEvent = $event"/>
         <div v-if="row.passive" class="passive-detail">
           <PassiveQuality :data="row.passive" detail/>
@@ -249,7 +254,7 @@ function amountDetail(label: string, n?: number) {
         <template v-if="row.transfers?.length">
           <p>最近 {{ seconds }} 秒实际收发路径</p>
           <div v-for="part in row.transfers" :key="part.path" class="transfer">
-            <span class="route" :class="part.path">{{ pathNames[part.path] }}</span>
+            <RouteBadge aggregate :path="part.path"/>
             <span class="speed up"><ArrowUp/>{{ bytes(part.bytes.sent) }}</span>
             <span class="speed down"><ArrowDown/>{{ bytes(part.bytes.received) }}</span>
           </div>
@@ -262,10 +267,10 @@ function amountDetail(label: string, n?: number) {
             <time>{{ moment(at, change.at) }}</time>
             <b>{{ eventTitles[change.kind] }}{{ change.repeats > 1 ? ' ×' + change.repeats : '' }}</b>
             <template v-if="change.from !== 'unknown'">
-              <span class="route" :class="change.from">{{ pathNames[change.from] }}</span>
+              <RouteBadge :path="change.from" :relay="change.fromRelay"/>
               <ArrowRight aria-label="切换为"/>
             </template>
-            <span class="route" :class="change.to">{{ pathNames[change.to] }}</span>
+            <RouteBadge :path="change.to" :relay="change.toRelay"/>
           </div>
         </div>
         <p v-if="row.bytes">累计值从本轮核心计数开始，服务重启或计数重置后重新计算。</p>
@@ -357,8 +362,8 @@ i.missing { background: #ecf1f3; border: 1px solid #dce6e8; }
 .event-kind { color: #445f70; }
 .event-kind.worse { color: #93530b; }
 .event-kind.better { color: #036b53; }
-.event-route { display: flex; align-items: center; gap: 7px; }
-.event-route svg { width: 14px; height: 14px; }
+.event-route { display: flex; min-width: 0; align-items: center; gap: 7px; }
+.event-route svg { width: 14px; height: 14px; flex: none; }
 article { border-top: 1px solid #eaf0f2; }
 .columns { display: grid; grid-template-columns: minmax(140px, 1.9fr) minmax(90px, 1.1fr) repeat(2, minmax(80px, 1fr)) minmax(105px, 1.2fr) minmax(65px, .9fr) 15px; align-items: center; column-gap: 9px; }
 .caption { font-size: 12px; color: var(--muted); padding: 7px 10px; background: #f5f8f9; border-radius: 6px; }
@@ -375,11 +380,6 @@ strong { display: block; font-size: 14px; font-weight: 620; }
 small { color: var(--muted); font-size: 11px; gap: 5px; }
 i { width: 6px; height: 6px; border-radius: 50%; flex: none; background: #8c9ba9; }
 i.live { background: #15a17a; }
-.route { justify-self: start; border-radius: 6px; font-size: 12px; padding: 3px 8px; background: #eef2f5; color: #526875; white-space: nowrap; font-weight: 550; }
-.direct_ipv4, .direct_ipv6 { color: #036b53; background: #e2f6ee; }
-.direct_ipv6 { color: #09677e; background: #ddf4fb; }
-.peer_relay { color: #6342a9; background: #f0eaff; }
-.derp { color: #93530b; background: #fff2d8; }
 .speed { white-space: nowrap; gap: 3px; font-size: 12px; }
 .up svg { color: #276ec7; }
 .down svg { color: #088663; }

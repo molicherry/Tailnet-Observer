@@ -36,6 +36,7 @@
 | 使用 Linux 宿主机的 VPN | [原生安装](../SYSTEMD.md) · 复用运行中的客户端，干净的 x86_64 systemd 主机默认同时安装 Full |
 | 让接收端拥有独立的设备身份 | [独立 Server](../../deploy/docker/README.md#独立-server) · 使用用户态网络，无需 TUN 设备 |
 | 增加 Windows 或 Linux 设备 | [接入采集器](../PRIVATE-RUNTIME.md#多采集器接入) · 在面板中逐台审批 |
+| 试用独立 Android 应用 | [Android Full 开发预览](../ANDROID-FULL.md) · ARM64，Android 8 及以上。与 Windows Full 同用 Tailscale 1.106.6 核心修订。系统 VPN 授权和账号登录分开进行。 |
 | 升级 Windows Full | [原地更新指南](../../deploy/full/WINDOWS-MIGRATION.md#已确认的-full-更新) · 签名安装包可识别受支持的全新安装与迁移设备，核心更新有 15 分钟确认窗口 |
 | 已注册的采集器要换接收端 | [切换与回退](../SERVER-MODES.md) · 各目标的凭据、待发队列和历史分开保存 |
 
@@ -70,7 +71,8 @@ Server 已内置 Web 面板。默认通过经验证的 Tailscale 链路使用 HT
 | --- | --- | --- |
 | [Lite](../PRIVATE-RUNTIME.md) | 保留 Windows 或 Linux 上已有的 Tailscale | 只读采集可见节点和选定路径，不提供分路径流量计数 |
 | [Full](../../deploy/full/README.md) | [Windows 桌面](../../desktop/README.md) 或 Linux 增强 VPN 核心 | 路径变化、对端收发字节及包数、可选测量 |
-| [Embedded](../PHASE3B-EMBEDDED.md) | 支持的 Mihomo 或 FlClash 构建 | 复用配置中的 Tailscale 出站，采集状态并在限额内探测 |
+| [Android Full](../ANDROID-FULL.md) | 独立 Android 开发预览 | 查看设备路径、流量和质量，可选私网上报与 ICMP 测量。[Android 10 实测](../../test/android/FULL-24F.md)覆盖临时入网及 Taildrop 双向传输。 |
+| [Embedded](../PHASE3B-EMBEDDED.md) | 既有 Mihomo 集成，FlClash 工作已暂停 | 复用配置中的 Tailscale 出站，采集状态并在限额内探测 |
 
 全网拓扑的范围取决于各采集器能看到哪些对端。同一条连接可能被两端同时观测，面板保留各自的计数，避免流量重复相加。
 

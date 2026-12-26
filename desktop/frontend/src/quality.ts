@@ -1,5 +1,5 @@
 import { utcNanos } from '../../../ui/measurement.ts'
-import { echoView, moment, pathNames, type Connections, type LinkMinute, type LinkState, type Row } from './links.ts'
+import { echoView, moment, routeText, type Connections, type LinkMinute, type LinkState, type Row } from './links.ts'
 import type { monitorView, Report } from './model'
 
 type Monitor = ReturnType<typeof monitorView>
@@ -41,6 +41,7 @@ export function measurementHint(m: Monitor) {
 // Older snapshots have no tray history. Keep only their window-local states,
 // never a report, display name, core identity, traffic or probe result.
 interface Reading {
+  relayName?: string
   at: string
   online: boolean
   active: boolean
@@ -70,7 +71,7 @@ export function recordLinks(previous: History | undefined, links?: Connections, 
   if (previous && (stamp < previous.stamp || stamp - previous.stamp > maxGap)) previous = undefined
   const shift = previous ? Number(stamp / minute - previous.stamp / minute) : 0
   const traces = new Map<string, Trace>()
-  for (const { slot, online, active, path, timeline, presence } of links.rows) {
+  for (const { slot, online, active, path, relayName, timeline, presence } of links.rows) {
     if (timeline) {
       const minutes = new Array<Minute>(bins).fill(undefined)
       for (const item of timeline) minutes[bins - 1 - item.ago] = item
@@ -83,7 +84,7 @@ export function recordLinks(previous: History | undefined, links?: Connections, 
     const legacy = last && 'online' in last ? prior : undefined
     const minutes = legacy ? legacy.minutes.slice(shift) : new Array<Minute>(bins).fill(undefined)
     while (minutes.length < bins) minutes.push(undefined)
-    minutes[bins - 1] = { at, online, active, path }
+    minutes[bins - 1] = { at, online, active, path, ...(relayName ? { relayName } : {}) }
     const changes = legacy?.changes.filter(c => stamp - c.stamp < BigInt(bins) * minute) ?? []
     if (previous && last && 'online' in last && stamp > previous.stamp && last.online !== online) {
       changes.unshift({ at, stamp, online })
@@ -108,20 +109,20 @@ export function readingState(sample?: Minute) {
   return stateGroup(sample.path)
 }
 
-export function readingText(sample: Pick<Reading, 'online' | 'active' | 'path'>) {
-  return (sample.online ? '在线' : '离线') + ' · ' + (sample.active ? pathNames[sample.path] : '未活跃')
+export function readingText(sample: Pick<Reading, 'online' | 'active' | 'path' | 'relayName'>) {
+  return (sample.online ? '在线' : '离线') + ' · ' + (sample.active ? routeText(sample.path, sample.relayName) : '未活跃')
 }
 
 export const stateLabels = {
   direct: '直连', relay: '中继', switched: '路径切换', unknown: '路径未知', idle: '未活跃', offline: '离线', missing: '无记录',
 }
 
-export const stateName = (s: LinkState) => s === 'idle' || s === 'offline' ? stateLabels[s] : pathNames[s]
+export const stateName = (s: LinkState, relay?: string) => s === 'idle' || s === 'offline' ? stateLabels[s] : routeText(s, relay)
 
 export function minuteText(at: string, sample: Minute) {
   if (!sample) return '无记录'
   if (!('states' in sample)) return moment(at, sample.at) + ' · ' + readingText(sample)
-  const order = (sample.truncated ? '… → ' : '') + sample.states.map(stateName).join(' → ')
+  const order = (sample.truncated ? '… → ' : '') + sample.states.map((s, i) => stateName(s, sample.relays?.[i])).join(' → ')
   const count = sample.switches ? ' · ' + sample.switches + ' 次切换' : ''
   return '最近观察 ' + moment(at, sample.at) + count + ' · ' + order
 }

@@ -3,6 +3,7 @@ package main
 import (
 	"regexp"
 
+	"github.com/molicherry/Tailnet-Observer/internal/buildversion"
 	"github.com/molicherry/Tailnet-Observer/internal/release"
 )
 
@@ -20,7 +21,7 @@ type LocalVersions struct {
 var numericCore = regexp.MustCompile(`^(1\.(?:0|[1-9][0-9]{0,2})\.(?:0|[1-9][0-9]{0,2}))(?:-t[0-9a-f]{7,40}(?:-g[0-9a-f]{7,40})?)?$`)
 
 func localVersions(raw string) LocalVersions {
-	v := LocalVersions{Desktop: release.WindowsDevelopment, Base: release.WindowsCoreBase, Kind: "unknown"}
+	v := LocalVersions{Desktop: buildversion.Current, Base: release.WindowsCoreBase, Kind: "unknown"}
 	switch raw {
 	case release.WindowsCoreLong:
 		v.Core, v.Kind = v.Base, "observer-dev"

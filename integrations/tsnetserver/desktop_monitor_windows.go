@@ -176,19 +176,20 @@ func monitorSession(parent context.Context, input io.ReadCloser, output io.Write
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	type request struct {
-		hello  windowsfull.MonitorHello
-		target windowsfull.MonitorTarget
+		hello    windowsfull.MonitorHello
+		target   windowsfull.MonitorTarget
+		versions bool
 	}
 	first := make(chan request, 1)
 	readDone := make(chan error, 1)
 	go func() {
 		defer cancel()
-		hello, target, readErr := windowsfull.ReadMonitorRequest(input)
+		hello, target, versions, readErr := windowsfull.ReadMonitorSession(input)
 		if readErr != nil {
 			readDone <- errProfile
 			return
 		}
-		first <- request{hello, target}
+		first <- request{hello, target, versions}
 		var extra [1]byte
 		n, readErr := input.Read(extra[:])
 		if n != 0 || (!errors.Is(readErr, io.EOF) && ctx.Err() == nil) {
@@ -239,6 +240,12 @@ func monitorSession(parent context.Context, input io.ReadCloser, output io.Write
 	var bad atomic.Bool
 	notify := func(message string) {
 		event := monitorFrame(message)
+		if v, ok := strings.CutPrefix(message, "receipt/"); ok {
+			if !req.versions {
+				v = ""
+			}
+			event = windowsfull.ReceiptFrame(v)
+		}
 		select {
 		case queue <- event:
 		default:

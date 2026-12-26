@@ -3,11 +3,12 @@ import { ui } from './locale'
 import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, toRef } from 'vue'
 import { ArrowUpRight, Waypoints, ArrowRight, ChevronRight, ChartNoAxesCombined,
   Network, Activity, Route, Radar, Radio, CircleHelp, AlertTriangle } from '@lucide/vue'
-import { expirations, networkURL, projectNetwork, type Edge, type NetworkSnapshot } from './network'
+import { edgePath, expirations, networkURL, projectNetwork, type Edge, type NetworkSnapshot } from './network'
 import { modeName, sourceState, samplingPeriod, percent, age } from './model'
 import { networkOverview } from './networkOverview'
 const PathChart = defineAsyncComponent(() => import('./PathChart.vue'))
 import LinkMetrics from './LinkMetrics.vue'
+import PathBadge from './PathBadge.vue'
 import TrafficUsage from './TrafficUsage.vue'
 import { layout } from './networkLayout'
 
@@ -58,7 +59,9 @@ function tone(e: Edge) {
     <div class="preview-plot" aria-hidden="true">
       <svg v-if="plot?.points.length" :viewBox="[-plot.width / 2, -plot.height / 2, plot.width, plot.height].join(' ')">
         <path v-for="{edge, d} in plot.lines" :key="edge.id" :d="d" :class="tone(edge)" stroke="currentColor" fill="none"
-          :stroke-width="edge.active ? 3.5 : 1.7" :stroke-dasharray="edge.active && edge.purpose === 'business' ? undefined : '6 5'"/>
+          :stroke-width="edge.active ? 3.5 : 1.7" :stroke-dasharray="edge.active && edge.purpose === 'business' ? undefined : '6 5'">
+          <title>{{ edge.from.name }} → {{ edge.to.name }} · {{ edgePath(edge) }}</title>
+        </path>
         <g v-for="{node, radius, x, y, side} in plot.points" :key="node.id" :transform="'translate(' + x + ' ' + y + ')'"
           :class="{ reporter: node.collectors.length, receiver: node.monitor }">
           <circle v-if="node.collectors.length" :r="radius + 10" fill="currentColor" opacity=".13"/>
@@ -155,8 +158,10 @@ function tone(e: Edge) {
     <p class="hint">{{ ui('最近区间的流量与被动质量，另列近一小时的主动探测。入站指右侧设备发往左侧采集端。优先显示隧道缺口和探测超时。') }}</p>
     <a v-for="{ e, r, quality } in measurements" :href="networkURL(r.source, e.to.id)"
        :key="e.id + '/' + r.source.agent_id" class="highlight">
-      <span class="flow"><b class="truncate">{{ e.from.name }}</b><ArrowRight/><b class="truncate">{{ e.to.name }}</b><small>{{ modeName(r.source) }}</small></span>
-      <LinkMetrics :data="quality" compact/>
+      <span class="flow"><b class="truncate">{{ e.from.name }}</b><ArrowRight/><b class="truncate">{{ e.to.name }}</b><small>{{ modeName(r.source) }}</small>
+        <span class="flow-path"><PathBadge :link="r" :fresh="r.fresh"/></span>
+      </span>
+      <LinkMetrics :data="quality" :current-path="r.fresh && r.activity === 'active' ? r.path : 'unknown'" compact/>
       <ChevronRight/>
     </a>
   </section>
@@ -207,6 +212,7 @@ text { font-size:25px; font-weight:600; paint-order:stroke; fill:var(--ink); str
 .flow { display:grid; grid-template-columns:minmax(0,1fr) 17px minmax(0,1fr) auto; align-items:center; gap:8px }
 .flow small { color:var(--muted); padding:2px 7px; background:var(--soft); border-radius:6px }
 .flow svg { color:var(--green) }
+.flow-path { grid-column: 1/-1; min-width: 0 }
 .highlight > svg { color:var(--muted) }
 @media(max-width:1050px) {
   .highlight { grid-template-columns:minmax(0,1fr) 17px; gap:8px }

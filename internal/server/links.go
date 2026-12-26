@@ -30,6 +30,7 @@ type DirectedLink struct {
 	Purpose        string                    `json:"traffic_purpose,omitempty"`
 	Activity       protocol.ActivityState    `json:"activity"`
 	Path           protocol.PathType         `json:"path"`
+	RelayName      string                    `json:"relay_name,omitempty"`
 	Evidence       protocol.EvidenceSource   `json:"evidence"`
 	Confidence     protocol.CausalConfidence `json:"confidence"`
 	ObservedAt     *time.Time                `json:"observed_at"`
@@ -72,7 +73,7 @@ func directed(link dashboardLink) DirectedLink {
 		mode = link.mode
 	}
 	return DirectedLink{Mode: mode, Target: link.Target, ObserverServer: link.ObserverServer, Purpose: link.Purpose, Core: link.Core, Selection: link.Selection,
-		Activity: link.Activity, Path: link.Path, Evidence: link.Source, Confidence: link.Confidence,
+		Activity: link.Activity, Path: link.Path, RelayName: link.RelayName, Evidence: link.Source, Confidence: link.Confidence,
 		ObservedAt: link.ObservedAt, PathUntil: link.PathUntil}
 }
 
@@ -84,7 +85,7 @@ func (a *privateAPI) currentLinks(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	v, err := sourceSnapshot(r.Context(), a.db, a.cfg, r.PathValue("agent"), time.Now, false)
+	v, err := sourceSnapshotWithRelays(r.Context(), a.db, a.cfg, r.PathValue("agent"), time.Now, false, singleHeader(r, protocol.RelaysHeader, "1"))
 	if err != nil {
 		writeError(w, err)
 		return

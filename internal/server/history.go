@@ -11,6 +11,7 @@ import (
 	"github.com/molicherry/Tailnet-Observer/internal/history"
 	"github.com/molicherry/Tailnet-Observer/internal/ingest"
 	"github.com/molicherry/Tailnet-Observer/internal/storage"
+	"github.com/molicherry/Tailnet-Observer/pkg/protocol"
 )
 
 // LinkHistory is the read-only view of one direction. It contains no agent,
@@ -22,6 +23,15 @@ type LinkHistory struct {
 	Purpose        string               `json:"traffic_purpose,omitempty"`
 	Finding        *diagnostics.Finding `json:"finding,omitempty"`
 	history.Report
+}
+
+func (v *LinkHistory) omitRelays() {
+	if v.Traffic != nil {
+		for i := range v.Traffic.Events {
+			event := &v.Traffic.Events[i]
+			event.PreviousRelay, event.CurrentRelay = "", ""
+		}
+	}
 }
 
 func historyBudget() webBudget { return webBudget{max: 12, period: time.Minute} }
@@ -89,6 +99,9 @@ func (a *privateAPI) history(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
+	if !singleHeader(r, protocol.RelaysHeader, "1") {
+		view.omitRelays()
+	}
 	respond(w, view)
 }
 
@@ -137,7 +150,12 @@ func (a *dashboardAPI) read(w http.ResponseWriter, r *http.Request, now time.Tim
 		var cfg PrivateConfig
 		cfg, err = resolveSource(r.Context(), a.cfg, agent, now)
 		if err == nil {
-			data, err = rangedHistory(r.Context(), a.db, cfg, peer, now, window)
+			var h LinkHistory
+			h, err = rangedHistory(r.Context(), a.db, cfg, peer, now, window)
+			if a.public {
+				h.omitRelays()
+			}
+			data = h
 		}
 	} else if topology || events {
 		if !a.topologyRead.TryLock() {
@@ -148,7 +166,7 @@ func (a *dashboardAPI) read(w http.ResponseWriter, r *http.Request, now time.Tim
 		data, err = a.networkView(r.Context(), events)
 	} else {
 		var v dashboardView
-		v, err = sourceSnapshot(r.Context(), a.db, a.cfg, agent, a.now, !a.public && !session.viewer)
+		v, err = sourceSnapshotWithRelays(r.Context(), a.db, a.cfg, agent, a.now, !a.public && !session.viewer, !a.public)
 		// Include a private overview in the same request budget as its
 		// snapshot. A busy topology read must never hide the local view.
 		if err == nil && !a.public && singleHeader(r, "X-Observer-Overview", "1") && a.topologyRead.TryLock() {

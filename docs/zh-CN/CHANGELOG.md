@@ -9,8 +9,17 @@
 
 ## [Unreleased]
 
+### Android 独立预览
+
+- [Android Full](../ANDROID-FULL.md) 与 Windows Full 统一到固定的 Tailscale 1.106.6。ARM64 预览新增按账号保存网络偏好、连接历史、可选探测、通知、账号切换、Taildrop、Taildrive 和同签名升级。接收端兼容两代 Android 写入端。
+- 接收端撤销采集权限后，Android Full 会停止采集和探测，保持 VPN 连接。只有用户主动重新申请才会产生新授权，旧队列不会随新申请重发。详见 [Android 10 验收记录](../../test/android/FULL-24F.md)。
+- Android 10 真机已验证启动、切页和系统 VPN 授权。上报使用内存网络验证，实际登录与隧道流量仍待验收。FlClash 开发暂停。
+
 ### Full 连接质量
 
+- Windows「对端连接」可按当前路径或中继名搜索。当心跳样本来自多类路径或与当前路径不同时，桌面端和面板会标明样本的路径类型。
+- Windows「连接质量」在区间指标旁显示每个对端的当前路径。Windows 和 Linux Full 在有依据时显示 DERP 节点名或中继设备名。私网面板按方向和观测时间分别展示，流量仍按路径类型合计。详见[中继名称依据](../adr/0081-observed-relays.md)。
+- 私网采集器列表显示各客户端上报的 Observer 版本。客户端显示本机版本和已核实的私网回执所带的服务端版本。旧客户端及缺少版本的记录不补填。详见[升级顺序](../VERSIONING.md)。
 - Windows 和 Linux Full 在本机显示入站隧道估算丢包、心跳 RTT 和抖动。私网面板单列被动统计和主动探测结果，缺少依据时留空。
 - 先升级接收端，监控库会在备份后升级到 v5。新版 Full 核心和采集器与接收端协商启用被动上报，详见[兼容与回退](../VERSIONING.md)。
 - Windows 签名安装包新增[独立安装与全新安装的原地更新](../adr/0077-windows-managed-refresh.md)，保留[同机迁移更新](../adr/0076-windows-full-core-refresh.md)。向导显示安装来源，保持 VPN 在线完成准备，单独确认后才切换。请在 15 分钟内核实业务并确认保留，取消或未确认超时会触发回退。核心已匹配时直接维护桌面组件。

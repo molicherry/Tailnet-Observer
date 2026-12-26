@@ -4,6 +4,8 @@ package main
 
 import (
 	"testing"
+
+	"github.com/molicherry/Tailnet-Observer/internal/buildversion"
 )
 
 func TestLocalReadOnly(t *testing.T) {
@@ -14,7 +16,7 @@ func TestLocalReadOnly(t *testing.T) {
 	if err != nil || v.At.IsZero() || v.Platform.WindowsBuild == 0 || v.Platform.Ready {
 		t.Fatal("unexpected inspection", err)
 	}
-	if v.Versions.Desktop != "v0.0.0-dev" || v.Versions.Base != "1.106.6" || v.Service.Startup == "" ||
+	if v.Versions.Desktop != buildversion.Current || v.Versions.Base != "1.106.6" || v.Service.Startup == "" ||
 		v.Service.State != "running" && v.Versions.Kind != "unknown" {
 		t.Fatal("inconsistent local version or startup information")
 	}

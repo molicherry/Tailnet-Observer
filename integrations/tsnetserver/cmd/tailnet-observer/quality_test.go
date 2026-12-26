@@ -38,7 +38,7 @@ func TestPrivatePassiveSnapshot(t *testing.T) {
 		case "GET /localapi/v0/status":
 			body = state
 		case "GET /localapi/v0/observer/full":
-			if req.Header.Get(full.PassiveHeader) != "1" {
+			if req.Header.Get(full.PassiveHeader) != "1" || req.Header.Get(protocol.RelaysHeader) != "1" {
 				t.Fatal("missing local opt-in")
 			}
 			body = f
@@ -84,6 +84,14 @@ func TestPrivatePassiveSnapshot(t *testing.T) {
 	f.Quality = nil
 	if read() != nil {
 		t.Fatal("legacy daemon invented quality")
+	}
+	for _, other := range state.Peer {
+		other.Active, other.Online = true, true
+	}
+	p.Selected, p.RelayName = protocol.PathTypeDERP, "lab/2a"
+	f.Peers[id] = p
+	if v, _, e := snapshotWithLinks(t.Context(), lc, initial, st, nil); e != nil || len(v.Devices) != 1 || v.Devices[0].Route != "DERP 中继 · lab/2a" {
+		t.Fatal("current path must be independent of a heartbeat sample")
 	}
 	state.Self.ID = "another"
 	if _, _, err := snapshotWithLinks(t.Context(), lc, initial, st, nil); err == nil {

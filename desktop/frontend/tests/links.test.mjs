@@ -18,6 +18,27 @@ function report() {
   }
 }
 
+test('relay names must belong to the given route and timeline segment', () => {
+  const data = report()
+  const row = data.connections.rows[0]
+  row.relayName = 'lab/1b'
+  const minute = { ago: 0, at: data.at, states: ['derp', 'derp'], relays:['lab/1a','lab/1b'], switches: 0 }
+  row.timeline = [minute]
+  assert.equal(connectionView(data,true).rows[0].relayName,'lab/1b')
+  for (const relays of [['lab/1b'],['lab/1b','lab/1b'],['lab/1a','lab/other'],['wrong.name','lab/1b']]) {
+    row.timeline = [{...minute,relays}]
+    assert.ok(!connectionView(data,true))
+  }
+  delete row.timeline
+  for (const label of ['lab/tskey-hidden','a/b/c','one.invalid','10.0.0.1','1:2',null,5]) {
+    row.relayName = label
+    assert.ok(!connectionView(data,true))
+  }
+  row.path = 'direct_ipv4'
+  row.relayName = 'old'
+  assert.ok(!connectionView(data,true))
+})
+
 test('live passive quality requires continuous local evidence but no probe or upload', () => {
   const v = report()
   const row = v.connections.rows[0]

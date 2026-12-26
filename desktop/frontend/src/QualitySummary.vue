@@ -4,6 +4,7 @@ import { Activity, ChevronRight, Radio } from '@lucide/vue'
 import type { monitorView } from './model'
 import { measurementHint, readingText, type Preview } from './quality'
 import type { Connections } from './links'
+import RouteBadge from './RouteBadge.vue'
 import PassiveQuality from '../../../ui/PassiveQuality.vue'
 
 const props = defineProps<{
@@ -15,7 +16,7 @@ const props = defineProps<{
 }>()
 defineEmits<{ select: []; details: []; connections: [] }>()
 const passive = computed(() => props.links?.rows.flatMap(row => row.passive
-  ? [{ name: row.name || '未命名设备', slot: row.slot, data: row.passive }] : []) ?? [])
+  ? [{ name: row.name || '未命名设备', slot: row.slot, data: row.passive, row }] : []) ?? [])
 // On the connections page, show matched results beside the actual traffic.
 // An inactive target outside the recent rows still needs a visible reading.
 const shown = computed(() => props.inline ? props.previews.filter(p => !p.row) : props.previews)
@@ -36,12 +37,16 @@ const shown = computed(() => props.inline ? props.previews.filter(p => !p.row) :
     <template v-if="links && !inline">
       <div v-if="passive.length" class="passive-list">
         <div class="passive-title">
-          <span>最近 {{ Number(links.seconds?.toFixed(1)) }} 秒 · {{ passive.length }} 台有被动样本</span>
+          <span>当前路径 · 近 {{ Number(links.seconds?.toFixed(1)) }} 秒内 {{ passive.length }} 台设备有被动样本</span>
           <button class="page-link" @click="$emit('connections')">全部连接<ChevronRight/></button>
         </div>
         <div v-for="peer in passive.slice(0, 4)" :key="peer.slot" class="passive-peer">
-          <strong :title="peer.name">{{ peer.name }}</strong>
-          <PassiveQuality :data="peer.data"/>
+          <div class="peer-identity">
+            <strong :title="peer.name">{{ peer.name }}</strong>
+            <RouteBadge current :path="peer.row.path" :relay="peer.row.relayName"
+              :inactive="peer.row.active ? undefined : peer.row.online ? '当前未活跃' : '离线'"/>
+          </div>
+          <PassiveQuality :data="peer.data" :current-path="peer.row.active ? peer.row.path : 'unknown'"/>
         </div>
       </div>
       <p v-else-if="links.measured" class="footnote">{{ links.seconds ? '本区间暂无可用的被动样本。' : '等待下一次采样。' }} 支持被动统计的 Full 会自动显示入站估算丢包和心跳质量。</p>
@@ -92,6 +97,13 @@ const shown = computed(() => props.inline ? props.previews.filter(p => !p.row) :
 .passive-title button { min-height: 26px; font-size: 12px; }
 .passive-peer { border-top: 1px solid #e8eff0; padding-block: 9px; }
 .passive-peer strong { font-size: 13px; max-width: 100%; overflow-wrap: anywhere; }
+.peer-identity { display: flex; flex: 1 1 210px; min-width: 0; flex-wrap: wrap; gap: 5px 12px; align-items: center; }
+.peer-identity strong { min-width: min(clamp(86px, 15cqi, 115px), 100%); }
+.passive-peer :deep(.latency:has(.sample-path)) {
+  display: inline-grid; grid-template-columns: repeat(2, minmax(0, max-content)); row-gap: 1px;
+}
+.passive-peer :deep(.sample-path) { grid-area: 2 / 1 / 3 / -1; }
+.quality-reading .target small { overflow-wrap: anywhere; }
 .inline h3 { font-size: 14px; }
 .quality p { margin-top: 5px; }
 .inline p, .footnote { font-size: 12px; }

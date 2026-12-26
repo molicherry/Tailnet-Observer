@@ -3,29 +3,24 @@
 package main
 
 import (
-	"bytes"
 	"context"
-	"crypto/rand"
-	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"net/http"
 	"net/netip"
 	"os"
 	"path/filepath"
 	"runtime"
 	"time"
 
+	"github.com/molicherry/Tailnet-Observer/integrations/tsnetserver/internal/enroll"
 	"github.com/molicherry/Tailnet-Observer/internal/ingest"
 	"github.com/molicherry/Tailnet-Observer/pkg/sdk"
 	"tailscale.com/client/local"
 )
 
 var (
-	errJoin          = errors.New("cannot confirm the private collector service or enrollment response")
-	errDenied        = errors.New("collector request rejected or expired. Check the request on the paired administrator device")
+	errJoin          = enroll.ErrJoin
+	errDenied        = enroll.ErrDenied
 	errTargetChanged = errors.New("collector profile belongs to a different device or server. Use a new private directory")
 )
 
@@ -68,107 +63,18 @@ func collectorPolicy(lc *local.Client, c liteCredential) (sdk.DialPolicyConfig, 
 }
 
 func withProof(base sdk.DialPolicyConfig, c liteCredential) sdk.DialPolicyConfig {
-	policy := base
-	c.Token = ""
-	policy.VerifyTailnetPeer = func(ctx context.Context, ip netip.Addr, id string) error {
-		if ip != c.ServerIP || id != c.Namespace.ServerNodeID || base.VerifyTailnetPeer == nil {
-			return sdk.ErrPeerVerificationFailed
-		}
-		var nonce [32]byte
-		if _, err := rand.Read(nonce[:]); err != nil {
-			return sdk.ErrPeerVerificationFailed
-		}
-		challenge := hex.EncodeToString(nonce[:])
-		var reply struct {
-			Proof string `json:"proof"`
-		}
-		full := ingest.FullCollector(c.AgentID)
-		if err := postCollector(ctx, base, "verify", "", challenge, &reply, full); err != nil {
-			return err
-		}
-		if reply.Proof != ingest.WriterProof(c.Namespace, c.Namespace.LocalNodeID, challenge, full) {
-			return sdk.ErrPeerVerificationFailed
-		}
-		return base.VerifyTailnetPeer(ctx, ip, id)
-	}
-	return policy
-}
-
-func postCollector(ctx context.Context, policy sdk.DialPolicyConfig, action, token, value string, out any, full bool) error {
-	if !fieldHostSHA.MatchString(value) || !(action == "verify" && token == "" || action == "request" && fieldHostSHA.MatchString(token)) {
-		return errProfile
-	}
-	client, err := sdk.NewVerifiedHTTPClient(policy)
-	if err != nil {
-		return errJoin
-	}
-	defer client.CloseIdleConnections()
-	data, err := json.Marshal(map[string]string{"value": value})
-	if err != nil {
-		return errJoin
-	}
-	prefix := collectorRoute
-	if full {
-		prefix += "/full"
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, client.BaseURL.JoinPath(prefix, action).String(), bytes.NewReader(data))
-	if err != nil {
-		return errJoin
-	}
-	req.Header.Set("Content-Type", "application/json")
-	if action == "request" {
-		req.Header.Set("Authorization", "Bearer "+token)
-	}
-	resp, err := client.HTTPClient.Do(req)
-	if err != nil {
-		// Preserve temporary failure of the separate, anonymous request. An
-		// existing outbox may still buffer locally while the server is down.
-		if errors.Is(err, errJoin) {
-			return errJoin
-		}
-		if errors.Is(err, errDenied) {
-			return errDenied
-		}
-		if errors.Is(err, sdk.ErrPeerVerificationFailed) {
-			return errIdentity
-		}
-		return errJoin
-	}
-	const limit = 1024
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
-	if resp.Body.Close() != nil || err != nil || len(raw) > limit {
-		return errJoin
-	}
-	switch resp.StatusCode {
-	case http.StatusUnauthorized, http.StatusForbidden, http.StatusConflict:
-		return errDenied
-	case http.StatusOK:
-	default:
-		return errJoin
-	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if resp.Header.Get("Content-Type") != "application/json" || dec.Decode(out) != nil || dec.Decode(new(json.RawMessage)) != io.EOF {
-		return errJoin
-	}
-	return nil
+	return enroll.WithProof(base, c.Namespace, c.ServerIP, ingest.FullCollector(c.AgentID))
 }
 
 func requestCollector(ctx context.Context, policy sdk.DialPolicyConfig, c liteCredential) (string, error) {
 	if !validWriter(c) {
 		return "", errProfile
 	}
-	var reply struct {
-		Agent string `json:"agent_id"`
-		State string `json:"state"`
+	state, err := enroll.Request(ctx, policy, c.Namespace, c.AgentID, c.Token)
+	if errors.Is(err, enroll.ErrIdentity) {
+		return "", errIdentity
 	}
-	if err := postCollector(ctx, policy, "request", c.Token, c.Namespace.Key(), &reply, ingest.FullCollector(c.AgentID)); err != nil {
-		return "", err
-	}
-	if reply.Agent != c.AgentID || (reply.State != "pending" && reply.State != "active") {
-		return "", errJoin
-	}
-	return reply.State, nil
+	return state, err
 }
 
 func joinLite(parent context.Context, root string, args []string) (err error) {

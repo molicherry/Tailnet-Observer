@@ -201,6 +201,15 @@ func Desktop24c() map[string]string {
 	return files
 }
 
+// Desktop24d changed both executables. The other eight files were
+// identical in the verified inventory of the sealed setup.
+func Desktop24d() map[string]string {
+	files := Desktop24c()
+	files[desktopName] = "8588184129c6d3a6180851d6992adbf240a2473d2bf168c3a3f6f20662cb3d7e"
+	files[monitorName] = "00b0ea81be5611746904cd6087bf625f2fea2e1e2bb270ff242b467ac0f95c5e"
+	return files
+}
+
 func desktopRelease(files map[string]string) (string, error) {
 	switch {
 	case maps.Equal(files, Desktop21h()):
@@ -229,6 +238,8 @@ func desktopRelease(files map[string]string) (string, error) {
 		return "24b", nil
 	case maps.Equal(files, Desktop24c()):
 		return "24c", nil
+	case maps.Equal(files, Desktop24d()):
+		return "24d", nil
 	default:
 		return "", errTrial
 	}

@@ -40,6 +40,8 @@ p { color:var(--muted); font-size:13px; line-height:1.75 }
 .brand,.local,.rail button { display:flex; align-items:center; justify-content:flex-start; gap:11px }
 .brand { padding:0 4px; min-height:88px; font-size:15px; font-weight:650; letter-spacing:-.3px; white-space:nowrap }
 .brand img { width:36px; height:36px }
+.brand > div { min-width:0 }
+.brand small { overflow:hidden; text-overflow:ellipsis }
 .brand small,.local small { display:block; color:#b0cccb; font-size:12px; font-weight:400; letter-spacing:.15px }
 .brand span { color:#adeb84 }
 nav { display:grid; gap:5px }

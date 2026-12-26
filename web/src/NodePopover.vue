@@ -2,7 +2,7 @@
 import { ui } from './locale'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { ArrowDownLeft, ArrowRight, ArrowUpRight, Monitor, Server, X } from '@lucide/vue'
-import { activities, modeName, paths } from './model'
+import { activities, modeName, pathTitle } from './model'
 import { vertexRole, type Edge, type Vertex } from './network'
 import LinkMetrics from './LinkMetrics.vue'
 
@@ -50,8 +50,8 @@ onUnmounted(() => {
         </div>
         <div class="peek-reading" v-for="r in e.reports" :key="r.source.agent_id">
           <span>{{ modeName(r.source) }} · {{ r.fresh ? activities[r.activity] : ui('采样已过期') }}</span>
-          <strong :class="'net-' + r.path">{{ r.activity === 'active' ? paths[r.path].label : '—' }}</strong>
-          <LinkMetrics v-if="r.quality" :data="r.quality" compact/>
+          <strong :class="'net-' + r.path">{{ r.activity === 'active' ? pathTitle(r.path, r.relay_name) : '—' }}</strong>
+          <LinkMetrics v-if="r.quality" :data="r.quality" :current-path="r.fresh && r.activity === 'active' ? r.path : 'unknown'" compact/>
         </div>
       </article>
       <div v-if="related.length > 20" class="hint">{{ ui('其余方向可在下方列表查看') }}</div>
@@ -82,6 +82,7 @@ article { border-top:1px solid var(--line); padding:9px 4px 9px 0 }
 .peek-pair svg { width:15px; height:15px; color:var(--green) }
 .peek-reading { margin:4px 0 0 22px; flex-wrap:wrap; gap:3px 8px; justify-content:space-between }
 .peek-reading .link-metrics { flex-basis:100% }
+.peek-reading strong { overflow-wrap:anywhere }
 footer { padding-top:12px; border-top:1px solid var(--line); justify-content:space-between }
 footer span { font-size:11px }
 footer .primary { display:inline-flex; gap:6px; align-items:center; font-size:13px; border-radius:9px; white-space:nowrap }

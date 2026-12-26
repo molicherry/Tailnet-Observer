@@ -41,6 +41,6 @@ func snapshotWithLinks(ctx context.Context, lc *local.Client, initial snapshot, 
 			quality[id] = &localReading{Slot: hex.EncodeToString(h[:16]), Reading: r}
 		}
 	}
-	v, err := summarizeWithLinks(after, prefs, time.Now(), quality)
+	v, err := summarizeWithLinks(after, prefs, time.Now(), quality, f.Peers)
 	return v, after, err
 }

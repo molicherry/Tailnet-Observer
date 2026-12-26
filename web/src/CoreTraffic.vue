@@ -3,7 +3,7 @@ import { ui } from './locale'
 import { computed } from 'vue'
 import { ArrowDownLeft, ArrowRight, ArrowUpRight, Route } from '@lucide/vue'
 import { changes, countText, duration, type Traffic } from './history'
-import { paths, timeText } from './model'
+import { pathLabel, paths, timeText } from './model'
 import { display } from './preferences'
 import PassiveQuality from '../../ui/PassiveQuality.vue'
 
@@ -50,7 +50,7 @@ const recent = computed(() => [...props.traffic.events].reverse())
         <li v-for="(item, i) in recent" :key="i">
           <time :datetime="item.at">{{ timeText(item.at, true) }}</time>
           <b>{{ changes[item.event] }}</b>
-          <span>{{ paths[item.previous].label }} <ArrowRight/> {{ paths[item.current].label }}</span>
+          <span>{{ pathLabel(item.previous, item.previous_relay) }} <ArrowRight/> {{ pathLabel(item.current, item.current_relay) }}</span>
         </li>
       </ol>
     </details>

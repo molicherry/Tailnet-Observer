@@ -1,4 +1,5 @@
 import { ui } from './locale.ts'
+import { observerVersion, relayed, relayName, withRelay } from '../../ui/observer.ts'
 import { display } from './preferences.ts'
 export type Activity = 'active' | 'idle' | 'unknown'
 export type PathKind = 'direct_ipv4' | 'direct_ipv6' | 'peer_relay' | 'derp' | 'unknown'
@@ -46,10 +47,11 @@ export interface Comparison {
   comparable: boolean
   outcome?: 'single_observed' | 'dual_corroborated' | 'conflict'
   preferred?: string
-  observations: { agent: string; mode: Mode; path: PathKind; observed_at: string | null; path_until: string | null }[]
+  observations: { agent: string; mode: Mode; path: PathKind; relay_name?: string; observed_at: string | null; path_until: string | null }[]
 }
 
 export interface Direction {
+  relay_name?: string
   core?: boolean
   selection?: Comparison
   activity: Activity
@@ -76,6 +78,7 @@ export interface Link extends Presence, Direction {
 }
 
 export interface Source {
+  client_version?: string
   sample_seconds?: number
   mode?: Mode
   agent_id: string
@@ -96,6 +99,13 @@ export function samplingPeriod(source: Source | Collector) {
   return n + ' ' + ui('秒')
 }
 
+export function clientVersion(source: Source, now: number) {
+  if (!source.sampled_at) return ui('等待首报')
+  const v = observerVersion(source.client_version)
+  if (!v) return ui('未上报')
+  return current(source.fresh_until, now) ? v : v + ' · ' + ui('上次上报')
+}
+
 export interface Application {
   agent_id: string
   node_id: string
@@ -111,6 +121,7 @@ export interface JoinTarget {
 }
 
 export interface Roster {
+  server_version?: string
   sources: Source[]
   pending?: Application[]
   target?: JoinTarget
@@ -191,6 +202,14 @@ export const paths = {
   unknown: { get label() { return ui('未知路径') }, color: '#bbc8d1', tone: 'gray' },
 } as const
 
+export function pathLabel(path: PathKind, name?: string) {
+  return withRelay(paths[path].label, path, name)
+}
+
+export function pathTitle(path: PathKind, name?: string) {
+  return relayed(path) && !relayName(path, name) ? paths[path].label + ' · ' + ui('中继名称未确认') : pathLabel(path, name)
+}
+
 export const activities = { get active() { return ui('活跃') }, get idle() { return ui('空闲') }, get unknown() { return ui('未知') } }
 export const caches = { get empty() { return ui('空') }, get buffering() { return ui('缓冲中') }, get degraded_dropped() { return ui('有数据丢弃') }, get ''() { return ui('未上报') } }
 
@@ -238,7 +257,7 @@ export function sourceState(source: Source, now: number) {
 function compare(selection: Comparison | undefined, now: number): Comparison | undefined {
   if (!selection || !Array.isArray(selection.observations) || selection.observations.length !== 2) return
   const observations = selection.observations.map(o => current(o.path_until, now) && o.observed_at ? o :
-    { ...o, observed_at: null, path_until: null, path: 'unknown' as const })
+    { ...o, relay_name: undefined, observed_at: null, path_until: null, path: 'unknown' as const })
   const live = observations.filter(o => o.observed_at)
   if (!selection.comparable || !live.length) return { comparable: selection.comparable, observations }
   if (live.length === 1) return { comparable: true, observations, outcome: 'single_observed', preferred: live[0]!.agent }
@@ -251,7 +270,7 @@ function projectReverse(link: Link, source: Source | undefined, self: string | u
   const fresh = current(source.fresh_until, now)
   const selection = compare(reverse.selection, now)
   if (fresh && reverse.activity === 'active' && reverse.evidence === 'observed' && current(reverse.path_until, now)) return { ...reverse, selection }
-  return { ...reverse, selection, activity: fresh ? reverse.activity : 'unknown', path: 'unknown', evidence: 'unknown',
+  return { ...reverse, selection, activity: fresh ? reverse.activity : 'unknown', path: 'unknown', relay_name: undefined, evidence: 'unknown',
     confidence: 'unknown', observed_at: null, path_until: null } satisfies Reverse
 }
 
@@ -288,7 +307,7 @@ export function project(snapshot: Snapshot, now: number) {
     const selection = compare(link.selection, now)
     const active = fresh && link.activity === 'active'
     if (active && link.source === 'observed' && current(link.path_until, now)) return { ...link, reverse, selection }
-    return { ...link, reverse, selection, activity: fresh ? link.activity : 'unknown', path: 'unknown', source: 'unknown',
+    return { ...link, reverse, selection, activity: fresh ? link.activity : 'unknown', path: 'unknown', relay_name: undefined, source: 'unknown',
       confidence: 'unknown', observed_at: null, path_until: null }
   })
   for (const l of links) {

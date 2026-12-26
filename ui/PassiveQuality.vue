@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { passiveLoss, passiveTime, type PassiveQuality, type HeartbeatPath } from './passive'
 
-const props = defineProps<{ data: PassiveQuality; english?: boolean; detail?: boolean }>()
+const props = defineProps<{ data: PassiveQuality; english?: boolean; detail?: boolean; currentPath?: string }>()
 const t = (zh: string, en: string) => props.english ? en : zh
 function pathName(p: HeartbeatPath) {
   return { direct_ipv4: t('直连 IPv4', 'Direct IPv4'), direct_ipv6: t('直连 IPv6', 'Direct IPv6'), peer_relay: t('设备中继', 'Peer Relay') }[p]
@@ -23,6 +23,10 @@ function number(n: number) { return n.toLocaleString(props.english ? 'en-US' : '
     <span v-for="p in data.paths" :key="p.path" class="latency"
       :title="pathName(p.path) + ' · ' + p.count + t(' 次心跳回应', ' heartbeat replies')">
       <span v-if="detail" class="path">{{ pathName(p.path) }} · {{ p.count }} {{ t('次心跳回应', 'replies') }}</span>
+      <span v-else-if="data.paths.length > 1 || (currentPath && currentPath !== p.path)" class="sample-path"
+        :title="t('心跳按采样期间的路径分类，当前路径可能已变化', 'Heartbeats are grouped by the path at sampling time. The current path can differ.')">
+        {{ t('样本来自 ', 'Samples via ') + pathName(p.path) }}
+      </span>
       <span class="measure">{{ detail ? 'P50' : t('心跳 RTT', 'Heartbeat RTT') }} <b>{{ passiveTime(p.p50_ms) }}</b></span>
       <template v-if="detail">
         <span class="measure">P95 <b>{{ passiveTime(p.p95_ms) }}</b></span>
@@ -47,5 +51,6 @@ function number(n: number) { return n.toLocaleString(props.english ? 'en-US' : '
 .detailed { display: flex; gap: 9px 14px; }
 .detailed .latency { width: 100%; }
 .path { font-weight: 560; }
+.sample-path { font-size: 11px; font-weight: 550; }
 @media (max-width: 540px) { .path { width: 100% } }
 </style>

@@ -120,8 +120,9 @@ func system(ctx context.Context, args ...string) (string, error) {
 }
 
 type unit struct {
-	state string
-	pid   int
+	state  string
+	pid    int
+	status string
 }
 
 func parseUnit(name, raw string) (unit, error) {
@@ -150,7 +151,7 @@ func parseUnit(name, raw string) (unit, error) {
 	default:
 		return unit{}, errCore
 	}
-	return unit{f["ActiveState"], p}, nil
+	return unit{state: f["ActiveState"], pid: p, status: f["StatusText"]}, nil
 }
 func service(ctx context.Context, name string) (unit, error) {
 	if name != agent && name != core || !checked(ctx, "systemd/"+name) || !trusted("/etc/systemd/system/"+name, false) {
@@ -161,7 +162,11 @@ func service(ctx context.Context, name string) (unit, error) {
 	if e1 != nil || e2 != nil || !bytes.Equal(a, b) {
 		return unit{}, errCore
 	}
-	raw, e := system(ctx, "show", "--all", "--property=ActiveState,MainPID,LoadState,NeedDaemonReload,FragmentPath,DropInPaths", name)
+	properties := "--property=ActiveState,MainPID,LoadState,NeedDaemonReload,FragmentPath,DropInPaths"
+	if name == agent {
+		properties += ",StatusText"
+	}
+	raw, e := system(ctx, "show", "--all", properties, name)
 	if e != nil {
 		return unit{}, e
 	}

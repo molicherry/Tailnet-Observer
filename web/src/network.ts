@@ -1,5 +1,6 @@
 import type { Activity, Direction, PathKind, Source } from './model'
-import { modeName } from './model.ts'
+import { modeName, pathTitle } from './model.ts'
+import { relayName } from '../../ui/observer.ts'
 import { ui } from './locale.ts'
 import { confirmedQuality, type Quality } from './quality.ts'
 
@@ -8,6 +9,7 @@ export type Purpose = 'business' | 'monitoring' | 'mixed'
 export type Usage = { purpose: Purpose; directions: number; measured: number; traffic?: Quality['traffic'] }
 export type Payload = { start: string; end: string; last: string; bytes: string; requests: number }
 interface Reading {
+  relay_name?: string
   presence?: Presence
   quality?: Quality
   target: string
@@ -63,6 +65,12 @@ export interface Network {
   fresh: number
 }
 export type Filter = 'all' | 'active' | 'idle' | 'unknown'
+export function edgePath(edge: Edge) {
+  if (!edge.active) return edge.reports.some(r => r.fresh && r.activity === 'idle') ? ui('空闲') : ui('未观测')
+  const reports = edge.reports.filter(r => r.activity === 'active' && r.path !== 'unknown')
+  const labels = [...new Set(reports.map(r => pathTitle(r.path, r.relay_name)))]
+  return labels.length ? labels.join(' / ') : pathTitle('unknown')
+}
 export const networkURL = (source: Source, peer: string) =>
   '#topology/' + (source.primary ? 'primary' : encodeURIComponent(source.agent_id)) + '/' + encodeURIComponent(peer)
 
@@ -142,6 +150,7 @@ export function projectNetwork(data: NetworkSnapshot, now: number): Network {
       edge.reports.push({
         quality: live ? confirmedQuality(l.quality, modeName(source), source.sampled_at, l.observer_server) : undefined,
         source, fresh: live, activity, path: current ? l.path : 'unknown',
+        relay_name: current && modeName(source) === 'Full' ? relayName(l.path, l.relay_name) || undefined : undefined,
         confidence: current ? l.confidence : 'unknown',
         observed_at: current ? l.observed_at! : null, path_until: current ? l.path_until! : null,
       })

@@ -1,21 +1,28 @@
 import { probeTrend, trendText, utcNanos } from '../../../ui/measurement.ts'
 import { validPassive, type PassiveQuality } from '../../../ui/passive.ts'
 import { transition, type Change } from '../../../ui/transition.ts'
+import { relayed, relayName, validRelay, withRelay } from '../../../ui/observer.ts'
 import type { Report } from './model'
 
 export const pathNames = {
   direct_ipv4: 'IPv4 直连', direct_ipv6: 'IPv6 直连', peer_relay: '设备中继', derp: 'DERP 中继', unknown: '路径未确认',
 }
 export type Path = keyof typeof pathNames
+export const routeText = (path: Path, relay?: string) => withRelay(pathNames[path], path, relay)
+export const routeTitle = (path: Path, relay?: string) =>
+  relayed(path) && !relayName(path, relay) ? pathNames[path] + ' · 中继名称未确认' : routeText(path, relay)
 export type LinkState = Path | 'offline' | 'idle'
 export interface LinkMinute {
   ago: number
   at: string
   states: LinkState[]
+  relays?: string[]
   switches: number
   truncated?: boolean
 }
 interface Selection {
+  fromRelay?: string
+  toRelay?: string
   at: string
   from: Path
   to: Path
@@ -28,6 +35,7 @@ interface Subtotal {
   packets?: Traffic
 }
 export interface Row {
+  relayName?: string
   slot: string
   measurement?: 1 | 2
   passive?: PassiveQuality
@@ -57,6 +65,8 @@ export interface Connections {
 }
 
 interface LinkEvent {
+  fromRelay?: string
+  toRelay?: string
   slot: string
   label: string
   at: string
@@ -70,6 +80,7 @@ interface LinkEvent {
 // The general protocol describes a transition. Only the verified native
 // history knows if a direct path had already been established in this epoch.
 export function selectionKind(e: Selection): LinkEvent['kind'] | undefined {
+  if (!validRelay(e.from, e.fromRelay) || !validRelay(e.to, e.toRelay)) return
   if (e.to === 'unknown' || !path(e.from) || !path(e.to)) return
   const kind = transition(e.from, e.to)
   if (e.direct === 'first' && (kind === 'path.recovered' || e.from === 'unknown' &&
@@ -93,10 +104,12 @@ export function recentLinkEvents(items: readonly { row: Row; label: string }[], 
       const kind = selectionKind(change)
       if (!kind || stamp === undefined ||
           stamp > end || end - stamp > 900_000_000_000n) continue
-      const key = [row.slot, stamp, from, to, kind].join('/')
+      const key = [row.slot, stamp, from, to, kind, change.fromRelay, change.toRelay].join('|')
       const previous = records.get(key)
       if (previous) previous.repeats++
-      else records.set(key, { slot: row.slot, at, label, stamp, from, to, kind, repeats: 1 })
+      else records.set(key, { slot: row.slot, at, label, stamp, from, to, kind, repeats: 1,
+        ...(change.fromRelay ? { fromRelay: change.fromRelay } : {}),
+        ...(change.toRelay ? { toRelay: change.toRelay } : {}) })
     }
   }
   return [...records.values()].sort((a, b) => a.stamp === b.stamp ? 0 : a.stamp > b.stamp ? -1 : 1)
@@ -132,10 +145,14 @@ function validTimeline(row: Row, at: number) {
   for (const item of list) {
     if (!item || !count(item.ago) || item.ago <= prior || item.ago >= 15 || !count(item.switches) ||
         !Array.isArray(item.states) || !item.states.length || item.states.length > 8 ||
-        item.states.some((s, i) => (!path(s) && s !== 'idle' && s !== 'offline') || s === item.states[i - 1]) ||
+        (item.relays !== undefined && (!Array.isArray(item.relays) || item.relays.length !== item.states.length ||
+          item.relays.some((r, i) => typeof r !== 'string' || !validRelay(item.states[i], r)))) ||
+        item.states.some((s, i) => (!path(s) && s !== 'idle' && s !== 'offline') ||
+          (s === item.states[i - 1] && item.relays?.[i] === item.relays?.[i - 1])) ||
         (item.truncated !== undefined && (item.truncated !== true || item.states.length !== 8)) ||
         (item.switches && (!row.changes?.length || item.states.length < 2)) ||
-        (item.ago === 0 && item.states.at(-1) !== latest)) return false
+        (item.ago === 0 && (item.states.at(-1) !== latest ||
+          (item.relays?.at(-1) || '') !== (row.online && row.active ? row.relayName || '' : '')))) return false
     const stamp = utcNanos(item.at)
     if (stamp === undefined || stamp > end || end - stamp > 15n * minuteNS ||
         item.ago !== Math.min(14, Number((end - stamp) / minuteNS))) return false
@@ -157,7 +174,7 @@ function validTimeline(row: Row, at: number) {
 function validRow(row: Row, v: Connections, at: number) {
   if (!row || typeof row.slot !== 'string' || !/^[A-Z2-7]{16}$/.test(row.slot) || row.name !== '' && !label(row.name) || !path(row.path) || typeof row.active !== 'boolean' ||
       typeof row.online !== 'boolean' || (row.exit !== undefined && typeof row.exit !== 'boolean') ||
-      (!row.active && row.path !== 'unknown') || !date(row.handshake, at) || !date(row.lastSend, at)) return false
+      !validRelay(row.path, row.relayName) || (!row.active && row.path !== 'unknown') || !date(row.handshake, at) || !date(row.lastSend, at)) return false
   if (row.bytes !== undefined && (!v.measured || !numbers(row.bytes))) return false
   if (row.changes !== undefined && (!v.measured || !Array.isArray(row.changes) || row.changes.length > 3 ||
       !row.changes.every(e => e && typeof e.at === 'string' && date(e.at, at) && selectionKind(e)))) return false

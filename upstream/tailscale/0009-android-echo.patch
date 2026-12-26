@@ -1,0 +1,140 @@
+diff --git a/wgengine/userspace.go b/wgengine/userspace.go
+--- a/wgengine/userspace.go
++++ b/wgengine/userspace.go
+@@ -150,6 +150,7 @@
+ 	// echo responses. The map key is a random uint32 that is the little endian
+ 	// value of the ICMP identifier and sequence number concatenated.
+ 	icmpEchoResponseCallback map[uint32]func()
++	observerEcho             *observerResponse
+ 
+ 	// netlogger is the network flow logger handle constructed via
+ 	// [HookNewNetLogger], or nil if the feature/netlog package is not
+@@ -505,6 +506,9 @@
+ 		idSeq := p.EchoIDSeq()
+ 		e.mu.Lock()
+ 		defer e.mu.Unlock()
++		if e.observerEcho.accept(idSeq, p.Src.Addr(), p.Dst.Addr()) {
++			return true
++		}
+ 		cb := e.icmpEchoResponseCallback[idSeq]
+ 		if cb == nil {
+ 			// We didn't swallow it, so let it flow to the host.
+diff --git a/wgengine/observer_echo.go b/wgengine/observer_echo.go
+new file mode 100644
+--- /dev/null
++++ b/wgengine/observer_echo.go
+@@ -0,0 +1,87 @@
++// Copyright (c) Tailnet Observer contributors
++// SPDX-License-Identifier: MIT
++
++package wgengine
++
++import (
++	"context"
++	"errors"
++	"net/netip"
++	"time"
++
++	"tailscale.com/net/packet"
++	"tailscale.com/types/ipproto"
++)
++
++// One explicitly selected IPv4 peer. No caller-controlled packet data.
++// The callback on the data path performs only an address check and a
++// non-blocking handoff. It never waits for the observer.
++type observerResponse struct {
++	id       uint32
++	src, dst netip.Addr
++	reply    chan time.Time
++}
++
++func (p *observerResponse) accept(id uint32, src, dst netip.Addr) bool {
++	if p == nil || id != p.id || src != p.dst || dst != p.src {
++		return false
++	}
++	select {
++	case p.reply <- time.Now():
++	default:
++	}
++	return true
++}
++
++// ObserverICMPEcho returns timedOut only after the local tunnel accepted an
++// Echo and the dedicated timer expired. Cancellation and congestion are not
++// packet loss. The caller must also verify its identity and grant afterwards.
++func (e *userspaceEngine) ObserverICMPEcho(ctx context.Context, src, dst netip.Addr, stableID string) (rtt time.Duration, timedOut bool, err error) {
++	unavailable := errors.New("no verified echo path")
++	deadline, ok := ctx.Deadline()
++	if !ok || time.Until(deadline) < 2*time.Second || !dst.Is4() || !src.Is4() || stableID == "" || ctx.Err() != nil {
++		return 0, false, unavailable
++	}
++	peer, ok := e.peerForIP(dst)
++	if !ok || peer.IsSelf || !peer.Node.Valid() || string(peer.Node.StableID()) != stableID || peer.Node.Expired() {
++		return 0, false, unavailable
++	}
++	if mine, err := e.mySelfIPMatchingFamily(dst); err != nil || mine != src {
++		return 0, false, unavailable
++	}
++	id, payload := packet.ICMPEchoPayload(nil)
++	request := packet.Generate(packet.ICMP4Header{
++		IP4Header: packet.IP4Header{IPProto: ipproto.ICMPv4, Src: src, Dst: dst},
++		Type:      packet.ICMP4EchoRequest, Code: packet.ICMP4NoCode,
++	}, payload)
++	p := &observerResponse{id: id, src: src, dst: dst, reply: make(chan time.Time, 1)}
++	e.mu.Lock()
++	if e.observerEcho != nil || e.icmpEchoResponseCallback[id] != nil {
++		e.mu.Unlock()
++		return 0, false, unavailable
++	}
++	e.observerEcho = p
++	e.mu.Unlock()
++	defer func() {
++		e.mu.Lock()
++		e.observerEcho = nil
++		e.mu.Unlock()
++	}()
++	start := time.Now()
++	if ctx.Err() != nil || e.tundev.TryInjectOutbound(request) != nil {
++		return 0, false, unavailable
++	}
++	timer := time.NewTimer(1500 * time.Millisecond)
++	defer timer.Stop()
++	select {
++	case <-ctx.Done():
++		return 0, false, ctx.Err()
++	case <-timer.C:
++		if ctx.Err() != nil {
++			return 0, false, ctx.Err()
++		}
++		return 0, true, nil
++	case at := <-p.reply:
++		return at.Sub(start), false, nil
++	}
++}
+diff --git a/wgengine/observer_echo_test.go b/wgengine/observer_echo_test.go
+new file mode 100644
+--- /dev/null
++++ b/wgengine/observer_echo_test.go
+@@ -0,0 +1,22 @@
++// Copyright (c) Tailnet Observer contributors
++// SPDX-License-Identifier: MIT
++
++package wgengine
++
++import (
++	"net/netip"
++	"testing"
++	"time"
++)
++
++func TestObserverEchoTuple(t *testing.T) {
++	a := netip.MustParseAddr("100.64.0.1")
++	b := netip.MustParseAddr("100.64.0.2")
++	p := &observerResponse{7, a, b, make(chan time.Time, 1)}
++	if (*observerResponse)(nil).accept(7, b, a) || p.accept(7, a, b) || p.accept(8, b, a) || p.accept(7, b, b) {
++		t.Fatal("unexpected response")
++	}
++	if !p.accept(7, b, a) || !p.accept(7, b, a) || len(p.reply) != 1 {
++		t.Fatal("the response path must be bounded")
++	}
++}

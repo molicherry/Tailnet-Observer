@@ -14,14 +14,16 @@ import (
 // ActivityEvidence is an allowlist. Never serialize the original event
 // envelope, its attributes, session, sequence or counter generation.
 type ActivityEvidence struct {
-	At       time.Time          `json:"at"`
-	Target   string             `json:"target"`
-	Event    protocol.EventType `json:"event"`
-	Severity protocol.Severity  `json:"severity"`
-	Previous protocol.PathType  `json:"previous,omitempty"`
-	Current  protocol.PathType  `json:"current,omitempty"`
-	Method   string             `json:"method,omitempty"`
-	Outcome  string             `json:"outcome,omitempty"`
+	At            time.Time          `json:"at"`
+	Target        string             `json:"target"`
+	Event         protocol.EventType `json:"event"`
+	Severity      protocol.Severity  `json:"severity"`
+	Previous      protocol.PathType  `json:"previous,omitempty"`
+	Current       protocol.PathType  `json:"current,omitempty"`
+	PreviousRelay string             `json:"previous_relay,omitempty"`
+	CurrentRelay  string             `json:"current_relay,omitempty"`
+	Method        string             `json:"method,omitempty"`
+	Outcome       string             `json:"outcome,omitempty"`
 }
 
 type RecentActivity struct {
@@ -104,6 +106,7 @@ func (s *Store) ActivityForVisiblePeers(ctx context.Context, ns protocol.Namespa
 				return nil, ErrInvalid
 			}
 			row.Previous, row.Current = e.Path.Previous, e.Path.Current
+			row.PreviousRelay, row.CurrentRelay = e.Path.PreviousRelay, e.Path.CurrentRelay
 		}
 		result.Items = append(result.Items, row)
 	}

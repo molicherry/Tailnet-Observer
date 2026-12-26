@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"github.com/molicherry/Tailnet-Observer/internal/buildversion"
 )
 
 func TestLocalVersionsDoNotExportBuildDetails(t *testing.T) {
@@ -24,7 +26,7 @@ func TestLocalVersionsDoNotExportBuildDetails(t *testing.T) {
 		{strings.Repeat("private", 1024), "", "unknown"},
 	} {
 		got := localVersions(tc.raw)
-		if got.Desktop != "v0.0.0-dev" || got.Base != "1.106.6" || got.Kind != tc.kind || got.Core != tc.core {
+		if got.Desktop != buildversion.Current || got.Base != "1.106.6" || got.Kind != tc.kind || got.Core != tc.core {
 			t.Fatal("unexpected version classification")
 		}
 		data, err := json.Marshal(got)

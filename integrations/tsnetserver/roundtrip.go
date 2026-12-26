@@ -146,6 +146,7 @@ func readPinnedJSON(ctx context.Context, policy sdk.DialPolicyConfig, token, rou
 		return false
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set(protocol.RelaysHeader, "1")
 	if route == collectorRoute {
 		req.Header.Set("X-Observer-Host-Sources", "1")
 	}

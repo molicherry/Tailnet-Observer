@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/molicherry/Tailnet-Observer/internal/buildversion"
 	"github.com/molicherry/Tailnet-Observer/internal/ingest"
 	"github.com/molicherry/Tailnet-Observer/internal/storage"
 	"github.com/molicherry/Tailnet-Observer/pkg/protocol"
@@ -278,13 +279,17 @@ func submitSnapshot(w http.ResponseWriter, r *http.Request, db *storage.Store, l
 		http.Error(w, "slow down", http.StatusTooManyRequests)
 		return
 	}
+	var clientVersion string
+	if authorized == nil {
+		clientVersion = protocol.ReportedVersion(r.Header.Values(protocol.ClientVersionHeader))
+	}
 	var ack protocol.BatchAck
 	err = writer.commit(r.Context(), func() error {
 		var ingestErr error
 		if authorized != nil && !authorized() {
 			return storage.ErrCollectorDenied
 		}
-		ack, ingestErr = db.Ingest(r.Context(), b)
+		ack, ingestErr = db.IngestWithClientVersion(r.Context(), b, clientVersion)
 		return ingestErr
 	})
 	if err != nil {
@@ -294,6 +299,12 @@ func submitSnapshot(w http.ResponseWriter, r *http.Request, db *storage.Store, l
 	// A separate Web settings failure must not turn a durable ACK into
 	// a failed upload. Only the private listener supplies this callback.
 	if authorized == nil {
+		if clientVersion != "" && ack.QuarantinedCount == 0 {
+			w.Header().Set(protocol.ServerVersionHeader, buildversion.Current)
+			if ingest.FullCollector(writer.agent) {
+				w.Header().Set(protocol.RelaysHeader, "1")
+			}
+		}
 		writer.reports.record(writer.agent, len(data), time.Now().UTC())
 		ack.PassiveV1 = ingest.FullCollector(writer.agent) && ack.QuarantinedCount == 0
 	}

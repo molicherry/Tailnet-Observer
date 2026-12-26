@@ -135,6 +135,7 @@ type deviceLine struct {
 	id                     string // native selection across refresh, independent of duplicate labels
 	name, state, addresses string
 	activePath             protocol.PathType
+	relayName              string
 }
 
 // Join inside the current inspection, before the first native frame is
@@ -149,8 +150,13 @@ func directoryConnections(devices []deviceLine, links []observedLink, verified m
 	rows := slices.Clone(devices)
 	for i, row := range rows {
 		rows[i].activePath = ""
+		rows[i].relayName = ""
 		if i > 0 && (row.state == "在线" || row.state == "离线") {
 			rows[i].activePath = paths[row.id]
+			rowPath := rows[i].activePath
+			if p := verified[row.id]; p.Selected == rowPath && rowPath.ValidRelayName(p.RelayName) {
+				rows[i].relayName = p.RelayName
+			}
 		}
 	}
 	return rows

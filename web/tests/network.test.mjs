@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { expirations, filterNetwork, networkURL, projectNetwork, vertexRole } from '../src/network.ts'
+import { edgePath, expirations, filterNetwork, networkURL, projectNetwork, vertexRole } from '../src/network.ts'
+import { clientVersion, pathTitle } from '../src/model.ts'
 import { networkOverview } from '../src/networkOverview.ts'
 import { layout } from '../src/networkLayout.ts'
 
@@ -20,6 +21,32 @@ const data = { server_time: iso(0), sources: [
   { ...source('b', [link('a', 'derp')], 'full'), agent_id: 'fc-' + '1'.repeat(32), fresh_until: iso(10000) },
   { ...source('c', [link('phantom')]), registered: false, fresh_until: null },
 ] }
+test('observed relay belongs to a live Full direction, never another reporter or a stale sample', () => {
+  const sources = [source('a', [{ ...link('b','derp'), relay_name: 'lab/3a' }], 'full'),
+    source('b', [{ ...link('a','peer_relay'), relay_name:'test-hop' }], 'full'),
+    source('a', [{ ...link('b','derp'), relay_name:'unverified' }])]
+  const graph = projectNetwork({sources, server_time:iso(0)},now)
+  const ab = graph.edges.find(e => e.id === 'a/b'), ba = graph.edges.find(e => e.id === 'b/a')
+  assert.match(edgePath(ab), /lab\/3a/)
+  assert.doesNotMatch(edgePath(ab), /unverified|test-hop/)
+  assert.match(edgePath(ba), /test-hop/)
+  assert.doesNotMatch(edgePath(ba), /lab\/3a/)
+  const expired = projectNetwork({sources, server_time:iso(0)},now+20000)
+  for(const edge of expired.edges) {
+    assert.equal(edge.reports.some(r => r.relay_name),false)
+    assert.doesNotMatch(edgePath(edge), /lab|test-hop|unverified/)
+  }
+  assert.equal(pathTitle('derp', 'relay.invalid'), 'DERP · 中继名称未确认')
+  assert.equal(pathTitle('direct_ipv4', 'old'), '直连 IPv4')
+})
+test('the collector list reports the client from its own latest snapshot', () => {
+  const sample = {...data.sources[0], client_version:'v1.8.1-rc.2'}
+  assert.equal(clientVersion(sample, now), 'v1.8.1-rc.2')
+  assert.equal(clientVersion(sample, now+50000), 'v1.8.1-rc.2 · 上次上报')
+  assert.equal(clientVersion({...sample,sampled_at:null}, now), '等待首报')
+  assert.equal(clientVersion({...sample,client_version:'v1.2.3+user'}, now),'未上报')
+  assert.equal(clientVersion(data.sources[0], now),'未上报')
+})
 test('shared target and multiple reporters are different from a reverse observation', () => {
   const g = projectNetwork(data, now)
   assert.equal(g.fresh, 3)

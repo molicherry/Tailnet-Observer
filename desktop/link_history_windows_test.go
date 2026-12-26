@@ -29,6 +29,34 @@ func historySample(now time.Time, selected protocol.PathType, events ...full.Cha
 	return s
 }
 
+func TestHistoryUsesRelayAtObservationNotLatestName(t *testing.T) {
+	now := time.Date(2026, 1, 1, 0, 20, 0, 0, time.UTC)
+	const v4, derp, peer = protocol.PathTypeDirectIPv4, protocol.PathTypeDERP, protocol.PathTypePeerRelay
+	s := historySample(now, derp,
+		full.Change{Sequence: 1, At: now.Add(-20 * time.Second), Previous: derp, PreviousRelay: "lab/2a", Current: peer, CurrentRelay: "other-hop"},
+		full.Change{Sequence: 2, At: now.Add(-18 * time.Second), Previous: peer, PreviousRelay: "other-hop", Current: v4},
+		full.Change{Sequence: 3, At: now.Add(-10 * time.Second), Previous: v4, Current: derp})
+	sample := s.links.frame.Peers["internal-id"]
+	sample.RelayName = "lab/2b"
+	s.links.frame.Peers["internal-id"] = sample
+	v, _ := linkView(s, nil)
+	r := findRow(t, v, "camera")
+	if r.RelayName != "lab/2b" || len(r.Changes) != 3 || r.Changes[0].ToRelay != "" || r.Changes[2].FromRelay != "lab/2a" ||
+		r.Changes[2].ToRelay != "other-hop" || len(r.Timeline) != 1 || r.Timeline[0].Switches != 3 ||
+		!slices.Equal(r.Timeline[0].Relays, []string{"lab/2a", "other-hop", "", "", "lab/2b"}) {
+		t.Fatalf("relay evidence misattributed: %+v", r)
+	}
+	var m LinkMinute
+	m.add(string(v4), "invalid")
+	for _, n := range []string{"1a", "1b", "1c", "1d", "1e", "1f", "1g", "1h", "1i"} {
+		m.add(string(derp), n)
+	}
+	m.add("idle", "invalid")
+	if !m.Truncated || len(m.States) != 8 || !slices.Equal(m.Relays, []string{"1c", "1d", "1e", "1f", "1g", "1h", "1i", ""}) {
+		t.Fatal("relay labels drifted when trimming the minute")
+	}
+}
+
 func TestDirectSelectionRequiresEvidence(t *testing.T) {
 	now := time.Date(2026, 1, 1, 0, 20, 0, 0, time.UTC)
 	const v4, v6 = protocol.PathTypeDirectIPv4, protocol.PathTypeDirectIPv6

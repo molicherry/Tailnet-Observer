@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/molicherry/Tailnet-Observer/internal/buildversion"
 	"github.com/molicherry/Tailnet-Observer/internal/full"
 	"github.com/molicherry/Tailnet-Observer/internal/ingest"
 	"github.com/molicherry/Tailnet-Observer/internal/lite"
@@ -72,7 +73,9 @@ func streamWriter(ctx context.Context, root string, client *local.Client, c lite
 	} else {
 		fmt.Println("Lite started. Sampling at the private reporting interval (default 30s). Public HTTPS fallback requires separate private authorization.")
 	}
+	desktop := notify != nil && windowsFullBuild
 	if notify == nil {
+		fmt.Println("Observer client", buildversion.Current)
 		notify = func(message string) { fmt.Println(message) }
 	}
 	cfg := lite.ContinuousConfig{
@@ -84,6 +87,11 @@ func streamWriter(ctx context.Context, root string, client *local.Client, c lite
 			return collectBound(ctx, client, c, proofTailnet, match)
 		},
 		Notify: notify,
+	}
+	if desktop {
+		cfg.Acknowledged = func(v string) { notify("receipt/" + v) }
+	} else {
+		cfg.Acknowledged = consoleReceipt(root, ingest.FullCollector(c.AgentID), notify)
 	}
 	c.Token = ""
 	if target.peer != "" {

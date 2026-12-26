@@ -1,3 +1,5 @@
+import { observerVersion } from '../../../ui/observer.ts'
+
 export interface Report {
   at: string
   localName?: string
@@ -5,7 +7,7 @@ export interface Report {
   tray?: boolean
   controls?: Controls
   connections?: import('./links').Connections
-  monitor?: { state: string; registration: string; receipt?: string; samples?: import('./links').EchoSample[]; secondSamples?: import('./links').EchoSample[]; paired?: boolean; canPair?: boolean; action?: MonitorAction; revision?: string; configure?: boolean; compare?: boolean; retrying?: boolean; canProbe?: boolean; probing?: boolean; canPassive?: boolean; probeExcluded?: boolean; startup?: string }
+  monitor?: { state: string; registration: string; receipt?: string; serverVersion?: string; samples?: import('./links').EchoSample[]; secondSamples?: import('./links').EchoSample[]; paired?: boolean; canPair?: boolean; action?: MonitorAction; revision?: string; configure?: boolean; compare?: boolean; retrying?: boolean; canProbe?: boolean; probing?: boolean; canPassive?: boolean; probeExcluded?: boolean; startup?: string }
   platform: {
     windows_build: number
     native_arch: string
@@ -81,7 +83,7 @@ function versionSummary(data?: Report) {
   const unknown = { startup, desktop: '未知', core: '未知', upgrade: '未核验' }
   // This UI is bundled with one development kit. Do not accept a service
   // response as a claim that a release is signed, installed or up to date.
-  if (!s || v?.desktop !== 'v0.0.0-dev' || v.base !== '1.106.6') return unknown
+  if (!s || !v || (!observerVersion(v.desktop) && v.desktop !== 'v0.0.0-dev') || v.base !== '1.106.6') return unknown
   const result = { ...unknown, desktop: v.desktop }
   const number = typeof v.core === 'string' && /^1\.(?:0|[1-9][0-9]{0,2})\.(?:0|[1-9][0-9]{0,2})$/.test(v.core)
   const same = number && v.core === v.base
@@ -95,7 +97,7 @@ function versionSummary(data?: Report) {
   else if (managedLocation(s.location) && windowsTarget(data?.platform) === 'unsupported') result.upgrade = '不在支持范围'
   else if (managedLocation(s.location) && windowsTarget(data?.platform) && result.core !== '未知') {
     if (!same) result.upgrade = '核心版本不一致'
-    else if (v.kind === 'observer-dev') result.upgrade = '开发版不支持升级'
+    else if (v.kind === 'observer-dev') result.upgrade = v.desktop === 'v0.0.0-dev' ? '开发版不支持升级' : '使用完整安装包更新'
     else result.upgrade = '需核对构建来源'
   }
   return result
@@ -263,12 +265,17 @@ export function monitorView(data?: Report) {
     /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z$/.test(m.receipt) && Date.parse(m.receipt) <= Date.parse(data.at)
     ? new Date(m.receipt).toLocaleString('zh-CN', { hour12: false }) : ''
   const ready = approval && stopping && !detached && m.state !== 'paused' && controlView(data)?.revision === m.revision
+  const confirmed = ready && receipt && data.network.state === 'Running'
+  const serverVersion = confirmed ? observerVersion(m.serverVersion) : ''
+  const server = serverVersion
+    ? serverVersion + (Date.parse(data.at) - Date.parse(m.receipt!) > 90_000 || m.state !== 'running' ? ' · 上次回执' : '')
+    : confirmed ? '回执未提供' : '未确认'
   const startup = ((starting && m.registration === 'unknown' && m.state !== 'expired') || ready) &&
     data.network.state === 'Running' && controlView(data)?.revision === m.revision &&
     (m.startup === 'ask' || m.startup === 'on' || m.startup === 'off' || m.startup === 'checking' || m.startup === 'unavailable' ||
       (m.startup === 'setup' && starting && m.configure === true && m.state === 'stopped'))
     ? m.startup : undefined
-  return { status, info, registration, receipt, approved: ready && m.state === 'running', waiting: pending && !detached, action: m.action, revision: m.revision,
+  return { status, info, registration, receipt, server, approved: ready && m.state === 'running', waiting: pending && !detached, action: m.action, revision: m.revision,
     startup,
     probing: ready && m.probing === true,
     excluded: ready && m.probeExcluded === true && !m.probing,

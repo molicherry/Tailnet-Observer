@@ -274,7 +274,7 @@ function exportReport() {
     ...metrics.map((m, i) => m.name + '　' + (v.counts[i] ?? '未知')),
     ...(v.paths ? v.paths.map((count, i) => pathLabels[i] + '　' + count) : ['活跃链路　未核验']),
     '上报授权　' + (monitor.value?.registration ?? '未核验'),
-    ...(monitor.value ? ['本窗口采集　' + monitor.value.status, '最近批次回执　' + (monitor.value.receipt || '未确认')] : []),
+    ...(monitor.value ? ['本窗口采集　' + monitor.value.status, '最近批次回执　' + (monitor.value.receipt || '未确认'), '服务端版本　' + monitor.value.server] : []),
   ]
   const url = URL.createObjectURL(new Blob(['\uFEFF' + rows.join('\r\n')], { type: 'text/plain;charset=utf-8' }))
   const link = document.createElement('a')
@@ -289,7 +289,7 @@ function exportReport() {
   <aside id="sidebar" class="rail" :class="{ folded }">
     <div class="brand" title="Tailnet Observer · Windows Full">
       <img :src="observerLogo" width="38" height="38" alt="" />
-      <div>Tailnet <span>Observer</span><small>Windows Full</small></div>
+      <div>Tailnet <span>Observer</span><small :title="'桌面版本 · ' + view.desktop">Windows Full<template v-if="view.desktop !== '未知'"> · {{ view.desktop }}</template></small></div>
     </div>
     <nav aria-label="本机功能">
       <button v-for="item in pages" :key="item.key" :title="item.title" :aria-label="item.title"
@@ -484,6 +484,7 @@ function exportReport() {
         <div class="receipt-strip">
           <div><ShieldCheck/>上报授权 <strong>{{ monitor.registration }}</strong></div>
           <div><Clock3/>最近批次回执 <strong>{{ monitor.receipt || '未确认' }}</strong></div>
+          <div><Server/>服务端版本 <strong>{{ monitor.server }}</strong></div>
         </div>
         <p>{{ monitor.info }}</p>
         <div v-if="monitor.startup === 'on' || monitor.startup === 'off'" class="preference startup-setting">
@@ -612,6 +613,7 @@ function exportReport() {
             <div><dt>Windows 签名</dt><dd :class="{ positive: view.signed }">{{ view.signature }}</dd></div>
             <div><dt>监控上报授权</dt><dd><CircleHelp v-if="!monitor || monitor.registration === '未核验'"/>{{ monitor?.registration || '未核验' }}</dd></div>
             <div><dt>桌面版本</dt><dd>{{ view.desktop }}</dd></div>
+            <div><dt>服务端版本</dt><dd :title="monitor?.receipt ? '最近批次回执 · ' + monitor.receipt : undefined">{{ monitor?.server || '未确认' }}</dd></div>
             <div><dt>发行清单</dt><dd title="本页不对安装包进行验签"><FileCheck2/>本页未验签</dd></div>
             <div><dt>本机升级状态</dt><dd>{{ view.upgrade }}</dd></div>
           </dl>

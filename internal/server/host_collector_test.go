@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/molicherry/Tailnet-Observer/internal/buildversion"
 	"github.com/molicherry/Tailnet-Observer/internal/storage"
 	"github.com/molicherry/Tailnet-Observer/pkg/protocol"
 )
@@ -117,7 +118,7 @@ func TestHostDashboardPrivateGrant(t *testing.T) {
 			})
 			var roster CollectorRoster
 			if err := json.Unmarshal(read.Body.Bytes(), &roster); err != nil || len(roster.Sources) != map[bool]int{false: 1, true: 2}[support] ||
-				support && !roster.Sources[1].Local {
+				roster.ServerVersion != "" || support && (!roster.Sources[1].Local || roster.Sources[1].ClientVersion != "") {
 				t.Fatal("reader projection incompatibility")
 			}
 		}
@@ -130,6 +131,7 @@ func TestHostDashboardPrivateGrant(t *testing.T) {
 		resp := f.request(t, admin, webPrefix+"collectors/"+g.Agent+"/snapshot", nil, 200)
 		var view dashboardView
 		if err := json.Unmarshal(resp.Body.Bytes(), &view); err != nil || view.Collector == nil || view.Roster == nil || len(view.Roster.Sources) != 2 ||
+			view.Roster.ServerVersion != buildversion.Current || view.Roster.Sources[1].ClientVersion != buildversion.Current ||
 			!view.Roster.Sources[1].Local || view.Roster.Sources[1].SampleSeconds != 15 {
 			t.Fatalf("local roster missing: %v", err)
 		}

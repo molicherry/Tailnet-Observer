@@ -449,7 +449,10 @@ class Observer(Gtk.Application):
             self.tabs.show_all()
             return
         peers = data.get("Devices", [])
-        row(home, "本机 VPN", "登录与网络配置由本机的 Observer Full 核心处理。")
+        versions = "客户端 " + (data.get("ClientVersion") or "未知") + "   ·   服务端 " + (data.get("ServerVersion") or "未确认")
+        if data.get("ServerVersion") and data.get("ServerReceipt"):
+            versions += "   ·   回执 " + data["ServerReceipt"]
+        row(home, "本机 VPN", versions)
         actions = Gtk.Box(spacing=12)
         for title, cmd in self.commands():
             actions.pack_start(button(title, lambda t=title, c=cmd: self.request(t, c), cmd != "logout"), False, False, 0)
@@ -476,7 +479,8 @@ class Observer(Gtk.Application):
             status = PEER.get(d["State"], "未知") + (" · 当前出口" if d["Selected"] else "")
             sample = d.get("Passive") or {}
             metrics = passive_text(before.get(sample.get("Slot")), sample, elapsed)
-            hint = (ip or "地址未知") + ("\n" + metrics if metrics else "")
+            route = "   ·   " + d["Route"] if d.get("Route") else ""
+            hint = (ip or "地址未知") + route + ("\n" + metrics if metrics else "")
             row(devices, d["Name"] + " · " + status, hint, control)
         if not data.get("Prefs"):
             row(prefs, "读取网络设置", "此设备限制了普通用户读取偏好。只授权本次查询。", button("授权读取", lambda: self.request("查看网络设置", "read-settings")))
@@ -524,6 +528,7 @@ class Observer(Gtk.Application):
             else:
                 target = probe if probe not in ("unknown", "unresolved") else "未核实"
                 row(monitor, "回显目标 · " + target, "选择仅本次开机有效，实际发包以面板记录为准", button("关闭测量", self.probe_off))
+        self.monitor_status.set_text(COLLECTOR.get(data.get("Collector"), "未核实") + "\n" + versions)
         self.tabs.show_all()
 
     @staticmethod

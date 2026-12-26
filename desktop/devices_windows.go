@@ -75,15 +75,19 @@ func (d *deviceDirectory) filterRows(query string) []int {
 }
 
 func (v deviceLine) activityLabel() string {
+	hop := ""
+	if v.relayName != "" && v.activePath.ValidRelayName(v.relayName) {
+		hop = " · " + v.relayName
+	}
 	switch v.activePath {
 	case protocol.PathTypeDirectIPv4:
 		return "活跃 · IPv4 直连"
 	case protocol.PathTypeDirectIPv6:
 		return "活跃 · IPv6 直连"
 	case protocol.PathTypePeerRelay:
-		return "活跃 · 设备中继"
+		return "活跃 · 设备中继" + hop
 	case protocol.PathTypeDERP:
-		return "活跃 · DERP 中继"
+		return "活跃 · DERP 中继" + hop
 	case protocol.PathTypeUnknown:
 		return "活跃 · 路径未确认"
 	}
@@ -205,6 +209,13 @@ func (d *deviceDirectory) report(msg string) {
 		}
 		if idx >= 0 {
 			msg += "   ·   " + v.name
+			if v.activePath == protocol.PathTypeDERP || v.activePath == protocol.PathTypePeerRelay {
+				if v.relayName != "" {
+					msg += "   ·   中继 " + v.relayName
+				} else {
+					msg += "   ·   中继名称未确认"
+				}
+			}
 		}
 	}
 	setCaption(hwnd, devicesInfo, msg)
@@ -362,9 +373,15 @@ func (d *deviceDirectory) draw(v drawItem) bool {
 				tint = s.amber
 			}
 			area := bounds{badge.x - s.px(152), badge.y, badge.x - s.px(8), badge.b}
+			if line.relayName != "" {
+				area.x -= s.px(94)
+			}
 			if r.r-r.x < s.px(540) {
 				badge.y, badge.b = r.y+s.px(4), middle
 				area = bounds{r.r - s.px(134), middle, r.r - s.px(4), r.b - s.px(4)}
+				if line.relayName != "" {
+					area.x = max(r.x+s.px(124), area.x-s.px(94))
+				}
 			}
 			s.line(dc, area, s.small, tint, activity, true)
 			text.r = area.x - s.px(4)

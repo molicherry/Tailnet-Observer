@@ -27,7 +27,11 @@ const (
 	WindowsModSum        = "h1:08g+sbSF/Fp0Ax7W+vbaiuGBdoy9U8V+9v3ipvgUodU="
 	WindowsPreservePatch = "0004-windows-preserve-identity.patch"
 	WindowsRevisionPatch = "0005-windows-full-revision.patch"
+	AndroidPlatformPatch = "0008-android-platform.patch"
+	AndroidEchoPatch     = "0009-android-echo.patch"
+	AndroidInboxPatch    = "0010-android-private-inbox.patch"
 	QualityPatch         = "0006-passive-quality.patch"
+	RelayPatch           = "0007-observed-relays.patch"
 	ReceivePatch         = "wireguard-go/0001-passive-receive.patch"
 	TransportModule      = "github.com/tailscale/wireguard-go@v0.0.0-20261204003109-5d2f71d36889"
 	TransportSum         = "h1:+09PwX5hiw7SSqiZfQ186I4e/UGLeml0ocuyd1F84xQ="
@@ -38,7 +42,7 @@ func basePatches() []string {
 }
 
 func OfficialPatches() []string {
-	return append(basePatches(), QualityPatch, ReceivePatch)
+	return append(basePatches(), QualityPatch, RelayPatch, ReceivePatch)
 }
 
 func PatchPath(name string) string {
@@ -92,11 +96,19 @@ func WindowsPatches(preserve bool) []string {
 	if preserve {
 		patches = append(patches, WindowsPreservePatch)
 	}
-	return append(patches, WindowsRevisionPatch, QualityPatch, ReceivePatch)
+	return append(patches, WindowsRevisionPatch, QualityPatch, RelayPatch, ReceivePatch)
 }
 
 func PatchWindows(ctx context.Context, src string) error {
 	return patchOfficial(ctx, src, WindowsPatches(false), nil)
+}
+
+// Android has the same upstream revision as Windows, but never the Windows
+// service-state migration provider. Its VpnService owns the device handles.
+func PatchAndroid(ctx context.Context, src string) error {
+	return patchOfficial(ctx, src, append(WindowsPatches(false), AndroidPlatformPatch, AndroidEchoPatch, AndroidInboxPatch),
+		[]string{"tsnet/tsnet.go", "wgengine/userspace.go", "wgengine/observer_echo.go", "wgengine/observer_echo_test.go",
+			"feature/taildrop/ext.go", "feature/taildrop/fileops_fs.go"})
 }
 
 // PatchWindowsPreserve is intentionally outside the normal patch list.
@@ -135,6 +147,8 @@ func patchOfficial(ctx context.Context, src string, patches, extraFiles []string
 	}
 	var files bytes.Buffer
 	args := []string{"-l", "wgengine/magicsock/derp.go", "wgengine/magicsock/endpoint.go",
+		"wgengine/magicsock/relaymanager.go", "wgengine/magicsock/observer_relay.go", "wgengine/magicsock/observer_relay_test.go",
+		"derp/derphttp/derphttp_client.go", "derp/derphttp/observer_relay_test.go", "ipn/localapi/observer_relay.go", "ipn/localapi/observer_relay_test.go",
 		"wgengine/magicsock/observer_quality.go", "wgengine/magicsock/observer_quality_test.go",
 		"observer-wireguard/device/keypair.go", "observer-wireguard/device/receive.go", "observer-wireguard/device/observer_disabled.go",
 		"observer-wireguard/device/observer_window.go", "observer-wireguard/device/observer_window_test.go", "observer-wireguard/device/observer_channel_test.go",

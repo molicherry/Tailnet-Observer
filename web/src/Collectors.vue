@@ -2,7 +2,8 @@
 import { ui } from './locale'
 import { computed, ref } from 'vue'
 import { ArrowRight, Check, Clock3, Download, Laptop, Monitor, Plus, Radio, ShieldCheck, X } from '@lucide/vue'
-import { age, current, modeName, samplingPeriod, sourceState, timeText, type Source, type View } from './model'
+import { age, clientVersion, current, modeName, samplingPeriod, sourceState, timeText, type Source, type View } from './model'
+import { observerVersion } from '../../ui/observer'
 import { joinCommand } from './collectors'
 import type { Decision } from './api'
 
@@ -155,6 +156,7 @@ function minutes(iso: string) {
     <section class="panel source-list">
       <div class="panel-head">
         <h2>{{ ui('已授权 ·') }} {{ sources.length }}</h2>
+        <span class="caption server-version">{{ ui('服务端版本') }} <b>{{ observerVersion(roster?.server_version) || ui('未提供') }}</b></span>
         <span class="caption"><Radio/>{{ fresh }} {{ ui('个采集器有新鲜采样') }}</span>
       </div>
       <div v-for="s in sources" :key="s.agent_id" class="source-row">
@@ -166,6 +168,7 @@ function minutes(iso: string) {
             <span v-if="s.local" class="badge green">{{ ui('接收端本机采集') }}</span>
             <span v-if="s.agent_id === selected" class="current-source">{{ ui('当前视角') }}</span>
           </div>
+          <span class="client-version">{{ ui('客户端版本') }} <b>{{ clientVersion(s, view.now) }}</b></span>
           <span>{{ ui('节点 ID') }} <code>{{ s.node_id }}</code></span>
           <details>
             <summary>{{ ui('查看标识') }}</summary>

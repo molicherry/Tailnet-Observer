@@ -149,7 +149,7 @@ function locate(id: string) {
             {{ r.observed_at ? ui('路径观测') : ui('采样') }} {{ timeText(r.observed_at || r.source.sampled_at) }}
           </span>
           <span class="text-link">{{ ui('详情') }}<ChevronRight/></span>
-          <LinkMetrics v-if="r.quality" :data="r.quality"/>
+          <LinkMetrics v-if="r.quality" :data="r.quality" :current-path="r.fresh && r.activity === 'active' ? r.path : 'unknown'"/>
         </a>
       </div>
     </article>

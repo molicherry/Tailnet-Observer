@@ -2,8 +2,7 @@
 import { ui } from './locale'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { Focus, Minus, Plus } from '@lucide/vue'
-import { paths } from './model'
-import { vertexRole, type Edge, type Vertex } from './network'
+import { edgePath, vertexRole, type Edge, type Vertex } from './network'
 import { layout } from './networkLayout'
 import NodePopover from './NodePopover.vue'
 
@@ -59,7 +58,7 @@ function label(v: Vertex) {
   return v.duplicate ? name.slice(0, max - 7) + ' · ' + v.id.slice(-5) : name
 }
 function description(e: Edge) {
-  const kind = e.different ? ui('多来源路径不同') : e.active ? paths[e.path].label :
+  const kind = e.different ? ui('多来源路径不同') + ' · ' + edgePath(e) : e.active ? edgePath(e) :
     e.reports.some(r => r.activity === 'idle') ? ui('空闲') : ui('活动未知')
   return e.from.name + ' → ' + e.to.name + ' · ' + kind + ' · ' + e.reports.length + ui(' 份观测')
 }

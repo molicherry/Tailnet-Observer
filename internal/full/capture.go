@@ -30,6 +30,8 @@ type Frame struct {
 
 type DialCounts struct{ Total, Failed uint64 }
 type Change struct {
+	PreviousRelay     string `json:"previous_relay,omitempty"`
+	CurrentRelay      string `json:"current_relay,omitempty"`
 	Initial           bool
 	Peer              string
 	Sequence          uint64
@@ -63,7 +65,7 @@ func (f Frame) valid(self string, embedded bool) bool {
 		return false
 	}
 	for id, p := range f.Peers {
-		if id == self || !ingest.ValidID(id) || !ingest.ValidCounter(p) || p.Passive != nil {
+		if id == self || !ingest.ValidID(id) || !ingest.ValidCounter(p) || p.Passive != nil || embedded && p.RelayName != "" {
 			return false
 		}
 	}
@@ -75,6 +77,7 @@ func (f Frame) valid(self string, embedded bool) bool {
 	var prev uint64
 	for _, e := range f.Events {
 		if e.Sequence <= prev || e.Sequence > f.Cursor || e.At.IsZero() || e.AgeNS < 0 || (e.Initial && e.Previous != protocol.PathTypeUnknown) ||
+			!e.Previous.ValidRelayName(e.PreviousRelay) || !e.Current.ValidRelayName(e.CurrentRelay) || embedded && (e.PreviousRelay != "" || e.CurrentRelay != "") ||
 			f.Peers[e.Peer].Generation == 0 || !e.Previous.IsValid() || !e.Current.IsValid() ||
 			e.Previous == protocol.PathTypeMixed || e.Current == protocol.PathTypeMixed || e.Previous == e.Current {
 			return false
@@ -89,8 +92,10 @@ func (f Frame) valid(self string, embedded bool) bool {
 // from before the new authorization, session or target.
 type Cursor struct {
 	IncludePassive bool
+	IncludeRelays  bool
 	baseline       *passiveBaseline
 	source         string
+	platform       string
 	last, dropped  uint64
 }
 
@@ -109,6 +114,10 @@ func (c *Cursor) AttachAt(b *protocol.TelemetryBatch, f Frame, captured time.Tim
 		return ErrCore
 	}
 	n, d, k := &b.Node, b.Node.LatestDiagnostic, &b.IdempotencyKey
+	// Sharing a revision never means sharing a session or baseline.
+	if c.platform != "" && c.platform != n.OS {
+		return ErrCore
+	}
 	if ingest.FullCollector(k.AgentID) && !ingest.FullRevisionFor(n.OS, f.Revision) {
 		return ErrCore
 	}
@@ -129,6 +138,11 @@ func (c *Cursor) AttachAt(b *protocol.TelemetryBatch, f Frame, captured time.Tim
 		n.Underlay = &protocol.UnderlaySnapshot{SampledAt: d.CapturedAt, TotalDials: f.Dials.Total, FailedDials: f.Dials.Failed}
 	} else if n.OS == "windows" {
 		n.AgentVersion, n.Capabilities = ingest.WindowsFullVersion, ingest.FullCapabilities()
+	} else if n.OS == "android" {
+		n.AgentVersion, n.Capabilities = ingest.AndroidFullVersion, ingest.FullCapabilities()
+		if f.Revision == ingest.FullRevision {
+			n.AgentVersion = ingest.AndroidLegacyVersion
+		}
 	} else if n.OS == "linux" {
 		n.AgentVersion, n.Capabilities = ingest.FullVersion, ingest.FullCapabilities()
 	} else {
@@ -140,6 +154,9 @@ func (c *Cursor) AttachAt(b *protocol.TelemetryBatch, f Frame, captured time.Tim
 		p.PathType, p.Source, p.Confidence = protocol.PathTypeUnknown, protocol.SourceUnknown, protocol.ConfidenceUnknown
 		p.LastSeenAt, p.Observed = time.Time{}, false
 		if sample, ok := f.Peers[p.PeerNodeID]; ok && !p.Presence.KeyExpired {
+			if !c.IncludeRelays || p.Activity != protocol.ActivityActive {
+				sample.RelayName = ""
+			}
 			core.Peers[p.PeerNodeID] = sample
 			if p.Activity == protocol.ActivityActive && sample.Selected.IsCorePath() {
 				p.Observed, p.LastSeenAt, p.PathType = true, d.CapturedAt, sample.Selected
@@ -183,11 +200,15 @@ func (c *Cursor) AttachAt(b *protocol.TelemetryBatch, f Frame, captured time.Tim
 				k.Sequence++
 			}
 			kind, severity := protocol.SelectionChange(e.Previous, e.Current, e.Initial)
+			path := &protocol.PathTransition{Previous: e.Previous, Current: e.Current}
+			if c.IncludeRelays {
+				path.PreviousRelay, path.CurrentRelay = e.PreviousRelay, e.CurrentRelay
+			}
 			b.Events = append(b.Events, protocol.Event{
 				SchemaVersion: protocol.CurrentSchemaVersion, AgentID: k.AgentID, InstanceID: k.InstanceID, SessionID: k.SessionID,
 				TailnetID: n.Binding.TailnetID, SourceNodeID: f.Self, TargetNodeID: e.Peer, Sequence: k.Sequence,
 				ObservedAt: e.At.UTC(), MonotonicOffsetNS: offset, CounterSourceID: f.Source, Event: kind, Severity: severity,
-				Path: &protocol.PathTransition{Previous: e.Previous, Current: e.Current}, ReasonCode: "unknown",
+				Path: path, ReasonCode: "unknown",
 				Source: protocol.SourceObserved, Confidence: protocol.ConfidenceHigh,
 			})
 		}
@@ -200,6 +221,7 @@ func (c *Cursor) AttachAt(b *protocol.TelemetryBatch, f Frame, captured time.Tim
 		return ErrCore
 	}
 	c.baseline = next
+	c.platform = n.OS
 	c.source, c.last, c.dropped = f.Source, f.Cursor, f.Dropped
 	return nil
 }

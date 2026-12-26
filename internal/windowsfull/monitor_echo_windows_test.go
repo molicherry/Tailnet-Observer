@@ -10,6 +10,43 @@ import (
 	"github.com/molicherry/Tailnet-Observer/internal/ingest"
 )
 
+func TestMonitorReceiptNegotiationKeepsAllRequestsBound(t *testing.T) {
+	h := MonitorHello{'T', 'O', 'F', '1', 1}
+	for i, target := range []MonitorTarget{
+		{}, {IP: netip.MustParseAddr("100.64.0.1")}, {Focus: "test"}, {Focus: "test", EchoResults: true},
+		{Startup: MonitorStartup{Mode: StartupEnable, Account: [32]byte{1}, Grant: [32]byte{1}}},
+		{Focus: "first", SecondFocus: "second", EchoResults: true},
+	} {
+		old, err := MonitorRequest(h, target)
+		newer, vErr := VersionedMonitorRequest(h, target)
+		if err != nil || vErr != nil || newer[3] != byte('1'+i) || string(newer[:3]) != "TOV" || !bytes.Equal(old[3:], newer[3:]) {
+			t.Fatalf("unbound request %d", i)
+		}
+		for _, frame := range [][]byte{old, newer} {
+			for n := range frame {
+				if _, _, versions, err := ReadMonitorSession(bytes.NewReader(frame[:n])); err == nil || versions {
+					t.Fatal("accepted a truncated monitor request")
+				}
+			}
+			got, dst, versions, err := ReadMonitorSession(bytes.NewReader(frame))
+			if err != nil || got != h || dst != target || versions != (frame[2] == 'V') {
+				t.Fatalf("wrong session for %d", i)
+			}
+		}
+	}
+	if !bytes.Equal(ReceiptFrame(""), []byte{MonitorAcknowledged}) || !bytes.Equal(ReceiptFrame("host.invalid"), []byte{MonitorUnavailable}) {
+		t.Fatal("legacy or invalid version misclassified")
+	}
+	frame := [ReceiptSize]byte(ReceiptFrame("v2.1.3-beta.6"))
+	if version, ok := ReceiptVersion(frame); !ok || version != "v2.1.3-beta.6" {
+		t.Fatal("receipt frame did not round trip")
+	}
+	frame[ReceiptSize-1] = 1
+	if _, ok := ReceiptVersion(frame); ok {
+		t.Fatal("accepted non-zero padding")
+	}
+}
+
 func TestMonitorEchoRequiresNegotiatedFocus(t *testing.T) {
 	h := MonitorHello{'T', 'O', 'F', '1', 1}
 	for _, bad := range []MonitorTarget{

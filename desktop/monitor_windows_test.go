@@ -16,6 +16,33 @@ import (
 	"tailscale.com/ipn"
 )
 
+func TestReceiverVersionRequiresCompleteLiveReceipt(t *testing.T) {
+	c := &monitorChild{}
+	m := &desktopMonitor{child: c, status: MonitorView{State: "starting", Registration: "unknown"}}
+	if m.event(c, windowsfull.MonitorReceipt) || !m.event(c, windowsfull.MonitorApproved) {
+		t.Fatal("accepted a version before approval")
+	}
+	for i, b := range windowsfull.ReceiptFrame("24e") {
+		if !m.event(c, b) || i < windowsfull.ReceiptSize-1 && (m.status.ServerVersion != "" || m.status.Receipt != nil) {
+			t.Fatal("partial frame was treated as a complete receipt")
+		}
+	}
+	if m.status.ServerVersion != "24e" || m.status.Receipt == nil || m.event(&monitorChild{}, windowsfull.MonitorAcknowledged) {
+		t.Fatal("version was not bound to current child")
+	}
+	if !m.event(c, windowsfull.MonitorAcknowledged) || m.status.ServerVersion != "" {
+		t.Fatal("did not clear a version after an unversioned ACK")
+	}
+	for _, b := range windowsfull.ReceiptFrame("24f") {
+		if !m.event(c, b) {
+			t.Fatal("new version rejected")
+		}
+	}
+	if m.status.ServerVersion != "24f" || !m.event(c, windowsfull.MonitorDenied) || m.status.ServerVersion != "" || m.event(c, windowsfull.MonitorReceipt) {
+		t.Fatal("denied session retained a version")
+	}
+}
+
 func TestExcludedPeerKeepsApprovedWriter(t *testing.T) {
 	c := &monitorChild{probing: true}
 	m := &desktopMonitor{child: c, status: MonitorView{State: "starting", Registration: "unknown"}}

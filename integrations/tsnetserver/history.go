@@ -95,8 +95,32 @@ func historyFor(ctx context.Context, policy sdk.DialPolicyConfig, c liteCredenti
 		if err == nil && t.Passive != nil {
 			err = printPassive(os.Stdout, t.Passive)
 		}
+		if err == nil {
+			err = printRelayChanges(os.Stdout, t.Events)
+		}
 	}
 	return err
+}
+
+// Only individual validated selections identify a relay. Path counters
+// cover the whole interval and must not inherit a specific server name.
+func printRelayChanges(w io.Writer, events []history.CoreChange) error {
+	label := func(path protocol.PathType, relay string) string {
+		if relay == "" {
+			return string(path)
+		}
+		return string(path) + " via " + relay
+	}
+	for _, event := range events {
+		if event.PreviousRelay == "" && event.CurrentRelay == "" {
+			continue
+		}
+		if _, err := fmt.Fprintf(w, "%s  %s -> %s\n", event.At.UTC().Format(time.RFC3339),
+			label(event.Previous, event.PreviousRelay), label(event.Current, event.CurrentRelay)); err != nil {
+			return fmt.Errorf("print relay selection: %w", err)
+		}
+	}
+	return nil
 }
 
 func printPassive(w io.Writer, p *history.PassiveStats) error {
@@ -165,6 +189,9 @@ func validTraffic(r server.LinkHistory, full bool) bool {
 		}
 	}
 	for _, e := range t.Events {
+		if !e.Previous.ValidRelayName(e.PreviousRelay) || !e.Current.ValidRelayName(e.CurrentRelay) {
+			return false
+		}
 		kind, _ := protocol.SelectionChange(e.Previous, e.Current, e.Event == protocol.EventPathSelected)
 		if !e.Previous.IsValid() || !e.Current.IsValid() || e.Previous == e.Current || e.Previous == protocol.PathTypeMixed || e.Current == protocol.PathTypeMixed ||
 			e.At.Before(r.Start) || e.At.After(r.End) || e.Event != kind {

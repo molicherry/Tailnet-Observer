@@ -115,6 +115,14 @@ test('monitor starts only on managed service, stops independently, and stays hon
   const start = { state: 'stopped', registration: 'unknown', action: 'monitor-start', revision }
   const receipt = '2026-12-01T00:00:00Z'
   const active = { state: 'running', registration: 'approved', action: 'monitor-stop', revision, receipt }
+  const receiptVersion = (v, changes = {}) => monitorView({ ...verified, monitor: { ...active, serverVersion: v, ...changes } }).server
+  assert.equal(receiptVersion('24e'), '24e · 上次回执')
+  assert.equal(receiptVersion('24e', { receipt:verified.at }), '24e')
+  assert.equal(receiptVersion('24e', { receipt:undefined }), '未确认')
+  assert.equal(receiptVersion('24e', { registration:'rejected' }), '未确认')
+  assert.equal(receiptVersion('24e', { receipt:verified.at, state:'paused' }), '未确认')
+  assert.equal(receiptVersion('24e', { receipt:'2026-12-03T00:00:00Z' }), '未确认')
+  assert.equal(receiptVersion('v1.8.0+lab'), '回执未提供')
   assert.equal(monitorView({ ...verified, monitor: start }).label, '启动采集')
   assert.equal(monitorView({ ...sample, monitor: start }), undefined)
   assert.equal(monitorView({ ...verified, monitor: { ...start, revision: 'other' } }), undefined)

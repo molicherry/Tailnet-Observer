@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/molicherry/Tailnet-Observer/internal/buildversion"
 	"github.com/molicherry/Tailnet-Observer/internal/diagnostics"
 	"github.com/molicherry/Tailnet-Observer/internal/full"
 	"github.com/molicherry/Tailnet-Observer/internal/ingest"
@@ -83,7 +84,7 @@ func TestFullPrivateEndToEnd(t *testing.T) {
 			f.request(t, b, approvePath, decision, 204)
 			f.request(t, b, registerPath, mustJSON(t, reg), 204, writer)
 			f.request(t, b, rosterPath, nil, 401, writer)
-			cursor := full.Cursor{IncludePassive: true}
+			cursor := full.Cursor{IncludePassive: true, IncludeRelays: true}
 			makeBatch := func(i int, seq uint64, frame full.Frame) protocol.TelemetryBatch {
 				t.Helper()
 				_, bat := collectorSample(ns, agent, "100.64.0.5", "peer", protocol.PathTypeDirectIPv4, at.Add(time.Duration(i)*30*time.Second))
@@ -111,8 +112,13 @@ func TestFullPrivateEndToEnd(t *testing.T) {
 				{Peer: "peer", Sequence: 1, At: at.Add(24 * time.Second), AgeNS: int64(6 * time.Second), Previous: protocol.PathTypeDirectIPv4, Current: protocol.PathTypePeerRelay},
 				{Peer: "peer", Sequence: 2, At: at.Add(25 * time.Second), AgeNS: int64(5 * time.Second), Previous: protocol.PathTypePeerRelay, Current: protocol.PathTypeDERP},
 			}
+			frame.Events[0].CurrentRelay = "test-hop"
+			frame.Events[1].PreviousRelay, frame.Events[1].CurrentRelay = "test-hop", "lab/2a"
 			middle := makeBatch(1, 2, frame)
 			frame = testCoreFrame(protocol.PathTypeDERP, 3)
+			peer := frame.Peers["peer"]
+			peer.RelayName = "lab/2b"
+			frame.Peers["peer"] = peer
 			frame.Cursor = 2
 			last := makeBatch(2, 4, frame)
 			if middle.IdempotencyKey.Sequence != 3 || len(middle.Events) != 2 {
@@ -131,7 +137,18 @@ func TestFullPrivateEndToEnd(t *testing.T) {
 			}
 			push := func(bat protocol.TelemetryBatch, want int) protocol.BatchAck {
 				t.Helper()
-				w := f.request(t, b, ingestPath, mustJSON(t, bat), want, writer)
+				w := f.request(t, b, ingestPath, mustJSON(t, bat), want, func(r *http.Request) {
+					writer(r)
+					version := "24d"
+					if bat.IdempotencyKey.Sequence == 4 {
+						version = "24e"
+					}
+					r.Header.Set(protocol.ClientVersionHeader, version)
+				})
+				version, relays := w.Header().Get(protocol.ServerVersionHeader), w.Header().Get(protocol.RelaysHeader)
+				if want == 200 && (version != buildversion.Current || relays != "1") || want != 200 && (version != "" || relays != "") {
+					t.Fatal("private version and relay capability must be bound to a successful receipt")
+				}
 				var ack protocol.BatchAck
 				if want == 200 && json.Unmarshal(w.Body.Bytes(), &ack) != nil {
 					t.Fatal("malformed ack")
@@ -176,6 +193,19 @@ func TestFullPrivateEndToEnd(t *testing.T) {
 				t.Fatalf("late batch or uint64 precision: %+v", h.Traffic)
 			}
 			raw := f.request(t, b, rosterPath+"/"+agent+"/links/peer/history", nil, 200, reader)
+			if h.Traffic.Events[0].CurrentRelay != "test-hop" || h.Traffic.Events[1].PreviousRelay != "test-hop" ||
+				h.Traffic.Events[1].CurrentRelay != "lab/2a" || strings.Contains(raw.Body.String(), "lab/") || strings.Contains(raw.Body.String(), "test-hop") {
+				t.Fatal("historical relay names were lost, relabelled or exposed to a legacy reader")
+			}
+			for _, read := range []struct{ route, name string }{{"/links/peer/history", "lab/2a"}, {"/links", "lab/2b"}} {
+				modern := f.request(t, b, rosterPath+"/"+agent+read.route, nil, 200, func(r *http.Request) {
+					reader(r)
+					r.Header.Set(protocol.RelaysHeader, "1")
+				})
+				if !strings.Contains(modern.Body.String(), read.name) || strings.Contains(modern.Body.String(), "_version") {
+					t.Error("private reader did not receive the scoped relay projection", read.route)
+				}
+			}
 			if strings.Contains(raw.Body.String(), "rtt_us") || strings.Contains(raw.Body.String(), "since_ns") {
 				t.Fatal("raw passive samples escaped the aggregated history")
 			}
@@ -209,6 +239,17 @@ func TestFullPrivateEndToEnd(t *testing.T) {
 				len(v.Roster.Sources) != 3 || v.Collector == nil || v.Collector.Mode != protocol.AgentModeFull || len(v.Links) != 2 ||
 				!v.Collector.SampledAt.Equal(last.SentAt) || !v.Links[1].Core || v.Links[1].Path != protocol.PathTypeDERP {
 				t.Fatal("Full projection lost current state or exposed core information")
+			}
+			if v.Roster.ServerVersion != buildversion.Current || v.Links[1].RelayName != "lab/2b" ||
+				!strings.Contains(f.request(t, b, webPrefix+"topology", nil, 200).Body.String(), "lab/2b") {
+				t.Fatal("current projection lost the server version or latest selected DERP")
+			}
+			versions := make(map[string]string)
+			for _, source := range v.Roster.Sources {
+				versions[source.AgentID] = source.ClientVersion
+			}
+			if versions[agent] != "24e" || versions[other] != "" {
+				t.Fatal("late, duplicate or unversioned sample overwrote another collector's version")
 			}
 			s := v.Links[1].Selection
 			if s == nil || s.Preferred != agent || !s.Comparable || s.Outcome != protocol.ArbitrationConflict || len(s.Observations) != 2 {

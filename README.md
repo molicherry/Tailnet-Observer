@@ -36,6 +36,7 @@ Which devices are talking to each other? Did a direct connection switch to DERP?
 | Use the Linux machine’s own VPN | [Native installation](docs/SYSTEMD.md) · reuses a running client or prepares Full on a clean x86_64 systemd host |
 | Give the receiver a separate device identity | [Standalone Server](deploy/docker/README.en.md#standalone-server) · userspace networking, no TUN device required |
 | Add a Windows or Linux device | [Collector setup](docs/PRIVATE-RUNTIME.md#多采集器接入) · approve each new writer in the dashboard |
+| Try the standalone Android app | [Android Full preview](docs/ANDROID-FULL.md) · ARM64, Android 8 or later. The APK includes the same Tailscale 1.106.6 core revision as Windows Full. VPN consent and sign-in are separate steps. |
 | Update Windows Full | [In-place upgrade guide](deploy/full/WINDOWS-MIGRATION.md#已确认的-full-更新) · the signed installer recognizes supported clean installs and migrated devices, with a 15-minute rollback window for core updates |
 | Move existing collectors to another receiver | [Switch and roll back](docs/SERVER-MODES.md) · keep each destination’s credentials, queue and history separate |
 
@@ -70,7 +71,8 @@ The dashboard is embedded in Server. The default listener uses HTTP on TCP `8080
 | --- | --- | --- |
 | [Lite](docs/PRIVATE-RUNTIME.md) | Keep an existing Windows or Linux Tailscale installation | Read-only snapshots of visible peers and selected paths. No per-path traffic counters |
 | [Full](deploy/full/README.md) | [Windows Desktop](desktop/README.md) or an enhanced Linux VPN core | Path changes, per-peer byte and packet counters, optional measurements |
-| [Embedded](docs/PHASE3B-EMBEDDED.md) | Supported Mihomo or FlClash builds | Observations and bounded probes from the configured Tailscale outbound |
+| [Android Full](docs/ANDROID-FULL.md) | Standalone Android developer preview | Local device paths, traffic and quality, optional private reporting and ICMP checks. [Android 10 field tests](test/android/FULL-24F.md) cover a temporary network session and two-way Taildrop transfers. |
+| [Embedded](docs/PHASE3B-EMBEDDED.md) | Existing Mihomo integration. FlClash work is paused | Observations and bounded probes from the configured Tailscale outbound |
 
 Each collector sees only the peers available to it. Two observers can describe the same connection. Their byte counts are kept separate to avoid double counting.
 

@@ -48,6 +48,9 @@
 .source-identity details span { display: block; margin-top: 4px }
 .source-identity code { color: #485c65; margin-left: 4px }
 .source-identity .badge { padding: 2px 6px }
+.source-list .panel-head { flex-wrap: wrap; gap: 8px 14px }
+.source-list .server-version { margin-right: auto }
+.source-list .server-version b, .source-identity .client-version b { color: var(--ink); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; font-weight: 580 }
 .source-identity .current-source { color: var(--green); font-weight: 550 }
 .request-row .request-time, .source-last .late { color: #90511d }
 .source-actions { justify-content: flex-end; gap: 16px }

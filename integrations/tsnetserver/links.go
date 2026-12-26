@@ -107,6 +107,9 @@ func formatLinks(v server.CurrentLinks, ns protocol.NamespaceBinding, list bool)
 		}
 		if list {
 			fmt.Fprintf(&details, "%s -> %s  %s  %s  %s", names[v.Source], names[l.Target], label, l.Activity, l.Path)
+			if l.RelayName != "" {
+				fmt.Fprintf(&details, "  via %s", l.RelayName)
+			}
 			if l.ObservedAt != nil {
 				fmt.Fprintf(&details, "  %s", l.ObservedAt.UTC().Format(time.RFC3339))
 			}
@@ -141,6 +144,9 @@ func validPurpose(ns protocol.NamespaceBinding, peer, purpose string) bool {
 }
 
 func validSelection(l server.DirectedLink, now time.Time, until *time.Time) bool {
+	if !l.Path.ValidRelayName(l.RelayName) || l.RelayName != "" && !l.Core {
+		return false
+	}
 	fresh := until != nil && now.Before(*until)
 	if !fresh && l.Activity != protocol.ActivityUnknown {
 		return false

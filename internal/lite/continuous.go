@@ -18,6 +18,13 @@ import (
 
 const sampleInterval = 30 * time.Second
 
+// Hosts that distinguish a stopped writer from a temporary outage opt in to
+// these fixed errors. Never pass the transport error or response to the UI.
+var (
+	ErrAuthorizationRejected = errors.New("collector authorization rejected")
+	ErrDeliveryRejected      = errors.New("collector delivery rejected")
+)
+
 // ContinuousConfig is immutable for one run. The host verifies the installed
 // node in Collect, owns the queue directory and supplies a private dialer.
 // Notify receives fixed, non-sensitive status strings on the sampling loop.
@@ -38,6 +45,12 @@ type ContinuousConfig struct {
 	MatchCore bool
 	ReadCore  func(context.Context) (full.Frame, error)
 	Notify    func(string)
+	// Acknowledged replaces the generic success notification. The version
+	// is empty unless a current private sample received a valid version.
+	Acknowledged func(serverVersion string)
+	// StopOnRejection ends sampling and diagnostics on a terminal rejection.
+	// The default keeps the local queue running with delivery paused.
+	StopOnRejection bool
 }
 
 func (cfg *ContinuousConfig) valid() bool {
@@ -92,8 +105,10 @@ func (s *sampler) liveSample(batch string, at time.Time, interval time.Duration)
 
 func (s *sampler) liveReceipt(batch string, at time.Time, interval time.Duration, d deliveryResult) deliveryResult {
 	if !s.liveSample(batch, at, interval) {
+		d.serverVersion = ""
 		d.private = false
 		d.passiveV1 = false
+		d.relaysV1 = false
 		d.reportSeconds = 0
 	}
 	return d
@@ -134,7 +149,7 @@ func (s *sampler) capture(ctx context.Context, q *outbox, cfg *ContinuousConfig)
 	var frame full.Frame
 	if valid && cfg.ReadCore != nil {
 		frame, err = cfg.ReadCore(attempt)
-		valid = err == nil && attempt.Err() == nil && (node.OS == "linux" || node.OS == "windows" && ingest.FullCollector(q.agent) || ingest.EmbeddedCollector(q.agent)) &&
+		valid = err == nil && attempt.Err() == nil && (node.OS == "linux" || ingest.FullCollector(q.agent) && ingest.FullRevisionFor(node.OS, frame.Revision) || ingest.EmbeddedCollector(q.agent)) &&
 			frame.ValidFor(q.ns.LocalNodeID, q.agent) && frame.Source == before.Source && frame.Revision == before.Revision &&
 			frame.Cursor >= before.Cursor && frame.Dropped >= before.Dropped
 	}
@@ -338,6 +353,7 @@ func scheduled(parent context.Context, cfg ContinuousConfig, ticks <-chan time.T
 			delivery = s.liveReceipt(pendingBatch, time.Now(), interval, delivery)
 			if delivery.private && delivery.err == nil {
 				s.core.IncludePassive = delivery.passiveV1
+				s.core.IncludeRelays = delivery.relaysV1
 			}
 			if s.probes != nil {
 				s.probes.delivered(delivery)
@@ -358,11 +374,22 @@ func scheduled(parent context.Context, cfg ContinuousConfig, ticks <-chan time.T
 					reset(next)
 				}
 				failures = 0
-				cfg.Notify("Lite snapshot acknowledged")
+				if cfg.Acknowledged != nil {
+					cfg.Acknowledged(delivery.serverVersion)
+				} else {
+					cfg.Notify("Lite snapshot acknowledged")
+				}
 			} else {
 				var message string
 				delay, message = retryDelay(delivery.err, failures)
 				failures++
+				if delay == 0 && cfg.StopOnRejection {
+					var u *sdk.UploadError
+					if errors.As(delivery.err, &u) && u.Kind == sdk.FailureAuthRejected {
+						return ErrAuthorizationRejected
+					}
+					return ErrDeliveryRejected
+				}
 				cfg.Notify(message)
 				if delay == 0 {
 					paused = true

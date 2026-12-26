@@ -73,8 +73,14 @@ tailnet-observer login
 `autostart/tailnet-observer-tray.desktop`。关闭时仅移除内容未改变的该启动项，同名文件、链接或权限异常时保留现场。
 没有 GTK 的服务器无需安装图形依赖，直接使用以下本地接口。
 
+按 [ADR-0080](../../docs/adr/0080-observer-versions.md) 与 [ADR-0081](../../docs/adr/0081-observed-relays.md)，
+连接和监控页可核对本机 Observer 版本及服务端回执。配套的 `observer-agent-full.service` 使用 `NotifyAccess=main`。
+升级时须同步安装套件和系统中的单元文件，并在重载 systemd 后重启采集器。仅在当前服务的主进程有最近 90 秒的有效回执时显示接收端版本。
+普通用户在「设备」和 `devices` 可查看当前路径。已确认的 DERP 显示节点短名，有区域代码时一并显示。已核实的设备中继显示设备短名。缺失时不采用首选区域。
+
 | 操作 | 命令 |
 |---|---|
+| 仅查询本机客户端版本 | `tailnet-observer --version` |
 | 查询当前状态与在线、离线、过期设备 | `tailnet-observer status`、`tailnet-observer devices` |
 | 登录、退出账号、连接、断开 | `tailnet-observer login`、`logout`、`connect`、`disconnect`，后三项也要加相同程序名 |
 | 网络选项 | `tailnet-observer dns on`，同样支持 `routes`、`shields`、`exit-lan`、`advertise-exit` 和 `off` |

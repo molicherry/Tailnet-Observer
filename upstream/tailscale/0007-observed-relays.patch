@@ -1,0 +1,931 @@
+diff --git a/derp/derphttp/derphttp_client.go b/derp/derphttp/derphttp_client.go
+index 2a6ed23..4b8e92c 100644
+--- a/derp/derphttp/derphttp_client.go
++++ b/derp/derphttp/derphttp_client.go
+@@ -26,6 +26,7 @@
+ 	"runtime"
+ 	"strings"
+ 	"sync"
++	"sync/atomic"
+ 	"time"
+ 
+ 	"go4.org/mem"
+@@ -92,20 +93,21 @@ type Client struct {
+ 	// Client.conn holds mu.
+ 	addrFamSelAtomic syncs.AtomicValue[AddressFamilySelector]
+ 
+-	mu           sync.Mutex
+-	atomicState  syncs.AtomicValue[ConnectedState] // hold mu to write
+-	started      bool                              // true upon first connect, never transitions to false
+-	preferred    bool
+-	canAckPings  bool
+-	closed       bool
+-	netConn      io.Closer
+-	client       *derp.Client
+-	connGen      int // incremented once per new connection; valid values are >0
+-	serverPubKey key.NodePublic
+-	tlsState     *tls.ConnectionState
+-	pingOut      map[derp.PingMessage]chan<- bool // chan to send to on pong
+-	clock        tstime.Clock
+-	websocket    bool // whether to use HookUpgradeWebsocket, as it worked last time
++	mu             sync.Mutex
++	atomicState    syncs.AtomicValue[ConnectedState] // hold mu to write
++	observerServer atomic.Pointer[ObserverServer]
++	started        bool // true upon first connect, never transitions to false
++	preferred      bool
++	canAckPings    bool
++	closed         bool
++	netConn        io.Closer
++	client         *derp.Client
++	connGen        int // incremented once per new connection; valid values are >0
++	serverPubKey   key.NodePublic
++	tlsState       *tls.ConnectionState
++	pingOut        map[derp.PingMessage]chan<- bool // chan to send to on pong
++	clock          tstime.Clock
++	websocket      bool // whether to use HookUpgradeWebsocket, as it worked last time
+ }
+ 
+ // ConnectedState describes the state of a derphttp Client.
+@@ -489,6 +491,9 @@ func (c *Client) connectLocked(ctx context.Context, caller string, upgradeWebsoc
+ 		c.client = derpClient
+ 		c.netConn = conn
+ 		c.connGen++
++		if c.url == nil {
++			c.observerConnected(reg, reg.Nodes[0])
++		}
+ 		return c.client, c.connGen, nil
+ 	case c.url != nil:
+ 		c.logf("%s: connecting to %v", caller, c.url)
+@@ -659,6 +664,7 @@ func (c *Client) connectLocked(ctx context.Context, caller string, upgradeWebsoc
+ 	c.netConn = tcpConn
+ 	c.tlsState = tlsState
+ 	c.connGen++
++	c.observerConnected(reg, node)
+ 
+ 	localAddr, _ := c.client.LocalAddr()
+ 	c.atomicState.Store(ConnectedState{
+@@ -1006,14 +1012,51 @@ func (c *Client) dialNodeUsingProxy(ctx context.Context, n *tailcfg.DERPNode, pr
+ }
+ 
+ func (c *Client) Send(dstKey key.NodePublic, b []byte) error {
+-	client, _, err := c.connect(c.newContext(), "derphttp.Client.Send")
++	_, err := c.SendObserved(dstKey, b)
++	return err
++}
++
++// ObserverServer identifies a specific established connection. Never retain
++// a Client, DERP map, address, or hostname in the per-endpoint observation.
++type ObserverServer struct {
++	Name, Region string
++	generation   int
++	closed       atomic.Bool
++}
++
++func (s *ObserverServer) Live() bool { return s != nil && !s.closed.Load() }
++
++func (c *Client) observerDisconnected() {
++	if old := c.observerServer.Swap(nil); old != nil {
++		old.closed.Store(true)
++	}
++}
++
++// Called under c.mu, only after installing the authenticated client.
++func (c *Client) observerConnected(reg *tailcfg.DERPRegion, node *tailcfg.DERPNode) {
++	c.observerDisconnected()
++	if reg != nil && node != nil && len(node.Name) > 0 && len(node.Name) <= 63 {
++		s := &ObserverServer{Name: node.Name, generation: c.connGen}
++		if len(reg.RegionCode) <= 16 {
++			s.Region = reg.RegionCode
++		}
++		c.observerServer.Store(s)
++	}
++}
++
++// SendObserved preserves Send's return semantics. A name is evidence only
++// when the write succeeded on this very connection, not a replacement.
++func (c *Client) SendObserved(dstKey key.NodePublic, b []byte) (*ObserverServer, error) {
++	client, generation, err := c.connect(c.newContext(), "derphttp.Client.Send")
+ 	if err != nil {
+-		return err
++		return nil, err
+ 	}
+-	if err := client.Send(dstKey, b); err != nil {
++	if writeErr := client.Send(dstKey, b); writeErr != nil {
+ 		c.closeForReconnect(client)
++	} else if s := c.observerServer.Load(); s.Live() && s.generation == generation {
++		return s, err
+ 	}
+-	return err
++	return nil, err
+ }
+ 
+ func (c *Client) registerPing(m derp.PingMessage, ch chan<- bool) {
+@@ -1234,6 +1277,7 @@ func (c *Client) Close() error {
+ 		return ErrClientClosed
+ 	}
+ 	c.closed = true
++	c.observerDisconnected()
+ 	if c.netConn != nil {
+ 		c.netConn.Close()
+ 	}
+@@ -1262,6 +1306,7 @@ func (c *Client) closeForReconnect(brokenClient *derp.Client) {
+ 		c.netConn = nil
+ 	}
+ 	c.client = nil
++	c.observerDisconnected()
+ }
+ 
+ var ErrClientClosed = errors.New("derphttp.Client closed")
+diff --git a/derp/derphttp/observer_relay_test.go b/derp/derphttp/observer_relay_test.go
+new file mode 100644
+index 0000000..5f8c4f3
+--- /dev/null
++++ b/derp/derphttp/observer_relay_test.go
+@@ -0,0 +1,47 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++package derphttp_test
++
++import (
++	"context"
++	"net"
++	"net/http/httptest"
++	"testing"
++	"time"
++
++	"tailscale.com/derp/derphttp"
++	"tailscale.com/derp/derpserver"
++	"tailscale.com/net/netmon"
++	"tailscale.com/tailcfg"
++	"tailscale.com/types/key"
++)
++
++func TestObserverServerIsActualWriteConnection(t *testing.T) {
++	s := derpserver.New(key.NewNode(), t.Logf)
++	defer s.Close()
++	srv := httptest.NewTLSServer(derpserver.Handler(s))
++	defer srv.Close()
++	addr := srv.Listener.Addr().(*net.TCPAddr)
++	region := &tailcfg.DERPRegion{RegionID: 33, RegionCode: "test", Nodes: []*tailcfg.DERPNode{
++		{Name: "unused", RegionID: 33, STUNOnly: true},
++		{Name: "33b", RegionID: 33, HostName: "127.0.0.1", IPv4: "127.0.0.1", DERPPort: addr.Port, InsecureForTests: true},
++	}}
++	c := derphttp.NewRegionClient(key.NewNode(), t.Logf, netmon.NewStatic(), func() *tailcfg.DERPRegion { return region })
++	t.Cleanup(func() { c.Close() })
++	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
++	defer cancel()
++	if err := c.Connect(ctx); err != nil {
++		t.Fatal(err)
++	}
++	peer := key.NewNode().Public()
++	observed, err := c.SendObserved(peer, []byte{1})
++	if err != nil || !observed.Live() || observed.Name != "33b" || observed.Region != "test" {
++		t.Fatalf("missing actual selected server: %v", err)
++	}
++	if err := c.Close(); err != nil || observed.Live() {
++		t.Fatal("stale connection survived close")
++	}
++	if next, err := c.SendObserved(peer, []byte{2}); err == nil || next != nil {
++		t.Fatal("failed send attributed")
++	}
++}
+diff --git a/ipn/localapi/observer_full.go b/ipn/localapi/observer_full.go
+index 4a3643c..6a53eaf 100644
+--- a/ipn/localapi/observer_full.go
++++ b/ipn/localapi/observer_full.go
+@@ -23,12 +23,15 @@ type observerFullCounts struct {
+ }
+ 
+ type observerFullPeer struct {
++	RelayName  string                        `json:"relay_name,omitempty"`
+ 	Generation uint64                        `json:"generation"`
+ 	Selected   string                        `json:"selected"`
+ 	Paths      map[string]observerFullCounts `json:"paths"`
+ }
+ 
+ type observerFullEvent struct {
++	PreviousRelay     string `json:"previous_relay,omitempty"`
++	CurrentRelay      string `json:"current_relay,omitempty"`
+ 	Initial           bool
+ 	Peer              string
+ 	Sequence          uint64
+@@ -78,6 +81,7 @@ func projectObserverFull(st *ipnstate.Status, rows []magicsock.ObserverPeerTraff
+ 			return out, false
+ 		}
+ 		out.Peers[id] = observerFullPeer{
++			RelayName:  observerRelayName(st, r.NodeKey, r.Selected, r.Relay),
+ 			Generation: r.Generation, Selected: observerFullKind(r.Selected),
+ 			Paths: map[string]observerFullCounts{
+ 				"direct_ipv4": {r.TxBytesDirectIPv4, r.RxBytesDirectIPv4, r.TxPacketsDirectIPv4, r.RxPacketsDirectIPv4},
+@@ -105,7 +109,9 @@ func projectObserverFull(st *ipnstate.Status, rows []magicsock.ObserverPeerTraff
+ 		if from == to {
+ 			continue
+ 		}
+-		out.Events = append(out.Events, observerFullEvent{e.Initial, string(p.ID), e.Sequence, e.At.UTC(), from, to, at.Sub(e.At).Nanoseconds()})
++		out.Events = append(out.Events, observerFullEvent{Initial: e.Initial, Peer: string(p.ID), Sequence: e.Sequence, At: e.At.UTC(), Previous: from, Current: to, AgeNS: at.Sub(e.At).Nanoseconds(),
++			PreviousRelay: observerRelayName(st, e.NodeKey, e.Previous, e.PreviousRelay),
++			CurrentRelay:  observerRelayName(st, e.NodeKey, e.Current, e.CurrentRelay)})
+ 	}
+ 	return out, true
+ }
+@@ -136,6 +142,9 @@ func (h *Handler) serveObserverFull(w http.ResponseWriter, r *http.Request) {
+ 		return
+ 	}
+ 	result.Source, result.Cursor, result.Dropped = source, cursor, dropped
++	if r.Header.Get("X-Observer-Relays") != "1" {
++		result.omitRelays()
++	}
+ 	if r.Header.Get("X-Observer-Passive") != "1" {
+ 		result.Quality = nil
+ 	}
+diff --git a/ipn/localapi/observer_relay.go b/ipn/localapi/observer_relay.go
+new file mode 100644
+index 0000000..f0aefba
+--- /dev/null
++++ b/ipn/localapi/observer_relay.go
+@@ -0,0 +1,64 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++//go:build observer_full
++
++package localapi
++
++import (
++	"regexp"
++	"strings"
++
++	"tailscale.com/ipn/ipnstate"
++	"tailscale.com/types/key"
++	"tailscale.com/wgengine/magicsock"
++)
++
++var observerShortLabel = regexp.MustCompile(`^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$`)
++
++func observerLabel(s string) bool {
++	return len(s) <= 63 && observerShortLabel.MatchString(s) && !strings.Contains(strings.ToLower(s), "tskey-")
++}
++
++// Never fall back to the peer's home region, DNS suffix, host:port, or
++// the other end of a relay handshake when server identity is absent.
++func observerRelayName(st *ipnstate.Status, target key.NodePublic, path magicsock.ObserverPathKind, relay magicsock.ObserverRelay) string {
++	switch path {
++	case magicsock.ObserverPathDERP:
++		if !observerLabel(relay.Name) {
++			return ""
++		}
++		if len(relay.Region) <= 16 && observerLabel(relay.Region) {
++			return relay.Region + "/" + relay.Name
++		}
++		return relay.Name
++	case magicsock.ObserverPathPeerRelayIPv4, magicsock.ObserverPathPeerRelayIPv6:
++		if relay.Peer.IsZero() || relay.Peer == target {
++			return ""
++		}
++		p := st.Peer[relay.Peer]
++		if p == nil || !p.InNetworkMap || p.ID == "" || p.ID == st.Self.ID || p.Expired || p.ShareeNode || p.AltSharerUserID != 0 {
++			return ""
++		}
++		label, _, _ := strings.Cut(p.DNSName, ".")
++		if label == "" {
++			label = p.HostName
++		}
++		if observerLabel(label) {
++			return strings.ToLower(label)
++		}
++	}
++	return ""
++}
++
++func (result *observerFullSnapshot) omitRelays() {
++	for id, p := range result.Peers {
++		if p.RelayName != "" {
++			p.RelayName = ""
++			result.Peers[id] = p
++		}
++	}
++	for i := range result.Events {
++		result.Events[i].PreviousRelay = ""
++		result.Events[i].CurrentRelay = ""
++	}
++}
+diff --git a/ipn/localapi/observer_relay_test.go b/ipn/localapi/observer_relay_test.go
+new file mode 100644
+index 0000000..3fe4a1e
+--- /dev/null
++++ b/ipn/localapi/observer_relay_test.go
+@@ -0,0 +1,57 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++//go:build observer_full
++
++package localapi
++
++import (
++	"encoding/json"
++	"strings"
++	"testing"
++
++	"tailscale.com/ipn/ipnstate"
++	"tailscale.com/types/key"
++	"tailscale.com/wgengine/magicsock"
++)
++
++func TestObserverRelayProjection(t *testing.T) {
++	dst, relay := key.NewNode().Public(), key.NewNode().Public()
++	st := &ipnstate.Status{BackendState: "Running", Self: &ipnstate.PeerStatus{ID: "self"},
++		Peer: map[key.NodePublic]*ipnstate.PeerStatus{dst: {ID: "peer", Relay: "unused"}, relay: {ID: "hop", DNSName: "Bridge.example.invalid.", InNetworkMap: true}}}
++	d := magicsock.ObserverRelay{Name: "1b", Region: "lab"}
++	r := magicsock.ObserverRelay{Peer: relay}
++	rows := []magicsock.ObserverPeerTraffic{{NodeKey: dst, Generation: 2, Selected: magicsock.ObserverPathPeerRelayIPv4, Relay: r}}
++	changes := []magicsock.ObserverChoice{{NodeKey: dst, Generation: 2, Previous: magicsock.ObserverPathDERP, PreviousRelay: d, Current: magicsock.ObserverPathPeerRelayIPv4, CurrentRelay: r}}
++	for _, enabled := range []bool{false, true} {
++		out, ok := projectObserverFull(st, rows, changes)
++		if !enabled {
++			out.omitRelays()
++		}
++		if !ok || len(out.Events) != 1 {
++			t.Fatal("missing event")
++		}
++		b, err := json.Marshal(out)
++		if err != nil || strings.Contains(string(b), "unused") || strings.Contains(string(b), "nodekey:") || strings.Contains(string(b), "example.invalid") {
++			t.Fatal("outside projection")
++		}
++		if !enabled && (strings.Contains(string(b), "previous_relay") || strings.Contains(string(b), "current_relay") || strings.Contains(string(b), "relay_name")) {
++			t.Fatal("legacy response changed")
++		}
++		if enabled && (out.Peers["peer"].RelayName != "bridge" || out.Events[0].PreviousRelay != "lab/1b" || out.Events[0].CurrentRelay != "bridge") {
++			t.Fatal("incorrect projection")
++		}
++		if !enabled && out.Peers["peer"].RelayName != "" {
++			t.Fatal("legacy peer changed")
++		}
++	}
++	for _, unsafe := range []string{"", "bad.name", "tskey-example", "a:99", "<node>", strings.Repeat("a", 64)} {
++		d.Name = unsafe
++		if observerRelayName(st, dst, magicsock.ObserverPathDERP, d) != "" {
++			t.Fatal("unsafe name retained")
++		}
++	}
++	st.Peer[relay].Expired = true
++	if observerRelayName(st, dst, magicsock.ObserverPathPeerRelayIPv4, r) != "" {
++		t.Fatal("hidden relay")
++	}
++}
+diff --git a/wgengine/magicsock/derp.go b/wgengine/magicsock/derp.go
+index b4938e0..ca20049 100644
+--- a/wgengine/magicsock/derp.go
++++ b/wgengine/magicsock/derp.go
+@@ -672,10 +672,11 @@ func (c *Conn) runDerpReader(ctx context.Context, regionID tailcfg.DERPRegionID,
+ }
+ 
+ type derpWriteRequest struct {
+-	addr    netip.AddrPort
+-	pubKey  key.NodePublic
+-	b       []byte // copied; ownership passed to receiver
+-	isDisco bool
++	addr     netip.AddrPort
++	pubKey   key.NodePublic
++	b        []byte // copied; ownership passed to receiver
++	isDisco  bool
++	observed observerWrite
+ }
+ 
+ // runDerpWriter runs in a goroutine for the life of a DERP
+@@ -693,7 +694,8 @@ func (c *Conn) runDerpWriter(ctx context.Context, dc *derphttp.Client, ch <-chan
+ 		case <-ctx.Done():
+ 			return
+ 		case wr := <-ch:
+-			err := dc.Send(wr.pubKey, wr.b)
++			server, err := dc.SendObserved(wr.pubKey, wr.b)
++			wr.observed.complete(server)
+ 			if err != nil {
+ 				c.logf("magicsock: derp.Send(%v): %v", wr.addr, err)
+ 				metricSendDERPError.Add(1)
+diff --git a/wgengine/magicsock/endpoint.go b/wgengine/magicsock/endpoint.go
+index 95a15e4..6e908a2 100644
+--- a/wgengine/magicsock/endpoint.go
++++ b/wgengine/magicsock/endpoint.go
+@@ -112,6 +112,10 @@ type endpoint struct {
+ // be installed as de.bestAddr. It is only called by [relayManager] once it has
+ // determined maybeBest is functional via [disco.Pong] reception.
+ func (de *endpoint) udpRelayEndpointReady(maybeBest addrQuality) {
++	de.udpRelayEndpointReadyFrom(maybeBest, key.NodePublic{})
++}
++
++func (de *endpoint) udpRelayEndpointReadyFrom(maybeBest addrQuality, server key.NodePublic) {
+ 	de.mu.Lock()
+ 	defer de.mu.Unlock()
+ 	now := mono.Now()
+@@ -132,12 +136,16 @@ func (de *endpoint) udpRelayEndpointReady(maybeBest addrQuality) {
+ 		// TODO(jwhited): add observability around !curBestAddrTrusted and sameRelayServer
+ 		// TODO(jwhited): collapse path change logging with endpoint.handlePongConnLocked()
+ 		de.c.logf("magicsock: disco: node %v %v now using %v mtu=%v", de.publicKey.ShortString(), de.discoShort(), maybeBest.epAddr, maybeBest.wireMTU)
+-		de.setBestAddrLocked(maybeBest)
++		de.setBestAddrFromLocked(maybeBest, server)
+ 		de.trustBestAddrUntil = now.Add(trustUDPAddrDuration)
+ 	}
+ }
+ 
+ func (de *endpoint) setBestAddrLocked(v addrQuality) {
++	de.setBestAddrFromLocked(v, key.NodePublic{})
++}
++
++func (de *endpoint) setBestAddrFromLocked(v addrQuality, server key.NodePublic) {
+ 	if v.epAddr != de.bestAddr.epAddr {
+ 		de.observerRoute.Add(1)
+ 		de.probeUDPLifetime.resetCycleEndpointLocked()
+@@ -155,7 +163,10 @@ func (de *endpoint) setBestAddrLocked(v addrQuality) {
+ 			de.c.logf("[v1] magicsock: new contact: peer=%s usec=%d cached=%v via=direct",
+ 				de.publicKey.ShortString(), int64(mono.Since(de.c.initializedAt)/time.Microsecond), isCached)
+ 		}
+-		de.observerEmitPathChangeLocked(de.bestAddr.epAddr, v.epAddr)
++		de.observerEmitPathChangeFromLocked(de.bestAddr.epAddr, v.epAddr, server)
++	} else if v.vni.IsSet() && !v.relayServerDisco.IsZero() {
++		// A new authenticated allocation may reuse the same address.
++		de.observerSetPeer(server)
+ 	}
+ 	de.bestAddr = v
+ }
+@@ -1121,6 +1132,7 @@ func (de *endpoint) send(flow int, buffs [][]byte, offset int, forceMirror bool)
+ 
+ 	now := mono.Now()
+ 	udpAddr, derpAddr, startWGPing := de.addrForSendLocked(now, forceMirror)
++	route := de.observerRoute.Load()
+ 
+ 	if !hasUDPTransport {
+ 		// There are no UDP paths to discover; everything goes over DERP.
+@@ -1199,11 +1211,12 @@ func (de *endpoint) send(flow int, buffs [][]byte, offset int, forceMirror bool)
+ 			buff = buff[offset:]
+ 			const isDisco = false
+ 			const isGeneveEncap = false
+-			ok, _ := de.c.sendAddr(derpAddr, de.publicKey, buff, isDisco, isGeneveEncap)
++			observed := de.observerWriteFor(route)
++			ok, _ := de.c.sendAddrObserved(derpAddr, de.publicKey, buff, isDisco, isGeneveEncap, observed)
+ 			txBytes += len(buff)
+ 			if ok {
+ 				de.recordTxDERP(derpAddr.Port(), uint64(len(buff)))
+-				de.observerDERPSent()
++				observed.queued()
+ 			} else {
+ 				allOk = false
+ 			}
+@@ -1768,6 +1781,7 @@ func (de *endpoint) updateFromNode(n tailcfg.NodeView, heartbeatDisabled bool, p
+ 	}
+ 	if n.HomeDERP() == 0 {
+ 		if de.derpAddr.IsValid() {
++			de.observerHomeChanged()
+ 			de.debugUpdates.Add(EndpointChange{
+ 				When: time.Now(),
+ 				What: "updateFromNode-remove-DERP",
+@@ -1778,6 +1792,7 @@ func (de *endpoint) updateFromNode(n tailcfg.NodeView, heartbeatDisabled bool, p
+ 	} else {
+ 		newDerp := netip.AddrPortFrom(tailcfg.DerpMagicIPAddr, uint16(n.HomeDERP()))
+ 		if de.derpAddr != newDerp {
++			de.observerHomeChanged()
+ 			de.debugUpdates.Add(EndpointChange{
+ 				When: time.Now(),
+ 				What: "updateFromNode-DERP",
+@@ -2358,6 +2373,9 @@ func (de *endpoint) numStopAndReset() int64 {
+ func (de *endpoint) setDERPHome(regionID uint16) {
+ 	de.mu.Lock()
+ 	defer de.mu.Unlock()
++	if de.derpAddr.Port() != regionID {
++		de.observerHomeChanged()
++	}
+ 	de.derpAddr = netip.AddrPortFrom(tailcfg.DerpMagicIPAddr, uint16(regionID))
+ 	if buildfeatures.HasNATTraversal && de.c.relayManager.hasPeerRelayServers.Load() {
+ 		de.c.relayManager.handleDERPHomeChange(de.publicKey, regionID)
+diff --git a/wgengine/magicsock/magicsock.go b/wgengine/magicsock/magicsock.go
+index c5da712..edca56a 100644
+--- a/wgengine/magicsock/magicsock.go
++++ b/wgengine/magicsock/magicsock.go
+@@ -1755,6 +1755,10 @@ func (c *Conn) sendUDPStd(addr netip.AddrPort, b []byte) (sent bool, err error)
+ // IPv6 address when the local machine doesn't have IPv6 support
+ // returns (false, nil); it's not an error, but nothing was sent.
+ func (c *Conn) sendAddr(addr netip.AddrPort, pubKey key.NodePublic, b []byte, isDisco bool, isGeneveEncap bool) (sent bool, err error) {
++	return c.sendAddrObserved(addr, pubKey, b, isDisco, isGeneveEncap, observerWrite{})
++}
++
++func (c *Conn) sendAddrObserved(addr netip.AddrPort, pubKey key.NodePublic, b []byte, isDisco bool, isGeneveEncap bool, observed observerWrite) (sent bool, err error) {
+ 	if addr.Addr() != tailcfg.DerpMagicIPAddr {
+ 		return c.sendUDP(addr, b, isDisco, isGeneveEncap)
+ 	}
+@@ -1773,7 +1777,7 @@ func (c *Conn) sendAddr(addr netip.AddrPort, pubKey key.NodePublic, b []byte, is
+ 	// internal locks.
+ 	pkt := bytes.Clone(b)
+ 
+-	wr := derpWriteRequest{addr, pubKey, pkt, isDisco}
++	wr := derpWriteRequest{addr, pubKey, pkt, isDisco, observed}
+ 	for range 3 {
+ 		select {
+ 		case <-c.donec:
+diff --git a/wgengine/magicsock/observer.go b/wgengine/magicsock/observer.go
+index fec70be..929b0c8 100644
+--- a/wgengine/magicsock/observer.go
++++ b/wgengine/magicsock/observer.go
+@@ -46,6 +46,7 @@ func (k ObserverPathKind) String() string {
+ // observerCounters holds lock-free, zero-allocation per-peer path counters embedded directly in endpoint.
+ type observerCounters struct {
+ 	observerQuality
++	observerRelay       atomic.Pointer[observerDelivery]
+ 	observerGeneration  atomic.Uint64
+ 	observerSelected    atomic.Uint32
+ 	observerChosen      atomic.Bool
+@@ -262,10 +263,14 @@ func classifyObserverEpAddr(ea epAddr, derpFallback netip.AddrPort) (ObserverPat
+ }
+ 
+ func (de *endpoint) observerEmitPathChangeLocked(prev, next epAddr) {
++	de.observerEmitPathChangeFromLocked(prev, next, key.NodePublic{})
++}
++
++func (de *endpoint) observerEmitPathChangeFromLocked(prev, next epAddr, server key.NodePublic) {
+ 	// The G01 compatibility event below classifies an empty best address
+ 	// using the configured DERP. Full requires observed evidence instead.
+ 	choice, _, _ := classifyObserverEpAddr(next, netip.AddrPort{})
+-	de.observerChoice(choice)
++	de.observerChoiceFrom(choice, server)
+ 	derpFallback := de.derpAddr
+ 	prevKind, prevAddr, prevVNI := classifyObserverEpAddr(prev, derpFallback)
+ 	nextKind, nextAddr, nextVNI := classifyObserverEpAddr(next, derpFallback)
+@@ -294,6 +299,7 @@ func (de *endpoint) observerEmitPathChangeLocked(prev, next epAddr) {
+ 
+ // ObserverPeerTraffic holds an atomic snapshot of a peer's per-path Tx/Rx counters.
+ type ObserverPeerTraffic struct {
++	Relay          ObserverRelay
+ 	Passive        ObserverPassive
+ 	Generation     uint64
+ 	Selected       ObserverPathKind
+@@ -337,10 +343,12 @@ func (c *Conn) SnapshotObserverPeerTraffic() []ObserverPeerTraffic {
+ 	c.mu.Lock()
+ 	out := make([]ObserverPeerTraffic, 0, len(c.peerMap.byNodeKey))
+ 	c.peerMap.forEachEndpoint(func(ep *endpoint) {
++		selected := ObserverPathKind(ep.observerSelected.Load())
+ 		out = append(out, ObserverPeerTraffic{
++			Relay:                  ep.observerCurrentRelay(selected),
+ 			Passive:                ep.observerPassiveLocked(),
+ 			Generation:             ep.observerEpoch(),
+-			Selected:               ObserverPathKind(ep.observerSelected.Load()),
++			Selected:               selected,
+ 			NodeID:                 ep.nodeID,
+ 			NodeKey:                ep.publicKey,
+ 			NodeAddr:               ep.nodeAddr,
+diff --git a/wgengine/magicsock/observer_journal.go b/wgengine/magicsock/observer_journal.go
+index 14196d1..cf600df 100644
+--- a/wgengine/magicsock/observer_journal.go
++++ b/wgengine/magicsock/observer_journal.go
+@@ -24,11 +24,13 @@ func (de *endpoint) observerEpoch() uint64 {
+ 
+ // ObserverChoice is for local stable-ID lookup only. Do not serialize NodeKey.
+ type ObserverChoice struct {
+-	Initial              bool
+-	NodeKey              key.NodePublic `json:"-"`
+-	Generation, Sequence uint64
+-	Previous, Current    ObserverPathKind
+-	At                   time.Time
++	firstWrite                  *observerFirstWrite
++	PreviousRelay, CurrentRelay ObserverRelay
++	Initial                     bool
++	NodeKey                     key.NodePublic `json:"-"`
++	Generation, Sequence        uint64
++	Previous, Current           ObserverPathKind
++	At                          time.Time
+ }
+ 
+ type observerJournal struct {
+@@ -40,21 +42,26 @@ type observerJournal struct {
+ }
+ 
+ func (de *endpoint) observerDERPSent() {
+-	// A supplemental DERP packet never supersedes an existing direct selection.
+-	if de.observerSelected.Load() == 0 && de.observerSelected.CompareAndSwap(0, uint32(ObserverPathDERP)) {
+-		de.logObserverChoice(ObserverPathUnknown, ObserverPathDERP)
+-	}
++	de.observerWriteFor(de.observerRoute.Load()).queued()
+ }
+ 
+ func (de *endpoint) observerChoice(kind ObserverPathKind) {
++	de.observerChoiceFrom(kind, key.NodePublic{})
++}
++
++func (de *endpoint) observerChoiceFrom(kind ObserverPathKind, server key.NodePublic) {
++	previous := de.observerRelay.Swap(nil)
+ 	old := ObserverPathKind(de.observerSelected.Swap(uint32(kind)))
++	if kind == ObserverPathPeerRelayIPv4 || kind == ObserverPathPeerRelayIPv6 {
++		de.observerSetPeer(server)
++	}
+ 	if old != kind {
+-		de.logObserverChoice(old, kind)
++		de.logObserverChoice(old, kind, previous.relay(old), de.observerCurrentRelay(kind), nil)
+ 	}
+ }
+ 
+ // No callback, disk access or waiting on readers on the endpoint path.
+-func (de *endpoint) logObserverChoice(old, next ObserverPathKind) {
++func (de *endpoint) logObserverChoice(old, next ObserverPathKind, from, to ObserverRelay, firstWrite *observerFirstWrite) {
+ 	// A later loss of selection must not turn renegotiation into a first
+ 	// choice. Keep the bit even before the first journal subscriber.
+ 	first := next != ObserverPathUnknown && !de.observerChosen.Swap(true) && old == ObserverPathUnknown
+@@ -69,7 +76,7 @@ func (de *endpoint) logObserverChoice(old, next ObserverPathKind) {
+ 		j.dropped.Add(1)
+ 		return
+ 	}
+-	j.ring[j.next%uint64(len(j.ring))] = ObserverChoice{Initial: first, NodeKey: de.publicKey, Generation: de.observerEpoch(), Sequence: j.next + 1, Previous: old, Current: next, At: time.Now()}
++	j.ring[j.next%uint64(len(j.ring))] = ObserverChoice{Initial: first, NodeKey: de.publicKey, Generation: de.observerEpoch(), Sequence: j.next + 1, Previous: old, Current: next, At: time.Now(), PreviousRelay: from, CurrentRelay: to, firstWrite: firstWrite}
+ 	j.next++
+ 	j.mu.Unlock()
+ }
+@@ -89,7 +96,14 @@ func (c *Conn) ObserverChoices() (source string, cursor, dropped uint64, events
+ 	cursor = j.next
+ 	size := uint64(len(j.ring))
+ 	for i := cursor - min(cursor, size); i < cursor; i++ {
+-		events = append(events, j.ring[i%size])
++		e := j.ring[i%size]
++		if e.firstWrite != nil {
++			if s := e.firstWrite.Load(); s != nil {
++				e.CurrentRelay = ObserverRelay{Name: s.Name, Region: s.Region}
++			}
++			e.firstWrite = nil
++		}
++		events = append(events, e)
+ 	}
+ 	j.mu.Unlock()
+ 	return j.source, cursor, j.dropped.Load(), events
+diff --git a/wgengine/magicsock/observer_relay.go b/wgengine/magicsock/observer_relay.go
+new file mode 100644
+index 0000000..34a872a
+--- /dev/null
++++ b/wgengine/magicsock/observer_relay.go
+@@ -0,0 +1,114 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++package magicsock
++
++import (
++	"sync/atomic"
++
++	"tailscale.com/derp/derphttp"
++	"tailscale.com/types/key"
++)
++
++// ObserverRelay is read only by the local projection. Peer is a lookup
++// key for an authenticated relay allocation, never a network address.
++type ObserverRelay struct {
++	Name, Region string
++	Peer         key.NodePublic `json:"-"`
++}
++
++type observerDelivery struct {
++	route  uint64
++	server *derphttp.ObserverServer
++	peer   key.NodePublic
++}
++
++// A queued DERP write may complete after the journal entry is recorded.
++// Bind just the packet that established this selection, not a subsequent
++// packet sent to a different server. The bounded journal and queue are
++// the only owners of the slot. Steady-state writes require no allocation.
++type observerFirstWrite = atomic.Pointer[derphttp.ObserverServer]
++
++type observerWrite struct {
++	de    *endpoint
++	route uint64
++	first *observerFirstWrite
++}
++
++func (de *endpoint) observerWriteFor(route uint64) observerWrite {
++	w := observerWrite{de: de, route: route}
++	if de.observerSelected.Load() == 0 && de.c != nil && de.c.observerLog.Load() != nil {
++		w.first = new(observerFirstWrite)
++	}
++	return w
++}
++
++func (w observerWrite) queued() {
++	if w.route == w.de.observerRoute.Load() && w.de.observerSelected.CompareAndSwap(0, uint32(ObserverPathDERP)) {
++		w.de.logObserverChoice(ObserverPathUnknown, ObserverPathDERP, ObserverRelay{}, ObserverRelay{}, w.first)
++	}
++}
++
++func (w observerWrite) complete(s *derphttp.ObserverServer) {
++	if w.de == nil {
++		return
++	}
++	if w.first != nil && s != nil {
++		w.first.Store(s)
++	}
++	w.de.observerWritten(w.route, s)
++}
++
++// A change of home is not evidence of a new route. It only invalidates
++// the previous DERP write and any outstanding completion for that route.
++// Called under de.mu. A direct or peer relay choice is independent of it.
++func (de *endpoint) observerHomeChanged() {
++	if k := ObserverPathKind(de.observerSelected.Load()); k == ObserverPathUnknown || k == ObserverPathDERP {
++		de.observerRoute.Add(1)
++		de.observerRelay.Store(nil)
++	}
++}
++
++// The existing asynchronous writer may finish after a direct path was
++// selected. Never attach its result to a different route generation.
++func (de *endpoint) observerWritten(route uint64, s *derphttp.ObserverServer) {
++	prev := de.observerRelay.Load()
++	if de.observerRoute.Load() != route {
++		return
++	}
++	kind := ObserverPathKind(de.observerSelected.Load())
++	if kind != ObserverPathUnknown && kind != ObserverPathDERP {
++		return
++	}
++	if !s.Live() {
++		de.observerRelay.CompareAndSwap(prev, nil)
++	} else if prev == nil || prev.server != s || prev.route != route {
++		de.observerRelay.CompareAndSwap(prev, &observerDelivery{route: route, server: s})
++	}
++}
++
++func (de *endpoint) observerSetPeer(peer key.NodePublic) {
++	if peer.IsZero() {
++		de.observerRelay.Store(nil)
++		return
++	}
++	de.observerRelay.Store(&observerDelivery{route: de.observerRoute.Load(), peer: peer})
++}
++
++func (d *observerDelivery) relay(kind ObserverPathKind) ObserverRelay {
++	if d != nil {
++		if kind == ObserverPathDERP && d.server.Live() {
++			return ObserverRelay{Name: d.server.Name, Region: d.server.Region}
++		}
++		if kind == ObserverPathPeerRelayIPv4 || kind == ObserverPathPeerRelayIPv6 {
++			return ObserverRelay{Peer: d.peer}
++		}
++	}
++	return ObserverRelay{}
++}
++
++func (de *endpoint) observerCurrentRelay(kind ObserverPathKind) ObserverRelay {
++	if d := de.observerRelay.Load(); d != nil && d.route == de.observerRoute.Load() && uint32(kind) == de.observerSelected.Load() {
++		return d.relay(kind)
++	}
++	return ObserverRelay{}
++}
+diff --git a/wgengine/magicsock/observer_relay_test.go b/wgengine/magicsock/observer_relay_test.go
+new file mode 100644
+index 0000000..c9ecc4a
+--- /dev/null
++++ b/wgengine/magicsock/observer_relay_test.go
+@@ -0,0 +1,134 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++package magicsock
++
++import (
++	"sync"
++	"testing"
++
++	"tailscale.com/derp/derphttp"
++	"tailscale.com/types/key"
++)
++
++func TestObserverRelayIdentityAndGeneration(t *testing.T) {
++	c, _, _, _ := newObserverTestConn(t)
++	p := addObserverTestPeer(c, 901, "100.64.0.8")
++	c.ObserverChoices()
++	p.observerDERPSent()
++	read := func() ObserverRelay { return c.SnapshotObserverPeerTraffic()[0].Relay }
++	if read().Name != "" {
++		t.Fatal("queueing is not evidence of delivery")
++	}
++	s := &derphttp.ObserverServer{Name: "8b", Region: "test"}
++	p.observerWritten(0, s)
++	if got := read(); got.Name != "8b" || got.Region != "test" {
++		t.Fatal("missing actual DERP node")
++	}
++	if n := testing.AllocsPerRun(100, func() { p.observerWritten(0, s) }); n != 0 {
++		t.Fatalf("steady state allocations: %v", n)
++	}
++	p.observerRoute.Add(1)
++	p.observerChoice(ObserverPathDirectIPv4)
++	p.observerWritten(0, s)
++	if read() != (ObserverRelay{}) {
++		t.Fatal("late DERP packet leaked into direct selection")
++	}
++	_, _, _, events := c.ObserverChoices()
++	if len(events) != 2 || events[1].PreviousRelay.Name != "8b" || events[1].CurrentRelay != (ObserverRelay{}) {
++		t.Fatal("missing outgoing DERP name")
++	}
++	p.observerRoute.Add(1)
++	p.observerChoice(ObserverPathUnknown)
++	p.observerDERPSent()
++	p.observerWritten(0, s)
++	if read() != (ObserverRelay{}) {
++		t.Fatal("stale generation attributed")
++	}
++	p.observerWritten(2, s)
++	p.observerWritten(2, nil)
++	if read() != (ObserverRelay{}) {
++		t.Fatal("failed write kept old relay")
++	}
++	server := key.NewNode().Public()
++	p.observerChoiceFrom(ObserverPathPeerRelayIPv4, server)
++	if read().Peer != server {
++		t.Fatal("missing authenticated peer")
++	}
++	p.observerChoiceFrom(ObserverPathPeerRelayIPv4, key.NodePublic{})
++	if read() != (ObserverRelay{}) {
++		t.Fatal("unidentified replacement attributed")
++	}
++}
++
++func TestObserverRelayFirstWriteIsBoundToOnePacket(t *testing.T) {
++	for _, order := range []string{"before", "after", "failed", "moved"} {
++		t.Run(order, func(t *testing.T) {
++			c, _, _, _ := newObserverTestConn(t)
++			p := addObserverTestPeer(c, 901, "100.64.0.8")
++			c.ObserverChoices()
++			a, b := &derphttp.ObserverServer{Name: "1a"}, &derphttp.ObserverServer{Name: "2b"}
++			w := p.observerWriteFor(p.observerRoute.Load())
++			if order == "before" {
++				w.complete(a)
++			}
++			w.queued()
++			if order == "after" {
++				w.complete(a)
++			}
++			if order == "failed" {
++				w.complete(nil)
++			}
++			p.mu.Lock()
++			p.observerHomeChanged()
++			p.mu.Unlock()
++			if order == "moved" {
++				w.complete(a)
++			}
++			if got := c.SnapshotObserverPeerTraffic()[0].Relay; got.Name != "" {
++				t.Fatal("previous delivery survived a region change")
++			}
++			if n := testing.AllocsPerRun(100, func() {
++				next := p.observerWriteFor(p.observerRoute.Load())
++				next.queued()
++				next.complete(b)
++			}); n != 0 {
++				t.Fatalf("steady state write allocations: %v", n)
++			}
++			_, _, _, events := c.ObserverChoices()
++			want := "1a"
++			if order == "failed" {
++				want = ""
++			}
++			if len(events) != 1 || events[0].CurrentRelay.Name != want || events[0].firstWrite != nil ||
++				c.SnapshotObserverPeerTraffic()[0].Relay.Name != "2b" {
++				t.Fatal("later connection relabelled the first packet")
++			}
++		})
++	}
++}
++
++func TestObserverRelayConcurrentSwitch(t *testing.T) {
++	var p endpoint
++	s := &derphttp.ObserverServer{Name: "8a"}
++	var wg sync.WaitGroup
++	wg.Go(func() {
++		for range 1000 {
++			p.observerWritten(p.observerRoute.Load(), s)
++		}
++	})
++	wg.Go(func() {
++		for range 1000 {
++			p.observerRoute.Add(1)
++			p.observerChoice(ObserverPathDirectIPv4)
++			p.observerRoute.Add(1)
++			p.observerChoice(ObserverPathUnknown)
++			p.observerDERPSent()
++		}
++	})
++	for range 1000 {
++		if p.observerCurrentRelay(ObserverPathDirectIPv4) != (ObserverRelay{}) {
++			t.Fatal("direct relay")
++		}
++	}
++	wg.Wait()
++}
+diff --git a/wgengine/magicsock/relaymanager.go b/wgengine/magicsock/relaymanager.go
+index 0b487f2..4b5bab0 100644
+--- a/wgengine/magicsock/relaymanager.go
++++ b/wgengine/magicsock/relaymanager.go
+@@ -736,12 +736,12 @@ func (r *relayManager) handleHandshakeWorkDoneRunLoop(done relayEndpointHandshak
+ 	// ep.udpRelayEndpointReady() must be called in a new goroutine to prevent
+ 	// deadlocks as it acquires [endpoint] & [Conn] mutexes. See [relayManager]
+ 	// docs for details.
+-	go done.work.wlb.ep.udpRelayEndpointReady(addrQuality{
++	go done.work.wlb.ep.udpRelayEndpointReadyFrom(addrQuality{
+ 		epAddr:           addr,
+ 		relayServerDisco: done.work.se.ServerDisco,
+ 		latency:          done.latency,
+ 		wireMTU:          pingSizeToPktLen(0, addr),
+-	})
++	}, done.work.server.nodeKey)
+ }
+ 
+ func (r *relayManager) handleNewServerEndpointRunLoop(newServerEndpoint newRelayServerEndpointEvent) {

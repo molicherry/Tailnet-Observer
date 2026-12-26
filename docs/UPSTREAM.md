@@ -31,12 +31,26 @@
 0002 增加按实例隔离的选路日志，只有 `observer_full` 构建才注册本机只读投影。
 0003 的独立状态路径仅由 Windows 重登候选启用，普通安装与 Linux 保持原行为。
 
+[Android Full](ANDROID-FULL.md) 按 T29、T55 与 [ADR-0083](adr/0083-android-full-parity.md) 复用 Windows Full 的 v1.106.6 固定源码和完整观测补丁链。
+[暂存命令](../scripts/stage-android-full/main.go) 在独立目录重放 0001–0003、0005–0007 与传输层接收窗口补丁。
+随后应用 [0008 平台适配](../upstream/tailscale/0008-android-platform.patch)、[0009 探测适配](../upstream/tailscale/0009-android-echo.patch) 和 [0010 私有收件箱](../upstream/tailscale/0010-android-private-inbox.patch)。
+0008 接入系统 VPN、DNS 和应用内目录授权。0009 在核对回包的源、目的和标识后通知等待方，注入队列繁忙时直接拒绝。
+0010 仅在 Android Full 构建中启用上游 Taildrop 的本地文件实现。文件先落入当前账号的应用私有目录，导出仍使用 Android 系统文件选择器。构建会核对 Android 实际选入的源文件。
+不应用 0004 的 Windows 服务身份接管。接收端仍保留旧 Android v1.106.4 写入校验。
+Android 的 JNI 和系统 VPN 适配器保留在本仓，构建时核对只有一个 Tailscale 核心，不引入 FlClash 或 MetaCubeX。
+
 按 [ADR-0075](adr/0075-passive-link-quality.md)，Linux 在 0003 后、Windows 在 0005 后应用
 [0006](../upstream/tailscale/0006-passive-quality.patch)，记录已有首选路径心跳。构建器另核对
 两套固定模块都选择同一个传输版本及源码摘要，在一次性目录中重放
 [接收窗口补丁](../upstream/wireguard-go/0001-passive-receive.patch)。
 只修改暂存核心的模块引用，验证最终守护进程的依赖并随附 [MIT 许可](../upstream/licenses/WireGuard-LICENSE)。
-回退时配套撤回两处补丁，保留旧接口。不会改变模块缓存、接收端用户态节点、Lite 或 Embedded。
+回退时配套撤回观测补丁，保留旧接口。不会改变模块缓存、接收端用户态节点、Lite 或 Embedded。
+
+两套 Full 在 0006 之后应用 [0007](../upstream/tailscale/0007-observed-relays.patch)。
+按 [ADR-0081](adr/0081-observed-relays.md) 的 T11、T26、T37、T40，DERP 发送端按成功写入的连接代次识别具体服务器。
+首次切换与触发切换的异步写入配对。后续换区、重连或延迟完成不能改写另一条路径。
+设备中继仅在已选分配能核实中继公钥时由本机投影解析为可见短名。核心不输出该公钥、不更改选路。
+只回退名称扩展时移除 0007，保留 0006 和配套传输补丁，重新构建并验签。
 
 按 [ADR-0048](adr/0048-windows-preserve-identity.md)，仅显式构建同机候选时追加
 [0004](../upstream/tailscale/0004-windows-preserve-identity.patch) 和 `observer_preserve` 标签。

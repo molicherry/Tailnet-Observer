@@ -36,11 +36,14 @@ type MonitorView struct {
 	State         string     `json:"state"`
 	Registration  string     `json:"registration"`
 	Receipt       *time.Time `json:"receipt,omitempty"`
+	ServerVersion string     `json:"serverVersion,omitempty"`
 	Action        string     `json:"action,omitempty"`
 	Revision      string     `json:"revision,omitempty"`
 }
 
 type monitorChild struct {
+	receipt     [windowsfull.ReceiptSize]byte
+	receiptPos  int
 	echo        echoWindow
 	other       echoWindow
 	probing     bool
@@ -161,6 +164,24 @@ func (m *desktopMonitor) event(child *monitorChild, b byte) bool {
 	}
 	// Once a frame has started all remaining bytes belong to that frame,
 	// even when a timestamp contains the other frame's marker.
+	var version string
+	if child.receiptPos != 0 || (b == windowsfull.MonitorReceipt && child.echo.pos == 0 && child.other.pos == 0) {
+		if v.State != "running" && v.State != "buffering" && v.State != "delayed" && v.State != "gap" {
+			return false
+		}
+		child.receipt[child.receiptPos] = b
+		child.receiptPos++
+		if child.receiptPos != len(child.receipt) {
+			return true
+		}
+		child.receiptPos = 0
+		var valid bool
+		version, valid = windowsfull.ReceiptVersion(child.receipt)
+		if !valid {
+			return false
+		}
+		b = windowsfull.MonitorAcknowledged
+	}
 	if child.other.pos != 0 || child.echo.pos == 0 && b == windowsfull.MonitorSecondEcho {
 		if child.other.pos == 0 {
 			b = windowsfull.MonitorEcho
@@ -216,6 +237,7 @@ func (m *desktopMonitor) event(child *monitorChild, b byte) bool {
 			v.State, v.Registration = "buffering", "unknown"
 		}
 	case windowsfull.MonitorDenied:
+		v.ServerVersion = ""
 		v.State, v.Registration = "paused", "rejected"
 	case windowsfull.MonitorGap, windowsfull.MonitorDelayed, windowsfull.MonitorPaused, windowsfull.MonitorAcknowledged:
 		if preflight || v.State == "unconfigured" {
@@ -230,9 +252,11 @@ func (m *desktopMonitor) event(child *monitorChild, b byte) bool {
 		case windowsfull.MonitorDelayed:
 			v.State = "delayed"
 		case windowsfull.MonitorPaused:
+			v.ServerVersion = ""
 			v.State = "paused"
 		case windowsfull.MonitorAcknowledged:
 			now := time.Now().UTC()
+			v.ServerVersion = version
 			v.State, v.Registration, v.Receipt = "running", "approved", &now
 		}
 	default:
@@ -581,7 +605,7 @@ func installedMonitor(ctx context.Context, state controlState, target windowsful
 // WaitDelay only bounds the shutdown of the process we spawned. There is
 // no process-name search or access to the system service's stop handle.
 func followMonitor(cmd *exec.Cmd, binding windowsfull.MonitorHello, target windowsfull.MonitorTarget, out eventWriter) error {
-	frame, err := windowsfull.MonitorRequest(binding, target)
+	frame, err := windowsfull.VersionedMonitorRequest(binding, target)
 	if err != nil {
 		return errMonitor
 	}

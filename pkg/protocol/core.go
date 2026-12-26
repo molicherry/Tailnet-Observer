@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"strings"
 )
 
 // CoreSnapshot contains cumulative MagicSock counters and optional, bounded
@@ -22,8 +23,28 @@ type CoreSnapshot struct {
 type CorePeer struct {
 	Generation uint64                    `json:"generation"`
 	Selected   PathType                  `json:"selected"`
+	RelayName  string                    `json:"relay_name,omitempty"`
 	Paths      map[PathType]PathCounters `json:"paths"`
 	Passive    *PassiveInterval          `json:"passive,omitempty"`
+}
+
+// RelaysHeader opts in on LocalAPI. In a verified private ACK it advertises
+// support for relay labels on subsequent Full snapshots and transitions.
+const RelaysHeader = "X-Observer-Relays"
+
+// ValidRelayName permits only a visible machine's short name or a DERP node
+// name with an optional region code. No endpoint or full DNS name is valid.
+func (p PathType) ValidRelayName(s string) bool {
+	if s == "" {
+		return true
+	}
+	if len(s) > 80 || (p != PathTypeDERP && p != PathTypePeerRelay) || strings.Contains(strings.ToLower(s), "tskey-") {
+		return false
+	}
+	if region, name, ok := strings.Cut(s, "/"); ok {
+		return p == PathTypeDERP && len(region) <= 16 && ValidMachineName(region) && ValidMachineName(name)
+	}
+	return ValidMachineName(s)
 }
 
 type PathCounters struct {

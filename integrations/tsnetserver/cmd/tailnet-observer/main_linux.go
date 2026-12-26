@@ -9,11 +9,13 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/molicherry/Tailnet-Observer/internal/buildversion"
 	"golang.org/x/sys/unix"
 	"golang.org/x/term"
 )
 
 const help = `Tailnet Observer · Linux Full
+  tailnet-observer --version
   tailnet-observer status | devices
   tailnet-observer desktop | tray
   tailnet-observer login | logout | connect | disconnect
@@ -30,6 +32,10 @@ func main() {
 	if unix.Setrlimit(unix.RLIMIT_CORE, &unix.Rlimit{}) != nil {
 		fmt.Fprintln(os.Stderr, errCore)
 		os.Exit(1)
+	}
+	if len(os.Args) == 2 && os.Args[1] == "--version" {
+		fmt.Println("Tailnet Observer", buildversion.Current)
+		return
 	}
 	a, e := parse(os.Args[1:])
 	if e == nil && a.name == "help" {
@@ -81,7 +87,7 @@ func process(ctx context.Context, a action) error {
 		return e
 	}
 	if a.readonly() {
-		if a.name == "snapshot" && s.State == "Running" && os.Geteuid() != 0 {
+		if (a.name == "snapshot" || a.name == "devices") && s.State == "Running" && os.Geteuid() != 0 {
 			s, st, e = snapshotWithLinks(ctx, lc, s, st, p)
 			if e != nil {
 				return e
@@ -90,6 +96,7 @@ func process(ctx context.Context, a action) error {
 		s.Probe = probeDisplay(ctx, st)
 		if u, err := service(ctx, agent); err == nil {
 			s.Collector = u.state
+			s.receipt(u.status, u.pid, time.Now())
 		}
 		if a.name == "snapshot" {
 			if json.NewEncoder(os.Stdout).Encode(s) != nil {
@@ -98,11 +105,17 @@ func process(ctx context.Context, a action) error {
 			return nil
 		}
 		fmt.Printf("Tailnet Observer · Linux Full   %s   %s   %s\n", s.State, s.Self.Name, s.Self.IP)
+		fmt.Println("客户端版本", s.ClientVersion)
+		if s.ServerVersion != "" {
+			fmt.Println("服务端版本", s.ServerVersion, "  回执时间", s.ServerReceipt)
+		} else {
+			fmt.Println("服务端版本 未确认")
+		}
 		fmt.Printf("可见设备 %d   采集进程 %s（上报结果请看面板）\n", len(s.Devices), s.Collector)
 		fmt.Printf("本次开机的回显选择 %s（实际测量请看面板）\n", s.Probe)
 		if a.name == "devices" {
 			for _, d := range s.Devices {
-				fmt.Printf("%-18s %-10s %s\n", d.IP, d.State, d.Name)
+				fmt.Printf("%-18s %-10s %s  %s\n", d.IP, d.State, d.Name, d.Route)
 			}
 		} else if p := s.Prefs; p != nil {
 			fmt.Printf("DNS %t   接受路由 %t   屏蔽入站 %t   使用出口 %t   出口访问本地网络 %t   发布出口 %t\n", p.DNS, p.Routes, p.Shields, p.HasExit, p.ExitLAN, p.AdvertiseExit)

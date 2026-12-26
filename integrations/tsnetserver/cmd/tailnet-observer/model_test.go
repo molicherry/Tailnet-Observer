@@ -12,12 +12,51 @@ import (
 	"testing"
 	"time"
 
+	"github.com/molicherry/Tailnet-Observer/pkg/protocol"
 	"tailscale.com/ipn"
 	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/types/key"
 )
 
 const exampleIP = "100.100.88.19"
+
+func TestVersionRequiresLiveMatchingService(t *testing.T) {
+	s := snapshot{State: "Running", Collector: "active"}
+	now := time.Unix(10000, 0)
+	for _, invalid := range []string{"Observer 43 9995 24e", "Observer 42 9909 24e", "Observer 42 10001 24e", "Observer 42 9995 raw.invalid", "Observer 42 9995 24e extra", ""} {
+		s.receipt("Observer 42 9995 24e", 42, now)
+		if s.ServerVersion != "24e" || s.ServerReceipt == "" {
+			t.Fatal("missing current version")
+		}
+		s.receipt(invalid, 42, now)
+		if s.ServerVersion != "" || s.ServerReceipt != "" {
+			t.Fatal("old or untrusted receipt survived a restart")
+		}
+	}
+	s.Collector = "inactive"
+	s.receipt("Observer 42 9995 24e", 42, now)
+	if s.ServerVersion != "" {
+		t.Fatal("version reported without active collector")
+	}
+}
+
+func TestDeviceShowsOnlySelectedRelay(t *testing.T) {
+	p := &ipnstate.PeerStatus{Active: true, Relay: "home"}
+	for _, tc := range []struct {
+		path       protocol.PathType
+		name, want string
+	}{
+		{protocol.PathTypeDERP, "lab/2a", "DERP 中继 · lab/2a"},
+		{protocol.PathTypePeerRelay, "other-hop", "设备中继 · other-hop"},
+		{protocol.PathTypeDERP, "server.invalid", "DERP 中继 · 名称未确认"},
+		{protocol.PathTypeDirectIPv4, "old", "IPv4 直连"},
+		{protocol.PathTypeUnknown, "old", "路径未确认"},
+	} {
+		if got := deviceRoute(p, protocol.CorePeer{Selected: tc.path, RelayName: tc.name}); got != tc.want {
+			t.Errorf("wrong path: %q", got)
+		}
+	}
+}
 
 func fixture() (*ipnstate.Status, *ipnstate.PeerStatus) {
 	self := &ipnstate.PeerStatus{ID: "self-demo", DNSName: "desktop.demo.invalid.", HostName: "desktop", Online: true, TailscaleIPs: []netip.Addr{netip.MustParseAddr("100.100.88.11")}}

@@ -360,6 +360,47 @@ func testPendingAfterDialFailure(t *testing.T, cause error, wantTimeouts int32) 
 	}
 }
 
+func TestContinuousOptInStopOnRejection(t *testing.T) {
+	for _, tc := range []struct {
+		status int
+		want   error
+	}{
+		{401, ErrAuthorizationRejected}, {403, ErrAuthorizationRejected},
+		{409, ErrDeliveryRejected}, {400, ErrDeliveryRejected},
+		{408, context.Canceled}, {429, context.Canceled}, {503, context.Canceled},
+	} {
+		t.Run(http.StatusText(tc.status), func(t *testing.T) {
+			cfg, _ := continuousFixture(t)
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			var registrations atomic.Int32
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/api/v1/agents/register" {
+					t.Error("sent data despite a registration refusal")
+				}
+				registrations.Add(1)
+				http.Error(w, "not-for-ui", tc.status)
+			}))
+			defer ts.Close()
+			cfg.Policy.TailnetDialer = loopDial(ts.Listener.Addr().String())
+			cfg.StopOnRejection = true
+			var notice string
+			cfg.Notify = func(msg string) { notice = msg; cancel() }
+			cfg.Acknowledged = func(string) { t.Error("rejected batch acknowledged") }
+			err := RunContinuous(ctx, cfg)
+			if !errors.Is(err, tc.want) || registrations.Load() != 1 || strings.Contains(err.Error()+notice, "not-for-ui") {
+				t.Fatalf("wrong rejection: %v, registrations=%d", err, registrations.Load())
+			}
+			if tc.want == context.Canceled && !strings.Contains(notice, "delayed") || tc.want != context.Canceled && notice != "" {
+				t.Fatal("terminal and transient errors conflated")
+			}
+			if _, b, err := testOutbox(t, cfg).first(t.Context(), time.Now()); err != nil || b == nil {
+				t.Fatal("rejected batch lost")
+			}
+		})
+	}
+}
+
 func TestContinuousRejectionAndBackoff(t *testing.T) {
 	for _, status := range []int{401, 403, 409, 429, 503} {
 		t.Run(http.StatusText(status), func(t *testing.T) {

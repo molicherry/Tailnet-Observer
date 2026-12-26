@@ -11,6 +11,14 @@ import (
 // The shared integration still builds Linux, Lite and Server with their own
 // pinned module. Derive an isolated, read-only build list for the Windows agent.
 func WindowsAgentModule(work string) (string, error) {
+	return matchingClientModule(work, "windows-agent")
+}
+
+func AndroidModule(work string) (string, error) {
+	return matchingClientModule(work, "full")
+}
+
+func matchingClientModule(work, name string) (string, error) {
 	mod, err := os.ReadFile(filepath.Join(Integration, "go.mod"))
 	if err != nil {
 		return "", err
@@ -25,7 +33,7 @@ func WindowsAgentModule(work string) (string, error) {
 	if strings.Count(src, "\t"+old+"\n") != 1 {
 		return "", errors.New("unexpected shared LocalAPI dependency")
 	}
-	path, err := filepath.Abs(filepath.Join(work, "windows-agent"))
+	path, err := filepath.Abs(filepath.Join(work, name))
 	if err != nil {
 		return "", err
 	}

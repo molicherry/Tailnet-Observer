@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/molicherry/Tailnet-Observer/internal/buildversion"
 	"github.com/molicherry/Tailnet-Observer/internal/ingest"
 	"github.com/molicherry/Tailnet-Observer/pkg/protocol"
 	"github.com/molicherry/Tailnet-Observer/pkg/sdk"
@@ -18,10 +19,10 @@ import (
 // BatchID, sequence and snapshot). Only the SDK refreshes transport timestamps.
 // The host must supply an instance-bound dialer and an independent peer check.
 func Report(ctx context.Context, policy sdk.DialPolicyConfig, token protocol.SecretString, batch protocol.TelemetryBatch) (protocol.BatchAck, error) {
-	return reportInterval(ctx, policy, token, batch, 0)
+	return reportInterval(ctx, policy, token, batch, 0, buildversion.Current)
 }
 
-func reportInterval(ctx context.Context, policy sdk.DialPolicyConfig, token protocol.SecretString, batch protocol.TelemetryBatch, seconds int) (protocol.BatchAck, error) {
+func reportInterval(ctx context.Context, policy sdk.DialPolicyConfig, token protocol.SecretString, batch protocol.TelemetryBatch, seconds int, version string) (protocol.BatchAck, error) {
 	var empty protocol.BatchAck
 	ns := protocol.NamespaceBinding{
 		ServerNodeID: policy.ExpectedServerNodeID, TailnetID: batch.Node.Binding.TailnetID,
@@ -42,7 +43,7 @@ func reportInterval(ctx context.Context, policy sdk.DialPolicyConfig, token prot
 	if err := registerAt(ctx, client, token, reg); err != nil {
 		return empty, err
 	}
-	return uploadInterval(ctx, client, token, batch, seconds)
+	return uploadInterval(ctx, client, token, batch, seconds, version)
 }
 
 // ConfirmRegistration checks a new or returning receiver before committing a
@@ -106,12 +107,13 @@ func registerAt(ctx context.Context, client *sdk.VerifiedHTTPClient, token proto
 }
 
 func uploadSnapshot(ctx context.Context, client *sdk.VerifiedHTTPClient, token protocol.SecretString, batch protocol.TelemetryBatch) (protocol.BatchAck, error) {
-	return uploadInterval(ctx, client, token, batch, 0)
+	return uploadInterval(ctx, client, token, batch, 0, "")
 }
 
-func uploadInterval(ctx context.Context, client *sdk.VerifiedHTTPClient, token protocol.SecretString, batch protocol.TelemetryBatch, seconds int) (protocol.BatchAck, error) {
+func uploadInterval(ctx context.Context, client *sdk.VerifiedHTTPClient, token protocol.SecretString, batch protocol.TelemetryBatch, seconds int, version string) (protocol.BatchAck, error) {
 	var empty protocol.BatchAck
 	up, err := sdk.NewHTTPUploader(sdk.HTTPUploaderConfig{
+		PrivateClientVersion: version,
 		PrivateSampleSeconds: seconds,
 		Client:               client, Credentials: protocol.CredentialInput{Token: token}, UseGzip: true,
 	})

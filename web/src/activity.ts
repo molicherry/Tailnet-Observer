@@ -1,5 +1,6 @@
 import { nanosPerMs, utcNanos } from '../../ui/measurement.ts'
 import { transition, type Change } from '../../ui/transition.ts'
+import { validRelay } from '../../ui/observer.ts'
 import { modeName, type PathKind, type Source } from './model.ts'
 import { networkURL, projectNetwork, type NetworkSnapshot } from './network.ts'
 
@@ -10,6 +11,8 @@ export interface Evidence {
   severity: 'info' | 'warn'
   previous?: PathKind
   current?: PathKind
+  previous_relay?: string
+  current_relay?: string
   method?: 'icmp' | 'disco'
   outcome?: 'timeout'
 }
@@ -19,6 +22,9 @@ interface TimelineEntry {
   writer: Source; evidence: Evidence; url: string; occurrences: number
 }
 function verified(event: Evidence, s: Source) {
+  if (!validRelay(event.previous ?? 'unknown', event.previous_relay) ||
+    !validRelay(event.current ?? 'unknown', event.current_relay) ||
+    (modeName(s) !== 'Full' && (event.previous_relay || event.current_relay))) return false
   if (event.event === 'probe.completed') {
     return event.method === (modeName(s) === 'Full' ? 'icmp' : 'disco') && event.outcome === 'timeout'
       && event.previous === undefined && event.current === undefined && event.severity === 'info'
@@ -62,7 +68,7 @@ export function activity(snapshot: NetworkSnapshot, now: number) {
       // Authorization rechecks can finish just after the SQL window.
       if (stamp < since) continue
       const direction = JSON.stringify([s.node_id, e.target])
-      const key = JSON.stringify([s.agent_id, direction, stamp.toString(), e.event, e.previous, e.current, e.method])
+      const key = JSON.stringify([s.agent_id, direction, stamp.toString(), e.event, e.previous, e.current, e.method, e.previous_relay, e.current_relay])
       const old = rows.get(key)
       if (old) old.occurrences++
       else rows.set(key, { key, stamp, direction, writer: s, evidence:e, occurrences:1,

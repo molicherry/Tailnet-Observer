@@ -59,6 +59,9 @@ func (e *UploadError) Error() string {
 
 // HTTPUploaderConfig configures HTTPUploader.
 type HTTPUploaderConfig struct {
+	// PrivateClientVersion is the Observer version of the process that
+	// captured this sample. Leave empty when replaying a previous session.
+	PrivateClientVersion string
 	// PrivateSampleSeconds describes this live snapshot's client timer.
 	// Zero omits it. It is never part of the durable batch or public fallback.
 	PrivateSampleSeconds int
@@ -74,6 +77,7 @@ type HTTPUploaderConfig struct {
 // HTTPUploader sends gzip-optional TelemetryBatch payloads via a VerifiedHTTPClient
 // and updates T77 two-way clock estimation from server BatchAck timestamps.
 type HTTPUploader struct {
+	clientVersion string
 	sampleSeconds int
 	client        *VerifiedHTTPClient
 	endpointURL   string
@@ -120,6 +124,9 @@ func NewHTTPUploader(cfg HTTPUploaderConfig) (*HTTPUploader, error) {
 	if n := cfg.PrivateSampleSeconds; n != 0 && (cfg.Client.Channel != ChannelVerifiedTailnet || (n != 10 && n != 15 && n != 30)) {
 		return nil, fmt.Errorf("%w: unsupported sampling interval or channel", ErrInvalidDialPolicy)
 	}
+	if v := cfg.PrivateClientVersion; v != "" && (cfg.Client.Channel != ChannelVerifiedTailnet || !protocol.ValidObserverVersion(v)) {
+		return nil, fmt.Errorf("%w: invalid private client version or channel", ErrInvalidDialPolicy)
+	}
 	if err := cfg.Credentials.Validate(true); err != nil {
 		return nil, err
 	}
@@ -147,6 +154,7 @@ func NewHTTPUploader(cfg HTTPUploaderConfig) (*HTTPUploader, error) {
 	}
 
 	return &HTTPUploader{
+		clientVersion:   cfg.PrivateClientVersion,
 		sampleSeconds:   cfg.PrivateSampleSeconds,
 		client:          cfg.Client,
 		endpointURL:     targetURL.String(),
@@ -214,6 +222,10 @@ func (u *HTTPUploader) SendBatch(ctx context.Context, batch protocol.TelemetryBa
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", "tailnet-observer-sdk/1")
+	versions := u.clientVersion != "" && u.client.Channel == ChannelVerifiedTailnet
+	if versions {
+		req.Header.Set(protocol.ClientVersionHeader, u.clientVersion)
+	}
 	if u.sampleSeconds != 0 && u.client.Channel == ChannelVerifiedTailnet &&
 		(batch.Node.AgentMode == protocol.AgentModeLite || batch.Node.AgentMode == protocol.AgentModeFull) {
 		req.Header.Set("X-Observer-Sample-Seconds", strconv.Itoa(u.sampleSeconds))
@@ -269,6 +281,11 @@ func (u *HTTPUploader) SendBatch(ctx context.Context, batch protocol.TelemetryBa
 	var ack protocol.BatchAck
 	if err := json.Unmarshal(respBytes, &ack); err != nil {
 		return protocol.BatchAck{}, errors.New("invalid batch acknowledgement")
+	}
+	if versions {
+		ack.ServerVersion = protocol.ReportedVersion(resp.Header.Values(protocol.ServerVersionHeader))
+		h := resp.Header.Values(protocol.RelaysHeader)
+		ack.RelaysV1 = len(h) == 1 && h[0] == "1" && ack.QuarantinedCount == 0 && batch.Node.AgentMode == protocol.AgentModeFull
 	}
 	if u.estimator != nil && ack.ClockExchange != nil {
 		sample := protocol.ExchangeSample{

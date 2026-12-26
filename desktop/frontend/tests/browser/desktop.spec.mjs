@@ -1344,6 +1344,75 @@ test('explicit file, share, account and measurement controls use only a local op
   expect(await page.evaluate(() => window.log.length)).toBe(commands.length)
 })
 
+test('overview distinguishes current relay, historical selection and private version receipt', async ({ page }, info) => {
+  await installExtension(page)
+  const refresh = () => page.getByRole('button', { name: '刷新', exact: true }).click()
+  await page.evaluate(() => {
+    const { connections, monitor, at, versions } = window.current
+    versions.desktop = '24e'
+    monitor.serverVersion = 'v1.8.2-beta.7'
+    const [a, b, c] = connections.rows
+    a.changes[0].fromRelay = 'lab/1b'
+    a.timeline = [{ ago: 0, at, states: ['derp', 'direct_ipv4'], relays: ['lab/1b', ''], switches: 1 }]
+    b.path = 'peer_relay'
+    b.relayName = 'test-hop'
+    c.relayName = 'lab/2c'
+    for (const row of [a, b, c]) row.passive = { intervals: 1, positions: 4000, missing: 3, loss_percent: 0.075, limited: false,
+      paths: [{ path: row === b ? 'peer_relay' : 'direct_ipv4', count: 6, p50_ms: 10.5, p95_ms: 14.9, p99_ms: 14.9, jitter_ms: 1.2 }] }
+  })
+  await refresh()
+  await openPage(page, '本机概览')
+  const home = page.getByRole('region', { name: '本机连接质量' })
+  const badges = home.locator('.passive-peer .route')
+  await expect(badges).toHaveText(['IPv4 直连', '设备中继 · test-hop', 'DERP 中继 · lab/2c'])
+  await expect(home).not.toContainText('lab/1b')
+  await expect(badges.last()).toHaveAttribute('title', '当前路径 · DERP 中继 · lab/2c')
+  await expect(home.locator('.sample-path')).toHaveText(['样本来自 直连 IPv4'])
+  for (const width of [1080, 730, 500]) {
+    await page.setViewportSize({ width, height: 740 })
+    await expect.poll(() => home.evaluate(e => e.scrollWidth <= e.clientWidth && document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+    await home.screenshot({ path: info.outputPath('relays-' + width + '.png'), animations: 'disabled' })
+  }
+  const longName = 'zone'.repeat(4) + '/' + 'a'.repeat(63)
+  await page.evaluate(name => { window.current.connections.rows[2].relayName = name }, longName)
+  await refresh()
+  await expect(badges.last()).toContainText(longName)
+  await expect.poll(() => home.evaluate(e => e.scrollWidth <= e.clientWidth && document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+  await page.evaluate(() => { window.current.connections.rows[2].relayName = 'lab/2c' })
+  await refresh()
+  await expect(badges.last()).toContainText('lab/2c')
+  await page.setViewportSize({ width: 1080, height: 740 })
+  await home.getByRole('button', { name:'全部连接' }).click()
+  const search = page.getByRole('textbox', { name: '搜索连接设备' })
+  await search.fill('LAB/2c')
+  await expect(page.locator('.link-row')).toHaveCount(1)
+  await expect(page.locator('.link-row')).toContainText('travel-laptop')
+  await search.fill('lab/1b')
+  await expect(page.locator('.link-row')).toHaveCount(0)
+  await search.clear()
+  const row = page.locator('.link-row').filter({hasText:'studio-pc'})
+  await expect(row.locator('.route')).toHaveText('IPv4 直连')
+  await expect(page.locator('.link-row').filter({hasText:'travel-laptop'})).toContainText('lab/2c')
+  await row.click()
+  await expect(page.locator('.changes')).toContainText('lab/1b')
+  await expect(page.locator('.minute-info')).toContainText('DERP 中继 · lab/1b → IPv4 直连')
+  await openPage(page, '诊断与版本')
+  await expect(page.locator('dt').filter({hasText:'桌面版本'}).locator('..')).toContainText('24e')
+  await expect(page.locator('dt').filter({hasText:'服务端版本'}).locator('..')).toContainText('v1.8.2-beta.7')
+  await openPage(page, '监控采集')
+  await expect(page.locator('.receipt-strip')).toContainText('v1.8.2-beta.7')
+  await page.evaluate(() => {
+    delete window.current.monitor.serverVersion
+    delete window.current.connections.rows[2].relayName
+  })
+  await refresh()
+  await expect(page.locator('.receipt-strip')).toContainText('回执未提供')
+  await openPage(page, '本机概览')
+  await expect(badges.last()).toHaveAttribute('title', '当前路径 · DERP 中继 · 中继名称未确认')
+  await expect(home).not.toContainText('lab/2c')
+  expect(await page.evaluate(() => window.log)).toEqual([])
+})
+
 test('passive quality needs no collector or probe and clears on the next empty interval', async ({ page }, info) => {
   await installExtension(page)
   await openPage(page, '本机概览')

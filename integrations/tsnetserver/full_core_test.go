@@ -40,7 +40,8 @@ func TestReadFullCore(t *testing.T) {
 	status, calls := 200, 0
 	lc := &local.Client{OmitAuth: true, Transport: coreTransport(func(r *http.Request) (*http.Response, error) {
 		calls++
-		if r.Method != "GET" || r.URL.String() != "http://local-tailscaled.sock/localapi/v0/observer/full" || r.Header.Get("Authorization") != "" || r.Header.Get(full.PassiveHeader) != "1" {
+		if r.Method != "GET" || r.URL.String() != "http://local-tailscaled.sock/localapi/v0/observer/full" || r.Header.Get("Authorization") != "" ||
+			r.Header.Get(full.PassiveHeader) != "1" || r.Header.Get(protocol.RelaysHeader) != "1" {
 			t.Fatal("unexpected local operation")
 		}
 		return &http.Response{StatusCode: status, Request: r, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(payload))}, nil

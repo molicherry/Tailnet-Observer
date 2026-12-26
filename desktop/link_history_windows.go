@@ -20,6 +20,7 @@ type LinkMinute struct {
 	Ago       int       `json:"ago"`
 	At        time.Time `json:"at"`
 	States    []string  `json:"states"`
+	Relays    []string  `json:"relays,omitempty"` // parallel to States, never from a later inspection
 	Switches  int       `json:"switches"`
 	Truncated bool      `json:"truncated,omitempty"`
 }
@@ -29,7 +30,7 @@ type LinkPresence struct {
 	Online bool      `json:"online"`
 }
 
-// Separate from the window's short-lived row keys. Never retain labels,
+// Separate from the window's short-lived row keys. Never retain target labels,
 // addresses, credentials or complete core frames. The single tray baseline
 // is only for the next counter comparison, never part of the 15-minute trail.
 type linkHistory struct {
@@ -52,9 +53,10 @@ type peerHistory struct {
 }
 
 type linkPoint struct {
-	at    time.Time
-	state string
-	from  protocol.PathType // only an actual switch supplies its previous path
+	at               time.Time
+	state            string
+	from             protocol.PathType // only an actual switch supplies its previous path
+	relay, fromRelay string
 }
 
 func (h *linkHistory) observe(b *linkBaseline, f full.Frame, rows []observedLink) {
@@ -114,7 +116,7 @@ func (p *peerHistory) replay(id string, f full.Frame, now time.Time) {
 		} else if p.choice != e.Previous {
 			p.fromStart = false
 		}
-		change := LinkChange{At: at, From: e.Previous, To: e.Current}
+		change := LinkChange{At: at, From: e.Previous, To: e.Current, FromRelay: e.PreviousRelay, ToRelay: e.CurrentRelay}
 		if directPath(e.Previous) {
 			p.directInJournal = true
 		}
@@ -167,6 +169,9 @@ func (p *peerHistory) sample(now, prior time.Time, r *ConnectionRow) {
 	// Manual refreshes must not evict old minutes. The core event stream
 	// separately preserves brief switches between these status observations.
 	point := linkPoint{at: now, state: state}
+	if r.Online && r.Active {
+		point.relay = r.RelayName
+	}
 	if n := len(p.samples); n > 0 && p.samples[n-1].at.Truncate(15*time.Second) == now.Truncate(15*time.Second) {
 		p.samples[n-1] = point
 	} else {
@@ -187,9 +192,10 @@ func (p *peerHistory) render(now time.Time, row *ConnectionRow) {
 	}
 	points := make([]linkPoint, 0, len(p.samples)+len(p.selections))
 	for _, e := range p.selections {
-		point := linkPoint{at: e.At, state: string(e.To)}
+		point := linkPoint{at: e.At, state: string(e.To), relay: e.ToRelay}
 		if e.From.IsCorePath() && e.To.IsCorePath() {
 			point.from = e.From
+			point.fromRelay = e.FromRelay
 		}
 		points = append(points, point)
 	}
@@ -203,22 +209,35 @@ func (p *peerHistory) render(now time.Time, row *ConnectionRow) {
 		}
 		m := &row.Timeline[len(row.Timeline)-1]
 		if point.from != "" {
-			m.add(string(point.from))
+			m.add(string(point.from), point.fromRelay)
 			m.Switches++
 		}
-		m.add(point.state)
+		m.add(point.state, point.relay)
 		m.At = point.at
 	}
 	slices.Reverse(row.Timeline)
 }
 
-func (m *LinkMinute) add(state string) {
-	if n := len(m.States); n > 0 && m.States[n-1] == state {
+func (m *LinkMinute) add(state, relay string) {
+	if !protocol.PathType(state).ValidRelayName(relay) {
+		relay = ""
+	}
+	if n := len(m.States); n > 0 && m.States[n-1] == state &&
+		(len(m.Relays) == 0 && relay == "" || len(m.Relays) > 0 && m.Relays[n-1] == relay) {
 		return
 	}
 	if len(m.States) == 8 {
 		m.Truncated = true
 		m.States = slices.Delete(m.States, 0, 1)
+		if len(m.Relays) > 0 {
+			m.Relays = slices.Delete(m.Relays, 0, 1)
+		}
+	}
+	if relay != "" || len(m.Relays) > 0 {
+		if m.Relays == nil {
+			m.Relays = make([]string, len(m.States))
+		}
+		m.Relays = append(m.Relays, relay)
 	}
 	m.States = append(m.States, state)
 }

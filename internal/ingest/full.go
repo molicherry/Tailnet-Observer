@@ -10,15 +10,18 @@ import (
 // These identify the fixed build and the bounded writer profiles. No
 // endpoint addresses or VPN controls can be included.
 const (
-	FullRevision        = "495fc46e0376ace00c2c941cafd9d43a7be01e73"
-	WindowsFullRevision = "bd219a1824803eebe7d61aa7454d94c684f2d22d"
-	FullVersion         = "full-1"
-	WindowsFullVersion  = "full-windows-1"
-	EmbeddedRevision    = "ff0ecd81818198276db45f60d6912b4ef518fac4"
-	EmbeddedVersion     = "embedded-1"
-	MaxCorePeers        = 512
-	MaxCoreChanges      = protocol.MaxAgentEventsPerSec
-	MaxCoreEventAge     = time.Minute
+	FullRevision         = "495fc46e0376ace00c2c941cafd9d43a7be01e73"
+	WindowsFullRevision  = "bd219a1824803eebe7d61aa7454d94c684f2d22d"
+	FullVersion          = "full-1"
+	WindowsFullVersion   = "full-windows-1"
+	AndroidLegacyVersion = "full-android-1"
+	AndroidFullVersion   = "full-android-2"
+	AndroidFullRevision  = WindowsFullRevision
+	EmbeddedRevision     = "ff0ecd81818198276db45f60d6912b4ef518fac4"
+	EmbeddedVersion      = "embedded-1"
+	MaxCorePeers         = 512
+	MaxCoreChanges       = protocol.MaxAgentEventsPerSec
+	MaxCoreEventAge      = time.Minute
 )
 
 var coreSource = regexp.MustCompile("^mc-[0-9a-f]{32}$")
@@ -38,7 +41,7 @@ func EmbeddedCapabilities() protocol.Capabilities {
 func ValidCoreID(id string) bool { return coreSource.MatchString(id) }
 
 func ValidCounter(c protocol.CorePeer) bool {
-	if c.Generation == 0 || (!c.Selected.IsCorePath() && c.Selected != protocol.PathTypeUnknown) || len(c.Paths) != len(protocol.CorePaths()) {
+	if c.Generation == 0 || (!c.Selected.IsCorePath() && c.Selected != protocol.PathTypeUnknown) || len(c.Paths) != len(protocol.CorePaths()) || !c.Selected.ValidRelayName(c.RelayName) {
 		return false
 	}
 	for _, path := range protocol.CorePaths() {
@@ -53,11 +56,11 @@ func ValidFullSnapshot(n protocol.NodeSnapshot) bool {
 	return n.AgentMode == protocol.AgentModeFull && validCoreSnapshot(n)
 }
 
-// Support the previous Windows core while its queued batches drain. Never
-// attribute the Windows-only upgrade to a Linux or Embedded collector.
+// Preserve the old Windows/Android core while its queued batches drain.
+// validCoreSnapshot also verifies the exact Android writer version.
 func FullRevisionFor(platform, revision string) bool {
 	switch platform {
-	case "windows":
+	case "windows", "android":
 		return revision == WindowsFullRevision || revision == FullRevision
 	case "linux":
 		return revision == FullRevision
@@ -80,7 +83,9 @@ func validCoreSnapshot(n protocol.NodeSnapshot) bool {
 	case protocol.AgentModeFull:
 		linux := n.OS == "linux" && n.AgentVersion == FullVersion
 		windows := n.OS == "windows" && n.AgentVersion == WindowsFullVersion
-		if (!linux && !windows) || !FullRevisionFor(n.OS, n.UpstreamCommit) || n.Capabilities != FullCapabilities() {
+		android := n.OS == "android" && ((n.AgentVersion == AndroidFullVersion && n.UpstreamCommit == AndroidFullRevision) ||
+			(n.AgentVersion == AndroidLegacyVersion && n.UpstreamCommit == FullRevision))
+		if (!linux && !windows && !android) || !FullRevisionFor(n.OS, n.UpstreamCommit) || n.Capabilities != FullCapabilities() {
 			return false
 		}
 	case protocol.AgentModeEmbedded:
@@ -103,6 +108,9 @@ func validCoreSnapshot(n protocol.NodeSnapshot) bool {
 	for _, p := range n.Peers {
 		metric, ok := c.Peers[p.PeerNodeID]
 		if ok {
+			if metric.RelayName != "" && (n.AgentMode != protocol.AgentModeFull || !p.Observed || p.Activity != protocol.ActivityActive) {
+				return false
+			}
 			if p.Presence.KeyExpired || !ValidCounter(metric) || metric.Passive != nil &&
 				(n.AgentMode != protocol.AgentModeFull || !metric.Passive.Valid()) {
 				return false
@@ -166,7 +174,7 @@ func validFullBatch(b *protocol.TelemetryBatch, n protocol.NodeSnapshot) bool {
 			}
 			continue
 		}
-		if !ValidSelectionEvent(e) {
+		if !ValidSelectionEvent(e) || n.AgentMode != protocol.AgentModeFull && (e.Path.PreviousRelay != "" || e.Path.CurrentRelay != "") {
 			return false
 		}
 	}
@@ -180,6 +188,7 @@ func validSelection(p protocol.PathType) bool { return p.IsCorePath() || p == pr
 // Callers separately bind the event to its source, frame and time range.
 func ValidSelectionEvent(e protocol.Event) bool {
 	if e.Path == nil || e.Path.DERPRegionID != 0 || e.Path.Previous == e.Path.Current ||
+		!e.Path.Previous.ValidRelayName(e.Path.PreviousRelay) || !e.Path.Current.ValidRelayName(e.Path.CurrentRelay) ||
 		!validSelection(e.Path.Previous) || !validSelection(e.Path.Current) ||
 		e.Source != protocol.SourceObserved || e.Confidence != protocol.ConfidenceHigh ||
 		e.Attributes != nil || e.RTTMs != nil || e.ReasonCode != "unknown" {

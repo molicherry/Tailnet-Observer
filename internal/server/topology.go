@@ -35,6 +35,7 @@ type topologyLink struct {
 	Purpose        string                    `json:"traffic_purpose"`
 	Activity       protocol.ActivityState    `json:"activity"`
 	Path           protocol.PathType         `json:"path"`
+	RelayName      string                    `json:"relay_name,omitempty"`
 	Confidence     protocol.CausalConfidence `json:"confidence"`
 	ObservedAt     *time.Time                `json:"observed_at,omitempty"`
 	PathUntil      *time.Time                `json:"path_until,omitempty"`
@@ -90,7 +91,7 @@ func (a *dashboardAPI) networkView(ctx context.Context, events bool) (networkTop
 		for j, l := range v.Links {
 			s.Links[j] = topologyLink{Target: l.Target, MachineName: l.MachineName, ObserverServer: l.ObserverServer,
 				Presence: topologyPresence(l.dashboardPresence), Purpose: l.Purpose,
-				Activity: l.Activity, Path: l.Path, Confidence: l.Confidence, ObservedAt: l.ObservedAt, PathUntil: l.PathUntil}
+				Activity: l.Activity, Path: l.Path, RelayName: l.RelayName, Confidence: l.Confidence, ObservedAt: l.ObservedAt, PathUntil: l.PathUntil}
 		}
 		return ctx.Err()
 	})
@@ -164,6 +165,7 @@ func (a *dashboardAPI) networkView(ctx context.Context, events bool) (networkTop
 			}
 			if !fresh || l.PathUntil == nil || !result.ServerTime.Before(*l.PathUntil) {
 				l.Path, l.Confidence = protocol.PathTypeUnknown, protocol.ConfidenceUnknown
+				l.RelayName = ""
 				l.ObservedAt, l.PathUntil = nil, nil
 			}
 		}

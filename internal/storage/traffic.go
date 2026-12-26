@@ -109,7 +109,8 @@ func loadCoreEvents(ctx context.Context, tx *sql.Tx, namespace, agent, peer stri
 		if e.ObservedAt.Before(start) || e.ObservedAt.After(end) {
 			continue
 		}
-		out = append(out, history.CoreChange{At: e.ObservedAt, Previous: e.Path.Previous, Current: e.Path.Current, Event: e.Event})
+		out = append(out, history.CoreChange{At: e.ObservedAt, Previous: e.Path.Previous, Current: e.Path.Current, Event: e.Event,
+			PreviousRelay: e.Path.PreviousRelay, CurrentRelay: e.Path.CurrentRelay})
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterate core events: %w", err)

@@ -5,6 +5,7 @@ import { validStats, type ProbeStats } from './quality.ts'
 import { validPassive, type PassiveQuality } from '../../ui/passive.ts'
 import { nanosPerMs, utcNanos } from '../../ui/measurement.ts'
 import { transition } from '../../ui/transition.ts'
+import { validRelay } from '../../ui/observer.ts'
 
 export const series = [
   { key: 'direct_ipv4', get label() { return ui('直连 IPv4') }, color: '#159668' },
@@ -43,7 +44,7 @@ export interface Traffic {
   covered_ms: number
   breaks: number
   resets: number
-  events: { at: string; previous: PathKind; current: PathKind; event: keyof typeof changes }[]
+  events: { at: string; previous: PathKind; current: PathKind; previous_relay?: string; current_relay?: string; event: keyof typeof changes }[]
   events_limited: boolean
   event_gaps: number
 }
@@ -100,7 +101,7 @@ export function countText(value: string) {
   return validCount(value) ? BigInt(value).toLocaleString(display.locale) : '—'
 }
 
-function validTraffic(t: Traffic, start: bigint, end: bigint, limit: number) {
+function validTraffic(t: Traffic, start: bigint, end: bigint, limit: number, embedded: boolean) {
   if (!t || ![t.intervals, t.event_gaps, t.breaks, t.resets].every(n => Number.isSafeInteger(n) && n >= 0 && n <= limit) ||
     t.resets > t.breaks || t.intervals + t.breaks > limit || typeof t.events_limited !== 'boolean' ||
     !Number.isSafeInteger(t.covered_ms) || t.covered_ms < 0 || t.covered_ms > Number((end - start) / nanosPerMs) || (!t.intervals && t.covered_ms) ||
@@ -115,6 +116,8 @@ function validTraffic(t: Traffic, start: bigint, end: bigint, limit: number) {
     if (at === undefined || at < last || at > end) return false
     last = at
     const kind = transition(e.previous, e.current, e.event === 'path.selected')
+    if (!validRelay(e.previous, e.previous_relay) || !validRelay(e.current, e.current_relay) ||
+      (embedded && (e.previous_relay || e.current_relay))) return false
     return kind !== undefined && kind === e.event
   })
 }
@@ -205,7 +208,7 @@ export function validReport(r: HistoryReport, source: string, link: Link, width 
       !validProbes(r, embedded, lower, upper)) return false
   const max = r.aggregated ? 512 * hours : hours > 24 ? 64512 : 9216
   if (link.core && !r.aggregated) {
-    if (!r.traffic || !validTraffic(r.traffic, lower, upper, max)) return false
+    if (!r.traffic || !validTraffic(r.traffic, lower, upper, max, embedded)) return false
     if (r.traffic.passive !== undefined && (embedded || !validPassive(r.traffic.passive, r.traffic.intervals))) return false
   } else if (r.traffic !== undefined) return false
   if (r.aggregated && start === undefined || start !== undefined && (!Number.isSafeInteger(start) || lower !== BigInt(start) * nanosPerMs)) return false

@@ -19,6 +19,16 @@ import (
 // The batch sequence is the final event sequence or, for a snapshot-only
 // heartbeat, a sequence of its own. Only a committed transaction receives ACK.
 func (s *Store) Ingest(ctx context.Context, b *protocol.TelemetryBatch) (protocol.BatchAck, error) {
+	return s.IngestWithClientVersion(ctx, b, "")
+}
+
+// IngestWithClientVersion stores display metadata only if this batch wins
+// the existing live-snapshot update. Retrying a batch with a different client
+// cannot change its digest, replace the current version or refresh a receipt.
+func (s *Store) IngestWithClientVersion(ctx context.Context, b *protocol.TelemetryBatch, version string) (protocol.BatchAck, error) {
+	if version != "" && !protocol.ValidObserverVersion(version) {
+		return protocol.BatchAck{}, ErrInvalid
+	}
 	received := time.Now().UTC()
 	if err := ctx.Err(); err != nil {
 		return protocol.BatchAck{}, err
@@ -131,7 +141,7 @@ func (s *Store) Ingest(ctx context.Context, b *protocol.TelemetryBatch) (protoco
 			// time from live state. Receipts never depend on the client clock.
 			return nil
 		}
-		return publishSnapshot(ctx, tx, b, observed, received)
+		return publishSnapshot(ctx, tx, b, observed, received, version)
 	})
 	if err != nil {
 		return protocol.BatchAck{}, err
@@ -146,8 +156,8 @@ func (s *Store) Ingest(ctx context.Context, b *protocol.TelemetryBatch) (protoco
 
 // Within a session, neither sequence nor observation time may regress.
 // A new session needs a newer observation; a retired one is history only.
-func publishSnapshot(ctx context.Context, tx *sql.Tx, b *protocol.TelemetryBatch, observed, received time.Time) error {
-	raw, err := json.Marshal(b.Node)
+func publishSnapshot(ctx context.Context, tx *sql.Tx, b *protocol.TelemetryBatch, observed, received time.Time, version string) error {
+	raw, err := json.Marshal(storedSnapshot{NodeSnapshot: &b.Node, ClientVersion: version})
 	if err != nil {
 		return fmt.Errorf("encode snapshot: %w", err)
 	}

@@ -46,12 +46,20 @@ type Store struct{ db, reader *sql.DB }
 // Node describes one registered collector. Both pointers are nil until the
 // first usable snapshot. An absent collector is not evidence of a VPN outage.
 type Node struct {
-	AgentID    string                 `json:"agent_id"`
-	SessionID  string                 `json:"-"`
-	InstanceID string                 `json:"instance_id"`
-	NodeID     string                 `json:"node_id"`
-	Snapshot   *protocol.NodeSnapshot `json:"snapshot"`
-	ReceivedAt *time.Time             `json:"received_at"`
+	ClientVersion string                 `json:"-"`
+	AgentID       string                 `json:"agent_id"`
+	SessionID     string                 `json:"-"`
+	InstanceID    string                 `json:"instance_id"`
+	NodeID        string                 `json:"node_id"`
+	Snapshot      *protocol.NodeSnapshot `json:"snapshot"`
+	ReceivedAt    *time.Time             `json:"received_at"`
+}
+
+// Keep the v5 JSON shape readable by older servers. Only the private
+// administrator's roster may expose this extra field, never raw node APIs.
+type storedSnapshot struct {
+	*protocol.NodeSnapshot
+	ClientVersion string `json:"observer_client_version,omitempty"`
 }
 
 // Open creates or reopens a disk-backed Server database. The parent directory
@@ -397,13 +405,13 @@ func (s *Store) visitNodes(ctx context.Context, tailnetID string, agents []strin
 		if ns.Valid {
 			received := time.Unix(0, ns.Int64).UTC()
 			n.ReceivedAt = &received
-			if err := json.Unmarshal(data, &n.Snapshot); err != nil {
+			var saved storedSnapshot
+			if err := json.Unmarshal(data, &saved); err != nil {
 				return fmt.Errorf("decode stored snapshot: %w", err)
 			}
-			if selected != "" && n.Snapshot != nil && n.Snapshot.Core != nil {
-				// Projections only need the incarnation for source comparison.
-				// Never retain raw counters for every reverse perspective.
-				n.Snapshot.Core.Peers = nil
+			n.Snapshot = saved.NodeSnapshot
+			if n.Snapshot != nil && protocol.ValidObserverVersion(saved.ClientVersion) {
+				n.ClientVersion = saved.ClientVersion
 			}
 			if selected != "" && n.AgentID != selected && n.NodeID != node && n.Snapshot != nil {
 				peers := n.Snapshot.Peers
@@ -414,6 +422,24 @@ func (s *Store) visitNodes(ctx context.Context, tailnetID string, agents []strin
 						break
 					}
 				}
+			}
+			if selected != "" && n.Snapshot != nil && n.Snapshot.Core != nil {
+				// Retain only named selections for the projected edges. In
+				// particular, do not keep a reverse source's counter maps,
+				// passive observations or labels for unrelated destinations.
+				core := n.Snapshot.Core
+				var named map[string]protocol.CorePeer
+				for _, edge := range n.Snapshot.Peers {
+					peer := core.Peers[edge.PeerNodeID]
+					if peer.RelayName == "" || peer.Selected != edge.PathType || !peer.Selected.ValidRelayName(peer.RelayName) {
+						continue
+					}
+					if named == nil {
+						named = make(map[string]protocol.CorePeer)
+					}
+					named[edge.PeerNodeID] = protocol.CorePeer{Selected: peer.Selected, RelayName: peer.RelayName}
+				}
+				core.Peers = named
 			}
 		}
 		if err := visit(n); err != nil {

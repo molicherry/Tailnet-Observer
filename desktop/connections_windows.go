@@ -67,6 +67,7 @@ type ConnectionRow struct {
 	Active      bool                  `json:"active"`
 	Exit        bool                  `json:"exit,omitempty"`
 	Path        protocol.PathType     `json:"path"`
+	RelayName   string                `json:"relayName,omitempty"`
 	Handshake   *time.Time            `json:"handshake,omitempty"`
 	LastSend    *time.Time            `json:"lastSend,omitempty"`
 	Bytes       *LinkBytes            `json:"bytes,omitempty"`
@@ -80,10 +81,12 @@ type ConnectionRow struct {
 }
 
 type LinkChange struct {
-	At     time.Time         `json:"at"`
-	From   protocol.PathType `json:"from"`
-	To     protocol.PathType `json:"to"`
-	Direct string            `json:"direct,omitempty"`
+	FromRelay string            `json:"fromRelay,omitempty"`
+	ToRelay   string            `json:"toRelay,omitempty"`
+	At        time.Time         `json:"at"`
+	From      protocol.PathType `json:"from"`
+	To        protocol.PathType `json:"to"`
+	Direct    string            `json:"direct,omitempty"`
 }
 type LinkPackets struct {
 	Sent     uint64 `json:"sent"`
@@ -368,6 +371,9 @@ func (h *linkHistory) collect(s controlState, prev *linkBaseline, publish bool) 
 				adjustPath(&v.paths, r.Path, -1)
 				r.Path = selected
 				adjustPath(&v.paths, r.Path, 1)
+			}
+			if r.Active && p.Selected == r.Path && r.Path.ValidRelayName(p.RelayName) {
+				r.RelayName = p.RelayName
 			}
 		}
 		if !r.Active && !moving(r) && o.at.Sub(lastActivity(r)) > linkWindow {

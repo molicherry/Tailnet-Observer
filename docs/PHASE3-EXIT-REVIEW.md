@@ -1,5 +1,8 @@
 # Phase 3 交付核对
 
+2026-12-26 依据 [ADR-0082](adr/0082-android-full-and-embedded.md) 暂停 FlClash 路线，保留以下历史结果和 3B 未完成项。
+独立 Android Full 按 T29 [另行验收](ANDROID-FULL.md)。[24f 真机记录](../test/android/FULL-24F.md)包括授权、登录、上报和文件收发。独立应用的结果不能替代 3B 嵌入式方案的验收。
+
 更新于 2026-12-20。依据 [PRD v1.4 第 14 节](../PRD.md)，依次核对 3A、3B、3C。
 三个子阶段都保留退出条件。本文区分已取得的证据、仍缺的实现与需要实机的验证。
 [Phase 2 的独立网络验收](PHASE2-EXIT-REVIEW.md)仍单列。本轮经授权使用隔离的测试节点。
