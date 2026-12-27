@@ -65,6 +65,10 @@ const (
 )
 
 func RefreshSource(full string) bool {
+	return full == ManagedQualityFull || PreQualitySource(full)
+}
+
+func PreQualitySource(full string) bool {
 	return full == previousFull || full == stableFull || full == RevisionFullManifest
 }
 

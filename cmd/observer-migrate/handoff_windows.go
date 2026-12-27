@@ -60,6 +60,7 @@ type winHost interface {
 	profile(context.Context, bool) error
 	store(context.Context) ([]byte, error)
 	sharedStore(context.Context) ([]byte, error)
+	previousUpdate(context.Context, string, refreshImage, winRecord) error
 	canReplaceMissing(context.Context) error
 	replaceMissing(context.Context, []byte) error
 	unit(context.Context) (winUnit, error)

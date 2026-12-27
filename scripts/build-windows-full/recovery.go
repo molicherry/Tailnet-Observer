@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/molicherry/Tailnet-Observer/internal/windowsupdate"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -70,8 +71,8 @@ func compileRecovery(ctx context.Context, dir, full, key string, env []string, m
 				return err
 			}
 			ld += fmt.Sprintf(" -X main.qualityManifest=%x", sha256.Sum256(manifest))
-			if managed && fmt.Sprintf("%x", sha256.Sum256(manifest)) == release.ManagedQualityFull {
-				mark = release.MaintenanceMark + "\n"
+			if managed && fmt.Sprintf("%x", sha256.Sum256(manifest)) == windowsupdate.Full {
+				mark = release.MaintenanceMark + "\nManaged Full inventories: " + windowsupdate.Full + "/" + windowsupdate.Clean + "\n"
 				ld += " -X main.recoveryRole=managed-v1"
 			}
 		}

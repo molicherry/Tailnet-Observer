@@ -92,6 +92,9 @@ func (e managedEngine) baseline(ctx context.Context, kind windowsfull.ManagedKin
 		}
 		r.Source = v
 	}
+	if err := e.m.host.previousUpdate(ctx, string(kind), old, r.Source); err != nil {
+		return r, err
+	}
 	data, err := e.m.host.sharedStore(ctx)
 	defer clear(data)
 	if err != nil || windowsFormat(data) == "" {

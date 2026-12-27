@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/molicherry/Tailnet-Observer/internal/windowsupdate"
 	"io"
 	"os"
 	"os/signal"
@@ -124,7 +125,7 @@ func localTrial(ctx context.Context, guard bool) (nativeWindows, error) {
 		var pins windowsfull.TrialLock
 		verifyFn := pins.VerifyWizard
 		if p.UsesMaintenance() {
-			if qualityManifest != windowsfull.ManagedQualityFull {
+			if qualityManifest != windowsupdate.Full {
 				return nativeWindows{}, errTrialDenied
 			}
 			verifyFn = pins.VerifyMaintenance

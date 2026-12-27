@@ -12,7 +12,12 @@ import (
 	"time"
 )
 
+func (h *mockWindows) previousUpdate(ctx context.Context, _ string, _ refreshImage, _ winRecord) error {
+	return errors.Join(ctx.Err(), h.previousErr)
+}
+
 type mockWindows struct {
+	previousErr error
 	*lab
 	u                       winUnit
 	vault                   winVault

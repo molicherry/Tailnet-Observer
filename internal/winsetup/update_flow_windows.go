@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"github.com/molicherry/Tailnet-Observer/internal/windowsupdate"
 	"io/fs"
 	"time"
 
@@ -110,7 +111,7 @@ func (k Keys) pinBundledClient(ctx context.Context, p windowsfull.TrialPaths, or
 	}
 	switch origin {
 	case cleanUpdate:
-		id, _, _, err := pins.VerifyClean(ctx, p)
+		id, _, _, err := pins.VerifyClean(ctx, p, windowsupdate.Clean)
 		return err == nil && windowsfull.CleanSource(id)
 	case retainedUpdate, convertedUpdate:
 		if k.Migration == "" {

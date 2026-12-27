@@ -143,6 +143,9 @@ func (e refreshEngine) prepare(ctx context.Context, v winRecord) (coreRefresh, e
 	if err != nil || !r.valid(e.target) {
 		return coreRefresh{}, errKit
 	}
+	if err := e.m.host.previousUpdate(ctx, "", r.Old, v); err != nil {
+		return coreRefresh{}, err
+	}
 	u, err := e.unit(ctx, r)
 	if err != nil {
 		return coreRefresh{}, err

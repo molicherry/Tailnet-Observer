@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"github.com/molicherry/Tailnet-Observer/internal/windowsupdate"
 	"io/fs"
 	"os/exec"
 	"path/filepath"
@@ -135,8 +136,8 @@ func (k Keys) desktopHost(parent context.Context, payload fs.FS, lock *windowsfu
 			if !cleanDesktopCandidate(i) || !windowsfull.ManagedRegistration(ctx, p, kind, false) {
 				return none, managedProductCheck
 			}
-			id, _, _, e := lock.VerifyClean(ctx, p)
-			if e != nil || id != windowsfull.CleanQuality || !p.RunningFull(ctx) {
+			id, _, _, e := lock.VerifyClean(ctx, p, windowsupdate.Clean)
+			if e != nil || id != windowsupdate.Clean || !p.RunningFull(ctx) {
 				return none, managedImageCheck
 			}
 			host.independent = true

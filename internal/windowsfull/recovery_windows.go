@@ -41,10 +41,20 @@ func (p TrialPaths) UsesUpdatedRecovery() bool {
 	return p.FullDir != "" && strings.EqualFold(p.Recovery, p.RecoverySlot(true).Recovery)
 }
 
+// QualitySlot is the signed predecessor. Never write a new guard over it.
+func (p TrialPaths) QualitySlot() TrialPaths {
+	p.Recovery = filepath.Join(filepath.Dir(p.FullDir), "Tailnet Observer Recovery v3", "observer-migrate.exe")
+	return p
+}
+
+func (p TrialPaths) UsesQualityRecovery() bool {
+	return p.FullDir != "" && strings.EqualFold(p.Recovery, p.QualitySlot().Recovery)
+}
+
 // RefreshSlot survives an interruption between moving the previous Full
 // out and putting its replacement in place. Neither directory is the guard.
 func (p TrialPaths) RefreshSlot() TrialPaths {
-	p.Recovery = filepath.Join(filepath.Dir(p.FullDir), "Tailnet Observer Recovery v3", "observer-migrate.exe")
+	p.Recovery = filepath.Join(filepath.Dir(p.FullDir), "Tailnet Observer Recovery v4", "observer-migrate.exe")
 	return p
 }
 
@@ -52,8 +62,10 @@ func (p TrialPaths) UsesRefreshRecovery() bool {
 	return p.FullDir != "" && strings.EqualFold(p.Recovery, p.RefreshSlot().Recovery)
 }
 
-func (p TrialPaths) RefreshNext() string   { return p.FullDir + ".incoming-quality" }
-func (p TrialPaths) RefreshBackup() string { return p.FullDir + ".prior-quality" }
+func (p TrialPaths) QualityNext() string   { return p.FullDir + ".incoming-quality" }
+func (p TrialPaths) QualityBackup() string { return p.FullDir + ".prior-quality" }
+func (p TrialPaths) RefreshNext() string   { return p.FullDir + ".incoming-path" }
+func (p TrialPaths) RefreshBackup() string { return p.FullDir + ".prior-path" }
 
 func RecoveryCommand(path string) string { return `"` + path + `" windows guard` }
 

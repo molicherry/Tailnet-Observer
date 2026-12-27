@@ -32,14 +32,13 @@ func TestRefreshPreparationWarning(t *testing.T) {
 
 func TestRefreshSlotPairs(t *testing.T) {
 	base := windowsfull.TrialPaths{FullDir: filepath.Join(t.TempDir(), "Tailnet Observer Full")}
-	v3 := base.RefreshSlot()
-	if !v3.UsesRefreshRecovery() || v3.UsesUpdatedRecovery() || v3.RefreshSlot() != v3 || v3.RefreshBackup() == v3.RefreshNext() {
+	v4 := base.RefreshSlot()
+	if !v4.UsesRefreshRecovery() || v4.UsesUpdatedRecovery() || v4.RefreshSlot() != v4 || v4.RefreshBackup() == v4.RefreshNext() {
 		t.Fatal("ambiguous slots")
 	}
-	for _, v2 := range []bool{false, true} {
-		prior := base.RecoverySlot(v2)
+	for _, prior := range []windowsfull.TrialPaths{base.RecoverySlot(false), base.RecoverySlot(true), base.QualitySlot()} {
 		g := nativeGuard{p: prior, refresh: true}
-		if prior.UsesRefreshRecovery() || g.slot(false) != prior || g.slot(true) != v3 {
+		if prior.UsesRefreshRecovery() || g.slot(false) != prior || g.slot(true) != v4 {
 			t.Fatal("wrong refresh pair")
 		}
 		for _, next := range []bool{false, true} {
@@ -47,13 +46,13 @@ func TestRefreshSlotPairs(t *testing.T) {
 			if got, err := g.match(strings.ToUpper(path)); err != nil || got != next {
 				t.Fatal("not canonical", err)
 			}
-			for _, alt := range []string{path + " --admin", path + " ", windowsfull.RecoveryCommand(base.RecoverySlot(!v2).Recovery)} {
+			for _, alt := range []string{path + " --admin", path + " ", windowsfull.RecoveryCommand(base.RecoverySlot(!prior.UsesUpdatedRecovery()).Recovery)} {
 				if _, err := g.match(alt); err == nil {
 					t.Fatal("untrusted service command")
 				}
 			}
 		}
-		if _, err := slotFor(prior, windowsfull.RecoveryCommand(v3.Recovery)); err == nil {
+		if _, err := slotFor(prior, windowsfull.RecoveryCommand(v4.Recovery)); err == nil {
 			t.Fatal("old slots were extended")
 		}
 	}

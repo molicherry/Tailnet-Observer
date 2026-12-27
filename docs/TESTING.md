@@ -540,6 +540,18 @@ if ($LASTEXITCODE) { throw 'Windows same-device clock verification failed.' }
 使用合成状态和临时受限目录，覆盖两次目录切换的空档、凭据重新绑定、最新状态继续写入、超时、
 重启、重复确认、原程序被替换和身份变化。隔离通过后仍须单独核实实际服务、桌面和服务端收样。
 
+#### 连续更新与上一轮恢复资料
+
+依照 [ADR-0090](adr/0090-windows-full-successive-updates.md) 复核保留原版、已接管和全新安装三种来源。
+完整检查使用 Windows x64 和合成数据。旧清单只允许作来源，旧密封记录不得直接提交本次更新。
+对丢失、重复、内容不匹配的历史记录以及遗留的未确认更新，须在停服前拒绝。
+试用开始后还要确认历史资料不可用不会阻止本轮正常回退。
+
+```powershell
+go test -race -count=1 -tags 'ts_omit_logtail,observer_migration' -run 'TestSuccessive|TestHistorical|TestPreviousUpdate|TestQualityHistory|TestGuardUsesActualPrevious|TestPathReleasePins' ./cmd/observer-migrate ./internal/windowsfull ./internal/winsetup
+if ($LASTEXITCODE) { throw 'Successive update checks failed.' }
+```
+
 #### 独立安装与全新安装的原地更新
 
 依据 [ADR-0077](adr/0077-windows-managed-refresh.md) 和 T28、T40、T55、T56。以下检查适用于 Windows x64。
@@ -556,8 +568,8 @@ go test -count=1 -tags 'integration,observer_setup_ui' -run '^Test(MaintenanceVi
 if ($LASTEXITCODE) { throw 'Setup dialog check failed.' }
 ```
 
-另行准备已验签的旧、新首次安装组件，按原始文件名将两套历史清单和目标清单的完整文件分别放入
-`$archives\early`、`$archives\prior` 与 `$archives\target`。使用绝对路径和经独立渠道固定的十六进制
+另行准备已验签的旧、新首次安装组件，按原始文件名将三套历史清单和目标清单的完整文件分别放入
+`$archives\early`、`$archives\prior`、`$archives\quality` 与 `$archives\target`。使用绝对路径和经独立渠道固定的十六进制
 MSI 发布公钥。只读打开文件数据库，提取内嵌 CAB，对照 15 个文件、守护进程和驱动摘要。
 此项不会运行 Windows Installer 的安装、修复或卸载操作。
 

@@ -23,20 +23,29 @@ const (
 	ManagedQualityFull   = release.ManagedQualityFull
 	MaintenanceService   = "TailnetObserverMaintenance"
 	MaintenancePending   = "managed-update.pending"
-	MaintenanceCommitted = "quality-update.committed"
+	QualityCommitted     = "quality-update.committed"
+	MaintenanceCommitted = "path-update.committed"
 	MaintenanceMark      = release.MaintenanceMark
 )
 
-func (p TrialPaths) Maintenance() TrialPaths {
+func (p TrialPaths) QualityMaintenance() TrialPaths {
 	p.Recovery = filepath.Join(filepath.Dir(p.FullDir), "Tailnet Observer Maintenance", "observer-migrate.exe")
 	return p
 }
-func (p TrialPaths) MaintenanceVault() string {
+func (p TrialPaths) QualityMaintenanceVault() string {
 	return filepath.Join(filepath.Dir(p.Private), "Tailnet Observer Maintenance")
 }
+func (p TrialPaths) Maintenance() TrialPaths {
+	p.Recovery = filepath.Join(filepath.Dir(p.FullDir), "Tailnet Observer Maintenance 25c", "observer-migrate.exe")
+	return p
+}
+func (p TrialPaths) MaintenanceVault() string {
+	return filepath.Join(filepath.Dir(p.Private), "Tailnet Observer Maintenance 25c")
+}
+
 func CleanFiles() []string { return slices.Clone(trialPayload) }
 
-func CleanSource(id string) bool { return id == CleanFirst || id == CleanDesktop }
+func CleanSource(id string) bool { return id == CleanFirst || id == CleanDesktop || id == CleanQuality }
 
 // CleanInventory covers every file, including notices and BUILD.txt, with
 // exact file names. It does not establish trust on its own.
@@ -72,7 +81,10 @@ func CleanInventory(ctx context.Context, dir fs.FS) (id, kit, daemon string, err
 
 // VerifyClean holds a non-writable pin on the complete MSI installation.
 // ACL checks are done against these same handles before an elevated switch.
-func (l *TrialLock) VerifyClean(ctx context.Context, p TrialPaths) (id, kit, daemon string, err error) {
+// The caller supplies the current inventory pin from the independent
+// installation/maintenance program. The measured image must not contain
+// its own expected digest.
+func (l *TrialLock) VerifyClean(ctx context.Context, p TrialPaths, target string) (id, kit, daemon string, err error) {
 	if l == nil || len(l.files) != 0 || l.pinInventory(ctx, p.FullDir, trialPayload, true) != nil {
 		return "", "", "", errTrial
 	}
@@ -81,7 +93,7 @@ func (l *TrialLock) VerifyClean(ctx context.Context, p TrialPaths) (id, kit, dae
 		return "", "", "", errTrial
 	}
 	id, kit, daemon, err = CleanInventory(ctx, os.DirFS(p.FullDir))
-	if err != nil || (!CleanSource(id) && id != CleanQuality) {
+	if err != nil || (!CleanSource(id) && (id == "" || id != target)) {
 		return "", "", "", errTrial
 	}
 	info, e := buildinfo.ReadFile(p.Core(true))

@@ -34,10 +34,16 @@ type coreRefresh struct {
 }
 
 func (r coreRefresh) valid(target string) bool {
+	return !release.RefreshSource(target) && r.validPair(target)
+}
+
+// validPair also authenticates historical records. Only valid may authorize a
+// live transition. A former target is never eligible as a new destination.
+func (r coreRefresh) validPair(target string) bool {
 	t := r.Source.Trial
 	return r.Source.valid() && t.preserves() && t.Phase == committed && t.Original.Enabled &&
 		r.Old.valid() && r.Next.valid() && release.RefreshSource(r.Old.Manifest) &&
-		r.Next.Manifest == target && !release.RefreshSource(target) &&
+		r.Next.Manifest == target &&
 		r.Old.Kit == r.Source.Kit && r.Old.Daemon == t.Original.Daemon && r.Old.Daemon != r.Next.Daemon && r.Old.Kit != r.Next.Kit &&
 		r.Start.valid() && (r.Ready == "" || runID.MatchString(r.Ready)) && r.Retries >= 0 && r.Retries <= maxAttempts
 }

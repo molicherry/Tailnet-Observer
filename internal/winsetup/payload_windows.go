@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"encoding/hex"
 	"errors"
+	"github.com/molicherry/Tailnet-Observer/internal/windowsupdate"
 	"io"
 	"io/fs"
 	"os"
@@ -75,9 +76,10 @@ func CheckPayload(ctx context.Context, root string, keys Keys) (err error) {
 	case "present":
 		if keys.Migration == "" || keys.Installer == "" ||
 			lock.VerifyMaintenance(ctx, maintenance, public(keys.Migration)) != nil ||
-			windowsfull.ManifestDigest(ctx, filepath.Join(root, "Full")) != windowsfull.ManagedQualityFull ||
-			windowsfull.ManifestDigest(ctx, filepath.Join(root, "Recovery")) != windowsfull.ManagedQualityRecovery ||
-			windowsfull.ManifestDigest(ctx, filepath.Join(root, "Clean")) != windowsfull.CleanQualityMSI {
+			!matchesMaintenance(ctx, maintenance) ||
+			windowsfull.ManifestDigest(ctx, filepath.Join(root, "Full")) != windowsupdate.Full ||
+			windowsfull.ManifestDigest(ctx, filepath.Join(root, "Recovery")) != pathRecovery ||
+			windowsfull.ManifestDigest(ctx, filepath.Join(root, "Clean")) != pathMSI {
 			return errPackage
 		}
 	default:

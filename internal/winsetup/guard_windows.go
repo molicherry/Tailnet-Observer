@@ -177,9 +177,11 @@ func configuredSlot(ctx context.Context, p windowsfull.TrialPaths) (windowsfull.
 		if e != nil || ctx.Err() != nil {
 			return errGuardConfig
 		}
-		if strings.EqualFold(c.BinaryPathName, windowsfull.RecoveryCommand(p.RefreshSlot().Recovery)) {
-			selected = p.RefreshSlot()
-			return nil
+		for _, slot := range []windowsfull.TrialPaths{p.QualitySlot(), p.RefreshSlot()} {
+			if strings.EqualFold(c.BinaryPathName, windowsfull.RecoveryCommand(slot.Recovery)) {
+				selected = slot
+				return nil
+			}
 		}
 		updated, e := slotFor(p, c.BinaryPathName)
 		selected = p.RecoverySlot(updated)
@@ -203,6 +205,12 @@ func (g nativeGuard) slot(next bool) windowsfull.TrialPaths {
 			return g.p.RecoverySlot(false)
 		}
 		return g.p
+	}
+	if g.p.UsesQualityRecovery() {
+		if next {
+			return g.p
+		}
+		return g.p.RecoverySlot(false)
 	}
 	return g.p.RecoverySlot(next)
 }

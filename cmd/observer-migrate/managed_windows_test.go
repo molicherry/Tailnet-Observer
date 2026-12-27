@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"errors"
+	"github.com/molicherry/Tailnet-Observer/internal/windowsupdate"
 	"os"
 	"path/filepath"
 	"testing"
@@ -24,6 +25,11 @@ type managedLab struct {
 
 func newManagedLab(t *testing.T, kind windowsfull.ManagedKind, first bool) *managedLab {
 	t.Helper()
+	return managedLabForSource(t, kind, first, false)
+}
+
+func managedLabForSource(t *testing.T, kind windowsfull.ManagedKind, first, quality bool) *managedLab {
+	t.Helper()
 	var l *refreshLab
 	if kind == windowsfull.ManagedClean {
 		h := syntheticWindows(t, true)
@@ -34,13 +40,18 @@ func newManagedLab(t *testing.T, kind windowsfull.ManagedKind, first bool) *mana
 		source := windowsfull.CleanDesktop
 		if first {
 			source = windowsfull.CleanFirst
+		} else if quality {
+			source = windowsfull.CleanQuality
 		}
 		l.set[0] = refreshImage{source, hash([]byte("prior MSI")), hash([]byte("prior executable"))}
-		l.set[1] = refreshImage{windowsfull.CleanQuality, hash([]byte("new MSI")), hash([]byte("new executable"))}
+		l.set[1] = refreshImage{windowsupdate.Clean, hash([]byte("new MSI")), hash([]byte("new executable"))}
 		l.e = refreshEngine{m: &winMachine{host: h, vault: h.vault, preserve: true}, disk: l, target: l.set[1].Manifest}
 	} else {
 		l = newRefreshLab(t)
-		l.set[1].Manifest = windowsfull.ManagedQualityFull
+		if quality {
+			l.set[liveImage].Manifest = windowsfull.ManagedQualityFull
+		}
+		l.set[1].Manifest = windowsupdate.Full
 		l.e.target = l.set[1].Manifest
 	}
 	e := managedEngine{refreshEngine: l.e, private: newWinVault(t), guard: l.guard}

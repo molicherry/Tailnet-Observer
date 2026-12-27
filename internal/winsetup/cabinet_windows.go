@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/molicherry/Tailnet-Observer/internal/windowsupdate"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -137,7 +138,7 @@ func (k Keys) cleanUpdateImage(ctx context.Context, signed, stage, target string
 	var pins windowsfull.TrialLock
 	defer func() { err = errors.Join(err, pins.Close()) }()
 	if !k.Valid() || k.Installer == "" || pins.VerifyInstaller(ctx, signed, public(k.Installer)) != nil ||
-		windowsfull.ManifestDigest(ctx, signed) != windowsfull.CleanQualityMSI {
+		windowsfull.ManifestDigest(ctx, signed) != pathMSI {
 		return errPair
 	}
 	unpack, err := extractClean(ctx, signed, stage)
@@ -145,7 +146,7 @@ func (k Keys) cleanUpdateImage(ctx context.Context, signed, stage, target string
 		return err
 	}
 	id, _, _, err := windowsfull.CleanInventory(ctx, os.DirFS(unpack))
-	if err != nil || id != windowsfull.CleanQuality {
+	if err != nil || id != windowsupdate.Clean {
 		return errPair
 	}
 	// Create new files, rather than moving admin-only cabinet members directly

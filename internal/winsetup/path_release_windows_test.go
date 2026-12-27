@@ -1,0 +1,38 @@
+package winsetup
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/molicherry/Tailnet-Observer/internal/release"
+	"github.com/molicherry/Tailnet-Observer/internal/windowsfull"
+	"github.com/molicherry/Tailnet-Observer/internal/windowsupdate"
+)
+
+func TestPathReleasePinsAndPurpose(t *testing.T) {
+	pins := map[string]bool{}
+	for _, id := range []string{windowsupdate.Full, windowsupdate.Clean, pathMSI, pathRecovery} {
+		if public(id) == nil || release.RefreshSource(id) || windowsfull.CleanSource(id) || id == windowsfull.ManagedQualityRecovery || id == windowsfull.CleanQualityMSI || pins[id] {
+			t.Fatal("invalid target or overlapping release generations")
+		}
+		pins[id] = true
+	}
+	base := t.TempDir()
+	mark := func(a, b string) string { return "\nManaged Full inventories: " + a + "/" + b + "\n" }
+	ok := mark(windowsupdate.Full, windowsupdate.Clean)
+	for _, data := range []string{"", ok, mark(windowsfull.ManagedQualityFull, windowsfull.CleanQuality), mark(windowsupdate.Clean, windowsupdate.Full), ok + ok, ok + "\nManaged Full inventories:unknown\n"} {
+		if err := os.WriteFile(filepath.Join(base, "BUILD.txt"), []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if matchesMaintenance(t.Context(), base) != (data == ok) {
+			t.Fatal("accepted unrelated maintenance operator")
+		}
+		cancelled, cancel := context.WithCancel(t.Context())
+		cancel()
+		if matchesMaintenance(cancelled, base) {
+			t.Fatal("accepted cancelled check")
+		}
+	}
+}

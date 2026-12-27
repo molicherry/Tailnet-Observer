@@ -5,6 +5,7 @@ package winsetup
 import (
 	"context"
 	"errors"
+	"github.com/molicherry/Tailnet-Observer/internal/windowsupdate"
 	"io/fs"
 	"os/exec"
 	"path/filepath"
@@ -205,11 +206,16 @@ func (k Keys) managedSource(parent context.Context, payload fs.FS, kind windowsf
 			return p, err
 		}
 	case windowsfull.ManagedClean:
-		if !cleanDesktopCandidate(i) || windowsfull.TrialLocation(ctx, filepath.Dir(p.RefreshSlot().Recovery), true) != "missing" {
+		if !cleanDesktopCandidate(i) || windowsfull.TrialLocation(ctx, filepath.Dir(p.QualitySlot().Recovery), true) != "missing" ||
+			windowsfull.TrialLocation(ctx, filepath.Dir(p.RefreshSlot().Recovery), true) != "missing" {
 			return p, managedProductCheck
 		}
-		if id, _, _, e := l.VerifyClean(ctx, p); e != nil || !windowsfull.CleanSource(id) {
+		id, _, _, e := l.VerifyClean(ctx, p, windowsupdate.Clean)
+		if e != nil || !windowsfull.CleanSource(id) {
 			return p, managedImageCheck
+		}
+		if _, e := p.QualityHistory(ctx, id); e != nil {
+			return p, managedRecordCheck
 		}
 	default:
 		return p, managedProductCheck
@@ -255,8 +261,8 @@ func (k Keys) managedDesktop(ctx context.Context, payload fs.FS, p windowsfull.T
 		if !cleanDesktopCandidate(i) {
 			return none, managedProductCheck
 		}
-		id, _, _, err := l.VerifyClean(ctx, p)
-		if err != nil || id != windowsfull.CleanQuality {
+		id, _, _, err := l.VerifyClean(ctx, p, windowsupdate.Clean)
+		if err != nil || id != windowsupdate.Clean {
 			return none, managedImageCheck
 		}
 	default:
@@ -302,8 +308,8 @@ func (k Keys) stageClean(ctx context.Context, payload fs.FS, p windowsfull.Trial
 	dst := p.RefreshNext()
 	check := func(path string) error {
 		var l windowsfull.TrialLock
-		id, _, _, e := l.VerifyClean(ctx, windowsfull.TrialPaths{FullDir: path})
-		if errors.Join(e, l.Close()) != nil || id != windowsfull.CleanQuality {
+		id, _, _, e := l.VerifyClean(ctx, windowsfull.TrialPaths{FullDir: path}, windowsupdate.Clean)
+		if errors.Join(e, l.Close()) != nil || id != windowsupdate.Clean {
 			return managedImageCheck
 		}
 		return ctx.Err()

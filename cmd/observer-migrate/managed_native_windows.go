@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"errors"
+	"github.com/molicherry/Tailnet-Observer/internal/windowsupdate"
 	"path/filepath"
 	"strings"
 	"time"
@@ -25,7 +26,7 @@ func (d cleanDisk) verifyClean(ctx context.Context, s refreshSlot, l *windowsful
 	if windowsfull.TrialLocation(ctx, p.FullDir, true) == "missing" {
 		return refreshImage{}, nil
 	}
-	id, kit, daemon, err := l.VerifyClean(ctx, p)
+	id, kit, daemon, err := l.VerifyClean(ctx, p, windowsupdate.Clean)
 	if err != nil {
 		return refreshImage{}, errKit
 	}
@@ -54,7 +55,7 @@ func (h nativeWindows) originalGuard(ctx context.Context, old refreshImage) (err
 		if e != nil {
 			return errWinGuard
 		}
-		for _, choice := range []windowsfull.TrialPaths{p, p.RecoverySlot(true), p.RefreshSlot()} {
+		for _, choice := range []windowsfull.TrialPaths{p, p.RecoverySlot(true), p.QualitySlot(), p.RefreshSlot()} {
 			if strings.EqualFold(c.BinaryPathName, windowsfull.RecoveryCommand(choice.Recovery)) {
 				p = choice
 				return nil
@@ -72,10 +73,9 @@ func (h nativeWindows) originalGuard(ctx context.Context, old refreshImage) (err
 		return errKit
 	}
 	if p.UsesRefreshRecovery() {
-		dir := filepath.Dir(p.Recovery)
-		if pins.VerifyWizard(ctx, dir, h.key) != nil || windowsfull.ManifestDigest(ctx, dir) != windowsfull.ManagedQualityRecovery {
-			return errKit
-		}
+		// The new guard is only valid for a retained update. The older
+		// managed source must belong to the original service generation.
+		return errKit
 	}
 	for _, path := range []string{filepath.Dir(p.RecoverySlot(false).Recovery), filepath.Dir(p.Recovery), p.Private} {
 		if h.vault.access.directory(ctx, path, false) != nil {
@@ -94,7 +94,7 @@ func (h nativeWindows) managedRegistration(ctx context.Context, k windowsfull.Ma
 		return errRegistration
 	}
 	if k == windowsfull.ManagedClean {
-		for _, d := range []string{filepath.Dir(p.RecoverySlot(false).Recovery), filepath.Dir(p.RecoverySlot(true).Recovery), filepath.Dir(p.RefreshSlot().Recovery), p.Private} {
+		for _, d := range []string{filepath.Dir(p.RecoverySlot(false).Recovery), filepath.Dir(p.RecoverySlot(true).Recovery), filepath.Dir(p.QualitySlot().Recovery), filepath.Dir(p.RefreshSlot().Recovery), p.Private} {
 			if windowsfull.TrialLocation(ctx, d, true) != "missing" {
 				return errRegistration
 			}
@@ -124,7 +124,7 @@ func (h nativeWindows) managedEngine(kind windowsfull.ManagedKind) managedEngine
 	watch := h.managerWatchdog()
 	m := &winMachine{host: h, vault: h.vault, preserve: true}
 	return managedEngine{
-		refreshEngine: refreshEngine{m: m, disk: disk, target: windowsfull.ManagedQualityFull},
+		refreshEngine: refreshEngine{m: m, disk: disk, target: windowsupdate.Full},
 		private:       watch.vault, registration: h.managedRegistration, guard: watch.guard,
 	}
 }

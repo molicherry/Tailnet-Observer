@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"errors"
+	"github.com/molicherry/Tailnet-Observer/internal/windowsupdate"
 	"os"
 	"time"
 
@@ -84,9 +85,9 @@ func (h nativeWindows) managedAction(ctx context.Context, cmd command) error {
 				if err != nil || set[priorImage] != (refreshImage{}) || !set[stagedImage].valid() {
 					return errKit
 				}
-				target := windowsfull.ManagedQualityFull
+				target := windowsupdate.Full
 				if k == windowsfull.ManagedClean {
-					target = windowsfull.CleanQuality
+					target = windowsupdate.Clean
 				}
 				if set[stagedImage].Manifest != target {
 					return errKit

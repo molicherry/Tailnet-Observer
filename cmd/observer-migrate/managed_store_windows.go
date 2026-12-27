@@ -7,9 +7,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/molicherry/Tailnet-Observer/internal/windowsupdate"
 	"os"
 	"path/filepath"
 
+	"github.com/molicherry/Tailnet-Observer/internal/release"
 	"github.com/molicherry/Tailnet-Observer/internal/windowsfull"
 )
 
@@ -28,6 +30,10 @@ type managedRecord struct {
 func (r managedRecord) owned() bool { return r.Kind == windowsfull.ManagedOwner }
 
 func (r managedRecord) validUpdate() bool {
+	return r.validGeneration(false)
+}
+
+func (r managedRecord) validGeneration(previous bool) bool {
 	i := r.Identity
 	if !runID.MatchString(r.ID) || !runID.MatchString(r.Process) || !digest.MatchString(r.Layout) ||
 		!digest.MatchString(i.Node) || !digest.MatchString(i.Network) || !digest.MatchString(i.Addresses) || !digest.MatchString(i.Device) ||
@@ -37,10 +43,18 @@ func (r managedRecord) validUpdate() bool {
 	}
 	if r.owned() {
 		saved := r.Source.Trial.Original.Identity
-		return r.coreRefresh.valid(windowsfull.ManagedQualityFull) && i.Node == saved.Node && i.Network == saved.Network && i.Device == saved.Device
+		pair := r.coreRefresh.valid(windowsupdate.Full)
+		if previous {
+			pair = release.PreQualitySource(r.Old.Manifest) && r.coreRefresh.validPair(windowsfull.ManagedQualityFull)
+		}
+		return pair && i.Node == saved.Node && i.Network == saved.Network && i.Device == saved.Device
+	}
+	pair := windowsfull.CleanSource(r.Old.Manifest) && r.Next.Manifest == windowsupdate.Clean
+	if previous {
+		pair = (r.Old.Manifest == windowsfull.CleanFirst || r.Old.Manifest == windowsfull.CleanDesktop) && r.Next.Manifest == windowsfull.CleanQuality
 	}
 	return r.Kind == windowsfull.ManagedClean && r.Source == (winRecord{}) && r.Old.valid() && r.Next.valid() &&
-		windowsfull.CleanSource(r.Old.Manifest) && r.Next.Manifest == windowsfull.CleanQuality && r.Old.Daemon != r.Next.Daemon &&
+		pair && r.Old.Daemon != r.Next.Daemon &&
 		r.Old.Kit != r.Next.Kit && r.Start.valid() && (r.Ready == "" || runID.MatchString(r.Ready)) && r.Retries >= 0 && r.Retries <= maxAttempts
 }
 
@@ -50,6 +64,13 @@ func (v winVault) managedPending() (managedRecord, bool, error) {
 
 func (v winVault) readManaged(name string) (managedRecord, bool, error) {
 	if name != managedJournal && name != windowsfull.MaintenanceCommitted {
+		return managedRecord{}, false, errInvalid
+	}
+	return v.readManagedGeneration(name, false)
+}
+
+func (v winVault) readManagedGeneration(name string, previous bool) (managedRecord, bool, error) {
+	if previous != (name == windowsfull.QualityCommitted) {
 		return managedRecord{}, false, errInvalid
 	}
 	sealed, err := v.read(name, 32768)
@@ -63,7 +84,7 @@ func (v winVault) readManaged(name string) (managedRecord, bool, error) {
 	data, err := protectWin(sealed, managedJournal, false)
 	defer clear(data)
 	var r managedRecord
-	if err != nil || len(data) > 16384 || json.Unmarshal(data, &r) != nil || !r.validUpdate() {
+	if err != nil || len(data) > 16384 || json.Unmarshal(data, &r) != nil || !r.validGeneration(previous) {
 		return managedRecord{}, false, errInvalid
 	}
 	encoded, e := json.Marshal(r)
