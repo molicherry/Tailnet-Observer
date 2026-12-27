@@ -1,0 +1,44 @@
+# Compatibility layout for a site with two previously enrolled nodes.
+# Never reuse this Runner directory with the single-node site layout.
+# Only the pull process has the manager's public pin. No control port is published.
+services:
+  derp:
+    image: ${OBSERVER_DERP_IMAGE:?use the verified DERP image from the same build}
+    user: "10006:10006"
+    command: ["serve","private","${OBSERVER_RELAY_NAME:?choose a unique private relay name}","10005"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,mode=1777,size=32m
+    volumes:
+      - derp-state:/var/lib/observer-derp
+      - relay-ipc:/run/observer-relay
+    stop_grace_period: 45s
+    restart: unless-stopped
+
+  pull:
+    image: ${OBSERVER_DERP_IMAGE:?use the verified DERP image from the same build}
+    user: "10005:10005"
+    command: ["pull","private","${OBSERVER_RELAY_NAME:?choose a unique private relay name}","${OBSERVER_MANAGER_PIN:?set the verified manager public pin}"]
+    networks: [pull-transport]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,mode=1777,size=32m
+    volumes:
+      - relay-ipc:/run/observer-relay:ro
+      - type: bind
+        source: ${OBSERVER_PULL_STATE:?provide a dedicated absolute directory owned by UID 10005, mode 0700}
+        target: /var/lib/observer-derp
+        bind:
+          create_host_path: false
+    stop_grace_period: 45s
+    restart: unless-stopped
+
+networks:
+  pull-transport: {}
+volumes:
+  derp-state: {}
+  relay-ipc: {}

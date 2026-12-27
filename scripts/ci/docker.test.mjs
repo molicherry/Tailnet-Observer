@@ -6,7 +6,7 @@ import { gzipSync } from 'node:zlib'
 import test from 'node:test'
 import { buildArgs, checkContext, verifyLayout } from './docker.mjs'
 import { imageIndex, scratch } from './fixtures.mjs'
-import { arches, checkImageIndex, roles } from './image-index.mjs'
+import { arches, checkImageIndex, programs, roles } from './image-index.mjs'
 import { hash } from './manifest.mjs'
 import { targets } from './scan.mjs'
 
@@ -26,12 +26,19 @@ test('CI builds local indexes, checks staged applications and preserves the Full
   for (const mode of ['build', 'verify']) assert.ok(workflow.includes('node scripts/ci/docker.mjs ' + mode + ' image-input image-output '))
   assert.doesNotMatch(workflow, /docker (?:login|push)|--push\b/)
   for (const arch of arches) {
-    for (const program of ['tailscale', 'tailscaled', 'observer-agent-full', 'observer-server']) {
+    for (const program of programs) {
+      assert.ok(include.includes('!' + arch + '/' + program))
+      for (const name of ['ci', 'ghcr']) {
+        const matrix = source('.github/workflows/' + name + '.yml').match(/for bin in (.+); do/)
+        assert.deepEqual(matrix[1].split(' '), programs)
+      }
       assert.ok(targets['linux-full'].includes('build/image-input/' + arch + '/' + program))
     }
   }
   for (const [name, role] of Object.entries(roles)) {
     const stage = dockerfile.split('FROM common AS ' + role.target + '\n')[1].split('\nFROM ')[0]
+    const contents = [...stage.matchAll(/\/checked\/([a-z-]+)/g)].map(m => m[1])
+    assert.deepEqual(contents.sort(), [...role.programs].sort())
     assert.ok(stage.includes('ENTRYPOINT ["/usr/local/bin/' + role.entry + '"]'))
     assert.ok(stage.includes('CMD ' + JSON.stringify(role.args)))
     if (role.user) assert.ok(stage.includes('USER ' + role.user))
@@ -55,16 +62,18 @@ test('CI builds local indexes, checks staged applications and preserves the Full
   }
 })
 
-test('no single-architecture or partial Full pair can be used as a delivery index', () => {
-  const core = 'observer-full-core'
-  const collector = 'observer-agent-full'
-  const names = Object.keys(roles)
-  checkImageIndex(imageIndex(tag, names), tag, false)
-  checkImageIndex(imageIndex(tag, [collector, core]), tag, false)
-  for (const bad of [[], [core], [collector], [core, core], ['untrusted']]) {
-    assert.throws(() => checkImageIndex(imageIndex(tag, bad), tag, false))
+test('a delivery index must include exactly both products across both architectures', () => {
+  const names = ['observer-server', 'observer-derp']
+  assert.deepEqual(Object.keys(roles), names)
+  assert.deepEqual(programs, ['tailscale', 'tailscaled', 'observer-agent-full', 'observer-server',
+    'tailnet-observer', 'observer-derp', 'observer-derp-manager', 'observer-derp-runner'])
+  for (const ga of [false, true]) {
+    checkImageIndex(imageIndex(tag, names), tag, ga)
+    for (const bad of [[], [names[0]], [names[1]], [names[0], names[0]], ['untrusted'], [...names, 'observer-derp-manager'],
+      ['observer-full-core', 'observer-agent-full'], ['observer-server', 'observer-derp-manager']]) {
+      assert.throws(() => checkImageIndex(imageIndex(tag, bad), tag, ga))
+    }
   }
-  assert.throws(() => checkImageIndex(imageIndex(tag, names), tag, true), /Manager/)
 })
 
 test('reject unexpected context files, mislabeled architectures and modified bytes before Docker sees the context', async t => {
@@ -78,7 +87,7 @@ test('reject unexpected context files, mislabeled architectures and modified byt
     const folder = join(dir, arch)
     mkdirSync(folder)
     let checks = ''
-    for (const bin of ['tailscale', 'tailscaled', 'observer-agent-full', 'observer-server']) {
+    for (const bin of programs) {
       const body = Buffer.alloc(80)
       body.set([127, 69, 76, 70, 2, 1])
       body.writeUInt16LE(arch === 'amd64' ? 62 : 183, 18)
@@ -127,12 +136,11 @@ function layout(t, name, change = {}) {
   const manifests = []
   for (const arch of arches) {
     inputs[arch] = {}
-    const names = role.target === 'core' ? ['tailscaled', 'tailscale'] : [role.entry]
+    const names = role.programs
     for (const file of names) {
       const value = 'fixture ' + file + '-' + arch
       writeFileSync(join(bin, file), value)
-      const source = role.target === 'lite' ? 'observer-agent-full' : file
-      inputs[arch][source] = hash(value)
+      inputs[arch][file] = hash(value)
     }
     const archive = execFileSync('tar', ['-cf', '-', '-C', dir, ...names.map(f => 'usr/local/bin/' + f)], { windowsHide: true })
     const layer = write('layer.v1.tar+gzip', gzipSync(archive))
@@ -168,6 +176,11 @@ test('read both OCI platform manifests and the actual application layer for ever
     assert.notEqual(result.platforms['linux/amd64'], result.platforms['linux/arm64'])
     await assert.rejects(verifyLayout(dir, name, ref + '-wrong', digest, inputs), /reference/)
     await assert.rejects(verifyLayout(dir, name, ref, 'sha256:' + hash('other'), inputs), /metadata/)
+    for (const bin of roles[name].programs) {
+      const mutated = structuredClone(inputs)
+      mutated.arm64[bin] = hash('replaced')
+      await assert.rejects(verifyLayout(dir, name, ref, digest, mutated), /different executable/)
+    }
     inputs.arm64 = inputs.amd64
     await assert.rejects(verifyLayout(dir, name, ref, digest, inputs), /different executable/)
   }

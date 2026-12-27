@@ -20,6 +20,33 @@ import (
 
 const exampleIP = "100.100.88.19"
 
+func TestKeyLoginRequiresNewLocalProfile(t *testing.T) {
+	st := &ipnstate.Status{Version: version, BackendState: "NeedsLogin", TUN: true}
+	p := &ipn.Prefs{}
+	state := func(p *ipn.Prefs, want bool) {
+		t.Helper()
+		v, err := summarize(st, p, time.Now())
+		if err != nil || v.KeyLogin != want {
+			t.Fatalf("key entry visibility=%v, expected %v (%v)", v.KeyLogin, want, err)
+		}
+	}
+	state(p, true)
+	state(nil, false)
+	st.HaveNodeKey = true
+	state(p, false)
+	st.HaveNodeKey = false
+	st.BackendState = "NeedsMachineAuth"
+	state(p, false)
+	for _, cmd := range []string{"login-key", "login-key-window"} {
+		if a, err := parse([]string{cmd}); err != nil || a.readonly() {
+			t.Fatal("unusable or unprivileged action")
+		}
+		if _, err := parse([]string{cmd, "not-a-key"}); err == nil {
+			t.Fatal("accepted command-line secret")
+		}
+	}
+}
+
 func TestVersionRequiresLiveMatchingService(t *testing.T) {
 	s := snapshot{State: "Running", Collector: "active"}
 	now := time.Unix(10000, 0)

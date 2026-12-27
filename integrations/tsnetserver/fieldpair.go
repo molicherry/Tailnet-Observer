@@ -220,6 +220,12 @@ func (mode pairProtocol) derive(src, dst liveNode, req, resp string, priv *ecdh.
 // bounded reader lets the controller shut down on a timer or Ctrl+C even
 // while the operator is away from the terminal.
 func fieldInput(ctx context.Context) (<-chan string, error) {
+	return fieldLines(ctx, false)
+}
+
+// Stop the normal scanner at the pairing request when a hidden terminal
+// prompt must follow. Never let the two readers compete for the same tty.
+func fieldLines(ctx context.Context, one bool) (<-chan string, error) {
 	if !term.IsTerminal(int(os.Stdin.Fd())) || !term.IsTerminal(int(os.Stdout.Fd())) {
 		return nil, errors.New("interactive terminal required; use PowerShell or SSH with a PTY and no redirection")
 	}
@@ -231,6 +237,9 @@ func fieldInput(ctx context.Context) (<-chan string, error) {
 		for sc.Scan() {
 			select {
 			case lines <- strings.TrimSpace(sc.Text()):
+				if one {
+					return
+				}
 			case <-ctx.Done():
 				return
 			}

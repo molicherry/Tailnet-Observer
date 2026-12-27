@@ -15,15 +15,15 @@
 
 ## 1. 部署组合与 Docker Compose Profile
 
-默认的[合装 Compose](../deploy/docker/compose.yml)使用一个容器内的 Full 节点，接收端复用其身份。独立接收端使用 [compose.server.yml](../deploy/docker/compose.server.yml)。这两种配置均不提供物理宿主机 VPN。要复用物理主机 VPN 或在主机上安装 Full，见[原生部署](SYSTEMD.md)。Server、Lite、Full 的私网配置及双架构构建验证见 [Docker 指南](../deploy/docker/README.md)。生产部署前须有经过签名和实机验收的镜像。Linux Full 开发 ZIP 仍为 amd64。
+默认的[合装 Compose](../deploy/docker/compose.yml)使用一个容器内的 Full 节点，接收端复用其身份。默认还会启动独立的私有中继、Manager 和 Runner。独立接收端使用 [compose.server.yml](../deploy/docker/compose.server.yml)。这两种配置均不提供物理宿主机 VPN。要复用物理主机 VPN 或在主机上安装 Full，见[原生部署](SYSTEMD.md)。Server、Lite、Full 的私网配置及双架构构建验证见 [Docker 指南](../deploy/docker/README.md)。生产部署前须有经过签名和实机验收的镜像。Linux Full 开发 ZIP 仍为 amd64。
 
-下表为规划中的组合，来自[架构示例](../deploy/docker/compose.example.yml)。Manager 仍为占位，不能按下表直接启用。已实现的可选公网入口另按[独立部署说明](TUNNEL.md)授权。
+[私有中继](zh-CN/PRIVATE-DERP.md) 仅用于已连通 Tailnet 内的转发和本机审批管理。未实现自动选路和手动切换。旧[架构示例](../deploy/docker/compose.example.yml) 仅说明规划，不能作为启动文件。可选公网入口另按[独立部署说明](TUNNEL.md)授权。
 
-| 部署组合 | 启动命令示意 | 说明 |
+| 组合 | 使用的 Compose 文件 | 说明 |
 |---|---|---|
-| **规划示例中的独立 Server** | `docker compose -f deploy/docker/compose.example.yml up -d` | 规划的单独接收端使用内嵌 `tsnet` 入网。实际私网独立部署请见上方的 `compose.server.yml` |
-| **Server + Manager（自动管理 DERP）** | `docker compose --profile derp up -d` | 启动独立的 `derp-manager` 容器（独立配置/数据库/Tailnet 身份） |
-| **可选 Server 公网入口** | `docker compose --profile public-tunnel up -d` | 需同时生成启用 `observer-origin` 隔离网络的 Compose override；**严禁让 `derp-manager` 接入 Origin** |
+| Server + DERP | `compose.yml` | 五个容器，共用两种镜像。默认复用 Full 节点，审批服务和本机 Runner 不联网 |
+| 仅接收端 | `compose.server.yml` | 内嵌的用户态节点，不启动中继 |
+| 第二台中继 | 在管理端叠加 `compose.bridge.yml`，远端使用 `compose.relay.yml` | 远端中继只需一次登录。Runner 通过本机套接字发起签名拉取。两端绑定公开身份，不接入 Tunnel 网络 |
 
 ---
 
@@ -35,7 +35,7 @@
 | 官方 HTTPS Certificates / MagicDNS | **不需要** | **不需要** |
 | Server 访问地址示例 | `http://100.100.10.20:8080` | `https://observer.example.com` |
 | 安全边界 | 依赖 WireGuard 端到端加密与 Tailnet 路由/节点绑定校验；Web 复制提供文件下载与文本框降级 | 在 Tailnet 通道上增加应用层 TLS；**禁止自动降级为 HTTP**；申请公共证书将进入 CT 日志 |
-| Manager 高风险审批 | 仅通过主机本机 CLI（`observer-derp-manager approve <plan-id>`） | 可使用 Manager 独立 Tailnet HTTPS 审批页或本机 CLI |
+| Manager 高风险审批 | 仅限本机 CLI `observer-derp-manager approve <plan-id> <digest>` | 本次私有中继仍限本机 CLI，Server 的 HTTPS 不授予审批权 |
 
 ### DNS Rebinding 与 FakeIP 排障说明（C 模式）
 

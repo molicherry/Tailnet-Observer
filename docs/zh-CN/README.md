@@ -32,7 +32,8 @@
 
 | 你的目标 | 推荐入口 |
 | --- | --- |
-| 在容器里同时运行面板和 VPN | [Docker Compose 部署指南](../../deploy/docker/README.md) · 支持 Linux amd64 和 arm64，两个容器共用一个节点 |
+| 在容器中运行面板、VPN 和私有中继 | [Docker Compose 指南](../../deploy/docker/README.md) · Linux amd64 和 arm64，两个镜像，五个独立角色 |
+| 在第二台主机运行中继 | [私有中继指南](PRIVATE-DERP.md) · 面板统一查看，管理操作独立审批 |
 | 使用 Linux 宿主机的 VPN | [原生安装](../SYSTEMD.md) · 复用运行中的客户端，干净的 x86_64 systemd 主机默认同时安装 Full |
 | 让接收端拥有独立的设备身份 | [独立 Server](../../deploy/docker/README.md#独立-server) · 使用用户态网络，无需 TUN 设备 |
 | 增加 Windows 或 Linux 设备 | [接入采集器](../PRIVATE-RUNTIME.md#多采集器接入) · 在面板中逐台审批 |
@@ -43,9 +44,10 @@
 ### 第一次用 Docker 部署
 
 1. **准备镜像。** 可以从当前源码[本地构建](../../deploy/docker/README.md#本地构建)，也可以使用 [GHCR 成功交付](../../deploy/docker/README.md#使用-ghcr-镜像)的 `images.env` 锁定镜像摘要。推送代码不会自动发布镜像，项目不提供 `latest` 标签。
-2. **启动 Full 并登录一次。** [默认 Compose](../../deploy/docker/compose.yml) 让 Server 复用 Full 的节点和地址。VPN 只服务这个容器组合，宿主机的 VPN 保持原状。
+2. **登录 Full。** [默认 Compose](../../deploy/docker/compose.yml) 让 Server 复用 Full 的节点和地址。可用浏览器登录，也可在终端隐藏提示里输入专属 Tailscale Auth Key。宿主机 VPN 保持原状。
 3. **配对并打开面板。** 按[双终端操作步骤](../../deploy/docker/README.md#配对-windows-读取端)完成首次绑定。在配对的 Windows 设备上打开已核实的私网地址，到服务器上批准首个浏览器。
 4. **核对首报。** 要观察接收端本身，在「设置 → 接收端本机采集」中开启采集，确认下一批样本时间更新。其他设备从「采集器」页面接入。
+5. **检查中继。** 默认组合复用 Full 的网络身份。先[核对 `primary` 的状态](PRIVATE-DERP.md#一台机器)，再用管理员账号打开「私有中继」。转发需要已有的 Tailnet 通路，不改变现有业务路径或 DERP Map。
 
 Server 已内置 Web 面板。默认通过经验证的 Tailscale 链路使用 HTTP 和 TCP `8080`，请保持端口仅在私网可达。[可选 HTTPS](../SCHEME-C-FIELD-TEST.md) 需要自己的域名和受公共 CA 信任的证书。
 
@@ -54,6 +56,7 @@ Server 已内置 Web 面板。默认通过经验证的 Tailscale 链路使用 HT
 - **拓扑与状态**　按设备名、IP 或稳定 ID 查找节点，分别显示在线状态、密钥过期、采集器上报和链路活跃情况。
 - **路径历史**　按方向对比 IPv4 直连、IPv6 直连、Peer Relay 和 DERP。没有反向观测时保留未知，不同采集器的结论冲突时可以逐项核对。
 - **流量与质量**　分别统计业务、监控专用和混合链路的收发字节与包数。新版 Full 核心默认利用隧道序号缺口估算入站丢包，利用现有心跳统计延迟和抖动。客户端和私网面板都能查看，采集时不额外发探测包。[可选主动探测](../PROTOCOL.md#full-被动连接质量)单列超时比例。两者均不能确定具体应用的丢包率。
+- **私有中继状态**　查看活跃会话、接收和转发量、拒绝的连接与上次报告时间。面板可以提交操作申请，由管理员在独立的 Manager 本机批准。
 
 <details>
 <summary>展开查看网络概览</summary>
@@ -73,6 +76,8 @@ Server 已内置 Web 面板。默认通过经验证的 Tailscale 链路使用 HT
 | [Full](../../deploy/full/README.md) | [Windows 桌面](../../desktop/README.md) 或 Linux 增强 VPN 核心 | 路径变化、对端收发字节及包数、可选测量 |
 | [Android Full](../ANDROID-FULL.md) | 独立 Android 开发预览 | 查看设备路径、流量和质量，可选私网上报与 ICMP 测量。[Android 10 实测](../../test/android/FULL-24F.md)覆盖临时入网及 Taildrop 双向传输。 |
 | [Embedded](../PHASE3B-EMBEDDED.md) | 既有 Mihomo 集成，FlClash 工作已暂停 | 复用配置中的 Tailscale 出站，采集状态并在限额内探测 |
+
+首次安装的 [Windows 桌面](../../desktop/README.md)、[Linux Full](../../deploy/full/README.md) 和 [Android Full](../ANDROID-FULL.md) 可用 Tailscale Auth Key 入网。Lite 复用已有 VPN。设备入网和监控上报分别授权。
 
 全网拓扑的范围取决于各采集器能看到哪些对端。同一条连接可能被两端同时观测，面板保留各自的计数，避免流量重复相加。
 

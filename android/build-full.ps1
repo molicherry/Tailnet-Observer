@@ -60,6 +60,9 @@ try {
     $drop = @(go list @options -f '{{range .GoFiles}}{{println .}}{{end}}' tailscale.com/feature/taildrop)
     Assert-AndroidStep 'Taildrop inbox inventory'
     if ($drop -cnotcontains 'fileops_fs.go') { throw 'Missing private Android Taildrop inbox' }
+    $login = @(go list @options -f '{{range .GoFiles}}{{println .}}{{end}}' tailscale.com/control/controlclient)
+    Assert-AndroidStep 'Android login follow-up inventory'
+    if ($login -cnotcontains 'observer_login.go') { throw 'Missing Android login follow-up recovery' }
     go build @options -buildmode=c-shared -ldflags '-s -w -extldflags=-Wl,-z,max-page-size=16384' -o $lib ./cmd/observer-android
     Assert-AndroidStep 'native library'
     $elf = @(& (Join-Path $tools.LLVM 'llvm-readelf.exe') -lW $lib | Where-Object { $_ -match '^\s*LOAD\s' })
@@ -67,7 +70,9 @@ try {
     if ($elf.Count -lt 2 -or @($elf | Where-Object { $_ -notmatch '0x4000\s*$' }).Count) { throw 'Expected 16 KiB load alignment' }
     $jni = @(& (Join-Path $tools.LLVM 'llvm-nm.exe') --dynamic --defined-only --just-symbol-name $lib)
     Assert-AndroidStep 'JNI verification'
-    if ($jni -cnotcontains 'Java_org_tailnetobserver_full_Bridge_exchange' -or $jni -cnotcontains 'JNI_OnLoad') { throw 'Missing JNI entry point' }
+    if ($jni -cnotcontains 'Java_org_tailnetobserver_full_Bridge_exchange' -or
+        $jni -cnotcontains 'Java_org_tailnetobserver_full_Bridge_enroll' -or
+        $jni -cnotcontains 'JNI_OnLoad') { throw 'Missing JNI entry point' }
     $deps = @(go list @options -deps -f '{{if .Module}}{{.Module.Path}}|{{.Module.Dir}}{{end}}' ./cmd/observer-android)
     Assert-AndroidStep 'source inventory'
     $deps = @($deps | Where-Object { $_ } | Sort-Object -Unique)

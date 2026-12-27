@@ -60,14 +60,14 @@ jobs:
           go build -mod=readonly -o build/phase3-bom ./scripts/phase3-bom
           for arch in amd64 arm64; do
             (cd "build/image-input/$arch" && sha256sum --strict -c SHA256SUMS)
-            for bin in observer-server observer-agent-full tailscale tailscaled; do
+            for bin in tailscale tailscaled observer-agent-full observer-server tailnet-observer observer-derp observer-derp-manager observer-derp-runner; do
               flags=()
               if [[ "$bin" == observer-server ]]; then flags=(-web-root web); fi
               build/phase3-bom -in "build/image-input/$arch/$bin" "${flags[@]}" -out "build/image-$arch-$bin.cdx.json"
               build/phase3-bom -in "build/image-input/$arch/$bin" "${flags[@]}" -check "build/image-$arch-$bin.cdx.json"
             done
           done
-      - name: Build and verify four OCI indexes without registry credentials
+      - name: Build and verify both OCI indexes without registry credentials
         id: layouts
         env:
           GH_TOKEN: ${{ github.token }}

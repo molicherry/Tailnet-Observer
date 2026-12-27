@@ -9,6 +9,13 @@
 
 ## [Unreleased]
 
+### 私有中继与设备入网
+
+- [默认 Compose](../../deploy/docker/README.md) 使用两个多架构镜像。Server 提供 VPN 和采集命令，DERP 提供私有中继、独立 Manager 和 Runner。
+- 新增[私有中继管理](PRIVATE-DERP.md)、本机审批及限时启停试用。保持现有选路、公网监听和控制面策略不变。
+- 默认 Docker 组合每台主机只登录一次。主中继和管理桥复用 Full，远端 Runner 不持有 VPN 身份，仍独立签名。保留已独立入网的兼容配置。
+- Windows、Linux、Android Full、容器内的 Full、首次独立初始化的 Server 和私有中继可交互输入节点 Auth Key。上报授权依旧单独申请。
+
 ### Android 独立预览
 
 - [Android Full](../ANDROID-FULL.md) 与 Windows Full 统一到固定的 Tailscale 1.106.6。ARM64 预览新增按账号保存网络偏好、连接历史、可选探测、通知、账号切换、Taildrop、Taildrive 和同签名升级。接收端兼容两代 Android 写入端。
@@ -38,7 +45,7 @@
 
 ### CI 与发布检查
 
-- 新增 Full 与 Server 合装 Compose 和[手动 GHCR 开发镜像流程](../../.github/workflows/ghcr.yml)。只有该流程的发布作业可推送四个已核对索引的提交标签。
+- 新增 Full 与 Server 合装 Compose 和[手动 GHCR 开发镜像流程](../../.github/workflows/ghcr.yml)。只有该流程的发布作业可推送两个已核对索引的提交标签。
 
 - 发布页草稿按用途分组，根据验签清单生成平台链接和可选下载项。尚未归档的 Beta 不生成下载草稿。
 - 新增 Server、Lite 和 Full 两个组件的 [Linux 多架构镜像流程](../../deploy/docker/README.md)。CI 在运行器内核对 amd64 和 arm64，不推送镜像。正式首版仍需补齐 DERP Manager。

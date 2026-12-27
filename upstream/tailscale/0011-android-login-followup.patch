@@ -1,0 +1,448 @@
+diff --git a/control/controlclient/auto.go b/control/controlclient/auto.go
+--- a/control/controlclient/auto.go
++++ b/control/controlclient/auto.go
+@@ -358,6 +358,11 @@ func (c *Auto) authRoutine() {
+ 		var f string
+ 		if goal.url != "" {
+ 			url, err = c.direct.WaitLoginURL(ctx, goal.url)
++			if err == errObserverPollElapsed {
++				// Re-read the current goal, pause and shutdown under the usual
++				// lock. A slow browser approval isn't an authentication error.
++				continue
++			}
+ 			f = "WaitLoginURL"
+ 		} else {
+ 			url, err = c.direct.TryLogin(ctx, goal.flags)
+diff --git a/control/controlclient/direct.go b/control/controlclient/direct.go
+--- a/control/controlclient/direct.go
++++ b/control/controlclient/direct.go
+@@ -824,8 +824,22 @@ func (c *Direct) doLogin(ctx context.Context, opt loginOpt) (mustRegen bool, new
+ 	ts2021.AddLBHeader(req, request.OldNodeKey)
+ 	ts2021.AddLBHeader(req, request.NodeKey)
+ 
++	// Bound a single follow-up HTTP exchange, including the response body.
++	// Keep the original goal and its pending node key alive across exchanges.
++	if opt.URL != "" {
++		poll, cancel := context.WithTimeoutCause(ctx, time.Minute, errObserverPollElapsed)
++		defer cancel()
++		req = req.WithContext(poll)
++		// HTTP/2 cancellation may return before the stream has been removed.
++		// Retire this login connection after its streams drain so a retry
++		// cannot be multiplexed onto a stalled connection.
++		req.Close = true
++	}
+ 	res, err := httpc.Do(req)
+ 	if err != nil {
++		if observerPollElapsed(ctx, req, httpc.Client) {
++			return false, "", nil, errObserverPollElapsed
++		}
+ 		return regen, opt.URL, nil, fmt.Errorf("register request: %w", err)
+ 	}
+ 	// Handle 429 Too Many Requests with a specific error type that includes the retry-after duration.
+@@ -842,6 +856,9 @@ func (c *Direct) doLogin(ctx context.Context, opt loginOpt) (mustRegen bool, new
+ 	}
+ 	resp := tailcfg.RegisterResponse{}
+ 	if err := decode(res, &resp); err != nil {
++		if observerPollElapsed(ctx, req, httpc.Client) {
++			return false, "", nil, errObserverPollElapsed
++		}
+ 		c.logf("error decoding RegisterResponse with server key %s and machine key %s: %v", serverKey, machinePrivKey.Public(), err)
+ 		return regen, opt.URL, nil, fmt.Errorf("register request: %v", err)
+ 	}
+diff --git a/control/controlclient/observer_login.go b/control/controlclient/observer_login.go
+new file mode 100644
+--- /dev/null
++++ b/control/controlclient/observer_login.go
+@@ -0,0 +1,22 @@
++// Copyright (c) 2026 molicherry and Tailnet Observer contributors
++// SPDX-License-Identifier: MIT
++
++package controlclient
++
++import (
++	"context"
++	"errors"
++	"net/http"
++)
++
++var errObserverPollElapsed = errors.New("login follow-up interval elapsed")
++
++// A parent cancellation, a completed response (including a denial or a
++// Retry-After) and an ordinary network failure retain their usual handling.
++func observerPollElapsed(parent context.Context, req *http.Request, client *http.Client) bool {
++	if parent.Err() != nil || context.Cause(req.Context()) != errObserverPollElapsed {
++		return false
++	}
++	client.CloseIdleConnections()
++	return true
++}
+diff --git a/control/controlclient/observer_login_test.go b/control/controlclient/observer_login_test.go
+new file mode 100644
+--- /dev/null
++++ b/control/controlclient/observer_login_test.go
+@@ -0,0 +1,231 @@
++// Copyright (c) 2026 molicherry and Tailnet Observer contributors
++// SPDX-License-Identifier: MIT
++
++package controlclient
++
++import (
++	"encoding/json"
++	"io"
++	"net/http"
++	"strings"
++	"sync/atomic"
++	"testing"
++	"testing/synctest"
++	"time"
++
++	"tailscale.com/health"
++	"tailscale.com/net/netmon"
++	"tailscale.com/net/tsdial"
++	"tailscale.com/tailcfg"
++	"tailscale.com/types/key"
++	"tailscale.com/util/eventbus/eventbustest"
++)
++
++// Only the auth goroutine sends register requests. Tests inspect its counters
++// after synctest.Wait. All other requests stay inside this transport as well.
++type observerLoginTransport struct {
++	t                 *testing.T
++	kind              string
++	first, idleCloses int
++	followups         atomic.Int32
++	node              key.NodePublic
++}
++
++const observerTestPage = "https://control.example/approval"
++
++func (m *observerLoginTransport) CloseIdleConnections() { m.idleCloses++ }
++
++func (m *observerLoginTransport) RoundTrip(r *http.Request) (*http.Response, error) {
++	if r.Body != nil {
++		defer r.Body.Close()
++	}
++	ctx := r.Context()
++	if r.URL.Path != "/machine/register" {
++		<-ctx.Done()
++		return nil, ctx.Err()
++	}
++	var reg tailcfg.RegisterRequest
++	if err := json.NewDecoder(r.Body).Decode(&reg); err != nil {
++		m.t.Error("invalid registration")
++		return nil, err
++	}
++	res := &http.Response{StatusCode: http.StatusOK, Header: make(http.Header)}
++	if reg.Followup == "" {
++		if r.Close {
++			m.t.Error("first registration should keep its usual transport")
++		}
++		m.first++
++		m.node = reg.NodeKey
++		if m.kind == "first" {
++			<-ctx.Done()
++			return nil, ctx.Err()
++		}
++		res.Body = io.NopCloser(strings.NewReader("{\"AuthURL\":\"" + observerTestPage + "\"}"))
++		return res, nil
++	}
++	poll := m.followups.Add(1)
++	if !r.Close {
++		m.t.Error("follow-up allowed reuse of a stalled stream connection")
++	}
++	if reg.Followup != observerTestPage || reg.NodeKey != m.node || m.node.IsZero() {
++		m.t.Error("follow-up changed the login or node")
++	}
++	if (m.kind == "slow" && poll <= 4) || (m.kind == "headers" && poll == 1) {
++		<-ctx.Done()
++		return nil, ctx.Err()
++	}
++	if poll == 1 {
++		switch m.kind {
++		case "body":
++			res.Body = io.NopCloser(mapWatchdogReader{ctx})
++			return res, nil
++		case "denied":
++			res.Body = io.NopCloser(strings.NewReader("{\"Error\":\"denied\"}"))
++			return res, nil
++		case "limited":
++			res.StatusCode = http.StatusTooManyRequests
++			res.Header.Set("Retry-After", "90")
++			res.Body = http.NoBody
++			return res, nil
++		}
++	}
++	res.Body = io.NopCloser(strings.NewReader("{\"MachineAuthorized\":true}"))
++	return res, nil
++}
++
++func observerLoginFixture(t *testing.T, kind string) (*Auto, *observerLoginTransport) {
++	t.Helper()
++	m := &observerLoginTransport{t: t, kind: kind}
++	c := observerStartLogin(t, "https://control.example", &http.Client{Transport: m})
++	synctest.Wait()
++	return c, m
++}
++
++func observerStartLogin(t *testing.T, url string, httpc *http.Client) *Auto {
++	t.Helper()
++	bus := eventbustest.NewBus(t)
++	dialer := tsdial.NewDialer(netmon.NewStatic())
++	dialer.SetBus(bus)
++	t.Cleanup(func() {
++		if err := dialer.Close(); err != nil {
++			t.Error(err)
++		}
++	})
++	machine := key.NewMachine()
++	c, err := newNoStart(Options{
++		ServerURL:            url,
++		GetMachinePrivateKey: func() (key.MachinePrivate, error) { return machine, nil },
++		Hostinfo:             &tailcfg.Hostinfo{BackendLogID: "test-login"},
++		HTTPTestClient:       httpc,
++		NoiseTestClient:      httpc,
++		HealthTracker:        health.NewTracker(bus),
++		Dialer:               dialer,
++		Bus:                  bus,
++		Logf:                 func(string, ...any) {},
++		SkipStartForTests:    true,
++	})
++	if err != nil {
++		t.Fatal(err)
++	}
++	c.direct.serverLegacyKey = key.NewMachine().Public()
++	c.Login(LoginInteractive)
++	c.StartForTest()
++	t.Cleanup(c.Shutdown)
++	return c
++}
++
++// Fake time advancing across a deadline does not synchronize the two
++// goroutines. Protect reads made just before the next poll can start.
++func observerLoggedIn(c *Auto) bool {
++	c.mu.Lock()
++	defer c.mu.Unlock()
++	return c.loggedIn
++}
++
++func TestObserverLoginFollowup(t *testing.T) {
++	for _, tt := range []struct {
++		kind   string
++		wait   time.Duration
++		polls  int32
++		closes int
++	}{
++		{"approved", 0, 1, 0},
++		{"headers", time.Minute, 2, 1},
++		{"body", time.Minute, 2, 1},
++		{"slow", 4 * time.Minute, 5, 4},
++		{"limited", 90 * time.Second, 2, 0},
++	} {
++		t.Run(tt.kind, func(t *testing.T) {
++			synctest.Test(t, func(t *testing.T) {
++				c, m := observerLoginFixture(t, tt.kind)
++				if tt.wait != 0 {
++					time.Sleep(tt.wait - time.Millisecond)
++					synctest.Wait()
++					if observerLoggedIn(c) || m.followups.Load() != tt.polls-1 {
++						t.Fatalf("premature result or retry, polls=%d", m.followups.Load())
++					}
++					time.Sleep(time.Millisecond)
++					synctest.Wait()
++				}
++				if m.first != 1 || m.followups.Load() != tt.polls || m.idleCloses != tt.closes || !observerLoggedIn(c) || c.TestOnlyNodePublicKey() != m.node {
++					t.Fatalf("registrations=%d polls=%d idle closes=%d logged in=%v", m.first, m.followups.Load(), m.idleCloses, observerLoggedIn(c))
++				}
++			})
++		})
++	}
++}
++
++func TestObserverLoginCancellation(t *testing.T) {
++	for _, kind := range []string{"first", "headers", "body"} {
++		t.Run(kind, func(t *testing.T) {
++			synctest.Test(t, func(t *testing.T) {
++				c, m := observerLoginFixture(t, kind)
++				if kind == "first" {
++					time.Sleep(2 * time.Minute)
++				}
++				c.SetPaused(true)
++				synctest.Wait()
++				time.Sleep(2 * time.Minute)
++				synctest.Wait()
++				want := int32(1)
++				if kind == "first" {
++					want = 0
++				}
++				if m.first != 1 || m.followups.Load() != want || m.idleCloses != 0 || observerLoggedIn(c) {
++					t.Fatal("canceled or initial registration was retried")
++				}
++			})
++		})
++	}
++}
++
++func TestObserverLoginReplaced(t *testing.T) {
++	synctest.Test(t, func(t *testing.T) {
++		c, m := observerLoginFixture(t, "headers")
++		old := m.node
++		time.Sleep(59 * time.Second)
++		c.Login(LoginInteractive)
++		synctest.Wait()
++		time.Sleep(2 * time.Minute)
++		synctest.Wait()
++		if m.first != 2 || m.followups.Load() != 2 || m.node == old || !observerLoggedIn(c) || c.TestOnlyNodePublicKey() != m.node || m.idleCloses != 0 {
++			t.Fatal("stale poll interfered with explicit replacement")
++		}
++	})
++}
++
++func TestObserverLoginDenied(t *testing.T) {
++	synctest.Test(t, func(t *testing.T) {
++		c, m := observerLoginFixture(t, "denied")
++		if observerLoggedIn(c) || m.first != 1 || m.followups.Load() != 1 || m.idleCloses != 0 {
++			t.Fatal("denial bypassed the normal error path")
++		}
++		c.Shutdown()
++		synctest.Wait()
++		time.Sleep(2 * time.Minute)
++		synctest.Wait()
++		if m.followups.Load() != 1 || observerLoggedIn(c) {
++			t.Fatal("retry after shutdown")
++		}
++	})
++}
+diff --git a/control/controlclient/observer_http2_test.go b/control/controlclient/observer_http2_test.go
+new file mode 100644
+--- /dev/null
++++ b/control/controlclient/observer_http2_test.go
+@@ -0,0 +1,129 @@
++//go:build integration
++
++// Copyright (c) 2026 molicherry and Tailnet Observer contributors
++// SPDX-License-Identifier: MIT
++
++package controlclient
++
++import (
++	"context"
++	"encoding/json"
++	"io"
++	"net/http"
++	"net/http/httptest"
++	"sync"
++	"testing"
++	"time"
++
++	"tailscale.com/tailcfg"
++	"tailscale.com/types/key"
++)
++
++// Real HTTP/2 streams, a loopback-only test server and the test server's own
++// trust root. No Tailscale account, public control service or VPN.
++func TestObserverFollowupHTTP2(t *testing.T) {
++	for _, mode := range []string{"immediate", "headers", "body"} {
++		t.Run(mode, func(t *testing.T) {
++			t.Parallel()
++			limit, want := 80*time.Second, 2
++			if mode == "immediate" {
++				limit, want = 15*time.Second, 1
++			}
++			ctx, cancel := context.WithTimeout(t.Context(), limit)
++			var mu sync.Mutex
++			var node key.NodePublic
++			var blocked string
++			var pollStart time.Time
++			var registrations, polls int
++			netmap := make(chan struct{}, 1)
++			handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++				if r.ProtoMajor != 2 || r.TLS == nil {
++					t.Error("expected HTTP/2 with TLS")
++					w.WriteHeader(http.StatusBadRequest)
++					return
++				}
++				if r.URL.Path == "/machine/map" {
++					select {
++					case netmap <- struct{}{}:
++					default:
++					}
++					select {
++					case <-r.Context().Done():
++					case <-ctx.Done():
++					}
++					return
++				}
++				var req tailcfg.RegisterRequest
++				if r.URL.Path != "/machine/register" || json.NewDecoder(r.Body).Decode(&req) != nil {
++					t.Error("unexpected request")
++					w.WriteHeader(http.StatusBadRequest)
++					return
++				}
++				mu.Lock()
++				if req.Followup == "" {
++					registrations++
++					node = req.NodeKey
++					mu.Unlock()
++					if err := json.NewEncoder(w).Encode(tailcfg.RegisterResponse{AuthURL: observerTestPage}); err != nil {
++						t.Error("initial response failed")
++					}
++					return
++				}
++				polls++
++				if req.Followup != observerTestPage || req.NodeKey != node || node.IsZero() {
++					t.Error("login or node changed")
++				}
++				if polls == 1 && mode != "immediate" {
++					blocked = r.RemoteAddr
++					pollStart = time.Now()
++					mu.Unlock()
++					if mode == "body" {
++						if _, err := io.WriteString(w, "{"); err != nil {
++							t.Error("partial response failed")
++							return
++						}
++						if err := http.NewResponseController(w).Flush(); err != nil {
++							t.Error("flush failed")
++							return
++						}
++					}
++					select {
++					case <-r.Context().Done():
++					case <-ctx.Done():
++					}
++					return
++				}
++				if r.RemoteAddr == blocked {
++					t.Error("stalled connection reused")
++				}
++				if time.Since(pollStart) < 59*time.Second {
++					t.Error("premature retry")
++				}
++				mu.Unlock()
++				if err := json.NewEncoder(w).Encode(tailcfg.RegisterResponse{MachineAuthorized: true}); err != nil {
++					t.Error("final response failed")
++				}
++			})
++			srv := httptest.NewUnstartedServer(handler)
++			srv.EnableHTTP2 = true
++			srv.StartTLS()
++			t.Cleanup(srv.Close)
++			t.Cleanup(cancel)
++			httpc := srv.Client()
++			httpc.Transport.(*http.Transport).MaxConnsPerHost = 1
++			c := observerStartLogin(t, srv.URL, httpc)
++			select {
++			case <-ctx.Done():
++				mu.Lock()
++				defer mu.Unlock()
++				t.Fatalf("no map request after browser approval registrations=%d polls=%d loggedIn=%v", registrations, polls, observerLoggedIn(c))
++			case <-netmap:
++			}
++			mu.Lock()
++			defer mu.Unlock()
++			if registrations != 1 || polls != want || !observerLoggedIn(c) || c.TestOnlyNodePublicKey() != node {
++				t.Fatalf("registrations=%d polls=%d", registrations, polls)
++			}
++		})
++	}
++}

@@ -4,12 +4,13 @@ import { strict as assert } from 'node:assert'
 import { spawnSync } from 'node:child_process'
 import { appendFileSync, existsSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
+import { programs } from './image-index.mjs'
 
 export const targets = {
   'private-dashboard': ['build/dashboard/observer-server'],
   'linux-full': [
     ...['tailscale', 'tailscaled', 'observer-agent-full', 'observer-migrate'].map(name => 'build/full-check/bin/' + name),
-    ...['amd64', 'arm64'].flatMap(arch => ['tailscale', 'tailscaled', 'observer-agent-full', 'observer-server']
+    ...['amd64', 'arm64'].flatMap(arch => programs
       .map(name => 'build/image-input/' + arch + '/' + name)),
   ],
   embedded: ['windows-amd64.exe', 'linux-amd64', 'linux-arm64']

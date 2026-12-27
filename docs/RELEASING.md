@@ -19,7 +19,7 @@
 当前两条流程只读，**自动创建 0 个 GitHub Release、0 个客户安装包、0 个镜像**，也不部署或签名。
 主干和 PR 的 Linux 任务另行验证本地 OCI 镜像，不向镜像仓库上传，也不作为客户附件保存。
 
-[GHCR 开发镜像](../deploy/docker/README.md#github-container-registry-开发镜像)使用独立手动入口，限受保护主干已通过推送 CI 的当前提交。镜像标签固定为 `sha-<40位提交号>`。一次完整交付包含四个多平台索引，按回读摘要部署。不得把开发索引改名当作 Beta 或正式版，Git 标签不会触发这个入口。
+[GHCR 开发镜像](../deploy/docker/README.md#github-container-registry-开发镜像)使用独立手动入口，限受保护主干已通过推送 CI 的当前提交。镜像标签固定为 `sha-<40位提交号>`。一次完整交付包含两个多平台索引，按回读摘要部署。不得把开发索引改名当作 Beta 或正式版，Git 标签不会触发这个入口。
 主干 CI 的 `acceptance.json` 是测试回执。它和发布计划都不能交给客户安装。
 标签已经公开时，即使预检失败也不会自动撤回标签。
 
@@ -85,12 +85,10 @@ GA 交付目录合计 **32 或 33 个文件**。另在元数据目录保留 `REL
 
 | 用途 | 镜像名 | 索引数 | 可运行的平台镜像数 |
 |---|---|---|---|
-| 接收端及面板 | `observer-server` | 1 | 2 |
-| 保留现有客户端 | `observer-agent-lite` | 1 | 2 |
-| Full 核心及采集器 | `observer-full-core`、`observer-agent-full` | 2 | 4 |
-| 首版还需补齐的独立管理端 | `observer-derp-manager` | 1 | 2 |
+| 接收端、面板、Full 核心和采集命令 | `observer-server` | 1 | 2 |
+| 私有中继、独立审批和任务拉取 | `observer-derp` | 1 | 2 |
 
-[当前构建范围](../deploy/docker/README.md)为前 3 行，共 **4 个索引、8 份平台镜像**。正式首版矩阵要求 **5 个索引、10 份平台镜像**。Manager 目前仍为占位，缺少它时正式首版验收无法通过。构建证明不计入可运行平台数。以上均只在交付目录计入 1 个 `IMAGES.json`，不会增加 8 个下载按钮。
+按 [ADR-0086](adr/0086-derp-product-boundary.md)，[构建与发布](../deploy/docker/README.md)共 **2 个索引、4 份平台镜像**。Manager 和 Runner 随 DERP 镜像交付，运行时分别授权。构建证明不计入可运行平台数。交付目录仍计 1 个 `IMAGES.json`。原生程序的下载矩阵与 Docker 分开计数。缺少实机验收仍不能正式发布。
 
 ## 标签说明怎么写
 

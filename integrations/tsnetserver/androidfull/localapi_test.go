@@ -30,11 +30,16 @@ import (
 	"tailscale.com/util/set"
 )
 
+// Keep the saved target identical to lapitest.NewUnreachableControlClient.
+// The backend checks preferences before it invokes the test client factory.
+const isolatedControl = "https://127.0.0.1:1"
+
 // Exercise tsnet's real LocalAPI and preference manager with no system
 // daemon, user credentials, control login or real TUN. The receiver of
 // LocalAPI requests is an in-memory pipe, as in the Android build.
 func isolatedLocalAPI(t *testing.T, dev *Device) (*core, *ipnlocal.LocalBackend) {
 	t.Helper()
+	t.Setenv("TS_PANIC_IF_HIT_MAIN_CONTROL", "true")
 	sys := tsd.NewSystem()
 	sys.Set(&dev.shares)
 	b := lapitest.NewBackend(t, lapitest.WithSys(sys))
@@ -127,6 +132,7 @@ func TestAndroidLocalAPIProfileAndNetwork(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	p := ipn.NewPrefs()
+	p.ControlURL = isolatedControl
 	p.Hostname = "test-phone"
 	p.WantRunning = false
 	b.ForTest().SetPrefs(p)
@@ -146,7 +152,7 @@ func TestAndroidLocalAPIProfileAndNetwork(t *testing.T) {
 			t.Fatalf("apply preference %d: %v", i, err)
 		}
 		got, err := c.client.GetPrefs(ctx)
-		if err != nil || !settings.matches(got) || got.WantRunning || got.Hostname != "test-phone" {
+		if err != nil || !settings.matches(got) || got.WantRunning || got.Hostname != "test-phone" || got.ControlURL != isolatedControl {
 			t.Fatalf("unexpected LocalAPI preference after step %d", i)
 		}
 	}
@@ -165,6 +171,7 @@ func TestAndroidLocalAPISwitch(t *testing.T) {
 			}
 		}
 		p := ipn.NewPrefs()
+		p.ControlURL = isolatedControl
 		p.Hostname = "test-" + name
 		p.WantRunning = false
 		p.CorpDNS = i == 1
@@ -196,7 +203,7 @@ func TestAndroidLocalAPISwitch(t *testing.T) {
 			t.Fatal("unexpected profile", err)
 		}
 		p, err := c.client.GetPrefs(ctx)
-		if err != nil || p.Hostname != "test-"+name || p.CorpDNS != (name == "second") || p.ShieldsUp != (name == "first") || !p.WantRunning {
+		if err != nil || p.Hostname != "test-"+name || p.CorpDNS != (name == "second") || p.ShieldsUp != (name == "first") || !p.WantRunning || p.ControlURL != isolatedControl {
 			t.Fatal("profile preferences crossed identities", err)
 		}
 	}

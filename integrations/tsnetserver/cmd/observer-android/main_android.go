@@ -21,6 +21,7 @@ import (
 
 	"github.com/molicherry/Tailnet-Observer/integrations/tsnetserver/androidfull"
 	"github.com/molicherry/Tailnet-Observer/internal/buildversion"
+	"github.com/molicherry/Tailnet-Observer/internal/joinkey"
 )
 
 var (
@@ -118,7 +119,11 @@ func handle(data []byte, fd int) string {
 		}
 		return string(data)
 	case "login":
-		return client.LoginPage()
+		return client.LoginPage(cmd.Value)
+	case "loginOpened":
+		if !client.LoginOpened(cmd.Value) {
+			return "stale"
+		}
 	case "control":
 		if client.Control(cmd.Value) != nil {
 			return "failed"
@@ -144,4 +149,19 @@ func handle(data []byte, fd int) string {
 //export observerCall
 func observerCall(data unsafe.Pointer, size, fd C.int) *C.char {
 	return C.CString(handle(C.GoBytes(data, size), int(fd)))
+}
+
+//export observerEnroll
+func observerEnroll(session unsafe.Pointer, n C.int, data unsafe.Pointer, size C.int) C.int {
+	if session == nil || data == nil || n <= 0 || n > 64 || size <= 0 || size > joinkey.Limit {
+		return 0
+	}
+	input := C.GoBytes(data, size)
+	defer clear(input)
+	worker.Lock()
+	defer worker.Unlock()
+	if client == nil || client.SubmitKey(string(C.GoBytes(session, n)), input) != nil {
+		return 0
+	}
+	return 1
 }

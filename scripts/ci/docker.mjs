@@ -5,13 +5,12 @@ import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { createReadStream, lstatSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { arches, checkImageIndex, checkNamespace, developmentNamespace, isDigest, roles } from './image-index.mjs'
+import { arches, checkImageIndex, checkNamespace, developmentNamespace, isDigest, programs, roles } from './image-index.mjs'
 import { canonical, hash, version } from './manifest.mjs'
 
 const oci = 'application/vnd.oci.image.'
 const manifestType = oci + 'manifest.v1+json'
 const indexType = oci + 'index.v1+json'
-const programs = ['tailscale', 'tailscaled', 'observer-agent-full', 'observer-server']
 const projectNotices = ['LICENSE', 'NOTICE']
 const licenses = ['Go-LICENSE', ...projectNotices, 'Tailscale-LICENSE', 'Tailscale-PATENTS', 'tailscale.md', 'web-licenses.txt', 'web-notices.txt']
 
@@ -111,11 +110,10 @@ async function verifyChild(dir, child, role, inputs) {
   }
   // The final filesystem layer is an explicit COPY. Read its bytes via stdout,
   // never extract arbitrary archive entries into the host filesystem.
-  for (const name of role.target === 'core' ? ['tailscaled', 'tailscale'] : [role.entry]) {
+  for (const name of role.programs) {
     const raw = execFileSync('tar', ['-xOf', layer, 'usr/local/bin/' + name],
       { maxBuffer: 128 << 20, timeout: 60_000, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })
-    const source = name === 'observer-agent-lite' ? 'observer-agent-full' : name
-    assert.equal(hash(raw), inputs[arch][source], 'Image contains a different executable')
+    assert.equal(hash(raw), inputs[arch][name], 'Image contains a different executable')
   }
 }
 
@@ -194,8 +192,7 @@ export async function imageLayouts(args) {
     index.images.push(result)
     console.log(name, result.digest, 'linux/amd64 + linux/arm64 verified')
   }
-  // The image builder covers implemented roles. GA eligibility is checked
-  // separately against all PRD 11.3 roles during release manifest preparation.
+  // Release eligibility additionally requires independent evidence for the tagged payload.
   checkImageIndex(index, tag, false)
   const file = join(dest, 'IMAGES.json')
   if (mode === 'build') writeFileSync(file, canonical(index), { flag: 'wx' })

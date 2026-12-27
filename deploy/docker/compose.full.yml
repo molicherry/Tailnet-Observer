@@ -1,7 +1,11 @@
-# Verified multi-platform references, one for each trust boundary.
+# A single verified server product image with two isolated roles.
 services:
   core:
-    image: ${OBSERVER_FULL_CORE_IMAGE:?provide the verified multi-platform core reference}
+    image: ${OBSERVER_SERVER_IMAGE:?provide the verified multi-platform server reference}
+    user: "0:0"
+    entrypoint: ["/usr/local/bin/tailscaled"]
+    command: ["--tun=tailscale0","--statedir=/var/lib/observer-tailscaled","--socket=/run/tailscale/tailscaled.sock","--port=0"]
+    init: true
     devices:
       - /dev/net/tun:/dev/net/tun
     cap_drop: [ALL]
@@ -14,9 +18,12 @@ services:
     restart: unless-stopped
 
   collector:
-    image: ${OBSERVER_FULL_IMAGE:?provide the matching verified multi-platform collector reference}
+    image: ${OBSERVER_SERVER_IMAGE:?provide the verified multi-platform server reference}
+    entrypoint: ["/usr/local/bin/observer-agent-full"]
+    command: ["full-run","/var/lib/observer-writer/profile"]
     profiles: [monitor]
     network_mode: service:core
+    pid: service:core
     depends_on: [core]
     user: "10001:10001"
     cap_drop: [ALL]

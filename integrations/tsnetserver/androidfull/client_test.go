@@ -205,7 +205,7 @@ func TestConsentLoginAndStaleAttachments(t *testing.T) {
 	if err != nil || bytes.Contains(raw, []byte("https")) || !v.LoginAvailable || v.Plan != nil || v.State != "login" || f.loginCount != 0 {
 		t.Fatal("leaked login")
 	}
-	if c.LoginPage() != f.s.login || c.StartReport("100.64.0.1") == nil {
+	if c.LoginPage(v.Session) != f.s.login || c.StartReport("100.64.0.1") == nil {
 		t.Fatal("login flow")
 	}
 	f.s = fakeStatus(t)
@@ -235,7 +235,7 @@ func TestConsentLoginAndStaleAttachments(t *testing.T) {
 		t.Fatal("attach")
 	}
 	v = c.Refresh()
-	if v.State != "connected" || len(v.Peers) != 3 || v.Report.State != "off" || !v.Measured || c.LoginPage() != "" {
+	if v.State != "connected" || len(v.Peers) != 3 || v.Report.State != "off" || !v.Measured || c.LoginPage(v.Session) != "" {
 		t.Fatal("invalid connected state")
 	}
 	if c.Attach(v.Plan.ID, file()) == nil {

@@ -1,6 +1,6 @@
 # DERP.md — DERP 自动部署、条件发布与回滚规范
 
-> 状态：Phase 0 设计规范草案  
+> 本文说明公开 DERP 的设计基线。已实现的内网预览见[私有中继部署与测试](zh-CN/PRIVATE-DERP.md)和 [ADR-0086](adr/0086-derp-product-boundary.md)。它只在已有 Tailnet 内转发，不修改策略或官方 DERP Map。
 > 权威依据：[PRD.md](../PRD.md)（第 9 节；`D08`、`D10`、`T46`、`T48–T52`、`T58`、`T70–T72`、`T79`、`T80`）
 
 ---

@@ -185,6 +185,8 @@ func TestPublicDashboardAccountSessionAndReadOnly(t *testing.T) {
 	originCall(t, h, e, webPrefix+"topology", nil, 404, useSession)
 	originCall(t, h, e, webPrefix+"events", nil, 404, useSession)
 	originCall(t, h, e, webPrefix+"local-full", nil, 404, useSession)
+	originCall(t, h, e, webPrefix+"derp", nil, 404, useSession)
+	originCall(t, h, e, webPrefix+"derp", []byte("{}"), 404, useSession)
 	originCall(t, h, e, webPrefix+"local-full", []byte("{}"), 404, useSession)
 	for _, s := range []string{"server_url", "server_ip", "pending", "tailnet_id", pwd} {
 		if strings.Contains(result.Body.String(), s) {

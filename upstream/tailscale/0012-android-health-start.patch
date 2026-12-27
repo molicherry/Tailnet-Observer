@@ -1,0 +1,48 @@
+diff --git a/health/health.go b/health/health.go
+--- a/health/health.go
++++ b/health/health.go
+@@ -123,7 +123,11 @@ func NewTracker(bus *eventbus.Bus) *Tracker {
+ 		eventClient: ec,
+ 		changePub:   eventbus.Publish[Change](ec),
+ 	}
++	// timerSelfCheck reads timer under mu. Publish the initial timer under
++	// the same lock even when the first callback runs during startup.
++	t.mu.Lock()
+ 	t.timer = t.clock().AfterFunc(time.Minute, t.timerSelfCheck)
++	t.mu.Unlock()
+ 
+ 	ec.Monitor(t.awaitEventClientDone)
+ 
+diff --git a/health/observer_timer_test.go b/health/observer_timer_test.go
+new file mode 100644
+--- /dev/null
++++ b/health/observer_timer_test.go
+@@ -0,0 +1,28 @@
++// Copyright (c) 2026 molicherry and Tailnet Observer contributors
++// SPDX-License-Identifier: MIT
++
++package health
++
++import (
++	"testing"
++	"testing/synctest"
++	"time"
++
++	"tailscale.com/util/eventbus/eventbustest"
++)
++
++// Let the first two callbacks run without any intervening tracker operations.
++// The race detector must observe publication of the timer before its first reset.
++func TestObserverTrackerStartup(t *testing.T) {
++	synctest.Test(t, func(t *testing.T) {
++		tracker := NewTracker(eventbustest.NewBus(t))
++		synctest.Wait()
++		time.Sleep(2 * time.Minute)
++		synctest.Wait()
++		tracker.mu.Lock()
++		defer tracker.mu.Unlock()
++		if tracker.timer == nil {
++			t.Fatal("no health timer")
++		}
++	})
++}

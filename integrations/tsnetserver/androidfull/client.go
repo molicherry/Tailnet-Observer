@@ -17,6 +17,8 @@ import (
 type View struct {
 	Version, State, Name             string
 	Core, Session                    string
+	LoginStage                       string `json:",omitempty"`
+	KeyLogin                         bool   `json:",omitempty"`
 	Network                          Network
 	Plan                             *Plan
 	Online, Measured, LoginAvailable bool
@@ -44,6 +46,7 @@ type Client struct {
 	root             string
 	session          identity
 	handle           string
+	login            loginAttempt
 	expect           string
 	transfer         transfer
 	prefs            networkSettings
@@ -93,6 +96,7 @@ func (c *Client) reset() error {
 	c.checked = false
 	c.session = identity{}
 	c.handle = ""
+	c.login = loginAttempt{}
 	c.prefs = networkSettings{}
 	c.sample = measurements{}
 	c.plan = Plan{}
@@ -108,26 +112,6 @@ func (c *Client) LinkChanged(available bool) {
 	c.engine.changed()
 }
 
-// LoginPage is invoked only by a foreground user gesture. Empty means
-// unavailable. A URL is never retained on Client, View or Report.
-func (c *Client) LoginPage() string {
-	ctx, cancel := context.WithTimeout(c.ctx, 4*time.Second)
-	defer cancel()
-	s, err := c.engine.status(ctx)
-	if err != nil || s.state != "login" {
-		return ""
-	}
-	if s.login == "" {
-		if c.engine.login(ctx) != nil {
-			return ""
-		}
-		s, err = c.engine.status(ctx)
-	}
-	if err != nil || s.state != "login" || !loginURL.MatchString(s.login) {
-		return ""
-	}
-	return s.login
-}
 func (c *Client) Logout() error {
 	if err := c.StopReport(); err != nil {
 		return err
@@ -211,19 +195,20 @@ func (c *Client) Refresh() View {
 		v.Report = Report{State: "off"}
 		return v
 	}
+	if s.state != "login" && !(s.state == "starting" && !c.login.submitted.IsZero()) && !c.login.started.IsZero() {
+		c.handle = ""
+		c.login = loginAttempt{}
+	}
 	if s.state != "ready" {
 		v.State = s.state
-		v.LoginAvailable = s.login != ""
 		if c.session.Self != "" && c.reset() != nil {
 			v.State = "failed"
 		}
 		v.Report = Report{State: "off"}
-		if s.state == "login" {
+		if v.State == "login" {
 			c.expect = ""
-			if c.handle == "" {
-				c.handle = rand.Text()
-			}
-			v.Session = c.handle
+			c.projectLogin(&v, s.login)
+			v.KeyLogin = s.keyLogin && c.login.opened.IsZero() && !c.login.offered && c.login.submitted.IsZero()
 		}
 		return v
 	}

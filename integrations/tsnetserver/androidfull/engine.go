@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/molicherry/Tailnet-Observer/integrations/tsnetserver/internal/enroll"
 	"github.com/molicherry/Tailnet-Observer/internal/full"
 	"github.com/molicherry/Tailnet-Observer/pkg/sdk"
 	"tailscale.com/client/local"
@@ -99,4 +100,17 @@ func (c *core) changed() {
 }
 func (c *core) logout(ctx context.Context) error { return c.client.Logout(ctx) }
 func (c *core) login(ctx context.Context) error  { return c.client.StartLoginInteractive(ctx) }
-func (c *core) close() error                     { return c.server.Close() }
+
+func (c *core) submitKey(ctx context.Context, page string, input []byte) error {
+	defer clear(input)
+	s, e := c.client.Status(ctx)
+	if e != nil || s == nil || s.AuthURL != page {
+		return errUnavailable
+	}
+	p, e := c.client.GetPrefs(ctx)
+	if e != nil {
+		return errUnavailable
+	}
+	return enroll.Begin(ctx, c.client, s, p, input)
+}
+func (c *core) close() error { return c.server.Close() }

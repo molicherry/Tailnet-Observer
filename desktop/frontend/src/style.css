@@ -98,6 +98,8 @@ section,.tool {
 /* Overview and device presence */
 .network { padding:0; overflow:hidden }
 .connection { padding:24px 28px; justify-content:space-between; background:#f7fafb }
+.session-actions { display:flex; flex-wrap:wrap; gap:8px; align-items:center; justify-content:flex-end }
+.connection:has(.session-actions button + button) { flex-wrap:wrap; gap:16px }
 .online .connection {
   background:radial-gradient(circle at 72% 140%,#cef3df 0,transparent 45%),linear-gradient(112deg,#ecfbf4,#e4f6f2);
 }

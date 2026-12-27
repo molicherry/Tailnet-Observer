@@ -15,34 +15,29 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
     && apt-get clean && find /var/lib/apt/lists -type f -delete
 COPY licenses/ /usr/share/doc/tailnet-observer/licenses/
 
+# The two products use separate UIDs and independent saved state per
+# process. Pre-create socket volume roots with identical ownership on
+# both sides so either side can be the first container created.
 FROM common AS server
-RUN install -d -o 10002 -g 10002 -m 0700 /var/lib/observer-server
-COPY --from=checked --chmod=0755 /checked/observer-server /usr/local/bin/observer-server
+RUN apt-get update && apt-get install -y --no-install-recommends iproute2 iptables \
+    && apt-get clean && find /var/lib/apt/lists -type f -delete \
+    && install -d -m 0700 /var/lib/observer-tailscaled \
+    && install -d -m 0755 /run/tailscale \
+    && install -d -o 10001 -g 10001 -m 0700 /var/lib/observer-writer \
+    && install -d -o 10002 -g 10002 -m 0700 /var/lib/observer-server \
+    && install -d -o 10003 -g 10003 -m 0700 /var/lib/observer-lite \
+    && install -d -o 10004 -g 10004 -m 0711 /run/observer-manager
+COPY --from=checked --chmod=0755 /checked/observer-server /checked/observer-agent-full /checked/tailnet-observer /checked/tailscaled /checked/tailscale /usr/local/bin/
 USER 10002:10002
 ENTRYPOINT ["/usr/local/bin/observer-server"]
 CMD ["serve","/var/lib/observer-server"]
 
-FROM common AS lite
-RUN install -d -o 10003 -g 10003 -m 0700 /var/lib/observer-lite
-# The private runtime supports both lite-run and full-run. Use the socket
-# and interface of the explicitly selected existing kernel-mode client.
-COPY --from=checked --chmod=0755 /checked/observer-agent-full /usr/local/bin/observer-agent-lite
-USER 10003:10003
-ENTRYPOINT ["/usr/local/bin/observer-agent-lite"]
-CMD ["lite-run","/var/lib/observer-lite"]
-
-FROM common AS core
-RUN apt-get update && apt-get install -y --no-install-recommends iproute2 iptables \
-    && apt-get clean && find /var/lib/apt/lists -type f -delete \
-    && install -d -m 0700 /var/lib/observer-tailscaled \
-    && install -d -m 0755 /run/tailscale
-COPY --from=checked --chmod=0755 /checked/tailscaled /checked/tailscale /usr/local/bin/
-ENTRYPOINT ["/usr/local/bin/tailscaled"]
-CMD ["--tun=tailscale0","--statedir=/var/lib/observer-tailscaled","--socket=/run/tailscale/tailscaled.sock","--port=0"]
-
-FROM common AS collector
-RUN install -d -o 10001 -g 10001 -m 0700 /var/lib/observer-writer
-COPY --from=checked --chmod=0755 /checked/observer-agent-full /usr/local/bin/observer-agent-full
-USER 10001:10001
-ENTRYPOINT ["/usr/local/bin/observer-agent-full"]
-CMD ["full-run","/var/lib/observer-writer/profile"]
+FROM common AS derp
+RUN install -d -o 10004 -g 10004 -m 0700 /var/lib/observer-manager \
+    && install -d -o 10004 -g 10004 -m 0711 /run/observer-manager \
+    && install -d -o 10006 -g 10006 -m 0700 /var/lib/observer-derp \
+    && install -d -o 10006 -g 10006 -m 0711 /run/observer-relay
+COPY --from=checked --chmod=0755 /checked/observer-derp /checked/observer-derp-manager /checked/observer-derp-runner /usr/local/bin/
+USER 10006:10006
+ENTRYPOINT ["/usr/local/bin/observer-derp"]
+CMD ["serve","private","primary","10005"]

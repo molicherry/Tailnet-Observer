@@ -1,0 +1,41 @@
+# One remote site, one Tailnet enrollment. The pull worker has no network
+# or VPN state. Both roles pin the same management endpoint.
+services:
+  derp:
+    image: ${OBSERVER_DERP_IMAGE:?use the verified DERP image from the same build}
+    user: "10006:10006"
+    command: ["serve","private","${OBSERVER_RELAY_NAME:?choose a unique private relay name}","10005","${OBSERVER_MANAGER_PIN:?set the verified manager public pin}"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,mode=1777,size=32m
+    volumes:
+      - derp-state:/var/lib/observer-derp
+      - relay-ipc:/run/observer-relay
+    stop_grace_period: 45s
+    restart: unless-stopped
+
+  pull:
+    image: ${OBSERVER_DERP_IMAGE:?use the verified DERP image from the same build}
+    user: "10005:10005"
+    command: ["pull","shared","${OBSERVER_RELAY_NAME:?choose a unique private relay name}","${OBSERVER_MANAGER_PIN:?set the verified manager public pin}"]
+    network_mode: none
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,mode=1777,size=32m
+    volumes:
+      - relay-ipc:/run/observer-relay:ro
+      - type: bind
+        source: ${OBSERVER_PULL_STATE:?provide a dedicated absolute directory owned by UID 10005, mode 0700}
+        target: /var/lib/observer-derp
+        bind:
+          create_host_path: false
+    stop_grace_period: 45s
+    restart: unless-stopped
+
+volumes:
+  derp-state: {}
+  relay-ipc: {}

@@ -37,7 +37,7 @@ export function releasePage(target, manifest, beta, milestone) {
     advice.push('希望保留现有 VPN 客户端时，展开下方的 **Lite**。')
   }
   const images = names.has('IMAGES.json')
-    ? 'Docker 根据主机自动选择 Linux amd64 或 arm64。Full 需配套使用核心与采集器。\n\n' +
+    ? 'Docker 根据主机自动选择 Linux amd64 或 arm64。默认 Compose 启用两个产品镜像，observer-server 提供接收端和 Full，observer-derp 提供私有中继、Manager 和 Runner。\n\n' +
       download('IMAGES.json', '镜像清单与摘要') + ' · [按用途选择 Compose 配置](' +
       base + '/blob/' + tag + '/deploy/docker/README.md)'
     : '本次未提供容器镜像。'

@@ -16,6 +16,8 @@ import Diagnostics from './Diagnostics.vue'
 import ActivityView from './ActivityView.vue'
 import { ListFilter, Settings2, Stethoscope } from '@lucide/vue'
 import Preferences from './Preferences.vue'
+import PrivateRelays from './PrivateRelays.vue'
+import type { Relays } from './derp'
 import NetworkPreview from './NetworkPreview.vue'
 import { display } from './preferences'
 
@@ -23,6 +25,8 @@ const secure = location.protocol === 'https:'
 const session = shallowRef<Session | null>(null)
 const snapshot = shallowRef<Snapshot | null>(null)
 const graph = shallowRef<NetworkSnapshot | null>(null)
+const relays = shallowRef<Relays | null>(null)
+const relayAt = ref(0)
 const selected = ref('')
 const deciding = ref(false)
 const decisionMessage = ref('')
@@ -40,23 +44,25 @@ const hash = ref(window.location.hash)
 const route = computed(() => /^#(nodes|links|matrix|collectors|diagnostics)(?:\/(.*))?$/.exec(hash.value))
 const readOnly = computed(() => session.value?.read_only === true)
 const admin = computed(() => !readOnly.value && !session.value?.viewer)
+const relayPage = computed(() => admin.value && hash.value === '#derp')
 const settings = computed(() => !readOnly.value && hash.value === '#settings')
 const networkRoute = computed(() => readOnly.value ? null : /^#topology(?:\/(node|primary|[lfe]c-[a-f0-9]{32})\/([A-Za-z0-9][A-Za-z0-9._-]{0,127}))?$/.exec(hash.value))
 const networkNode = computed(() => networkRoute.value?.[1] === 'node' ? networkRoute.value[2] : '')
 const eventsPage = computed(() => !readOnly.value && hash.value === '#events')
-const section = computed(() => settings.value ? 'settings' : eventsPage.value ? 'events' : !readOnly.value && hash.value === '#source' ? 'source' : networkRoute.value ? 'topology' : !admin.value && route.value?.[1] === 'collectors' ? 'overview' : route.value?.[1] || 'overview')
+const section = computed(() => relayPage.value ? 'derp' : settings.value ? 'settings' : eventsPage.value ? 'events' : !readOnly.value && hash.value === '#source' ? 'source' : networkRoute.value ? 'topology' : !admin.value && route.value?.[1] === 'collectors' ? 'overview' : route.value?.[1] || 'overview')
 const page = computed(() => (route.value?.[2] !== undefined && section.value !== 'overview') || networkRoute.value?.[2] ? 'detail' : section.value)
 const current = computed(() => networkRoute.value?.[2] || route.value?.[2] || '')
 const linkView = computed(() => ['links', 'matrix', 'topology'].includes(section.value))
 const networkPage = computed(() => eventsPage.value || page.value === 'topology' || !!networkNode.value)
 const home = computed(() => !readOnly.value && page.value === 'overview')
-const updated = computed(() => networkPage.value ? graph.value?.server_time
+const updated = computed(() => relayPage.value ? (relayAt.value ? new Date(relayAt.value).toISOString() : undefined) : networkPage.value ? graph.value?.server_time
   : home.value ? snapshot.value?.overview?.server_time || snapshot.value?.server_time : snapshot.value?.server_time)
-const title = computed(() => page.value === 'detail' ? (linkView.value && !networkNode.value && current.value !== snapshot.value?.collector?.node_id ? ui('链路详情') : ui('节点详情'))
+const title = computed(() => relayPage.value ? ui('私有中继') : page.value === 'detail' ? (linkView.value && !networkNode.value && current.value !== snapshot.value?.collector?.node_id ? ui('链路详情') : ui('节点详情'))
   : eventsPage.value ? ui('事件中心') : page.value === 'source' ? ui('单机概览') : networkPage.value ? ui('全网拓扑') : linkView.value ? ui('链路视图') : page.value === 'nodes' ? ui('节点列表') : page.value === 'collectors' ? ui('采集器')
     : page.value === 'diagnostics' ? ui('基础诊断') : settings.value ? ui('设置') : ui('网络概览'))
 const signedIn = computed(() => session.value?.state === 'authenticated')
 const now = ref(Date.now())
+const localClock = ref(Date.now())
 const view = computed(() => snapshot.value && project(snapshot.value, now.value))
 const sources = computed(() => snapshot.value?.roster?.sources ?? [])
 const activeSource = computed(() => sources.value.find(s => selected.value ? s.agent_id === selected.value : s.primary))
@@ -72,13 +78,14 @@ watch(title, value => { if (signedIn.value) document.title = value + ' · Tailne
 function routeChanged() {
   const previous = networkPage.value
   const wasEvents = eventsPage.value
+  const wasRelay = relayPage.value
   const wasHome = home.value
   hash.value = window.location.hash
   const selector = networkNode.value ? undefined : networkRoute.value?.[1]
   const next = selector === 'primary' ? '' : selector || selected.value
   // A private response can contain both the local view and the independent
   // all-writer graph. Switch projections without another network read.
-  if (signedIn.value && (previous !== networkPage.value || wasEvents !== eventsPage.value || next !== selected.value)) changeSource(next)
+  if (signedIn.value && (previous !== networkPage.value || wasRelay !== relayPage.value || wasEvents !== eventsPage.value || next !== selected.value)) changeSource(next)
   else if (signedIn.value && home.value && !wasHome && !snapshot.value?.overview && !loading.value) void refresh()
   if (home.value) sourceNotice.value = ''
   window.scrollTo(0, 0)
@@ -94,6 +101,8 @@ function clearSession() {
   decisionMessage.value = ''
   deciding.value = false
   session.value = null
+  relays.value = null
+  relayAt.value = 0
   snapshot.value = null
   graph.value = null
   fetchError.value = ''
@@ -265,7 +274,12 @@ async function refresh() {
   const wallStart = Date.now()
   let needOverview = false
   try {
-    if (networkPage.value) {
+    if (relayPage.value) {
+      const data = await request<Relays>('derp', undefined, undefined, read.signal)
+      if (epoch !== active) return
+      relays.value = data
+      relayAt.value = Date.now()
+    } else if (networkPage.value) {
       const data = await request<NetworkSnapshot>(eventsPage.value ? 'events' : 'topology', undefined, undefined, read.signal)
       if (epoch !== active) return
       graph.value = data
@@ -335,6 +349,7 @@ async function refresh() {
 }
 
 function tick() {
+  if (relayPage.value) localClock.value = Date.now()
   updateTime()
   if (session.value) remaining.value = Math.max(0, Math.ceil((expires - Date.now()) / 1000))
   if (session.value && Date.now() >= expires && !authBusy.value) {
@@ -385,6 +400,7 @@ onUnmounted(() => {
         <a v-if="!readOnly" href="#events" :aria-current="eventsPage ? 'page' : undefined"><ListFilter/>{{ ui('事件中心') }}</a>
         <a href="#diagnostics" :aria-current="section === 'diagnostics' ? 'page' : undefined"><Stethoscope/>{{ ui('基础诊断') }}</a>
         <a v-if="admin && (view?.roster || graph?.managed || selected || page === 'collectors')" href="#collectors" :aria-current="section === 'collectors' ? 'page' : undefined"><Radio/>{{ ui('采集器') }}<span v-if="view?.pending.length" class="rail-count waiting">{{ view.pending.length }}</span></a>
+        <a v-if="admin" href="#derp" :aria-current="relayPage ? 'page' : undefined"><Server/>{{ ui('私有中继') }}</a>
         <a v-if="!readOnly" href="#settings" :aria-current="settings ? 'page' : undefined"><Settings2/>{{ ui('设置') }}</a>
       </nav>
       <div class="rail-bottom">
@@ -419,7 +435,8 @@ onUnmounted(() => {
       </header>
       <div v-if="fetchError" class="notice" role="alert"><WifiOff/>{{ fetchError }}<button class="text-link" @click="refresh">{{ ui('重试') }}</button></div>
       <div v-if="sourceNotice" class="notice" role="status">{{ sourceNotice }}<button class="icon-button" :aria-label="ui('关闭提示')" @click="sourceNotice = ''"><X/></button></div>
-      <Preferences v-if="settings && session" :session="session" @unauthorized="sessionRejected"/>
+      <PrivateRelays v-if="relayPage && session" :value="relays" :failed="!!fetchError" :csrf="session.csrf" :now="localClock" :fetched="relayAt" @unauthorized="sessionRejected" @reload="changeSource(selected)"/>
+      <Preferences v-else-if="settings && session" :session="session" @unauthorized="sessionRejected"/>
       <ActivityView v-else-if="eventsPage && graph" :data="graph" :now="now"/>
       <NetworkView v-else-if="networkPage && graph" :data="graph" :now="now" :detail="networkNode"/>
       <NetworkPreview v-else-if="home && snapshot" :snapshot="snapshot.overview" :now="now" :error="!!fetchError" :admin="admin"/>
@@ -447,7 +464,7 @@ onUnmounted(() => {
         {{ deciding ? ui('正在更新采集器授权…') : loading ? ui('正在读取节点和链路…') : ui('暂时无法读取快照') }}
         <button class="text-link" v-if="!loading && selected && !networkRoute && !home" @click="changeSource('')">{{ ui('返回主采集器') }}</button>
       </div>
-      <footer v-if="!settings">Observer {{ networkPage || page === 'overview' && !readOnly ? ui('全部采集器') : modeName(activeSource) }} <ChevronRight/> {{ ui('时间按浏览器本地时区显示') }}</footer>
+      <footer v-if="!settings && !relayPage">Observer {{ networkPage || page === 'overview' && !readOnly ? ui('全部采集器') : modeName(activeSource) }} <ChevronRight/> {{ ui('时间按浏览器本地时区显示') }}</footer>
     </main>
     <dialog ref="help" aria-labelledby="private-title">
       <div class="panel-head"><h2 id="private-title">{{ readOnly ? ui('公网只读访问说明') : ui('私网访问说明') }}</h2><button class="icon-button" :aria-label="ui('关闭')" @click="help?.close()"><X/></button></div>

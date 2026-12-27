@@ -51,7 +51,9 @@ type controlState struct {
 	service   windowsfull.Installation
 	profile   ipn.ProfileID
 	node      tailcfg.StableNodeID
-	localName string // display only, never an identity or authorization check
+	keyEntry  bool
+	loginPage [32]byte // only to reject a stale local gesture
+	localName string   // display only, never an identity or authorization check
 	state     string
 	prefs     preferenceState
 	exits     []exitChoice
@@ -84,6 +86,7 @@ type localActions struct {
 	tools   *localTools
 	read    func(context.Context) (controlState, controlAPI, error)
 	confirm func(context.Context, string) (bool, error)
+	key     func(context.Context) ([]byte, bool, error)
 	choose  func(context.Context, []exitChoice, string) (int, error)
 }
 
@@ -101,7 +104,7 @@ func (p preferenceState) same(o preferenceState) bool {
 
 func (s controlState) same(o controlState) bool {
 	return s.service == o.service && s.owner == o.owner && s.user == o.user && s.profile == o.profile && s.node == o.node && s.state == o.state &&
-		s.prefs.same(o.prefs) && slices.Equal(s.exits, o.exits)
+		s.prefs.same(o.prefs) && slices.Equal(s.exits, o.exits) && s.keyEntry == o.keyEntry && s.loginPage == o.loginPage
 }
 
 func (s controlState) view() *ControlView {
@@ -112,6 +115,9 @@ func (s controlState) view() *ControlView {
 	switch s.state {
 	case "NeedsLogin", "NoState":
 		v.Actions = []string{"login"}
+		if s.state == "NeedsLogin" && s.keyEntry && s.node == "" && s.profile == "" {
+			v.Actions = append(v.Actions, "login-key")
+		}
 		return v
 	case "expired":
 		v.Actions = []string{"login"}
@@ -280,7 +286,7 @@ func (d *Desktop) Control(action, revision string) string {
 	if d.startup != nil {
 		switch action {
 		case "monitor-start", "monitor-stop", "monitor-configure", "monitor-startup-on", "monitor-startup-off",
-			"login", "logout", "account-switch", "disconnect":
+			"login", "login-key", "logout", "account-switch", "disconnect":
 			d.startup.manual.Store(true)
 			if action == "monitor-configure" || action == "monitor-start" || action == "account-switch" || action == "logout" {
 				d.startup.readAt = time.Time{}
@@ -297,6 +303,8 @@ func (d *Desktop) Control(action, revision string) string {
 		return "unavailable"
 	}
 	switch action {
+	case "login-key":
+		return d.enrollKey(ctx, selection)
 	case "account-switch", "file-send", "file-receive", "drive-list", "drive-share", "drive-unshare", "drive-start", "drive-stop":
 		return d.runTool(ctx, selection, action)
 	}

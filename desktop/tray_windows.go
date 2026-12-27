@@ -34,6 +34,7 @@ const (
 	trayConnections
 	trayFiles
 	trayAccountSwitch
+	trayKeyLogin
 )
 
 const (

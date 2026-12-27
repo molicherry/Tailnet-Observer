@@ -1,0 +1,34 @@
+# Compatibility for a primary relay with its own userspace Tailnet node.
+# Use this file instead of compose.yml. Keep the original project and volumes.
+services:
+  core:
+    extends: {file: compose.yml, service: core}
+  server:
+    extends: {file: compose.yml, service: server}
+  manager:
+    extends: {file: compose.yml, service: manager}
+  runner:
+    extends: {file: compose.yml, service: runner}
+  derp:
+    image: ${OBSERVER_DERP_IMAGE:?provide the verified multi-platform DERP reference}
+    user: "10006:10006"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,mode=1777,size=32m
+    volumes:
+      - derp-state:/var/lib/observer-derp
+      - relay-ipc:/run/observer-relay
+    stop_grace_period: 45s
+    restart: unless-stopped
+
+
+volumes:
+  derp-state: {}
+  manager-state: {}
+  manager-ipc: {}
+  relay-ipc: {}
+  vpn-state: {}
+  local-api: {}
+  server-state: {}

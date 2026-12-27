@@ -2,7 +2,7 @@
 
 # Deploy Tailnet Observer with Docker Compose
 
-The default deployment runs **Full Core and Server** in two containers. Sign in to Tailscale once through Full. Server shares that node and its private address. Server includes the dashboard, so you can leave host ports closed and skip a reverse proxy or domain.
+The default stack uses **two images, Server and DERP**. It runs five containers with one sign-in on `core`. Server and the relay share Full’s network identity and keep their application state separate. `manager` and `runner` use only local sockets. Server includes the dashboard. No container publishes a host port.
 
 > **Development preview** · First-time pairing also requires a trusted **Windows x64** device on the same tailnet. It becomes the dashboard reader. If no images have been published for your revision, [build locally](#build-locally). Pushing code does not publish images.
 
@@ -12,7 +12,7 @@ The default deployment runs **Full Core and Server** in two containers. Sign in 
 
 | Goal | Compose file | What runs |
 | --- | --- | --- |
-| [Run a VPN node and dashboard together](#combined-deployment) | [compose.yml](compose.yml) | `core` and `server` share one containerized node. You can enable local collection in Settings |
+| [Deploy VPN, dashboard and private relay](#combined-deployment) | [compose.yml](compose.yml) | Enable local collection in Settings and submit relay requests as a dashboard administrator |
 | [Run just the receiver](#standalone-server) | [compose.server.yml](compose.server.yml) | `server` joins as its own device without TUN or a host VPN |
 | [Add a Full node to an existing receiver](#add-a-full-collector) | [compose.full.yml](compose.full.yml) | A new VPN node and a `collector` that reports to another Server |
 | [Observe an existing Tailscale container](#add-a-lite-collector) | [compose.lite.yml](compose.lite.yml) | `lite` shares the selected container’s network and LocalAPI directory volume |
@@ -49,7 +49,7 @@ Choose **one** source below. Both paths set the shell variable `images`. Develop
 ### Use GHCR images
 
 1. Find a successful [GHCR development images workflow](../../.github/workflows/ghcr.yml) for the revision you intend to deploy. Download `ghcr-<40-character-commit>-<run-attempt>` and put its `images.env` and `IMAGES.json` in `build/ghcr/`. Check the run, commit and matching Compose files.
-2. Compare all four `ghcr.io/molicherry/tailnet-observer/...@sha256:...` entries with the multi-platform **index** digests in `IMAGES.json`. Private packages require read access. Use your Docker credential store. There is no `latest` tag.
+2. Compare both `ghcr.io/molicherry/tailnet-observer/...@sha256:...` entries with the multi-platform **index** digests in `IMAGES.json`. Private packages require read access. Use your Docker credential store. There is no `latest` tag.
 3. Run these commands, then skip to [the Windows reader](#prepare-the-windows-reader). If the artifact is unavailable, follow the local build below.
 
 ```sh
@@ -67,7 +67,7 @@ npm --prefix web run build
 go run -mod=readonly ./scripts/build-linux-full -docker-dir image-input
 ```
 
-This applies the pinned upstream patches, checks static Linux binaries for both architectures and prepares a context containing only the expected binaries, checksums and licenses. The following commands [build and load](https://docs.docker.com/reference/cli/docker/buildx/build/) four images for the local architecture only. They do not publish anything. Never use the repository root as the Docker context.
+This applies the pinned upstream patches, checks static Linux binaries for both architectures and prepares a context containing only the expected binaries, checksums and licenses. The following commands [build and load](https://docs.docker.com/reference/cli/docker/buildx/build/) two images for the local architecture only. They do not publish anything. Never use the repository root as the Docker context.
 
 ```sh
 (
@@ -85,14 +85,10 @@ This applies the pinned upstream patches, checks static Linux binaries for both 
       --tag "tailnet-observer/$2:$tag" build/image-input
   }
   observer_build_image server observer-server
-  observer_build_image core observer-full-core
-  observer_build_image collector observer-agent-full
-  observer_build_image lite observer-agent-lite
+  observer_build_image derp observer-derp
   cat > ./build/local-images.env <<EOF
 OBSERVER_SERVER_IMAGE=tailnet-observer/observer-server:$tag
-OBSERVER_FULL_CORE_IMAGE=tailnet-observer/observer-full-core:$tag
-OBSERVER_FULL_IMAGE=tailnet-observer/observer-agent-full:$tag
-OBSERVER_LITE_IMAGE=tailnet-observer/observer-agent-lite:$tag
+OBSERVER_DERP_IMAGE=tailnet-observer/observer-derp:$tag
 EOF
 )
 images=./build/local-images.env
@@ -128,7 +124,7 @@ Define this function in the Linux terminal. It uses `images`, `project` and `sta
 ```sh
 observer_compose() (
   set -eu
-  unset OBSERVER_SERVER_IMAGE OBSERVER_FULL_CORE_IMAGE OBSERVER_FULL_IMAGE OBSERVER_LITE_IMAGE
+  unset OBSERVER_SERVER_IMAGE OBSERVER_DERP_IMAGE
   docker compose --env-file "$images" -p "$project" -f "$stack" "$@"
 )
 ```
@@ -142,13 +138,13 @@ stack=deploy/docker/compose.yml
 observer_compose config --images
 ```
 
-Check that the TUN test succeeds and only the expected `observer-full-core` and `observer-server` images appear. For **GHCR** images, run the pull command below. Skip it for a local build.
+Check that the TUN test succeeds and only the expected `observer-derp` and `observer-server` images appear. For **GHCR** images, run the pull command below. Skip it for a local build.
 
 ```sh
 observer_compose pull
 ```
 
-Start the core, follow the sign-in prompt and select the same tailnet as the reader. The last command should return the container node’s private IPv4 address.
+Start the core, follow the sign-in prompt and select the same tailnet as the reader. The last command should return the container node’s private IPv4 address. For key enrollment on a fresh core, replace only the second command with `observer_compose exec core tailnet-observer login-key`. Enter the dedicated Tailscale Auth Key at the hidden prompt. Keep the terminal interactive and secrets out of commands, environment variables and files.
 
 ```sh
 observer_compose up -d --pull never core
@@ -173,7 +169,7 @@ stack=deploy/docker/compose.server.yml
 observer_compose config --images
 ```
 
-Verify the image. For GHCR run `observer_compose pull`. For first setup run the command below, then pair the reader. Previously paired installations can [start the server](#start-the-server) directly.
+Verify the image. For GHCR run `observer_compose pull`. For first setup run the command below, then pair the reader. Previously paired installations can [start the server](#start-the-server) directly. For a new standalone node you can append `--auth-key` and enter a fresh node key at the hidden prompt. This option is for first-time standalone enrollment.
 
 ```sh
 observer_compose run --rm --pull never server \
@@ -192,7 +188,7 @@ $dir = Join-Path $env:LOCALAPPDATA 'TailnetObserverLite'
 | Step | Action |
 | --- | --- |
 | 1 | Windows → Linux. Paste the entire `TOP1W.` line |
-| 2 | Standalone only. Approve the new `observer-server` node on the same tailnet. The combined deployment reuses Full’s sign-in |
+| 2 | Standalone mode prompts for approval on the same tailnet or for the node key. In the default stack, Server and the relay share Full’s identity |
 | 3 | Linux → Windows. Paste the entire `TOP1L.` line, including the checksum after the space |
 | 4 | Windows → Linux. Paste the entire `TOP1OK.` line. Wait for both terminals to confirm success |
 
@@ -203,10 +199,19 @@ Each side allows 20 minutes for first pairing, including up to 10 minutes for si
 In the original Linux terminal, look for `selected=host` in the combined deployment or `selected=standalone` for a separate node. Check for `pending=none` and `failed=none`.
 
 ```sh
-observer_compose up -d --pull never server
+observer_compose up -d --pull never
 observer_compose ps
 observer_compose exec server observer-server server-mode /var/lib/observer-server status
 ```
+**Default combined stack only.** The relay uses the running Full node. Allow two pull cycles (about 20 seconds). Check that `primary` reports `running` and both `seen` and `checked` advance.
+
+```sh
+observer_compose exec manager observer-derp-manager status
+```
+
+For a previously enrolled independent relay, keep the project name and volumes, select [compose.independent.yml](compose.independent.yml) instead of the default file and verify the binding. Never swap state directories across modes. A [second host](../../docs/PRIVATE-DERP.md#manage-a-second-relay) needs only one relay node.
+
+The relay accepts TCP 33433 only at its verified tailnet address. Limit network access to the intended test devices. The manager has no network port. Keep public ports, tunnels and external STUN disabled. Leave the official DERP map unchanged. See the [private relay guide](../../docs/PRIVATE-DERP.md) for dashboard operations.
 
 In the Windows pairing terminal, check the credentials and leave the collector running in the foreground. If you open a new terminal, set `$dir` to the directory used during pairing.
 
@@ -249,7 +254,7 @@ stack=deploy/docker/compose.full.yml
 observer_compose --profile monitor config --images
 ```
 
-Verify `observer-full-core` and `observer-agent-full`. For GHCR, run `observer_compose --profile monitor pull`. Start the core and sign in on the same tailnet.
+Verify that both `core` and `collector` use `observer-server`. For GHCR, run `observer_compose --profile monitor pull`. Start the core and sign in on the same tailnet.
 
 ```sh
 observer_compose up -d --pull never core
@@ -290,7 +295,7 @@ export TAILSCALE_API_VOLUME=EXISTING_SOCKET_VOLUME
 observer_compose config --images
 ```
 
-Check for `observer-agent-lite`. For GHCR, run `observer_compose pull`. Then submit the request.
+Check for `observer-server`. For GHCR, run `observer_compose pull`. Then submit the request.
 
 ```sh
 observer_compose run --rm --pull never lite \
@@ -315,6 +320,7 @@ observer_compose ps
 | `peer rejected` or dashboard unreachable | Run `lite-web` on the paired Windows device. Check tailnet policy and browser proxy settings. Avoid `localhost:8080`, public IPs and port forwarding |
 | Browser approval fails | Confirm the project, mode and running server. Use the current page’s fingerprint and the default container user. If you already have an account, sign in directly |
 | Devices appear without byte or packet counts | Lite has no traffic counters. Check Full authorization, consecutive reports and the mixed-link filter under **Traffic by purpose** |
+| Relay is unavailable | Check that `core` is online, `derp` can verify its identity, and `manager` and `runner` are running. In independent mode, also check the relay enrollment. Server can continue monitoring. |
 
 ## Upgrade and roll back
 
@@ -324,10 +330,13 @@ observer_compose ps
 | `vpn-state` | Containerized Full’s VPN identity | root, `core` only |
 | `writer-state` / `lite-state` | Configuration and queued reports for remote receivers | UID 10001 / 10003 respectively |
 | `local-api` | Socket directory. The Lite project uses an external volume | Managed by the corresponding VPN core |
+| `derp-state` | Network binding and rollback journal. Includes a VPN identity only for independent enrollment | UID 10006 |
+| `manager-state` | Decisions and status | UID 10004 |
+| `manager-ipc` / `relay-ipc` | Socket directories only. Do not restore them as identities | UIDs 10004 / 10006 |
 
 Keep each private state directory owned by its service account with mode `0700`. The socket directory is separate.
 
-1. Record the previous revision, image references, Compose file and project name. Pause writes and stop the relevant services. Take a consistent backup of persistent state with ownership and permissions intact. `observer_compose stop` also stops the combined node’s VPN. For a Full collector project use `observer_compose --profile monitor stop`. Keep an independent management channel available. Never use `down -v` to clean up.
+1. Resolve pending relay trials, rollback or reconciliation first. Record the previous revision, image references, Compose file and project name. Pause writes and stop the relevant services. Take a consistent backup of persistent state with ownership and permissions intact. `observer_compose stop` also stops the combined node’s VPN. For a Full collector project use `observer_compose --profile monitor stop`. Keep an independent management channel available. Never use `down -v` to clean up.
 2. Check the new digests and the target project. Use the same version of Core and Server. When recreating the core, recreate the services sharing its namespaces. Skip `server-init` on paired installations.
 3. Verify the receiver identity, dashboard access, original history and two consecutive reports. On failure, stop the new instances and restore the previous programs and matching state backup together. Never run two copies of the same identity at once.
 4. To **change receiver identity**, follow [switching and rebinding](../../docs/SERVER-MODES.md). History, accounts and queues remain separate. Switching back restores access to the original history.
@@ -337,10 +346,10 @@ Keep each private state directory owned by its service account with mode `0700`.
 Maintainer notes follow [PRD](../../PRD.md) section 11.3, D02, D04, D06, D10, T27, T40, T55–T57 and A05, [ADR-0063](../../docs/adr/0063-container-platforms.md) and [ADR-0072](../../docs/adr/0072-local-collection-and-rebind.md).
 
 - Once the latest push CI for the current protected `main` commit passes, maintainers can manually run **GHCR development images**. Restrict the `ghcr-development` environment to protected main and consider independent approval. Check [GHCR permissions](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry). Only the publishing job needs package write access.
-- Each of `observer-server`, `observer-full-core`, `observer-agent-full` and `observer-agent-lite` publishes one index for Linux amd64 and arm64 at `ghcr.io/molicherry/tailnet-observer/<image>:sha-<40-character-commit>`. The Lite and Full reporting images share a runtime binary but have separate users, defaults and state volumes. No Docker Hub mirror is maintained.
-- The shared build stage copies the [project license](../../LICENSE), [attributions](../../NOTICE) and bundled third-party licenses to `/usr/share/doc/tailnet-observer/licenses/` in all four images. Before building, CI checks that `LICENSE` and `NOTICE` match the source revision byte for byte.
-- The build and publish jobs check the main CI results and OCI layouts. [Skopeo](https://github.com/containers/skopeo/blob/main/docs/skopeo-copy.1.md) preserves the multi-platform digests during transfer. The workflow checks each result in GHCR. Reuse a tag only for an identical digest. The four pushes are independent. After a partial failure, retry the failed job with the original artifacts and keep existing tags intact.
-- Git tags do not trigger development images. Release candidates also require signatures, licenses, corresponding sources, bills of materials and on-device tests. DERP Manager is pending and has no placeholder image. See the [release matrix](../../docs/RELEASING.md#docker-怎么计数).
+- `observer-server` and `observer-derp` each have one Linux amd64 and arm64 index at `ghcr.io/molicherry/tailnet-observer/<image>:sha-<40-character-commit>`. Separate Full and Lite projects use the Server image with different commands, users and state directories. No Docker Hub mirror is maintained.
+- The shared build stage copies the [project license](../../LICENSE), [attributions](../../NOTICE) and bundled third-party licenses to `/usr/share/doc/tailnet-observer/licenses/` in both images. Before building, CI checks that `LICENSE` and `NOTICE` match the source revision byte for byte.
+- The build and publish jobs check the main CI results and OCI layouts. [Skopeo](https://github.com/containers/skopeo/blob/main/docs/skopeo-copy.1.md) preserves the multi-platform digests during transfer. The workflow checks each result in GHCR. Reuse a tag only for an identical digest. The two pushes are independent. After a partial failure, retry the failed job with the original artifacts and keep existing tags intact.
+- Git tags do not trigger development images. Release candidates also require signatures, licenses, corresponding sources, bills of materials and on-device tests. The DERP image includes the Manager CLI. See the [release matrix](../../docs/RELEASING.md#docker-怎么计数).
 
 ### CI image verification
 
@@ -351,4 +360,4 @@ node scripts/ci/docker.mjs build image-input image-output registry.example.inval
 node scripts/ci/docker.mjs verify image-input image-output registry.example.invalid/observer v0.0.0-beta.1
 ```
 
-`build` checks the input allowlist and generates four multi-platform indexes in a new `build/image-output/` directory. No images are loaded or pushed. `verify` checks indexes, platform manifests, configuration, layer digests, users, entrypoints and binary contents. CI also verifies four Compose models and eight program SBOMs. `IMAGES.json` uses the `observer-images-v1` schema and records the namespace, tag, index digests and separate per-platform digests. Follow [candidate verification](../../docs/CI.md#本地核验候选制品) on the actual artifacts before release.
+`build` checks the input allowlist and generates two multi-platform indexes in a new `build/image-output/` directory. No images are loaded or pushed. `verify` checks indexes, platform manifests, configuration, layer digests, users, entrypoints and binary contents. CI also verifies six Compose configurations and sixteen program SBOMs. `IMAGES.json` uses the `observer-images-v1` schema and records the namespace, tag, index digests and separate per-platform digests. Follow [candidate verification](../../docs/CI.md#本地核验候选制品) on the actual artifacts before release.

@@ -1,3 +1,5 @@
+//go:build !observer_container
+
 package main
 
 import (
@@ -9,6 +11,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/molicherry/Tailnet-Observer/integrations/tsnetserver/internal/authinput"
+	"github.com/molicherry/Tailnet-Observer/integrations/tsnetserver/internal/enroll"
 	"github.com/molicherry/Tailnet-Observer/internal/buildversion"
 	"golang.org/x/sys/unix"
 	"golang.org/x/term"
@@ -19,6 +23,7 @@ const help = `Tailnet Observer · Linux Full
   tailnet-observer status | devices
   tailnet-observer desktop | tray
   tailnet-observer login | logout | connect | disconnect
+  tailnet-observer login-key  （未登录时在本机终端隐藏输入设备 Auth Key）
   tailnet-observer dns | routes | shields | exit-lan | advertise-exit  on|off
   tailnet-observer exit-node 可用出口的网络地址|off
   tailnet-observer monitor 接收端的网络地址|on|off
@@ -137,6 +142,28 @@ func process(ctx context.Context, a action) error {
 			}
 		}
 		return controlCollector(ctx, a, current)
+	}
+	if a.name == "login-key" || a.name == "login-key-window" {
+		if !enroll.Eligible(st, p) {
+			return errAuth
+		}
+		read := authinput.Read
+		if a.name == "login-key-window" {
+			read = authinput.Window
+		}
+		input, err := read(ctx)
+		if err != nil {
+			return err
+		}
+		defer clear(input)
+		if fresh, err := installed(ctx, true); err != nil || fresh != pid {
+			return errCore
+		}
+		if err := enroll.Begin(ctx, lc, st, p, input); err != nil {
+			return err
+		}
+		fmt.Println("已提交入网请求。请在本机状态核对是否已连接或仍需设备审批。")
+		return nil
 	}
 	if a.name == "login" {
 		f, err := os.OpenFile("/dev/tty", os.O_WRONLY|unix.O_NOFOLLOW, 0)

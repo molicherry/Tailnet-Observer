@@ -61,7 +61,10 @@ func stageDocker(ctx context.Context, work, src, dest string) error {
 			return err
 		}
 		var sums strings.Builder
-		for _, program := range []string{"tailscale", "tailscaled", "observer-agent-full", "observer-server"} {
+		for _, program := range []string{
+			"tailscale", "tailscaled", "observer-agent-full", "observer-server", "tailnet-observer",
+			"observer-derp", "observer-derp-manager", "observer-derp-runner",
+		} {
 			path := filepath.Join(dir, program)
 			if err := checkDockerProgram(path, program, arch); err != nil {
 				return fmt.Errorf("%s/%s: %w", arch, program, err)
@@ -136,6 +139,13 @@ func checkDockerBuild(info *buildinfo.BuildInfo, name, arch string) error {
 	case "observer-server":
 		tags += ",observer_web"
 	case "observer-agent-full":
+	case "tailnet-observer":
+		tags += ",observer_container"
+		want += "/cmd/" + name
+	case "observer-derp":
+		want += "/cmd/" + name
+	case "observer-derp-manager", "observer-derp-runner":
+		want = "github.com/molicherry/Tailnet-Observer/cmd/" + name
 	default:
 		return errors.New("unknown Docker program")
 	}

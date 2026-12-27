@@ -14,6 +14,8 @@
 
 ## 1. 总体组件拓扑
 
+[ADR-0086](adr/0086-derp-product-boundary.md) 规定内网中继的两个镜像和五个默认角色。[ADR-0088](adr/0088-shared-relay-identity.md) 规定默认管理站的接收端、中继和管理桥复用 Full。第二站点的转发进程独占用户态入网状态，隔离的 Runner 通过固定的本机接口签名拉取，不保存第二份 VPN 身份。转发进程逐连接核验成员。Server 只向 Manager 本机套接字提交草案。Runner 拉取获批指令，中继独立保存试用日志及确认期限。分机时只有已绑定的管理桥接受远端拉取。见[部署与权限](zh-CN/PRIVATE-DERP.md)。该模式不写入策略，不改变普通 Tailscale 的选路。
+
 ```mermaid
 flowchart TB
     UI["浏览器 / CLI"] -->|"Scheme A: Tailnet HTTP / Scheme C: 自有域名 HTTPS"| S["Observer Server"]

@@ -20,6 +20,18 @@ final class Bridge {
     }
     private Bridge() {}
     private static native byte[] exchange(byte[] data, int fd);
+    private static native boolean enroll(byte[] session, byte[] key);
+
+    static boolean submitKey(String session, byte[] key) {
+        try {
+            return loaded && session != null && !session.isEmpty() && session.length() <= 64 &&
+                    key.length > 0 && key.length <= 256 && enroll(session.getBytes(StandardCharsets.US_ASCII), key);
+        } catch (LinkageError | RuntimeException failure) {
+            return false;
+        } finally {
+            Arrays.fill(key, (byte) 0);
+        }
+    }
     private static boolean protectSocket(int fd) {
         VpnService s = service;
         return s != null && s.protect(fd);

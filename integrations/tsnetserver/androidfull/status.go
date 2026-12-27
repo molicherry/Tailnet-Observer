@@ -30,6 +30,7 @@ type identity struct {
 }
 type status struct {
 	state, login string
+	keyLogin     bool
 	identity
 	node    protocol.NodeSnapshot
 	options map[string]peerOptions
@@ -46,6 +47,7 @@ func readStatus(ctx context.Context, request requestLocal) (status, error) {
 func parseStatus(data []byte) (status, error) {
 	var raw struct {
 		BackendState, AuthURL string
+		HaveNodeKey           bool
 		CurrentTailnet        struct{ StableID string }
 		Peer                  map[string]peerOptions
 		Self                  struct {
@@ -58,7 +60,8 @@ func parseStatus(data []byte) (status, error) {
 	}
 	switch raw.BackendState {
 	case "NeedsLogin":
-		s := status{state: "login"}
+		s := status{state: "login", keyLogin: !raw.HaveNodeKey && raw.Self.ID == "" &&
+			(raw.AuthURL == "" || loginURL.MatchString(raw.AuthURL))}
 		if loginURL.MatchString(raw.AuthURL) {
 			s.login = raw.AuthURL
 		}

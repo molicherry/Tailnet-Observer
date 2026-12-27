@@ -54,6 +54,10 @@ func (a *dashboardAPI) settings(w http.ResponseWriter, r *http.Request, now time
 		http.Error(w, "admin required", http.StatusForbidden)
 		return
 	}
+	if r.URL.Path == webPrefix+"derp" {
+		a.privateDERP(w, r, now)
+		return
+	}
 	if r.URL.Path == webPrefix+"local-full" {
 		a.localFull(w, r, s, now)
 		return

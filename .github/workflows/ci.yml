@@ -102,6 +102,8 @@ jobs:
         working-directory: integrations/tsnetserver
         run: |
           go test -race -count=1 -mod=readonly -tags=ts_omit_logtail ./...
+          go test -race -count=1 -mod=readonly -tags=ts_omit_logtail,observer_container ./cmd/tailnet-observer
+          go test -race -count=1 -mod=readonly -tags=ts_omit_logtail,integration,observer_derp_lab -timeout=180s -run '^Test(PrivateRelayOverLocalTailnet|LocalEnrollmentOverPrivateControl)$' ./derpservice
           go vet -mod=readonly -tags=ts_omit_logtail,observer_web ./...
           go test -race -count=1 -mod=readonly -tags=ts_omit_logtail,observer_web ./...
           go mod verify
@@ -217,13 +219,15 @@ jobs:
           go run -mod=readonly ./scripts/build-linux-full -docker-dir image-input
           for arch in amd64 arm64; do
             (cd "build/image-input/$arch" && sha256sum -c SHA256SUMS)
-            for bin in observer-server observer-agent-full tailscale tailscaled; do
+            for bin in tailscale tailscaled observer-agent-full observer-server tailnet-observer observer-derp observer-derp-manager observer-derp-runner; do
               flags=()
               if [[ "$bin" == observer-server ]]; then flags=(-web-root web); fi
               build/phase3-bom -in "build/image-input/$arch/$bin" "${flags[@]}" -out "build/image-$arch-$bin.cdx.json"
               build/phase3-bom -in "build/image-input/$arch/$bin" "${flags[@]}" -check "build/image-$arch-$bin.cdx.json"
             done
           done
+      - name: Test private DERP service users and failed preflight without a VPN
+        run: sh test/phase4/roles.sh
       - name: Build and verify local multi-platform OCI indexes without publishing
         run: |
           docker buildx version
@@ -234,10 +238,18 @@ jobs:
           docker buildx inspect --bootstrap observer-ci
           node scripts/ci/docker.mjs build image-input image-output registry.example.invalid/observer v0.0.0-beta.1
           node scripts/ci/docker.mjs verify image-input image-output registry.example.invalid/observer v0.0.0-beta.1
-          export OBSERVER_SERVER_IMAGE=observer-server:ci OBSERVER_FULL_CORE_IMAGE=observer-full-core:ci
-          export OBSERVER_FULL_IMAGE=observer-agent-full:ci OBSERVER_LITE_IMAGE=observer-agent-lite:ci
+          export OBSERVER_SERVER_IMAGE=observer-server:ci OBSERVER_DERP_IMAGE=observer-derp:ci
           export TAILSCALE_CONTAINER=fixture-client TAILSCALE_API_VOLUME=fixture-api
           docker compose -f deploy/docker/compose.yml config --format json | node scripts/ci/combined.mjs
+          docker compose -f deploy/docker/compose.independent.yml config --format json | node scripts/ci/combined.mjs independent
+          export OBSERVER_RELAY_NAME=west
+          export OBSERVER_BRIDGE_STATE="$RUNNER_TEMP/isolated-bridge" OBSERVER_PULL_STATE="$RUNNER_TEMP/isolated-pull"
+          export OBSERVER_RUNNER_PIN="west@100.64.0.10@$(printf 'a%.0s' {1..64})@$(printf '1%.0s' {1..64})"
+          export OBSERVER_MANAGER_PIN="manager@100.64.0.11@$(printf 'b%.0s' {1..64})@$(printf '2%.0s' {1..64})"
+          docker compose -f deploy/docker/compose.yml -f deploy/docker/compose.bridge.yml config --format json | node scripts/ci/relay-layout.mjs hub
+          docker compose -f deploy/docker/compose.independent.yml -f deploy/docker/compose.bridge-independent.yml config --format json | node scripts/ci/relay-layout.mjs hub-independent
+          docker compose -f deploy/docker/compose.relay.yml config --format json | node scripts/ci/relay-layout.mjs site
+          docker compose -f deploy/docker/compose.relay-dual.yml config --format json | node scripts/ci/relay-layout.mjs site-dual
           for role in server lite full; do
             docker compose -f "deploy/docker/compose.$role.yml" --profile monitor config --quiet
           done

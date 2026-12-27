@@ -94,7 +94,7 @@
 | 产物 / 清单 | 发布与校验要求 |
 |---|---|
 | 原生程序 | `observer-server`、`observer-agent-lite`、`observer-agent-full`、`observer-derp-manager`、`observer-derp-runner`（附同 revision `derper` 及验证 `tailscaled`）、`observer-cli`（覆盖支持平台矩阵） |
-| 多架构镜像 | 遵循 [ADR-0063](adr/0063-container-platforms.md) 与[镜像计数规则](RELEASING.md#docker-怎么计数)。按组件使用相同项目版本，分别锁定 Linux amd64、arm64 两个平台和父索引的摘要。Full 核心和采集器同版交付。正式首版仍需要 Manager |
+| 多架构镜像 | 按 [ADR-0086](adr/0086-derp-product-boundary.md) 与[镜像计数规则](RELEASING.md#docker-怎么计数)发布 Server 与 DERP 两个产品，分别锁定 Linux amd64、arm64 和父索引摘要。同版核心与采集器由 Server 镜像交付，Manager 和 Runner 由 DERP 镜像交付 |
 | 开发镜像 | 按 [ADR-0072](adr/0072-local-collection-and-rebind.md) 使用独立的 [GHCR 入口](CI.md#开发镜像的发布隔离)，标签仅为 `sha-<40位提交号>`。同名标签与目标摘要不符时拒绝发布。开发标识不能作为产品版本或版本清单标签 |
 | Windows 客户端 | `Observer-Setup-vX.Y.Z-x64.exe` / MSI（应用层允许未签名；**驱动层复用合规上游微软 WHQL 签名 `wintun.dll`**；不得要求关闭安全防护） |
 | Android 客户端 | `FlClash-Observer-vX.Y.Z-arm64-v8a.apk`（使用项目独立 Release Keystore 签名；签名密钥与普通 CI 凭据物理隔离） |

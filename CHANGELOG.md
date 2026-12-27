@@ -9,6 +9,13 @@ Format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Private relay and client enrollment
+
+- The [default Compose project](deploy/docker/README.en.md) now uses two multi-platform images. Server includes the VPN and collector commands. DERP includes the private forwarder, Manager and Runner.
+- Added [private relay management](docs/PRIVATE-DERP.md), local approval and time-limited start/stop trials. This preview leaves routing, public listeners and control-plane policy unchanged.
+- Sign in once per host in the default Docker setup. Full supplies the primary relay and management bridge with a network identity. A remote runner signs its own requests without a VPN profile. Existing independently enrolled roles have separate compatibility files.
+- Added interactive node Auth Key enrollment for new Windows, Linux and Android Full clients, containerized Full, first-time standalone Server and private relay identities. Monitoring remains separately authorized.
+
 ### Standalone Android preview
 
 - [Android Full](docs/ANDROID-FULL.md) uses the same pinned Tailscale 1.106.6 core as Windows Full. The ARM64 preview adds per-profile network preferences, connection history, optional probes, notifications, account switching, Taildrop, Taildrive and same-signer upgrades. The receiver accepts both Android writer revisions.
@@ -38,7 +45,7 @@ Format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### CI and release checks
 
-- Added a combined Full and Server Compose project and a [manual GHCR development workflow](.github/workflows/ghcr.yml). Only its publication job can push commit tags for the four verified indexes.
+- Added a combined Full and Server Compose project and a [manual GHCR development workflow](.github/workflows/ghcr.yml). Only its publication job can push commit tags for the two verified indexes.
 
 - Grouped the release draft by use case. Signed inventories drive platform links and optional downloads. An unarchived Beta has no download draft.
 - Added a [Linux multi-platform image workflow](deploy/docker/README.md) for Server, Lite and the two Full components. CI checks amd64 and arm64 locally on the runner without publishing images. DERP Manager remains a GA requirement.

@@ -247,7 +247,7 @@ test('prepare a physical inventory, sign only in test memory, verify disk bytes 
   assert.throws(() => readEvidence(s.metadata, publicKey), /Expected only/)
 })
 
-test('physical GA checks require dual-platform images, including a real Manager inventory entry', async t => {
+test('physical GA checks require both dual-platform products including the DERP image', async t => {
   const s = stage(t)
   for (const mutate of [
     x => x.images.pop(), x => delete x.images[0].platforms['linux/arm64'],

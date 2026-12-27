@@ -1,0 +1,28 @@
+# Compatibility override for the independently enrolled management bridge.
+# Enroll the bridge first. The pin is a public identity, never an Auth Key.
+services:
+  manager:
+    command: ["serve","10002","10005","primary","10007"]
+
+  bridge:
+    image: ${OBSERVER_DERP_IMAGE:?use the verified DERP image from the same build}
+    user: "10007:10007"
+    command: ["bridge","private","manager","${OBSERVER_RUNNER_PIN:?set the verified runner public pin}"]
+    networks: [bridge-transport]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,mode=1777,size=32m
+    volumes:
+      - manager-ipc:/run/observer-manager:ro
+      - type: bind
+        source: ${OBSERVER_BRIDGE_STATE:?provide a dedicated absolute directory owned by UID 10007, mode 0700}
+        target: /var/lib/observer-derp
+        bind:
+          create_host_path: false
+    stop_grace_period: 45s
+    restart: unless-stopped
+
+networks:
+  bridge-transport: {}

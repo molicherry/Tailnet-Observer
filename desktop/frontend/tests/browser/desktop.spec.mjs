@@ -473,6 +473,32 @@ test('installed controls require an explicit click and fresh status after each r
   expect(report).not.toMatch(/ABCDEF|BCDEFG|never-show|exit-choose|must-never-appear/)
 })
 
+test('enrollment opens a native prompt and sends only a command and revision', async ({ page }) => {
+  const initial = structuredClone(managed)
+  initial.network = { state: 'NeedsLogin', active: null, peers: null, expired: null }
+  initial.controls.actions = ['login', 'login-key']
+  await page.addInitScript(value => {
+    window.sent = []
+    window.go = { main: { Desktop: {
+      Inspect: async () => structuredClone(value),
+      Control: async (...args) => {
+        window.sent.push(args)
+        value.network.state = 'NeedsMachineAuth'
+        value.controls.actions = ['disconnect', 'logout']
+        return 'key-submitted'
+      },
+    } } }
+  }, initial)
+  await page.goto('http://desktop.invalid')
+  await expect(page.getByRole('button', { name: '登录 Tailscale' })).toBeVisible()
+  await expect(page.locator('input[type=password]')).toHaveCount(0)
+  await page.getByRole('button', { name: '使用入网密钥' }).click()
+  await expect(page.getByRole('heading', { name: '等待设备批准' })).toBeVisible()
+  await expect(page.getByRole('button', { name: '使用入网密钥' })).toHaveCount(0)
+  await expect(page.getByRole('status')).toContainText('已提交入网请求')
+  expect(await page.evaluate(() => window.sent)).toEqual([['login-key', initial.controls.revision]])
+})
+
 test('login, approval and disconnected views never imply a connected VPN', async ({ page }) => {
   const initial = structuredClone(managed)
   initial.network = { state: 'NeedsLogin', active: null, peers: null, expired: null }

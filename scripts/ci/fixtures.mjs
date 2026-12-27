@@ -31,7 +31,7 @@ export function bytes(c = context, needs = results()) {
   return Buffer.from(canonical(receipt(c, needs)))
 }
 
-export function imageIndex(tag, names = [...Object.keys(roles), 'observer-derp-manager']) {
+export function imageIndex(tag, names = Object.keys(roles)) {
   return { schema: 'observer-images-v1', namespace: 'registry.example.invalid/observer', tag,
     images: names.map(name => ({ name, digest: 'sha256:' + hash(name),
       platforms: { 'linux/amd64': 'sha256:' + hash(name + 'amd64'), 'linux/arm64': 'sha256:' + hash(name + 'arm64') } })) }

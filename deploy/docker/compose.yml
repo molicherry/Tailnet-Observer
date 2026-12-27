@@ -2,7 +2,10 @@
 # same build, start only core first, then pair the receiver (see README).
 services:
   core:
-    image: ${OBSERVER_FULL_CORE_IMAGE:?provide the verified multi-platform core reference}
+    image: ${OBSERVER_SERVER_IMAGE:?provide the verified multi-platform server reference}
+    user: "0:0"
+    entrypoint: ["/usr/local/bin/tailscaled"]
+    command: ["--tun=tailscale0","--statedir=/var/lib/observer-tailscaled","--socket=/run/tailscale/tailscaled.sock","--port=0"]
     # The daemon needs a visible, non-init PID for Unix peer credentials.
     init: true
     devices:
@@ -30,10 +33,66 @@ services:
     volumes:
       - local-api:/run/tailscale:ro
       - server-state:/var/lib/observer-server
+      - manager-ipc:/run/observer-manager:ro
+    stop_grace_period: 45s
+    restart: unless-stopped
+
+  # Full owns the only network identity. The relay checks membership through
+  # the local socket. Its own writable volume holds only its binding and trial.
+  derp:
+    image: ${OBSERVER_DERP_IMAGE:?provide the verified multi-platform DERP reference}
+    user: "10006:10006"
+    command: ["serve","host","primary","10005"]
+    depends_on: [core]
+    network_mode: service:core
+    pid: service:core
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,mode=1777,size=32m
+    volumes:
+      - local-api:/run/tailscale:ro
+      - derp-state:/var/lib/observer-derp
+      - relay-ipc:/run/observer-relay
+    stop_grace_period: 45s
+    restart: unless-stopped
+
+  manager:
+    image: ${OBSERVER_DERP_IMAGE:?provide the verified multi-platform DERP reference}
+    user: "10004:10004"
+    entrypoint: ["/usr/local/bin/observer-derp-manager"]
+    command: ["serve","10002","10005","primary"]
+    network_mode: none
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    volumes:
+      - manager-state:/var/lib/observer-manager
+      - manager-ipc:/run/observer-manager
+    stop_grace_period: 45s
+    restart: unless-stopped
+
+  runner:
+    image: ${OBSERVER_DERP_IMAGE:?provide the verified multi-platform DERP reference}
+    user: "10005:10005"
+    entrypoint: ["/usr/local/bin/observer-derp-runner"]
+    command: ["serve","primary"]
+    network_mode: none
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    volumes:
+      - manager-ipc:/run/observer-manager:ro
+      - relay-ipc:/run/observer-relay:ro
     stop_grace_period: 45s
     restart: unless-stopped
 
 volumes:
+  derp-state: {}
+  manager-state: {}
+  manager-ipc: {}
+  relay-ipc: {}
   vpn-state: {}
   local-api: {}
   server-state: {}

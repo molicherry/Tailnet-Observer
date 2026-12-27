@@ -154,7 +154,7 @@ export interface Controls {
   advertising: boolean
 }
 
-const actionNames = ['login', 'logout', 'connect', 'disconnect', 'dns-on', 'dns-off',
+const actionNames = ['login', 'login-key', 'logout', 'connect', 'disconnect', 'dns-on', 'dns-off',
   'routes-on', 'routes-off', 'unattended-on', 'unattended-off', 'exit-choose', 'exit-clear',
   'advertise-on', 'advertise-off', 'shields-on', 'shields-off', 'exit-lan-on', 'exit-lan-off', 'devices',
   'account-switch', 'file-send', 'file-receive', 'drive-list', 'drive-share', 'drive-start', 'drive-stop', 'drive-unshare'] as const
@@ -172,6 +172,7 @@ export function controlView(data?: Report) {
       new Set(c.actions).size !== c.actions.length ||
       [c.dns, c.routes, c.unattended, c.usingExit, c.advertising].some(x => typeof x !== 'boolean')) return
   const has = (action: LocalAction) => c.actions.includes(action)
+  if (has('login-key') && (data.network.state !== 'NeedsLogin' || !has('login') || c.actions.length !== 2)) return
   if ((has('shields-on') || has('shields-off')) && typeof c.shields !== 'boolean' ||
       (has('exit-lan-on') || has('exit-lan-off')) && (!c.usingExit || typeof c.exitLAN !== 'boolean') ||
       has('devices') && data.network.state !== 'Running') return
@@ -205,7 +206,7 @@ export function controlView(data?: Report) {
       (has('exit-clear') && !c.usingExit) || (has('exit-choose') && c.advertising) ||
       (c.usingExit && switches.some(t => t.action.startsWith('advertise-'))) ||
       (switches.length && data.network.state !== 'Running' && data.network.state !== 'Stopped')) return
-  return { revision: c.revision, primary, switches, accounts, files, drive, sharing, unattended: c.unattended, logout: has('logout'), usingExit: c.usingExit,
+  return { revision: c.revision, primary, keyLogin: has('login-key'), switches, accounts, files, drive, sharing, unattended: c.unattended, logout: has('logout'), usingExit: c.usingExit,
     choose: has('exit-choose'), clear: has('exit-clear'), devices: has('devices'), advertising: c.advertising }
 }
 
@@ -335,6 +336,8 @@ const responses: Record<string, string> = {
   monitoring: '已发起监控检查，请查看下方私网授权和收发情况。',
   stopping: '已请求停止本次采集。系统 VPN 不受此操作影响。',
   browser: '已请求打开 Tailscale 官方页面。请在浏览器中授权，然后刷新状态。',
+  'key-invalid': '请填写完整的设备入网密钥。',
+  'key-submitted': '已提交入网请求。请核对最新状态，部分网络还需要管理员批准。',
   requested: '本机服务已接收请求。实际连接状态以上方最近一次检查为准。',
   cancelled: '操作已取消。', refresh: '状态已变化或操作已过期，请核对刷新后的状态。',
   unavailable: '本次操作不可用，请检查本机服务和当前账号权限。',

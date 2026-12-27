@@ -36,7 +36,12 @@ func parseServerOptions(args []string) (serverMode, fieldOptions, error) {
 		}
 		args = args[2:]
 	}
+	keyPrompt := m == modeStandalone && len(args) > 0 && args[0] == "--auth-key"
+	if keyPrompt {
+		args = args[1:]
+	}
 	opts, err := parseFieldOptions(args)
+	opts.keyPrompt = keyPrompt
 	return m, opts, err
 }
 

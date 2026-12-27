@@ -13,9 +13,7 @@ import { trustedRun } from './release.mjs'
 const repository = 'molicherry/Tailnet-Observer'
 const envNames = {
   'observer-server': 'OBSERVER_SERVER_IMAGE',
-  'observer-full-core': 'OBSERVER_FULL_CORE_IMAGE',
-  'observer-agent-full': 'OBSERVER_FULL_IMAGE',
-  'observer-agent-lite': 'OBSERVER_LITE_IMAGE',
+  'observer-derp': 'OBSERVER_DERP_IMAGE',
 }
 const options = { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 4 << 20, timeout: 60_000 }
 

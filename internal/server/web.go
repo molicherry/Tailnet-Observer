@@ -140,6 +140,7 @@ func (a *dashboardAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.Method + " " + r.URL.Path {
 	case "GET " + webPrefix + "settings", "POST " + webPrefix + "settings", "POST " + webPrefix + "accounts",
+		"GET " + webPrefix + "derp", "POST " + webPrefix + "derp",
 		"GET " + webPrefix + "local-full", "POST " + webPrefix + "local-full",
 		"GET " + webPrefix + "host-collector", "POST " + webPrefix + "host-collector":
 		a.settings(w, r, now)

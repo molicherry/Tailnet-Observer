@@ -71,6 +71,8 @@ tailnet-observer login
 或打开设备、网络和监控页。托盘不可用时保留普通窗口。关闭窗口或退出图形界面不停止后台 VPN。
 「连接」页的「登录桌面后启动托盘」默认关闭。用户确认后仅在自己的 XDG 配置目录中添加
 `autostart/tailnet-observer-tray.desktop`。关闭时仅移除内容未改变的该启动项，同名文件、链接或权限异常时保留现场。
+
+未登录、无既有节点或账号时可在「连接」页点「使用入网密钥」。命令行使用 `sudo tailnet-observer login-key`，在本机终端无回显提示中输入专属的 Tailscale Auth Key。请勿追加参数、重定向输入或通过环境文件传入。显示已提交后，等待设备审批并核对真实连接状态。已有身份仍按原流程重连或使用浏览器登录。Docker 核心用 [Compose 命令](../docker/README.md#默认合装)。见 [ADR-0087](../../docs/adr/0087-local-auth-key.md)。
 没有 GTK 的服务器无需安装图形依赖，直接使用以下本地接口。
 
 按 [ADR-0080](../../docs/adr/0080-observer-versions.md) 与 [ADR-0081](../../docs/adr/0081-observed-relays.md)，

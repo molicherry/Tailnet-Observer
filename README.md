@@ -32,7 +32,8 @@ Which devices are talking to each other? Did a direct connection switch to DERP?
 
 | I want to… | Start here |
 | --- | --- |
-| Run the dashboard and VPN together in containers | [Docker Compose guide](deploy/docker/README.en.md) · Linux amd64 or arm64, one containerized Tailscale node |
+| Run a dashboard, a VPN and a private relay | [Docker Compose](deploy/docker/README.en.md) · Linux amd64 or arm64, two images, five isolated roles |
+| Add a relay on a second host | [Private relay guide](docs/PRIVATE-DERP.md) · one dashboard, locally approved management |
 | Use the Linux machine’s own VPN | [Native installation](docs/SYSTEMD.md) · reuses a running client or prepares Full on a clean x86_64 systemd host |
 | Give the receiver a separate device identity | [Standalone Server](deploy/docker/README.en.md#standalone-server) · userspace networking, no TUN device required |
 | Add a Windows or Linux device | [Collector setup](docs/PRIVATE-RUNTIME.md#多采集器接入) · approve each new writer in the dashboard |
@@ -43,9 +44,10 @@ Which devices are talking to each other? Did a direct connection switch to DERP?
 ### First run with Docker
 
 1. **Choose your images.** [Build locally](deploy/docker/README.en.md#build-locally) from this checkout or use the pinned `images.env` from a [successful GHCR build](deploy/docker/README.en.md#use-ghcr-images). A Git push does not publish images. There is no `latest` tag.
-2. **Start Full and sign in once.** The [default Compose project](deploy/docker/compose.yml) lets Server share Full’s node and address. Its VPN serves the containers only. It leaves the host VPN unchanged.
+2. **Sign in to Full.** In the [default Compose stack](deploy/docker/compose.yml), Server shares Full’s node and address. Choose browser sign-in or a dedicated Tailscale Auth Key in the hidden terminal prompt. The host VPN stays unchanged.
 3. **Pair the reader and open the dashboard.** Follow the [two-terminal walkthrough](deploy/docker/README.en.md#pair-the-windows-reader). Open the verified private URL from the paired Windows device and approve the first browser on the server.
 4. **Check the first report.** Enable **Settings → Collect on this receiver** to include the receiver itself. Check that the next sample advances. Use **Collectors** to add other devices.
+5. **Check the relay.** The default stack shares Full’s network identity. [Verify `primary`](docs/PRIVATE-DERP.md#one-host) and open **Private relays** as an administrator. Forwarding needs a working tailnet connection. It leaves application routes and the DERP map unchanged.
 
 The dashboard is embedded in Server. The default listener uses HTTP on TCP `8080` over a verified Tailscale connection. Keep the port private. [Optional HTTPS](docs/SCHEME-C-FIELD-TEST.md) uses your own domain and a publicly trusted certificate.
 
@@ -54,6 +56,7 @@ The dashboard is embedded in Server. The default listener uses HTTP on TCP `8080
 - **Topology and presence** — Search by machine name, IP or stable ID. Online status, key expiry, collector freshness and link activity have separate indicators.
 - **Path history** — Compare direct IPv4, direct IPv6, Peer Relay and DERP by direction. A missing return observation stays unknown. Conflicting sources remain visible.
 - **Traffic and quality** — See interval bytes and packets for application, monitoring and mixed links. With an updated Full core, the client and private dashboard estimate inbound tunnel loss from sequence gaps and show RTT and jitter from existing path heartbeats. Passive collection sends no extra probes. [Optional probes](docs/PROTOCOL.md#full-被动连接质量) report their own timeouts separately. Application loss remains unknown.
+- **Private relay health** — See active sessions, received and forwarded traffic, refused connections and the age of the last report. Server can propose an action. An operator approves it locally on Manager.
 
 <details>
 <summary>Preview the network overview</summary>
@@ -73,6 +76,8 @@ The dashboard is embedded in Server. The default listener uses HTTP on TCP `8080
 | [Full](deploy/full/README.md) | [Windows Desktop](desktop/README.md) or an enhanced Linux VPN core | Path changes, per-peer byte and packet counters, optional measurements |
 | [Android Full](docs/ANDROID-FULL.md) | Standalone Android developer preview | Local device paths, traffic and quality, optional private reporting and ICMP checks. [Android 10 field tests](test/android/FULL-24F.md) cover a temporary network session and two-way Taildrop transfers. |
 | [Embedded](docs/PHASE3B-EMBEDDED.md) | Existing Mihomo integration. FlClash work is paused | Observations and bounded probes from the configured Tailscale outbound |
+
+On a fresh installation, [Windows Desktop](desktop/README.md), [Linux Full](deploy/full/README.md) and [Android Full](docs/ANDROID-FULL.md) can enroll with a Tailscale Auth Key. Lite uses the existing VPN. Device enrollment and permission to submit monitoring data are separate.
 
 Each collector sees only the peers available to it. Two observers can describe the same connection. Their byte counts are kept separate to avoid double counting.
 

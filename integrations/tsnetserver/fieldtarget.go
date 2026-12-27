@@ -15,8 +15,9 @@ const fieldPort = 8080
 const fieldCTNotice = "Scheme C uses a pre-issued public CA certificate. Names and SANs may remain public in Certificate Transparency (CT) logs after revocation. No certificate will be requested."
 
 type fieldOptions struct {
-	domain string
-	ipv6   bool
+	domain    string
+	ipv6      bool
+	keyPrompt bool
 }
 
 // Keep progress and archived check summaries free of domain and node names.

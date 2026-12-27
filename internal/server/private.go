@@ -37,6 +37,7 @@ type PrivateConfig struct {
 	HostServer                bool                     // host traffic can include both application and reporting traffic
 	HostCollector             *HostCollector           // private in-process grant only
 	LocalFull                 LocalFullInstaller       // private, locally preauthorized installation only
+	DERP                      DERPConsole              // local Manager view and drafts only
 	Fallback                  *FallbackAccess          // nil unless the operator enables the separate origin runtime
 }
 

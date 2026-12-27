@@ -1,0 +1,55 @@
+.relays { display: grid; gap: 18px; color: var(--ink); font-variant-numeric: tabular-nums }
+.relays > *, .relay-grid > *, .relay-summary > * { min-width: 0 }
+.relays h2 { font-size: 17px; line-height: 1.4; letter-spacing: -.35px; overflow-wrap: anywhere }
+.relays p, .relay-endpoint, .relay-log time, .relay-stats dt, .relay-info dt { color: var(--muted); font-size: 13px }
+.relays h2 + p { margin-top: 5px }
+.relay-summary, .relay-node, .relay-log, .relay-empty {
+  border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); padding: var(--pad)
+}
+.relay-summary, .relay-node header, .relay-log h2, .relay-plan, .relay-actions, .relay-review, .relay-warn, .relay-stats dt {
+  display: flex; gap: 9px; align-items: center
+}
+.relay-summary { gap: 16px; background: var(--faint) }
+.relay-shield { width: 42px; height: 42px; flex: none; background: var(--surface); color: var(--green); border-radius: 14px; display: grid; place-items: center }
+.relay-summary .relay-count { margin-left: auto; font-size: 16px; white-space: nowrap }
+.relay-count strong { font-size: 27px; color: var(--green); font-weight: 650 }
+.relay-count span { display: block; font-size: 12px; color: var(--muted) }
+.relay-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(400px, 100%), 1fr)); gap: 18px }
+.relay-node header > svg, .relay-log h2 > svg, .relay-stats svg, .relay-plan svg { color: var(--green); flex: none }
+.relay-node header .relay-state { margin-left: auto; background: var(--soft); color: var(--warn); font-size: 12px; padding: 5px 10px; white-space: nowrap; border-radius: 30px }
+.relay-node header .good { color: var(--green); background: var(--faint) }
+.relay-endpoint { margin-top: 6px; overflow-wrap: anywhere }
+.relay-endpoint span { margin-left: 10px }
+.relay-stats { display: grid; grid-template-columns: .8fr 1fr 1fr; gap: 10px; margin: 19px 0 15px; padding: 16px; background: var(--soft); border-radius: 12px }
+.relay-stats dt { gap: 5px }
+.relay-stats dd { margin-top: 6px; font-weight: 620; font-size: clamp(15px, 1.45vw, 21px); letter-spacing: -.6px; overflow-wrap: anywhere }
+.relay-stats svg, .relay-warn svg { width: 15px; height: 15px; flex: none }
+.relay-info { display: grid; gap: 8px; font-size: 13px }
+.relay-info > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; min-width: 0 }
+.relay-info dd, .relay-stats dd { margin-inline: 0; min-width: 0; overflow-wrap: anywhere }
+.relay-info code { user-select: all }
+.relay-plan, .relay-actions, .relay-review { flex-wrap: wrap; margin-top: 16px; min-width: 0 }
+.relay-warn, .relay-plan { font-size: 13px; color: var(--warn); margin-top: 12px }
+.relay-actions .outline, .relay-review button { padding: 8px 12px; font-size: 13px; min-height: 34px }
+.relay-review { background: var(--soft); padding: 14px; border-radius: 10px; overflow-wrap: anywhere }
+.relay-review .relay-warn { margin: 0 }
+.relay-review strong { margin-right: auto }
+.relay-log .relay-small { padding-top: 16px }
+.relay-log details { margin-top: 16px; border-top: 1px solid var(--line); padding-top: 14px }
+.relay-log summary { display: flex; align-items: center; gap: 8px 22px; cursor: pointer; flex-wrap: wrap; overflow-wrap: anywhere }
+.relay-log summary::before { content: '›'; color: var(--green); font-size: 20px }
+.relay-log [open] summary::before { transform: rotate(90deg) }
+.relay-log summary b { margin-left: auto; color: var(--green); font-weight: 550 }
+.relay-log .relay-info { margin-top: 10px; padding: 15px; background: var(--soft); border-radius: 10px }
+.relay-empty { text-align: center; padding-block: 60px }
+.relay-empty svg { color: var(--green); width: 32px; height: 32px; margin-bottom: 14px }
+@media (max-width: 640px) {
+  .relay-summary, .relay-node, .relay-log { padding: 16px }
+  .relay-summary { flex-wrap: wrap; gap: 10px }
+  .relay-summary .relay-count { margin-left: 0 }
+  .relay-count span { display: inline; margin-left: 6px }
+  .relay-stats { gap: 8px; padding: 10px }
+  .relay-stats dt, .relay-info dt { font-size: 12px }
+  .relay-stats svg { display: none }
+  .relay-endpoint span { display: block; margin: 2px 0 }
+}

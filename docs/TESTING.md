@@ -3,6 +3,25 @@
 [CI 验收与发布预检](CI.md)列出自动检查、覆盖率摘要、主干验收回执和两条版本流程。
 AT01–AT35 的矩阵校验只验证编号、完整性和优先级。真实环境、长测、签名与分发证据仍按本文件逐项核对。
 
+## 私有中继和首次入网
+
+按 [ADR-0086](adr/0086-derp-product-boundary.md)、[ADR-0087](adr/0087-local-auth-key.md)、[ADR-0088](adr/0088-shared-relay-identity.md) 核对 D06、D10、T26、T40、T52、T53、T76、T80。内网收发与原生公用 DERP、自动选路和发布 Map 分开验收。参见[本机收发和管理通道验收记录](../test/phase4/PRIVATE-RELAY-LOCAL.md)及[实网转发、审批和未确认回退记录](../test/phase4/PRIVATE-RELAY-FIELD.md)。
+
+```sh
+go test -race -mod=readonly -count=1 ./internal/joinkey ./internal/derpipc ./internal/manager ./internal/runner ./internal/server ./pkg/protocol/derp
+cd integrations/tsnetserver
+go test -race -mod=readonly -count=1 -tags ts_omit_logtail ./...
+go test -race -mod=readonly -count=1 -tags ts_omit_logtail,observer_container ./cmd/tailnet-observer
+go test -race -mod=readonly -count=1 -tags ts_omit_logtail,integration,observer_derp_lab -timeout=180s -run '^Test(PrivateRelayOverLocalTailnet|LocalEnrollmentOverPrivateControl)$' ./derpservice
+```
+
+- Linux 运行完整命令。普通测试用独立持久目录和进程内时钟验证审批、丢回执、重启和 5 分钟恢复。Windows 跑可用的内存用例与三节点回环验证，不把 Linux 交叉编译计为执行通过。
+- 三节点测试使用固定证书的本机引导中继、内存节点与回环测试控制面。生产代码拒绝这个测试控制域。测试只对精确的临时回环控制地址提供适配。验证本机身份、源地址和公钥、两个不同客户端的双向合成帧、计数和独立管理签名。禁止使用真实入网密钥。
+- [部署验收](zh-CN/PRIVATE-DERP.md)另查受限 UID、卷归属、无公网端口、两端实际入网和管理恢复。未执行的步骤保持待验，不能把模拟的数据写进现网监控。密钥入口需覆盖过期会话、已有身份、取消、错误类型、敏感字段清理和设备待批准。
+- 单节点模式必须独立验证网页交付与设备入网。只接受官方 HTTPS 授权地址，首次登录失败不能覆盖已有身份。对端、设备、应用签名或回执类型不符时拒绝拉取。核对停止的是转发监听，关闭监听后仍能通过同一设备交付管理回执。另做试用未确认时本机恢复的实测。
+- 使用 Docker Compose 展开[默认组合](../deploy/docker/compose.yml)、独立模式和远端模式。校验 Manager、Runner 没有额外网络，接收端、同机中继和管理桥仅挂载只读本机接口目录，远端单节点 Runner 没有 VPN 状态。切换回独立组合时使用独立检查，不能把不相符的配置判为通过。
+- Linux CI 在两个架构的程序与 SBOM 核验完成后运行[断网职责隔离检查](../test/phase4/roles.sh)。用同一临时容器中的四个不同 UID 运行真实的三项中继程序与面板接口测试。只允许面板提议，审批必须来自 Manager。没有本机 VPN 时，预检必须明确失败且无监听地址。这项检查不使用登录凭据，也不能代替跨容器和跨主机验证。
+
 ## Android Full 独立预览
 
 依据 T26、T29、T40、T55、T56、T67、AT28 和 [ADR-0083](adr/0083-android-full-parity.md) 执行[独立应用验收](ANDROID-FULL.md)。
@@ -13,18 +32,34 @@ APK 另验 ARM64、包名、许可、签名、系统 VPN 授权及重启。真�
 `go test -count=1 -mod=readonly -modfile=<暂存目录>/full.mod -tags=observer_full,ts_omit_logtail -run '^TestObserverEchoTuple$' tailscale.com/wgengine`。
 检查旧版与新版的写入版本、系统、固定修订不能混用。覆盖升级和回退须核对同一证书、递增安装序号以及实际保留的身份与偏好。
 
+按 [ADR-0085](adr/0085-android-login-followup.md)，在同一集成模块核验登录跟进和健康检查定时器。将 `$mod` 设为本次实际暂存模块 `full.mod` 的绝对路径。最后一项使用一次性回环 HTTPS 服务，实际等待约一分钟，确认发生超时时更换底层连接并保留同一申请。
+
+```powershell
+go test -race -count=3 -mod=readonly "-modfile=$mod" '-tags=observer_full,ts_omit_logtail' -run '^TestObserver(Login|TrackerStartup)' tailscale.com/control/controlclient tailscale.com/health
+if ($LASTEXITCODE) { throw 'login follow-up test failed' }
+go test -race -count=3 -mod=readonly "-modfile=$mod" '-tags=observer_full,ts_omit_logtail' -run '^Test(Login|ConsentLogin)' ./androidfull
+if ($LASTEXITCODE) { throw 'login handoff test failed' }
+go test -race -count=1 -timeout=180s -mod=readonly "-modfile=$mod" '-tags=integration,observer_full,ts_omit_logtail' -run '^TestObserverFollowupHTTP2$' tailscale.com/control/controlclient
+if ($LASTEXITCODE) { throw 'HTTP/2 login integration test failed' }
+```
+
+核对响应头和正文停滞、用户迟批、明确拒绝、限流、取消与新申请替换。验收时要分别确认浏览器结果、核心身份、系统隧道和上报回执。
+
 敏感设置在内存 LocalAPI 中测试。将 `<暂存目录>` 换成本次构建输出对应的核心目录，在 `integrations/tsnetserver` 运行
 `go test -race -mod=readonly -modfile=<暂存目录>/full.mod -tags=integration,ts_omit_logtail,observer_full -shuffle=on -count=4 -run '^TestAndroidLocalAPI' ./androidfull`。
 用合成身份逐项写入并读回偏好，检查账号之间不串用设置、没有共享权限时拒绝、移除共享后不可访问。此过程不连接控制面，不更改主机路由。
 
-用 JDK 17 在仓库根目录单独验证开机与包更新的恢复条件。仅编译正式的广播接收器和 [JVM 测试替身](../test/android/resume/ConnectionPolicyTest.java)。这些替身不得加入 APK。
+用 JDK 17 在仓库根目录单独验证开机和更新时的恢复条件及登录提示。编译正式的广播接收器、登录文案、[JVM 测试替身](../test/android/resume/ConnectionPolicyTest.java)和[登录提示用例](../test/android/login/LoginUiTest.java)。这些测试代码不得加入 APK。
 
 ```powershell
 $sources = (Get-ChildItem test/android/resume -Recurse -File -Filter '*.java').FullName
-javac -encoding UTF-8 '-J-Duser.language=en' -Xlint:all -Werror -d build/android-resume-tests android/full/src/org/tailnetobserver/full/ConnectionPolicy.java @sources
+$app = 'android/full/src/org/tailnetobserver/full'
+javac -encoding UTF-8 '-J-Duser.language=en' -Xlint:all -Werror -d build/android-resume-tests "$app/ConnectionPolicy.java" "$app/LoginUi.java" test/android/login/LoginUiTest.java @sources
 if ($LASTEXITCODE) { throw 'compile resume test' }
 java -cp build/android-resume-tests org.tailnetobserver.full.ConnectionPolicyTest
 if ($LASTEXITCODE) { throw 'resume test failed' }
+java -cp build/android-resume-tests org.tailnetobserver.full.LoginUiTest
+if ($LASTEXITCODE) { throw 'login UI test failed' }
 ```
 
 测试覆盖主动断开、关闭自动恢复、已有 VPN、授权失效和后台服务启动被拒。Android 设备是否实际投递广播、是否允许常驻仍需在授权测试机上验证。实测范围见 [24f 验收记录](../test/android/FULL-24F.md)。
@@ -86,8 +121,8 @@ go vet -tags=ts_omit_logtail,observer_web ./...
 
 ## 多架构与发布页
 
-按 [ADR-0063](adr/0063-container-platforms.md) 与 [PRD](../PRD.md) 第 11.3 节、T40、T55–T57、A05 检查[镜像构建](../deploy/docker/README.md)及[发布页草稿](RELEASING.md#如何检查发布页)。
-使用 `node --test scripts/ci/*.test.mjs` 覆盖完整清单、部分 Beta、独立 MSI、无签名归档，以及缺架构、重复平台、错装程序、损坏层和 Full 少一组件。合成 OCI 只用于测试检查器。
+按 [ADR-0063](adr/0063-container-platforms.md)、[ADR-0086](adr/0086-derp-product-boundary.md) 与 [PRD](../PRD.md) 第 11.3 节、T40、T55–T57、A05 检查[镜像构建](../deploy/docker/README.md)及[发布页草稿](RELEASING.md#如何检查发布页)。
+使用 `node --test scripts/ci/*.test.mjs` 覆盖完整清单、部分 Beta、独立 MSI、无签名归档，以及缺架构、重复平台、错装程序、损坏层、容器专用命令缺失、两种产品错装和远端拉取角色越权。合成 OCI 只用于测试检查器。
 GitHub CI 在运行器本地构建并回读实际镜像，分别检查 Compose 配置和程序 SBOM。发布前仍要在两种架构的真实主机核对启动、配对、权限、断报恢复和状态持久化，按组件记录证据。
 
 ## 统一客户端、私网设置和拓扑

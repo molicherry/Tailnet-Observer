@@ -95,3 +95,7 @@
 - [0082-android-full-and-embedded.md](0082-android-full-and-embedded.md) — Android Full 独立应用与 FlClash 暂停范围
 - [0083-android-full-parity.md](0083-android-full-parity.md) — Android Full 共用核心、系统 VPN、个人工具和升级边界
 - [0084-android-collector-rejection.md](0084-android-collector-rejection.md) — Android 采集撤权、停止和重新申请
+- [0085-android-login-followup.md](0085-android-login-followup.md) — Android Full 等待官方登录结果时的恢复
+- [0086-derp-product-boundary.md](0086-derp-product-boundary.md) — 两个产品镜像与独立的 Observer DERP
+- [0087-local-auth-key.md](0087-local-auth-key.md) — 客户端一次性输入入网密钥
+- [0088-shared-relay-identity.md](0088-shared-relay-identity.md) — 私有中继同机共用一个入网身份

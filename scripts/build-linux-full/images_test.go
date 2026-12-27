@@ -45,6 +45,10 @@ func TestDockerBuildBindsEntryPointAndMinimumCPU(t *testing.T) {
 		{"tailscaled", "tailscale.com/cmd/tailscaled", base + ",observer_full"},
 		{"observer-agent-full", app, base},
 		{"observer-server", app, base + ",observer_web"},
+		{"tailnet-observer", app + "/cmd/tailnet-observer", base + ",observer_container"},
+		{"observer-derp", app + "/cmd/observer-derp", base},
+		{"observer-derp-manager", "github.com/molicherry/Tailnet-Observer/cmd/observer-derp-manager", base},
+		{"observer-derp-runner", "github.com/molicherry/Tailnet-Observer/cmd/observer-derp-runner", base},
 	} {
 		for _, cpu := range []struct{ arch, key, value string }{{"amd64", "GOAMD64", "v1"}, {"arm64", "GOARM64", "v8.0"}} {
 			t.Run(program.name+"/"+cpu.arch, func(t *testing.T) {
@@ -56,12 +60,18 @@ func TestDockerBuildBindsEntryPointAndMinimumCPU(t *testing.T) {
 				if err := checkDockerBuild(&info, program.name, cpu.arch); err != nil {
 					t.Fatal(err)
 				}
-				for _, other := range []string{"tailscale", "tailscaled", "observer-agent-full", "observer-server", "unknown"} {
+				for _, other := range []string{"tailscale", "tailscaled", "observer-agent-full", "observer-server", "tailnet-observer", "observer-derp", "observer-derp-manager", "observer-derp-runner", "unknown"} {
 					if other != program.name && checkDockerBuild(&info, other, cpu.arch) == nil {
 						t.Errorf("accepted substitute program %s", other)
 					}
 				}
 				for i, original := range info.Settings {
+					if program.name == "tailnet-observer" && original.Key == "-tags" {
+						info.Settings[i].Value = base
+						if checkDockerBuild(&info, program.name, cpu.arch) == nil {
+							t.Error("accepted the desktop CLI in the shared PID namespace")
+						}
+					}
 					info.Settings[i].Value = "wrong"
 					if checkDockerBuild(&info, program.name, cpu.arch) == nil {
 						t.Errorf("accepted modified %s", original.Key)

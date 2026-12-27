@@ -124,7 +124,7 @@ function navigate(page: Page, changes?: 'events' | 'presence') {
 }
 function trayRequest(action: unknown) {
   if (!current || typeof action !== 'string' || pending.value ||
-      !['overview', 'connections', 'files', 'settings', 'monitor', 'diagnostics', 'devices', 'connect', 'disconnect', 'login', 'logout', 'account-switch', 'exit-choose', 'exit-clear'].includes(action)) return
+      !['overview', 'connections', 'files', 'settings', 'monitor', 'diagnostics', 'devices', 'connect', 'disconnect', 'login', 'login-key', 'logout', 'account-switch', 'exit-choose', 'exit-clear'].includes(action)) return
   requested = action
   if (!document.hidden && !loading.value) void inspect()
 }
@@ -144,7 +144,7 @@ async function dispatchTray() {
     return
   }
   if (action.startsWith('exit-') || action === 'logout' || action === 'account-switch') navigate('settings')
-  if (['login', 'connect', 'disconnect'].includes(action)) navigate('overview')
+  if (['login', 'login-key', 'connect', 'disconnect'].includes(action)) navigate('overview')
   await control(action as LocalAction)
 }
 function poll() {
@@ -367,11 +367,16 @@ function exportReport() {
                 <h2>{{ error ? '检查不可用' : loading && !data ? '正在检查' : view.network }}</h2>
               </div>
             </div>
-            <button v-if="controls" class="primary" :class="{ secondary: controls.primary.action === 'disconnect' }"
-              @click="control(controls.primary.action)" :disabled="busy">
-              <LoaderCircle v-if="pending === controls.primary.action" class="spin"/><Power v-else/>
-              {{ controls.primary.label }}
-            </button>
+            <div v-if="controls" class="session-actions">
+              <button v-if="controls.keyLogin" @click="control('login-key')" :disabled="busy">
+                <LoaderCircle v-if="pending === 'login-key'" class="spin"/><KeyRound v-else/>使用入网密钥
+              </button>
+              <button class="primary" :class="{ secondary: controls.primary.action === 'disconnect' }"
+                @click="control(controls.primary.action)" :disabled="busy">
+                <LoaderCircle v-if="pending === controls.primary.action" class="spin"/><Power v-else/>
+                {{ controls.primary.label }}
+              </button>
+            </div>
           </div>
           <p v-if="!managed" class="hint">{{ error ? '无法读取本机状态。请在桌面客户端中刷新。' : !data ? '正在读取 Windows 服务和本地状态。' :
               view.detail }}</p>

@@ -11,6 +11,14 @@
 !arm64/tailscale
 !amd64/tailscaled
 !arm64/tailscaled
+!amd64/tailnet-observer
+!arm64/tailnet-observer
+!amd64/observer-derp
+!arm64/observer-derp
+!amd64/observer-derp-manager
+!arm64/observer-derp-manager
+!amd64/observer-derp-runner
+!arm64/observer-derp-runner
 !licenses/
 !licenses/LICENSE
 !licenses/NOTICE

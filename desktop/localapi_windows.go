@@ -60,6 +60,10 @@ func (a localOnly) RoundTrip(r *http.Request) (*http.Response, error) {
 		return nil, errControl
 	}
 	switch r.Method + " " + u.RequestURI() {
+	case "POST /localapi/v0/start":
+		if r.Context().Value(keyStartContext{}) != true || r.Body == nil || r.Body == http.NoBody {
+			return nil, errControl
+		}
 	case "GET /localapi/v0/status", "GET /localapi/v0/prefs", "GET /localapi/v0/profiles/current", "GET /localapi/v0/observer/full",
 		"GET /localapi/v0/watch-ipn-bus?mask=0", "POST /localapi/v0/login-interactive", "POST /localapi/v0/logout", "PATCH /localapi/v0/prefs":
 	default:
@@ -166,6 +170,7 @@ func (lc localCore) snapshot(ctx context.Context, sid string, now time.Time) (co
 		return s, errControl
 	}
 	s = controlState{profile: ref.ID, node: ref.NodeID, state: n.State, prefs: settings(prefs), user: ref.LocalUserID}
+	s.keyEntry, s.loginPage = keyOpportunity(st, prefs, ref)
 	// Use the same machine label as the device list, from the verified
 	// active account only. Never substitute a login name, OS user or ID.
 	if st.HaveNodeKey && st.Self != nil && st.Self.ID != "" && ref.ID != "" &&

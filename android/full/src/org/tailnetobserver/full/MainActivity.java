@@ -51,6 +51,7 @@ public final class MainActivity extends Activity {
     private ScrollView scroll;
     private LinearLayout body, nav, peerList;
     private EditText address, search;
+    private AlertDialog keyPrompt;
     private JSONObject view = ObserverVpn.object("idle");
     private String state = "idle", version = "", selection = "", filter = "", draft = "";
     private String pendingMessage = "";
@@ -69,6 +70,7 @@ public final class MainActivity extends Activity {
                 boolean toolsChanged = !view.optString("Tools").equals(next.optString("Tools"))
                         || !view.optString("Transfer").equals(next.optString("Transfer"));
                 if (!view.optString("Session").equals(next.optString("Session"))) {
+                    if (keyPrompt != null) keyPrompt.dismiss();
                     draft = ""; filter = ""; selection = ""; pendingMessage = "";
                 }
                 view = next;
@@ -138,6 +140,7 @@ public final class MainActivity extends Activity {
         handler.post(refresh);
     }
     @Override protected void onPause() {
+        if (keyPrompt != null) keyPrompt.dismiss();
         foreground = ObserverVpn.visible = false;
         ObserverVpn.showTools=false;
         handler.removeCallbacks(refresh);
@@ -268,6 +271,57 @@ public final class MainActivity extends Activity {
             handler.postDelayed(() -> { waiting=false; if (foreground) render(false); },1200);
         } catch (RuntimeException e) { notice("暂时无法启动 VPN，请检查系统权限"); }
     }
+    private void promptKey(String session) {
+        if (!foreground || waiting || keyPrompt != null || !session.equals(view.optString("Session")) ||
+                !"login".equals(state) || !view.optBoolean("KeyLogin")) return;
+        EditText input = new EditText(this);
+        input.setHint("Tailscale Auth Key");
+        input.setSingleLine(true);
+        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD |
+                InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        input.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+        input.setSaveEnabled(false);
+        input.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
+        if (android.os.Build.VERSION.SDK_INT >= 29) {
+            input.setImportantForContentCapture(View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS);
+        }
+        LinearLayout pane = ui.box(false);
+        ui.pad(pane, 24, 8);
+        pane.addView(input);
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("使用入网密钥")
+                .setMessage("请输入 Tailscale 设备密钥。密钥仅用于本次入网，请勿填写管理 API 令牌。")
+                .setView(pane).setNegativeButton("取消", null).setPositiveButton("提交", null).create();
+        if (dialog.getWindow() == null) return;
+        dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        keyPrompt = dialog;
+        dialog.setOnDismissListener(ignored -> {
+            input.getText().clear();
+            if (keyPrompt == dialog) keyPrompt = null;
+        });
+        dialog.show();
+        input.requestFocus();
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(button -> {
+            if (waiting || !foreground || !session.equals(ObserverVpn.view().optString("Session"))) {
+                dialog.dismiss();
+                return;
+            }
+            byte[] key = LoginUi.takeKey(input.getText());
+            if (key == null) {
+                input.setError("请填写完整的设备入网密钥");
+                return;
+            }
+            input.getText().clear();
+            dialog.dismiss();
+            waiting = true;
+            ObserverVpn.submitKey(session, key, result -> {
+                waiting = false;
+                if (!foreground || isFinishing()) return;
+                notice("ok".equals(result) ? "已提交，请等待入网确认" : "未确认提交，请检查设备状态");
+                ObserverVpn.wake();
+            });
+        });
+    }
+
     void command(String action, String value) {
         if (waiting || !foreground) return;
         waiting = true;
@@ -275,6 +329,8 @@ public final class MainActivity extends Activity {
             waiting = false;
             if (!foreground || isFinishing()) return;
             if ("login".equals(action)) {
+                JSONObject current = ObserverVpn.view();
+                if (!"login".equals(current.optString("State")) || !value.equals(current.optString("Session"))) return;
                 if (!result.matches("https://login[.]tailscale[.]com/a/[A-Za-z0-9_-]{8,128}")) {
                     notice("官方登录页尚未就绪，请稍后重试");
                     return;
@@ -282,6 +338,7 @@ public final class MainActivity extends Activity {
                 try {
                     startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(result))
                             .addCategory(Intent.CATEGORY_BROWSABLE).addFlags(Intent.FLAG_ACTIVITY_NO_HISTORY));
+                    ObserverVpn.loginOpened(value);
                 } catch (RuntimeException e) { notice("无法打开官方登录页，请检查浏览器"); }
                 return;
             }
@@ -312,7 +369,7 @@ public final class MainActivity extends Activity {
             case "profileMismatch": return "账号尚未确认";
             case "stopping": return "正在断开";
             case "starting": case "attach": return "正在连接";
-            case "login": return "等待登录";
+            case "login": return LoginUi.from(view.optString("LoginStage")).title;
             case "approval": return "等待设备批准";
             case "offline": return "等待网络";
             case "unavailable": return "正在核对身份";
@@ -330,7 +387,7 @@ public final class MainActivity extends Activity {
             case "settingsError": return "当前账号的网络配置未通过检查，未接管新路由。";
             case "manualLogin": return "自动连接已暂停，请手动连接并完成登录。";
             case "profileMismatch": return "当前节点与所选账号不符。未建立隧道或恢复采集，请断开后重新核对。";
-            case "login": return "用浏览器登录 Tailscale，返回这里查看连接。";
+            case "login": return LoginUi.from(view.optString("LoginStage")).description;
             case "approval": return "请由网络管理员批准此设备。";
             case "starting": case "attach": return "正在核对设备身份与可用路由。";
             case "offline": return "网络恢复后将自动重试。";
@@ -440,7 +497,14 @@ public final class MainActivity extends Activity {
             }),17);
         } else if (!"stopping".equals(state)) {
             if ("login".equals(state)) {
-                ui.add(hero,ui.button("打开 Tailscale 登录页",LIME,INK,v -> command("login","")),16);
+                LoginUi login = LoginUi.from(view.optString("LoginStage"));
+                String session = view.optString("Session");
+                if (!login.button.isEmpty() && !session.isEmpty()) {
+                    ui.add(hero,ui.button(login.button,LIME,INK,v -> command("login",session)),16);
+                }
+                if (view.optBoolean("KeyLogin") && !session.isEmpty()) {
+                    ui.add(hero, ui.button("使用入网密钥",0xff21534d,WHITE,v -> promptKey(session)),12);
+                }
             }
             ui.add(hero,ui.button(connected() ? "断开连接" : "停止连接",0xff21534d,WHITE,v -> command("stop","")),12);
         }
@@ -449,7 +513,9 @@ public final class MainActivity extends Activity {
             ui.line(steps,"连接准备",16,ui.text,true,0);
             step(steps,"1","系统 VPN 授权",consent ? "已授权" : "待授权",consent);
             ui.rule(steps,0);
-            step(steps,"2","加入 Tailnet","approval".equals(state) ? "待批准" : "未连接",false);
+            String status = "login".equals(state) ? LoginUi.from(view.optString("LoginStage")).step :
+                    "approval".equals(state) ? "待批准" : "starting".equals(state) || "attach".equals(state) ? "连接中" : "未连接";
+            step(steps,"2","加入 Tailnet",status,false);
             ui.rule(steps,0);
             step(steps,"3","开启监控采集","可选",false);
             LinearLayout rules=ui.panel(body,14);

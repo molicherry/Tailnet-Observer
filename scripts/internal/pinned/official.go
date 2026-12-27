@@ -30,6 +30,8 @@ const (
 	AndroidPlatformPatch = "0008-android-platform.patch"
 	AndroidEchoPatch     = "0009-android-echo.patch"
 	AndroidInboxPatch    = "0010-android-private-inbox.patch"
+	AndroidLoginPatch    = "0011-android-login-followup.patch"
+	AndroidHealthPatch   = "0012-android-health-start.patch"
 	QualityPatch         = "0006-passive-quality.patch"
 	RelayPatch           = "0007-observed-relays.patch"
 	ReceivePatch         = "wireguard-go/0001-passive-receive.patch"
@@ -106,9 +108,13 @@ func PatchWindows(ctx context.Context, src string) error {
 // Android has the same upstream revision as Windows, but never the Windows
 // service-state migration provider. Its VpnService owns the device handles.
 func PatchAndroid(ctx context.Context, src string) error {
-	return patchOfficial(ctx, src, append(WindowsPatches(false), AndroidPlatformPatch, AndroidEchoPatch, AndroidInboxPatch),
+	return patchOfficial(ctx, src, append(WindowsPatches(false), AndroidPlatformPatch, AndroidEchoPatch, AndroidInboxPatch, AndroidLoginPatch, AndroidHealthPatch),
 		[]string{"tsnet/tsnet.go", "wgengine/userspace.go", "wgengine/observer_echo.go", "wgengine/observer_echo_test.go",
-			"feature/taildrop/ext.go", "feature/taildrop/fileops_fs.go"})
+			"feature/taildrop/ext.go", "feature/taildrop/fileops_fs.go",
+			"control/controlclient/auto.go", "control/controlclient/direct.go",
+			"control/controlclient/observer_login.go", "control/controlclient/observer_login_test.go",
+			"control/controlclient/observer_http2_test.go",
+			"health/health.go", "health/observer_timer_test.go"})
 }
 
 // PatchWindowsPreserve is intentionally outside the normal patch list.

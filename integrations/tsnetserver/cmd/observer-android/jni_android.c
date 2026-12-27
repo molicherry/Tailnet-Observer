@@ -86,6 +86,23 @@ done:
     return result;
 }
 
+// The enrollment key never enters a JSON request, Java String or log message.
+JNIEXPORT jboolean JNICALL Java_org_tailnetobserver_full_Bridge_enroll(
+        JNIEnv *env, jclass cls, jbyteArray session, jbyteArray key) {
+    jsize n = session ? (*env)->GetArrayLength(env, session) : 0;
+    jsize count = key ? (*env)->GetArrayLength(env, key) : 0;
+    if (n < 1 || n > 64 || count < 1 || count > 256) return JNI_FALSE;
+    jbyte handle[64], buf[256];
+    (*env)->GetByteArrayRegion(env, session, 0, n, handle);
+    if ((*env)->ExceptionCheck(env)) return JNI_FALSE;
+    (*env)->GetByteArrayRegion(env, key, 0, count, buf);
+    jboolean ok = JNI_FALSE;
+    if (!(*env)->ExceptionCheck(env) && observerEnroll(handle,n,buf,count) == 1) ok = JNI_TRUE;
+    volatile jbyte *wipe = buf;
+    for (size_t i = 0; i < sizeof(buf); i++) wipe[i] = 0;
+    return ok;
+}
+
 JNIEXPORT jbyteArray JNICALL Java_org_tailnetobserver_full_Bridge_exchange(
         JNIEnv *env, jclass cls, jbyteArray input, jint fd) {
     jsize n = input ? (*env)->GetArrayLength(env, input) : 0;

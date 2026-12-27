@@ -38,6 +38,7 @@ func serviceHandler(ctx context.Context, root string, cfg *listenerConfig, db *s
 	// This capability must never enter an origin, collector or other profile.
 	if root == "/var/lib/observer-server" || root == "/var/lib/observer-server/host" {
 		private.LocalFull = linuxFullInstaller{}
+		private.DERP = server.LocalDERP
 	}
 	h, err := server.NewPrivateDashboard(db, private, accounts, assets)
 	if err != nil {

@@ -4,13 +4,15 @@ import { strict as assert } from 'node:assert'
 
 export const developmentNamespace = 'ghcr.io/molicherry/tailnet-observer'
 
+// Only these two products are publishable. Every executable for each
+// role has to be present in the final checked COPY layer on both platforms.
 export const roles = {
-  'observer-server': { target: 'server', user: '10002:10002', entry: 'observer-server', args: ['serve', '/var/lib/observer-server'] },
-  'observer-agent-lite': { target: 'lite', user: '10003:10003', entry: 'observer-agent-lite', args: ['lite-run', '/var/lib/observer-lite'] },
-  'observer-full-core': { target: 'core', user: '', entry: 'tailscaled', args: ['--tun=tailscale0',
-    '--statedir=/var/lib/observer-tailscaled', '--socket=/run/tailscale/tailscaled.sock', '--port=0'] },
-  'observer-agent-full': { target: 'collector', user: '10001:10001', entry: 'observer-agent-full', args: ['full-run', '/var/lib/observer-writer/profile'] },
+  'observer-server': { target: 'server', user: '10002:10002', entry: 'observer-server',
+    args: ['serve', '/var/lib/observer-server'], programs: ['tailscale', 'tailscaled', 'observer-agent-full', 'observer-server', 'tailnet-observer'] },
+  'observer-derp': { target: 'derp', user: '10006:10006', entry: 'observer-derp',
+    args: ['serve', 'private', 'primary', '10005'], programs: ['observer-derp', 'observer-derp-manager', 'observer-derp-runner'] },
 }
+export const programs = Object.values(roles).flatMap(role => role.programs)
 
 export const arches = ['amd64', 'arm64']
 export const isDigest = x => typeof x === 'string' && /^sha256:[a-f0-9]{64}$/.test(x) && !/^sha256:0+$/.test(x)
@@ -26,7 +28,7 @@ export function checkImageIndex(index, tag, ga) {
   assert.equal(index.schema, 'observer-images-v1')
   assert.equal(index.tag, tag)
   checkNamespace(index.namespace)
-  const allowed = [...Object.keys(roles), 'observer-derp-manager']
+  const allowed = Object.keys(roles)
   assert.ok(Array.isArray(index.images) && index.images.length > 0 && index.images.length <= allowed.length)
   const seen = new Set()
   const usedDigests = new Set()
@@ -41,6 +43,6 @@ export function checkImageIndex(index, tag, ga) {
       usedDigests.add(digest)
     }
   }
-  assert.equal(seen.has('observer-full-core'), seen.has('observer-agent-full'), 'Incomplete Full image pair')
-  if (ga) assert.ok(allowed.every(name => seen.has(name)), 'GA requires the complete image matrix including DERP Manager')
+  assert.ok(allowed.every(name => seen.has(name)), ga
+    ? 'GA requires Server and DERP including Manager and Runner' : 'Incomplete product image pair')
 }

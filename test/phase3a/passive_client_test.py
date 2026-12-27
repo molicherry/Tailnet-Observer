@@ -1,4 +1,5 @@
-"""Offline GTK formatter tests. No display, host socket or VPN required."""
+"""Offline GTK presentation and input tests. No display, socket or VPN required."""
+import subprocess
 from pathlib import Path
 import runpy
 import sys
@@ -15,7 +16,34 @@ class PassiveTests(unittest.TestCase):
         gi = SimpleNamespace(require_version=lambda *_: None, repository=repo)
         source = Path(__file__).resolve().parents[2] / "deploy/full/client.py"
         with patch.dict(sys.modules, {"gi": gi, "gi.repository": repo}):
-            cls.describe = staticmethod(runpy.run_path(str(source))["passive_text"])
+            cls.client = runpy.run_path(str(source))
+            cls.describe = staticmethod(cls.client["passive_text"])
+
+    def test_credential_stays_in_pipe(self):
+        for mode in ("submit", "cancel", "timeout", "too-long"):
+            with self.subTest(mode=mode):
+                secret = bytearray(b"synthetic-" * (30 if mode == "too-long" else 5))
+                def invoke(cmd, **kwargs):
+                    self.assertEqual(cmd, [self.client["ELEVATE"], self.client["CLIENT"], "login-key-window"])
+                    self.assertIs(kwargs["input"], secret)
+                    self.assertTrue(any(secret))
+                    self.assertEqual(kwargs["stdout"], subprocess.DEVNULL)
+                    self.assertEqual(kwargs["stderr"], subprocess.DEVNULL)
+                    self.assertNotIn("env", kwargs)
+                    if mode == "timeout":
+                        raise subprocess.TimeoutExpired(cmd, 1)
+                    return SimpleNamespace(returncode=0 if mode == "submit" else 1)
+                with patch("subprocess.run", side_effect=invoke) as call:
+                    ok, text = self.client["submit_key"](secret)
+                    self.assertEqual(call.call_count, 0 if mode == "too-long" else 1)
+                self.assertFalse(any(secret))
+                self.assertEqual(ok, mode == "submit")
+                self.assertNotIn("synthetic", str(text))
+
+    def test_key_command_cannot_enter_generic_runner(self):
+        with patch("subprocess.run", side_effect=AssertionError("unexpected command")):
+            for command in ("login-key", "login-key-window"):
+                self.assertEqual(self.client["run"]([command]), (False, None))
 
     def setUp(self):
         self.old = {"Slot": "a" * 32, "Received": 1000, "Missing": 5, "Pongs": 3}

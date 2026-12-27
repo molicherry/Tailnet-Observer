@@ -164,6 +164,9 @@ func runBrowser(t *testing.T, suite string) {
 	if localFull || preferences {
 		cfg.LocalFull = inst
 	}
+	if localFull {
+		cfg.DERP = browserRelays()
+	}
 	cfg.ServerIP = "100.64.0.2"
 	digest := sha256.Sum256([]byte(rand.Text()))
 	extra, second := ingest.CollectorIdentity(ns, "node-02", digest)

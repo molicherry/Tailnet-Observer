@@ -127,7 +127,12 @@ func buildPrograms(ctx context.Context, src, bin, arch string, images bool) erro
 	}
 	if images {
 		// Lite and Full use the same private runtime, with distinct commands and state.
-		programs = append(programs, program{"observer-server", integration, ".", "ts_omit_logtail,observer_web"})
+		programs = append(programs,
+			program{"observer-server", integration, ".", "ts_omit_logtail,observer_web"},
+			program{"tailnet-observer", integration, "./cmd/tailnet-observer", "ts_omit_logtail,observer_container"},
+			program{"observer-derp", integration, "./cmd/observer-derp", "ts_omit_logtail"},
+			program{"observer-derp-manager", ".", "./cmd/observer-derp-manager", "ts_omit_logtail"},
+			program{"observer-derp-runner", ".", "./cmd/observer-derp-runner", "ts_omit_logtail"})
 	} else {
 		programs = append(programs,
 			program{"observer-migrate", ".", "./cmd/observer-migrate", "ts_omit_logtail"},

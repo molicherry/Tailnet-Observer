@@ -70,7 +70,7 @@ func (d *Desktop) trayItems() []menuItem {
 				items = append(items, menuItem{trayNone, status + "  ·  " + view.at.Local().Format("15:04:05")})
 			}
 			for _, item := range []menuItem{
-				{trayLogin, "登录网络…"}, {trayConnect, "连接…"}, {trayDisconnect, "断开连接…"},
+				{trayLogin, "登录网络…"}, {trayKeyLogin, "使用入网密钥…"}, {trayConnect, "连接…"}, {trayDisconnect, "断开连接…"},
 				{trayDevices, "网络设备和地址"}, {trayChooseExit, "选择出口节点…"},
 				{trayClearExit, "停止使用出口节点…"}, {trayAccountSwitch, "切换账号…"}, {trayLogout, "退出网络账号…"},
 			} {
@@ -101,6 +101,8 @@ func trayDestination(a trayAction) string {
 	switch a {
 	case trayLogin:
 		return "login"
+	case trayKeyLogin:
+		return "login-key"
 	case trayConnect:
 		return "connect"
 	case trayDisconnect:

@@ -94,7 +94,31 @@ def tray_preference(change=None):
         return None
 
 
+def clear_key(buf):
+    if isinstance(buf, bytearray):
+        buf[:] = b"\0" * len(buf)
+
+
+def submit_key(credential):
+    # No echo, argv, environment, file, output capture or diagnostic export.
+    try:
+        if not isinstance(credential, bytearray) or not 1 <= len(credential) <= 256:
+            return False, None
+        result = subprocess.run([ELEVATE, CLIENT, "login-key-window"], input=credential,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                timeout=135, check=False, close_fds=True)
+        if result.returncode == 0:
+            return True, "已提交入网请求。请核对连接状态，部分网络还需批准设备。"
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return False, None
+    finally:
+        clear_key(credential)
+    return False, None
+
+
 def run(args):
+    if args and args[0] in ("login-key", "login-key-window"):
+        return False, None
     if args in (["tray-start", "on"], ["tray-start", "off"]):
         enable = args[1] == "on"
         return tray_preference(enable) is enable, "登录启动选项已更新。下次登录当前桌面时生效。"
@@ -302,19 +326,24 @@ class Observer(Gtk.Application):
     def refresh(self):
         self.dispatch(["snapshot"])
 
-    def dispatch(self, args):
-        if self.busy or self.closing:
+    def dispatch(self, args, credential=None):
+        if self.busy or self.closing or (credential is not None and args != ["login-key-window"]):
+            clear_key(credential)
             return
         self.busy = True
         self.tabs.set_sensitive(False)
         self.refresh_button.set_sensitive(False)
 
         def worker():
-            ok, value = run(args)
+            ok, value = submit_key(credential) if args == ["login-key-window"] else run(args)
             tray_enabled = tray_preference() if args in (["snapshot"], ["read-settings"]) else None
             GLib.idle_add(self.done, args, ok, value, tray_enabled)
 
-        threading.Thread(target=worker, daemon=True).start()
+        try:
+            threading.Thread(target=worker, daemon=True).start()
+        except RuntimeError:
+            clear_key(credential)
+            self.done(args, False, None)
 
     def done(self, args, ok, value, tray_enabled=None):
         self.busy = False
@@ -337,6 +366,8 @@ class Observer(Gtk.Application):
         failure = "未确认操作。请核对本机权限、迁移状态及目标，刷新后再试。"
         if args[0] == "tray-start":
             failure = "无法核实桌面启动项。请检查个人启动应用目录或同名文件，不要修改其他应用的启动项。"
+        if args == ["login-key-window"]:
+            failure = "未能提交入网请求。请确认设备尚未登录，检查本机授权及设备密钥。"
         if args[0] == "probe":
             failure = "未确认回显设置。请核对采集器和在线设备，不能选择接收端或本机。"
         self.notice.set_text(value if ok else failure)
@@ -349,6 +380,7 @@ class Observer(Gtk.Application):
         self.open()
         prompt = Gtk.MessageDialog(transient_for=self.window, modal=True,
                                    message_type=Gtk.MessageType.QUESTION, text=title)
+        secret = None
         if args[0] == "read-settings":
             prompt.format_secondary_text("只读取一次本机设置，不修改网络。")
         elif args[0] == "tray-start":
@@ -362,18 +394,43 @@ class Observer(Gtk.Application):
             prompt.format_secondary_text("仅管理本机采集器。新申请须在接收端批准，首次上报以网络面板为准。")
         elif args[0] == "login-window":
             prompt.format_secondary_text("将通过当前桌面的浏览器打开 Tailscale 官方登录页。")
+        elif args == ("login-key-window",):
+            prompt.format_secondary_text("填写 Tailscale 设备入网密钥（Auth Key）。仅本次提交，不保存密钥。")
+            secret = Gtk.Entry()
+            secret.set_visibility(False)
+            secret.set_input_purpose(Gtk.InputPurpose.PASSWORD)
+            secret.set_placeholder_text("Tailscale Auth Key")
+            prompt.get_message_area().pack_start(secret, False, False, 0)
+            secret.show()
+            secret.grab_focus()
         else:
             prompt.format_secondary_text("这可能中断本机联网或远程访问。请确认已保存工作且可以从独立控制台恢复。")
         prompt.add_button("取消", Gtk.ResponseType.CANCEL)
         prompt.add_button("继续", Gtk.ResponseType.OK)
         prompt.set_default_response(Gtk.ResponseType.CANCEL)
         self.busy = True
-        decision = prompt.run()
-        prompt.destroy()
-        self.busy = False
+        credential = None
+        try:
+            decision = prompt.run()
+            if secret is not None and decision == Gtk.ResponseType.OK:
+                if not 1 <= secret.get_text_length() <= 256:
+                    self.notice.set_text("请填写有效的 Tailscale 设备入网密钥。")
+                    return
+                credential = bytearray(secret.get_text(), "ascii")
+        except UnicodeEncodeError:
+            self.notice.set_text("密钥中不能含有非 ASCII 字符。")
+            return
+        finally:
+            if secret is not None:
+                secret.set_text("")
+            prompt.destroy()
+            self.busy = False
         if decision == Gtk.ResponseType.OK:
             self.notice.set_text("正在核对桌面启动项…" if args[0] == "tray-start" else "正在请求本机授权并核对结果…")
-            self.dispatch(list(args))
+            if credential is None:
+                self.dispatch(list(args))
+            else:
+                self.dispatch(list(args), credential)
 
     def commands(self):
         state = self.state.get("State")
@@ -382,7 +439,10 @@ class Observer(Gtk.Application):
         if state == "Stopped":
             return [("连接", "connect"), ("退出登录", "logout")]
         if state == "NeedsLogin":
-            return [("登录 Tailscale", "login-window")]
+            actions = [("登录 Tailscale", "login-window")]
+            if self.state.get("KeyLogin") is True:
+                actions.append(("使用入网密钥", "login-key-window"))
+            return actions
         return []
 
     def popup(self, _icon, number, timestamp):

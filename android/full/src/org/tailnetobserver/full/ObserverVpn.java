@@ -63,6 +63,29 @@ public final class ObserverVpn extends VpnService {
         } catch (RuntimeException failure) { return true; }
     }
     interface Result { void complete(String status); }
+    // One local, foreground request. No Intent, preferences or generic JSON command.
+    static void submitKey(String session, byte[] key, Result result) {
+        ObserverVpn s = running;
+        if (s == null || !visible || s.closing.get() || !s.io.post(() -> {
+            boolean ok = false;
+            try {
+                JSONObject current = snapshot;
+                if (visible && running == s && !s.closing.get() && s.opened &&
+                        current.optBoolean("KeyLogin") && "login".equals(current.optString("State")) &&
+                        session.equals(current.optString("Session"))) {
+                    ok = Bridge.submitKey(session, key);
+                }
+            } finally {
+                java.util.Arrays.fill(key, (byte) 0);
+            }
+            if (running == s && !s.closing.get()) s.refreshSoon();
+            final boolean sent = ok;
+            main.post(() -> result.complete(sent && running == s && !s.closing.get() ? "ok" : "failed"));
+        })) {
+            java.util.Arrays.fill(key, (byte) 0);
+            result.complete("closed");
+        }
+    }
     static void command(String op, String value, Result result) {
         ObserverVpn s = running;
         if (s == null || s.closing.get()) { result.complete("closed"); return; }
@@ -95,6 +118,14 @@ public final class ObserverVpn extends VpnService {
             }
             else s.refreshSoon();
             main.post(() -> result.complete("login".equals(op) && (running != s || s.closing.get()) ? "" : reply));
+        });
+    }
+    static void loginOpened(String session) {
+        ObserverVpn s = running;
+        if (s == null || s.closing.get()) return;
+        s.io.post(() -> {
+            if (s.closing.get() || running != s) return;
+            if ("ok".equals(Bridge.call("loginOpened", session, null))) s.refreshSoon();
         });
     }
     static void wake() {
@@ -316,7 +347,9 @@ public final class ObserverVpn extends VpnService {
                         "Wi-Fi" : caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ? "移动网络" : "其他网络");
                 snapshot = update;
                 String message = "connected".equals(state) ? "已连接 · "+scope(update) :
-                        "login".equals(state) ? "等待你打开官方登录页" : "offline".equals(state) ? "等待网络" : "正在连接";
+                        "login".equals(state) ? LoginUi.from(update.optString("LoginStage")).title :
+                        "approval".equals(state) ? "等待管理员批准设备" :
+                        "offline".equals(state) ? "等待网络" : "正在连接";
                 JSONObject report=update.optJSONObject("Report");
                 if(report!=null && !"off".equals(report.optString("State","off"))) {
                     switch(report.optString("State")){

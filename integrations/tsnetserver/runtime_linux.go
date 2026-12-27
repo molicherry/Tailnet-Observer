@@ -117,7 +117,10 @@ func initServer(parent context.Context, base string, mode serverMode, opts field
 		}
 		defer func() { err = errors.Join(err, lock.Close()) }()
 	}
-	in, err := fieldInput(ctx)
+	if opts.keyPrompt && (mode != modeStandalone || plan.mode != modeStandalone || !freshKeyTarget(root)) {
+		return errMode
+	}
+	in, err := fieldLines(ctx, opts.keyPrompt)
 	if err != nil {
 		return err
 	}
@@ -147,6 +150,15 @@ func initServer(parent context.Context, base string, mode serverMode, opts field
 	}
 	if plan.mode == modeHost {
 		return plan.pairHost(ctx, t, req, hello.node, linuxHost(), probeHostBind)
+	}
+	if opts.keyPrompt {
+		if err := enrollWithKey(ctx, root); err != nil {
+			return err
+		}
+		t.in, err = fieldInput(ctx)
+		if err != nil {
+			return err
+		}
 	}
 	s, fresh, err := provisionNode(ctx, root)
 	if err != nil {

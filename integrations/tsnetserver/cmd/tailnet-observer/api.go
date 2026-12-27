@@ -9,6 +9,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/molicherry/Tailnet-Observer/integrations/tsnetserver/internal/enroll"
 	"github.com/molicherry/Tailnet-Observer/internal/full"
 	"tailscale.com/client/local"
 	"tailscale.com/ipn"
@@ -30,6 +31,10 @@ func (t localOnly) RoundTrip(r *http.Request) (*http.Response, error) {
 			return nil, errCore
 		}
 	case "GET /localapi/v0/status", "GET /localapi/v0/prefs", "PATCH /localapi/v0/prefs", "GET /localapi/v0/watch-ipn-bus?mask=0", "POST /localapi/v0/login-interactive", "POST /localapi/v0/logout":
+	case "POST /localapi/v0/start":
+		if !enroll.StartRequest(r.Context()) {
+			return nil, errCore
+		}
 	default:
 		return nil, errCore
 	}

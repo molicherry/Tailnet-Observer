@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/molicherry/Tailnet-Observer/integrations/tsnetserver/internal/enroll"
 	"github.com/molicherry/Tailnet-Observer/internal/buildversion"
 	"github.com/molicherry/Tailnet-Observer/internal/ingest"
 	"github.com/molicherry/Tailnet-Observer/internal/statuspath"
@@ -46,6 +47,7 @@ type snapshot struct {
 	ServerVersion string
 	ServerReceipt string
 	State         string
+	KeyLogin      bool `json:"KeyLogin,omitempty"`
 	Self          device
 	Devices       []device
 	Prefs         *settings
@@ -143,6 +145,7 @@ func summarizeWithLinks(st *ipnstate.Status, p *ipn.Prefs, now time.Time, qualit
 		return snapshot{}, errCore
 	}
 	v := snapshot{State: st.BackendState, Devices: []device{}, Collector: "unknown", ClientVersion: buildversion.Current}
+	v.KeyLogin = enroll.Eligible(st, p)
 	if st.Self != nil {
 		v.Self = peer(st.Self, now)
 	}
@@ -211,7 +214,7 @@ func parse(args []string) (action, error) {
 	switch a.name {
 	case "-h", "--help", "help":
 		a.name = "help"
-	case "status", "snapshot", "desktop", "tray", "login", "login-window", "connect", "disconnect", "logout", "devices":
+	case "status", "snapshot", "desktop", "tray", "login", "login-window", "login-key", "login-key-window", "connect", "disconnect", "logout", "devices":
 	case "dns", "routes", "shields", "exit-lan", "advertise-exit":
 		if len(args) != 2 || args[1] != "on" && args[1] != "off" {
 			return action{}, errInput

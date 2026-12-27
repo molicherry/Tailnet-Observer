@@ -2,7 +2,9 @@
 # LocalAPI volume. A read-only filesystem mount does not limit socket verbs.
 services:
   lite:
-    image: ${OBSERVER_LITE_IMAGE:?provide the verified multi-platform Lite reference}
+    image: ${OBSERVER_SERVER_IMAGE:?provide the verified multi-platform server reference}
+    entrypoint: ["/usr/local/bin/observer-agent-full"]
+    command: ["lite-run","/var/lib/observer-lite"]
     network_mode: container:${TAILSCALE_CONTAINER:?select the kernel-mode Tailscale container}
     user: "10003:10003"
     cap_drop: [ALL]

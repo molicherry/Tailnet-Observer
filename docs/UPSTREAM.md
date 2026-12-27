@@ -36,6 +36,7 @@
 随后应用 [0008 平台适配](../upstream/tailscale/0008-android-platform.patch)、[0009 探测适配](../upstream/tailscale/0009-android-echo.patch) 和 [0010 私有收件箱](../upstream/tailscale/0010-android-private-inbox.patch)。
 0008 接入系统 VPN、DNS 和应用内目录授权。0009 在核对回包的源、目的和标识后通知等待方，注入队列繁忙时直接拒绝。
 0010 仅在 Android Full 构建中启用上游 Taildrop 的本地文件实现。文件先落入当前账号的应用私有目录，导出仍使用 Android 系统文件选择器。构建会核对 Android 实际选入的源文件。
+按 [ADR-0085](adr/0085-android-login-followup.md)，最后应用 [0011 登录结果等待](../upstream/tailscale/0011-android-login-followup.patch) 和 [0012 健康检查初始化](../upstream/tailscale/0012-android-health-start.patch)。0011 给同一登录申请的单次网络等待加上时限，保留原节点身份、拒绝和限流处理。0012 用已有互斥锁保护定时器首次赋值，不改变检查频率。升级上游时要先复核对应回归用例，再逐项判断是否仍需携带补丁。
 不应用 0004 的 Windows 服务身份接管。接收端仍保留旧 Android v1.106.4 写入校验。
 Android 的 JNI 和系统 VPN 适配器保留在本仓，构建时核对只有一个 Tailscale 核心，不引入 FlClash 或 MetaCubeX。
 
