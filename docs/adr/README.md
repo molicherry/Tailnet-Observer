@@ -99,3 +99,4 @@
 - [0086-derp-product-boundary.md](0086-derp-product-boundary.md) — 两个产品镜像与独立的 Observer DERP
 - [0087-local-auth-key.md](0087-local-auth-key.md) — 客户端一次性输入入网密钥
 - [0088-shared-relay-identity.md](0088-shared-relay-identity.md) — 私有中继同机共用一个入网身份
+- [0089-full-private-path.md](0089-full-private-path.md) — Full 手动选用内网中继、质量择优与恢复回切

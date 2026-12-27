@@ -153,6 +153,7 @@ type Peer struct {
 	id               string
 	Key              string
 	ProbeEligible    bool
+	PathKey          string `json:",omitempty"`
 	Timeline         []Minute
 	Trend            []Point
 	Name             string

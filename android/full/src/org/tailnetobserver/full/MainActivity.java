@@ -690,6 +690,7 @@ public final class MainActivity extends Activity {
             metric(metrics,trend,"RTT","心跳 RTT"," ms");
             metric(metrics,trend,"Jitter","抖动"," ms");
         }
+        new PathPanel(this,ui,view,p).show(body);
         probes(p);
         JSONArray recent=p.optJSONArray("Recent");
         if(recent!=null && recent.length()>0) {

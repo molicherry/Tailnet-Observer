@@ -224,6 +224,11 @@ func statusLinks(st *ipnstate.Status, n Network, at time.Time) *linkSample {
 func (lc localCore) completeLinks(ctx context.Context, s *controlState) bool {
 	read, cancel := context.WithTimeout(ctx, 1200*time.Millisecond)
 	frame, ok := lc.linkFrame(read, string(s.node))
+	if ok && len(s.pathPeers) > 0 && !s.prefs.shields {
+		if paths, err := lc.readPaths(read, string(s.node)); err == nil {
+			s.transport = &paths
+		}
+	}
 	cancel()
 	current, err := lc.current(ctx)
 	if err != nil || ctx.Err() != nil || current.ID != s.profile || current.NodeID != s.node ||

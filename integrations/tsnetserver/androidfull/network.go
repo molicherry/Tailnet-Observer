@@ -99,6 +99,9 @@ type peerOptions struct {
 	ExitNodeOption, ExitNode, InNetworkMap, Expired bool
 	PrimaryRoutes                                   []netip.Prefix
 	TaildropTarget                                  ipnstate.TaildropTargetStatus
+	PublicKey                                       string
+	ShareeNode                                      bool
+	AltSharerUserID                                 uint64
 }
 type networkSettings struct {
 	DNS, Subnets, Shield, LAN bool

@@ -9,6 +9,7 @@ import {
 } from '@lucide/vue'
 import { controlView, monitorView, responseText, summarize, type LocalAction, type MonitorAction, type Report } from './model'
 import ConnectionPanel from './ConnectionPanel.vue'
+import { pathPanel, type PathAction } from './paths'
 import QualitySummary from './QualitySummary.vue'
 import HelpPage from './HelpPage.vue'
 import DeviceDirectory from './DeviceDirectory.vue'
@@ -41,6 +42,7 @@ function setupMonitor() {
 // Only verified control of a running managed service permits showing local links.
 const managed = computed(() => !!controls.value && view.value.connected)
 const links = computed(() => connectionView(data.value, managed.value))
+const transport = computed(() => pathPanel(data.value, links.value))
 const previews = computed(() => previewsFor(data.value, links.value, monitor.value))
 const history = shallowRef<History>()
 watch(data, snapshot => {
@@ -99,8 +101,11 @@ const transfers = [
   { key: 'sent', label: '发送', icon: ArrowUp },
   { key: 'received', label: '接收', icon: ArrowDown },
 ] as const
-const pending = ref<LocalAction | MonitorAction>()
+const pending = ref<LocalAction | MonitorAction | PathAction>()
 const message = ref('')
+const pathAction = ref(false)
+const pathFeedback = computed(() => pathAction.value && section.value === 'connections' && transport.value ?
+  (pending.value ? '请在 Windows 本机确认操作。' : message.value) : '')
 const background = ref(false)
 const busy = computed(() => (loading.value && !background.value) || !!pending.value)
 const checked = computed(() => data.value ? new Date(data.value.at).toLocaleTimeString('zh-CN', { hour12: false }) : '未检查')
@@ -201,10 +206,11 @@ async function inspect(feedback = '', silent = false) {
     }
   }
 }
-async function control(action: LocalAction | MonitorAction) {
+async function control(action: LocalAction | MonitorAction | PathAction) {
   const c = action.startsWith('monitor-') ? monitor.value : controls.value
   const api = window.go?.main?.Desktop
   if (!current || document.hidden || busy.value || !c?.revision || !api) return
+  pathAction.value = action.startsWith('path:')
   if (loading.value) {
     // Inspect consumes a one-use revision. Never replay this click on a
     // different device, profile, or command after an asynchronous read.
@@ -322,7 +328,7 @@ function exportReport() {
         </button>
       </div>
     </header>
-    <p v-if="pending || message" class="notice toast" role="status" aria-live="polite">
+    <p v-if="(pending || message) && !pathFeedback" class="notice toast" role="status" aria-live="polite">
       <LoaderCircle v-if="pending" class="spin"/><Info v-else/>
       {{ pending ? '请在 Windows 本机确认操作。' : message }}
       <button v-if="!pending" aria-label="关闭提示" @click="message = ''"><X/></button>
@@ -434,7 +440,7 @@ function exportReport() {
         </div>
       </template>
       <section v-else-if="section === 'connections'" class="connections" aria-label="本机对端连接">
-        <ConnectionPanel v-if="links && data" :links="links" :at="data.at" :history="history" :previews="previews" :initial-changes="initialChanges">
+        <ConnectionPanel v-if="links && data" :links="links" :transport="transport" :path-feedback="pathFeedback" :busy="busy" @apply="control" :at="data.at" :history="history" :previews="previews" :initial-changes="initialChanges">
           <template #quality>
             <QualitySummary inline :previews="previews" :monitor="monitor" :busy="busy"
               @select="control('monitor-probe')" @details="navigate('monitor')"/>

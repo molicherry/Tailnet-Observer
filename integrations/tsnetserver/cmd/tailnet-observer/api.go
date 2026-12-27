@@ -11,6 +11,7 @@ import (
 
 	"github.com/molicherry/Tailnet-Observer/integrations/tsnetserver/internal/enroll"
 	"github.com/molicherry/Tailnet-Observer/internal/full"
+	"github.com/molicherry/Tailnet-Observer/internal/fullpath"
 	"tailscale.com/client/local"
 	"tailscale.com/ipn"
 	"tailscale.com/ipn/ipnstate"
@@ -26,6 +27,11 @@ func (t localOnly) RoundTrip(r *http.Request) (*http.Response, error) {
 		return nil, errCore
 	}
 	switch r.Method + " " + u.RequestURI() {
+	case "GET /localapi/v0/observer/path":
+	case "POST /localapi/v0/observer/path":
+		if !fullpath.IsWrite(r) {
+			return nil, errCore
+		}
 	case "GET /localapi/v0/observer/full":
 		if r.Header.Get(full.PassiveHeader) != "1" {
 			return nil, errCore
@@ -127,6 +133,8 @@ func apply(ctx context.Context, lc *local.Client, a action, st *ipnstate.Status,
 		return errCore
 	}
 	switch a.name {
+	case "path", "path-window":
+		return applyPath(ctx, lc, a, st, current, prefs)
 	case "login", "login-window":
 		if current.BackendState != "NeedsLogin" {
 			return errInput

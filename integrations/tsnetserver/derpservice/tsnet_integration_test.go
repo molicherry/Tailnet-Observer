@@ -46,6 +46,12 @@ func (f localTestControl) GetPrefs(ctx context.Context) (*ipn.Prefs, error) {
 }
 func laboratoryNode(t *testing.T, ctx context.Context, url, name string) (*Endpoint, identity) {
 	t.Helper()
+	endpoint, me, _ := laboratoryServer(t, ctx, url, name)
+	return endpoint, me
+}
+
+func laboratoryServer(t *testing.T, ctx context.Context, url, name string) (*Endpoint, identity, *tsnet.Server) {
+	t.Helper()
 	s := &tsnet.Server{Dir: t.TempDir(), ControlURL: url, Hostname: name,
 		Store: new(mem.Store), Ephemeral: true, Logf: logger.Discard, UserLogf: logger.Discard}
 	t.Cleanup(func() {
@@ -79,7 +85,7 @@ func laboratoryNode(t *testing.T, ctx context.Context, url, name string) (*Endpo
 		}
 		return d.NetstackDialTCP(ctx, dst)
 	}
-	return e, me
+	return e, me, s
 }
 
 // Set the process-wide test controls once, before any client exists.

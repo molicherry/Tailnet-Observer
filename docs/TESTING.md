@@ -3,6 +3,25 @@
 [CI 验收与发布预检](CI.md)列出自动检查、覆盖率摘要、主干验收回执和两条版本流程。
 AT01–AT35 的矩阵校验只验证编号、完整性和优先级。真实环境、长测、签名与分发证据仍按本文件逐项核对。
 
+## Full 私有路径切换
+
+按 [ADR-0089](adr/0089-full-private-path.md) 验证 D04、D06、T23、T26、T40、T45、T46 和 T67。选路仅由两端本机授权。已完成的隔离验证见[本机验收记录](../test/phase4/FULL-PATH-LOCAL.md)。基于已核对的官方核心重放补丁，以下命令从仓库根目录开始，输出目录需为新目录。
+
+```sh
+go run -mod=readonly ./scripts/stage-android-full -out path-lab
+cd integrations/tsnetserver
+TS_PANIC_IF_HIT_MAIN_CONTROL=true go test -mod=readonly -modfile=../../build/path-lab/full.mod \
+  -tags=ts_omit_logtail,observer_full,integration,observer_derp_lab \
+  -race -count=1 -timeout=12m -run '^TestObserverPath' ./derpservice
+```
+
+- [实验用例](../integrations/tsnetserver/derpservice/observer_path_integration_test.go)使用回环控制面、两台临时客户端、一至两台真实私有中继和随机回显。只替代测试用的底层 UDP 网络。不使用真实节点、密钥或官方控制面。
+- 手动组先拒绝单边启用，随后由另一端配合。核对两端私有计数、独立转发计数和 Full 读取接口。在活动连接上主动撤销再重新指定，中继失效时仍应能在原 TCP 连接通信。
+- 双站点组让两端按相反顺序指定同两台站点，先选择质量更好的站点，再只增加该站点的时延。两个站点都在线时要能切到另一站，复查两端实际收发和中继名称。
+- 自动组三次分别在 A、B 之间注入时延、丢包和抖动。验证正常直连时不动，劣化时中继有实际优势，移除故障后读取到明确的直连恢复或直连更好证据，恢复后中继发送数停止增长。不可把中继断线当成主动回切。
+- 核心的 `TestObserver` 用例还验证时钟、孤立尖峰、过期、冷却、多候选、递归保护、并发撤销、身份变更和队列饱和。旧核心不提供写入口，界面不可静默启用。
+- 桌面 WebView、Linux 本机命令与 GTK、Android 原生页分别核对相同模式和选择范围。设备实测需另行明确两端、中继、维护窗口及回退范围。合成测试不能证明任意真实线路能加速或满足长期资源预算。
+
 ## 私有中继和首次入网
 
 按 [ADR-0086](adr/0086-derp-product-boundary.md)、[ADR-0087](adr/0087-local-auth-key.md)、[ADR-0088](adr/0088-shared-relay-identity.md) 核对 D06、D10、T26、T40、T52、T53、T76、T80。内网收发与原生公用 DERP、自动选路和发布 Map 分开验收。参见[本机收发和管理通道验收记录](../test/phase4/PRIVATE-RELAY-LOCAL.md)及[实网转发、审批和未确认回退记录](../test/phase4/PRIVATE-RELAY-FIELD.md)。

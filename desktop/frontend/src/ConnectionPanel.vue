@@ -4,16 +4,23 @@ import { ArrowDown, ArrowRight, ArrowUp, ChevronDown, ChevronRight, CircleHelp, 
 import { bytes, intervalSummary, moment, moving, rate, recentLinkEvents, routeText, type Connections, type Traffic } from './links'
 import RouteBadge from './RouteBadge.vue'
 import { stateLabels, type History, type Preview } from './quality'
+import PathPanel from './PathPanel.vue'
+import { modes, type Panel, type PathAction } from './paths'
 import LinkTimeline from './LinkTimeline.vue'
 import PassiveQuality from '../../../ui/PassiveQuality.vue'
 
 const props = defineProps<{
   links: Connections
+  transport?: Panel
+  pathFeedback?: string
+  busy?: boolean
   at: string
   history?: History
   previews: Preview[]
   initialChanges?: 'presence' | 'events'
 }>()
+const emit = defineEmits<{ apply: [action: PathAction] }>()
+const pathEditor = ref<InstanceType<typeof PathPanel>>()
 const query = ref('')
 const which = ref<'recent' | 'active' | 'flow' | 'events' | 'presence'>(props.initialChanges ?? 'recent')
 const entries = ref<HTMLElement>()
@@ -40,7 +47,10 @@ const rows = computed(() => {
     const name = row.name || '未命名设备'
     const trace = props.history?.traces.get(row.slot)
     const preview = props.previews.find(p => p.row === row)
-    return { row, key: row.slot, label: totals.get(row.name)! > 1 ? name + ' · ' + n : name, trace, preview }
+    const device = props.transport?.devices.find(d => d.slot === row.slot)
+    const policy = props.transport?.paths.find(p => p.peer === device?.key)
+    const editable = device && (device.online || policy) && !props.transport?.paths.some(p => p.relays.some(r => r.id === device.key))
+    return { row, device, policy, editable, key: row.slot, label: totals.get(row.name)! > 1 ? name + ' · ' + n : name, trace, preview }
   })
 })
 const searchCurrentPath = computed(() => which.value !== 'events' && which.value !== 'presence')
@@ -138,9 +148,11 @@ function amountDetail(label: string, n?: number) {
     这里只显示本机活跃、最近 15 分钟有握手或发送记录、或本次区间有流量的设备。其他可见设备和地址请看「网络设备」。在线由控制服务报告，活跃由本机核心报告。
     发送和接收以本机为准，均速按实际采样时长计算。合计包含筛选前所有具有连续计数的对端，包括超过列表上限的部分。
     缺少连续计数的不计入，包数不完整时不显示包数合计。横线表示未知。当前路径可能与区间收发路径不同。刷新不会发起探测。
+    <span v-if="!transport">「路径选择」需要双方使用支持此功能的 Full 核心。请核对本机控制权限、入站设置和网络状态。</span>
     时间条从左到右，每格一分钟。多色按观察顺序排列，颜色宽度不表示持续时间。展开设备可逐格查看。隐藏到托盘后继续记录，完全退出会释放本机缓存。
   </p>
   <slot name="quality"/>
+  <PathPanel v-if="transport" ref="pathEditor" :panel="transport" :feedback="pathFeedback" :busy="!!busy" @apply="emit('apply', $event)"/>
   <div class="link-tools">
     <div class="pills" role="group" aria-label="筛选对端">
       <button v-for="f in filters" :key="f.id" :aria-pressed="which === f.id" @click="which = f.id">{{ f.label }}</button>
@@ -196,7 +208,7 @@ function amountDetail(label: string, n?: number) {
     <span>包数 · 发 / 收</span><span class="last">最近握手</span>
   </div>
   <div v-if="visible.length" ref="entries" class="entries">
-    <article v-for="{ row, key, label, trace, preview } in visible" :key="key">
+    <article v-for="{ row, key, label, trace, preview, editable, policy } in visible" :key="key">
       <button class="columns link-row" :aria-expanded="expanded === key" @click="toggle(key, $event)">
         <span class="device">
           <span class="avatar" :class="{ live: row.online }"><Laptop/></span>
@@ -234,7 +246,12 @@ function amountDetail(label: string, n?: number) {
         </span>
       </button>
       <div v-if="expanded === key" class="inspection">
-        <h4>{{ label }}</h4>
+        <div class="peer-tools">
+          <h4>{{ label }}</h4>
+          <button v-if="editable" class="select-route" :disabled="busy" @click="pathEditor?.edit(key)">
+            {{ policy ? modes[policy.mode] + ' · 更改路径' : '选择路径' }}<ChevronRight/>
+          </button>
+        </div>
         <p v-if="row.active && (row.path === 'peer_relay' || row.path === 'derp') && !row.relayName">当前中继名称未确认。需要支持该功能的 Full 核心和实际转发记录。</p>
         <LinkTimeline v-if="trace && row.timeline" :trace="trace" :at="at" :focus-at="selectedEvent" detail @pick="selectedEvent = $event"/>
         <div v-if="row.passive" class="passive-detail">
@@ -286,6 +303,8 @@ function amountDetail(label: string, n?: number) {
 </template>
 
 <style scoped>
+.peer-tools { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap }
+.peer-tools .select-route { color:var(--teal); min-height:30px; padding:4px 9px; font-size:12px }
 .link-heading, .link-tools, .period, .pills, .search, .speed, .device, .transfer, small {
   display: flex; align-items: center; gap: 7px;
 }

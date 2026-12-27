@@ -107,6 +107,17 @@ jobs:
           go vet -mod=readonly -tags=ts_omit_logtail,observer_web ./...
           go test -race -count=1 -mod=readonly -tags=ts_omit_logtail,observer_web ./...
           go mod verify
+      - name: Exercise manual relay, path quality and failback over a local Full tailnet
+        working-directory: .
+        timeout-minutes: 20
+        env:
+          TS_PANIC_IF_HIT_MAIN_CONTROL: "true"
+        run: |
+          go run -mod=readonly ./scripts/stage-android-full -out ci-private-path
+          cd integrations/tsnetserver
+          go test -mod=readonly -modfile=../../build/ci-private-path/full.mod \
+            -tags=ts_omit_logtail,observer_full,integration,observer_derp_lab \
+            -race -count=1 -timeout=12m -run '^TestObserverPath' ./derpservice
       - name: Reconcile embedded dashboard assets and bundled licenses
         working-directory: .
         run: |

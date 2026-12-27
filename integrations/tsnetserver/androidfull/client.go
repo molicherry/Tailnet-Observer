@@ -10,6 +10,7 @@ import (
 
 	"github.com/molicherry/Tailnet-Observer/internal/buildversion"
 	"github.com/molicherry/Tailnet-Observer/internal/full"
+	"github.com/molicherry/Tailnet-Observer/internal/fullpath"
 )
 
 // View is the entire UI projection. Never marshal a netmap, a credential,
@@ -26,6 +27,7 @@ type View struct {
 	Report                           Report
 	Transfer                         TransferView
 	Probes                           []Probe
+	Paths                            []fullpath.Path `json:",omitempty"`
 }
 
 type engine interface {
@@ -284,6 +286,7 @@ func (c *Client) Refresh() View {
 		for i := range v.Peers {
 			v.Peers[i].Key = c.ref("peer", v.Peers[i].id)
 		}
+		c.pathView(ctx, s, &v)
 		c.probeView(s, &v)
 	}
 	v.Report = c.monitor.view()

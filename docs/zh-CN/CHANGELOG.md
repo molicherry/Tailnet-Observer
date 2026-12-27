@@ -9,10 +9,15 @@
 
 ## [Unreleased]
 
+### Full 按对端选择路径
+
+- Windows、Linux 与独立 Android Full 新增[手动指定与自动择优](PRIVATE-PATH.md)。两端本机同意后，自动模式按 RTT、探测丢包和抖动判断，直连稳定恢复后优先回切。
+- 客户端展示候选质量和内网中继收发包数。面板不能远程设置路径。实机与发行验收待完成。
+
 ### 私有中继与设备入网
 
 - [默认 Compose](../../deploy/docker/README.md) 使用两个多架构镜像。Server 提供 VPN 和采集命令，DERP 提供私有中继、独立 Manager 和 Runner。
-- 新增[私有中继管理](PRIVATE-DERP.md)、本机审批及限时启停试用。保持现有选路、公网监听和控制面策略不变。
+- 新增[私有中继管理](PRIVATE-DERP.md)、本机审批及限时启停试用。仅管理中继不会改变现有选路、公网监听和控制面策略。
 - 默认 Docker 组合每台主机只登录一次。主中继和管理桥复用 Full，远端 Runner 不持有 VPN 身份，仍独立签名。保留已独立入网的兼容配置。
 - Windows、Linux、Android Full、容器内的 Full、首次独立初始化的 Server 和私有中继可交互输入节点 Auth Key。上报授权依旧单独申请。
 

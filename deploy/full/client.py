@@ -191,6 +191,45 @@ def passive_text(old, sample, elapsed):
     return f"被动 · 入站估算丢包 {loss}\n{latency}"
 
 
+PATH_MODES = {"off": "默认路径", "auto": "自动择优", "manual": "手动指定", "assist": "配合对端"}
+PATH_STATE = {"connecting": "连接中", "waiting_peer": "等待对端同意", "probing": "测量中", "ready": "可用"}
+PATH_REASON = {
+    "connecting": "正在连接", "session_changed": "重新测量", "checking_direct": "正在确认直连恢复",
+    "checking_relay": "正在确认中继优势", "manual": "已选指定中继", "relay_unavailable": "中继未就绪或质量不足",
+    "assisting": "跟随对端", "waiting_peer": "等待对端选择", "native": "默认路径", "holding": "短时保持",
+    "direct_recovered": "直连已恢复", "better_relay": "中继持续更好", "direct_better": "直连更好",
+    "relaying": "使用内网中继", "cooldown": "回切后继续观察", "direct_unknown": "直连未确认",
+    "sampling": "正在测量", "native_preferred": "直连未持续劣化", "no_advantage": "中继无明显优势",
+}
+
+
+def path_text(item, names):
+    def quality(q):
+        def number(k, unit):
+            n = q.get(k)
+            if n is None:
+                return "—"
+            return ("<0.1" if 0 < n < 0.1 else f"{n:.1f}") + unit
+        return ("RTT " + number("rtt_ms", " ms") + "   丢包 " + number("loss_pct", "%") +
+                "   抖动 " + number("jitter_ms", " ms") + f'   回包 {q["replies"]}/{q["sent"]}')
+
+    relay = item.get("relay")
+    route = "内网 DERP · " + names.get(relay, relay) if relay else "默认路径"
+    summary = [PATH_MODES[item["mode"]] + "  →  " + route + "   ·   " + PATH_REASON.get(item["reason"], "等待刷新"),
+               "直连   " + quality(item["direct"])]
+    for r in item["relays"]:
+        summary.append(names.get(r["id"], r["id"]) + " · " + PATH_STATE[r["state"]] + "   " + quality(r["quality"]))
+    summary.append(f'本次内网中继  ↑ {item["sent"]} 包   ↓ {item["received"]} 包')
+    return "\n".join(summary)
+
+
+def path_choices(panel, peers, ip):
+    eligible = set(panel["Members"])
+    targets = {p["peer"] for p in panel["Paths"]}
+    return [d for d in peers if d.get("State") == "online" and d["IP"] in eligible and
+            d["IP"] != ip and d["IP"] not in targets]
+
+
 def caption(text, secondary=False):
     item = Gtk.Label(label=text, xalign=0)
     item.set_line_wrap(True)
@@ -233,6 +272,8 @@ class Observer(Gtk.Application):
         self.read_at = None
         self.menu = None
         self.tray_enabled = None
+        self.edit_path = None
+        self.metrics = {}
 
     def do_activate(self):
         if self.window:
@@ -370,6 +411,11 @@ class Observer(Gtk.Application):
             failure = "未能提交入网请求。请确认设备尚未登录，检查本机授权及设备密钥。"
         if args[0] == "probe":
             failure = "未确认回显设置。请核对采集器和在线设备，不能选择接收端或本机。"
+        if args[0] == "path-window":
+            failure = "选路未确认。请刷新，检查设备、入站权限和两端的 Full 核心版本。"
+            if ok:
+                self.edit_path = None
+                value = "已更新本次连接的偏好。请在设备下方核对实际路径和对端状态。"
         self.notice.set_text(value if ok else failure)
         self.refresh()
         return False
@@ -390,6 +436,11 @@ class Observer(Gtk.Application):
                 "只重启采集进程，不切换 VPN。关闭后不再发起新测量。" if args[1] == "off" else
                 "仅本次开机有效。只重启采集进程，获批并收到上报回执后每五分钟最多向此设备发送一个 ICMP 回显。"
                 "超时率用于参考，无法反映具体业务丢包。请勿选择接收端。")
+        elif args[0] == "path-window":
+            prompt.format_secondary_text(
+                "停止本连接的择路测量，恢复核心的默认选路。" if args[3] == "off" else
+                "双方都须在 Full 中同意使用同一台可信中继。每 2 秒比较直连和候选路径，可能短暂影响本连接。"
+                "仅本次核心会话有效，不会更换系统出口。")
         elif args[0] == "monitor":
             prompt.format_secondary_text("仅管理本机采集器。新申请须在接收端批准，首次上报以网络面板为准。")
         elif args[0] == "login-window":
@@ -478,14 +529,16 @@ class Observer(Gtk.Application):
         row(home, "登录桌面后启动托盘 · " + ("开" if starts else "关"), "只影响当前用户，后台 VPN 独立运行",
             button(title, lambda: self.request(title + "登录时启动托盘", "tray-start", "off" if starts else "on")))
 
-    def render(self, data):
+    def render(self, data, repaint=False):
         # CLOCK_BOOTTIME includes suspend. Hidden windows and expired samples
         # do not bridge a long sleep or a change of profile.
         now = time.clock_gettime(time.CLOCK_BOOTTIME)
         elapsed = now - self.read_at if self.read_at is not None else 0
         before = {d["Passive"]["Slot"]: d["Passive"] for d in self.state.get("Devices", [])
                   if d.get("Passive")}
-        self.read_at = now
+        if not repaint:
+            self.read_at = now
+            self.metrics = {}
         self.state = data
         for i, page in enumerate(self.pages):
             if i == 3 and data and hasattr(self, "address") and self.address.get_parent():
@@ -526,6 +579,13 @@ class Observer(Gtk.Application):
             row(devices, "暂无可见设备", "请检查本机连接和访问策略。")
         elif any(d.get("Passive") for d in peers):
             row(devices, "被动连接质量", "自动读取最近区间。入站按对端发往本机的隧道序号缺口估算，包含保活和迟到的影响。心跳 RTT 取中位数，缺少样本时留空。")
+        transport = data.get("Transport") or {}
+        paths = {p["peer"]: p for p in transport.get("Paths", [])}
+        members = set(transport.get("Members", []))
+        names = {d["IP"]: d["Name"] for d in peers}
+        used = {r["id"] for p in paths.values() for r in p["relays"]}
+        if self.edit_path and self.edit_path[0] != transport.get("Stamp"):
+            self.edit_path = None
         for d in peers:
             ip = d["IP"]
             control = Gtk.Box(spacing=6)
@@ -538,10 +598,19 @@ class Observer(Gtk.Application):
                 control.pack_start(button("停止测量", self.probe_off), False, False, 0)
             status = PEER.get(d["State"], "未知") + (" · 当前出口" if d["Selected"] else "")
             sample = d.get("Passive") or {}
-            metrics = passive_text(before.get(sample.get("Slot")), sample, elapsed)
+            if not repaint:
+                self.metrics[ip] = passive_text(before.get(sample.get("Slot")), sample, elapsed)
+            metrics = self.metrics.get(ip, "")
             route = "   ·   " + d["Route"] if d.get("Route") else ""
             hint = (ip or "地址未知") + route + ("\n" + metrics if metrics else "")
+            policy = paths.get(ip)
+            if policy:
+                hint += "\n" + path_text(policy, names)
+            if ip in members and (policy or (ip not in used and d["State"] == "online")):
+                control.pack_start(button("选路", lambda target=ip: self.path_toggle(target)), False, False, 0)
             row(devices, d["Name"] + " · " + status, hint, control)
+            if self.edit_path and self.edit_path[1] == ip:
+                self.path_editor(devices, transport, peers, d, names, policy)
         if not data.get("Prefs"):
             row(prefs, "读取网络设置", "此设备限制了普通用户读取偏好。只授权本次查询。", button("授权读取", lambda: self.request("查看网络设置", "read-settings")))
         for field, cmd, title, note in OPTIONS if data.get("Prefs") else ():
@@ -594,6 +663,72 @@ class Observer(Gtk.Application):
     @staticmethod
     def monitor_signature(data):
         return (data.get("Self"), data.get("State"), data.get("Collector"), data.get("Probe"))
+
+    def path_toggle(self, ip):
+        panel = self.state.get("Transport")
+        if not panel or ip not in panel["Members"]:
+            return
+        choice = next((p for p in panel["Paths"] if p["peer"] == ip), {})
+        self.edit_path = None if self.edit_path and self.edit_path[1] == ip else (
+            panel["Stamp"], ip, choice.get("mode", "off"), [r["id"] for r in choice.get("relays", [])])
+        self.render(self.state, repaint=True)
+
+    def path_editor(self, parent, panel, peers, device, names, policy):
+        stamp, ip, selected, picked = self.edit_path
+        section = block(6)
+        section.set_margin_start(14)
+        parent.pack_start(section, False, False, 8)
+        mode = Gtk.ComboBoxText()
+        for value, title in PATH_MODES.items():
+            mode.append(value, title)
+        mode.set_active_id(selected)
+        row(section, "此设备的连接路径", "本机选自动或手动，对端选配合。双方指定同一台运行 Observer DERP 的可信设备。", mode)
+        choices = path_choices(panel, peers, ip)
+        switches = []
+        for d in choices:
+            addr = d["IP"]
+            check = Gtk.CheckButton.new_with_label(d["Name"] + "   " + addr)
+            check.set_active(addr in picked)
+            section.pack_start(check, False, False, 0)
+            switches.append((addr, check))
+        detail = caption("", True)
+
+        def apply():
+            if not self.edit_path or self.edit_path[:2] != (stamp, ip):
+                return
+            _, _, kind, relays = self.edit_path
+            selected_names = [names[r] + " (" + r + ")" for r in relays]
+            title = PATH_MODES[kind] + " · " + device["Name"] + " (" + ip + ")"
+            if selected_names:
+                title += "\n" + "、".join(selected_names)
+            self.request(title, "path-window", stamp, ip, kind, *relays)
+
+        submit = button("应用选路", apply, True)
+        actions = Gtk.Box(spacing=10)
+        actions.pack_start(detail, True, True, 0)
+        actions.pack_end(submit, False, False, 0)
+        section.pack_start(actions, False, False, 4)
+
+        def changed(*_):
+            kind = mode.get_active_id()
+            if kind not in PATH_MODES:
+                return
+            enabled = kind != "off"
+            relays = [a for a, c in switches if c.get_active()] if enabled else []
+            limit = 1 if kind == "manual" else 3
+            for _, check in switches:
+                check.set_sensitive(enabled and (check.get_active() or len(relays) < limit))
+            detail.set_text("恢复默认并停止测量" if not enabled else
+                            "没有可选的在线设备" if not switches else
+                            "仅选择一台可信中继" if kind == "manual" else "选择一至三台可信中继")
+            submit.set_sensitive((enabled and device["State"] == "online" and 1 <= len(relays) <= limit)
+                                 or (not enabled and bool(policy)))
+            self.edit_path = (stamp, ip, kind, relays)
+
+        mode.connect("changed", changed)
+        for _, check in switches:
+            check.connect("toggled", changed)
+        changed()
 
     def probe_off(self):
         self.request("关闭回显丢包测量", "probe", "off")

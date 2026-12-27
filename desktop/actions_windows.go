@@ -6,8 +6,10 @@ import (
 	"errors"
 	"net/netip"
 	"slices"
+	"strings"
 	"time"
 
+	"github.com/molicherry/Tailnet-Observer/internal/fullpath"
 	"github.com/molicherry/Tailnet-Observer/internal/windowsfull"
 	"tailscale.com/ipn"
 	"tailscale.com/tailcfg"
@@ -48,6 +50,8 @@ func settings(p *ipn.Prefs) preferenceState {
 }
 
 type controlState struct {
+	pathPeers []pathMember
+	transport *fullpath.Snapshot
 	service   windowsfull.Installation
 	profile   ipn.ProfileID
 	node      tailcfg.StableNodeID
@@ -66,6 +70,7 @@ type controlState struct {
 }
 
 type observation struct {
+	path         *pathSelection
 	startup      startupChoice
 	monitor      *monitorChild
 	canStart     bool
@@ -297,6 +302,9 @@ func (d *Desktop) Control(action, revision string) string {
 		action == "monitor-startup-on" || action == "monitor-startup-off" ||
 		action == "monitor-probe" || action == "monitor-pair" || action == "monitor-passive" {
 		return d.controlMonitor(ctx, selection, action)
+	}
+	if strings.HasPrefix(action, "path:") {
+		return d.controlPath(ctx, selection, action)
 	}
 	v := selection.state.view()
 	if v == nil || !slices.Contains(v.Actions, action) {

@@ -211,6 +211,8 @@ observer_compose exec manager observer-derp-manager status
 
 已有独立中继身份时，请保留原项目名和卷，选择 [compose.independent.yml](compose.independent.yml) 代替默认文件，先核对绑定。两种模式不能互换身份目录。第二台机器只需一个中继节点，见[多机操作](../../docs/zh-CN/PRIVATE-DERP.md#增加一台受管中继)。
 
+部署中继后，现有流量仍走原有路径。要让指定连接使用中继，需在[两端 Full 上单独选择](../../docs/zh-CN/PRIVATE-PATH.md)。观察比较结果，并确认所选中继的收发包数随通信增长。
+
 中继只在已验证的 Tailnet 地址上接受 TCP 33433。按最小范围在网络内允许测试设备访问。管理端无网络端口。不要使用公网映射、Tunnel、外部 STUN 或修改官方 DERP Map。面板操作见[私有中继指南](../../docs/zh-CN/PRIVATE-DERP.md)。
 
 在 Windows 配对窗口中执行，保持前台采集运行。重新打开终端时须先按配对时的路径恢复 `$dir`。

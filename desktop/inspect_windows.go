@@ -26,6 +26,7 @@ type Desktop struct {
 	closing  bool         // protected by mu, disallow new children once quit starts
 	panel    *devicePanel // d.mu guards attachment. Its message loop owns all native controls.
 	actions  *localActions
+	pathSalt string        // renderer handles scoped to this desktop lifetime
 	last     *observation  // accessed exclusively while busy
 	previous *linkBaseline // local counters only, never sent across the bridge
 	trail    linkHistory   // foreground while busy, otherwise under mu
@@ -34,6 +35,7 @@ type Desktop struct {
 }
 
 type Overview struct {
+	Transport   *PathPanel                  `json:"transport,omitempty"`
 	LocalName   string                      `json:"localName,omitempty"`
 	Tray        bool                        `json:"tray"`
 	Setup       bool                        `json:"setup,omitempty"`
@@ -220,6 +222,7 @@ func (d *Desktop) Inspect() (Overview, error) {
 		if out.Connections != nil {
 			out.Network.Paths = &out.Connections.paths
 			s := &d.last.state
+			out.Transport = d.pathPanel(d.last, d.previous.slots)
 			s.devices = directoryConnections(s.devices, s.links.links, d.previous.peers)
 		}
 	} else {

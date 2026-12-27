@@ -6,7 +6,7 @@ This development preview follows [PRD](../PRD.md) D06, D10, T26, T40, T46, T52, 
 
 **What it does.** Observer can forward DERP frames through an existing encrypted tailnet connection. The relay checks local membership proofs before accepting a session and rejects devices shared in from another network. An administrator can inspect status, sessions and traffic in Server, and request a change. Approval and confirmation belong to a separate Manager process with a local operator.
 
-**Where it fits.** Both endpoints need an existing tailnet path. The private service cannot bootstrap a disconnected tailnet. It leaves Tailscale Policy, the DERP map and existing connections unchanged. Manual and quality-based switching for ordinary application traffic are deferred. A successful frame test demonstrates private forwarding only. It says nothing about whether another connection used the relay or improved.
+**Where it fits.** Both endpoints need an existing tailnet path. The private service cannot bootstrap a disconnected tailnet. It leaves Tailscale Policy, the DERP map and existing connections unchanged. To use a private relay for a specific connection, [configure both Full clients](PRIVATE-PATH.md) for manual or quality-based switching. A successful frame test demonstrates private forwarding only. It says nothing about whether another connection used the relay or improved.
 
 ## One host
 

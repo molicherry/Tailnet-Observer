@@ -19,6 +19,18 @@ class PassiveTests(unittest.TestCase):
             cls.client = runpy.run_path(str(source))
             cls.describe = staticmethod(cls.client["passive_text"])
 
+    def test_private_path_display(self):
+        report = {"mode": "auto", "peer": "B", "reason": "better_relay", "relay": "R",
+                  "sent": 8, "received": 9, "direct": {"sent": 4, "replies": 0, "loss_pct": 100},
+                  "relays": [{"id": "R", "state": "ready", "quality": {
+                      "sent": 6, "replies": 6, "rtt_ms": 0.02, "loss_pct": 0, "jitter_ms": 1.5}}]}
+        text = self.client["path_text"](report, {"R": "demo-site"})
+        for word in ["内网 DERP · demo-site", "RTT —", "100.0%", "<0.1 ms", "1.5 ms", "6/6", "↑ 8 包"]:
+            self.assertIn(word, text)
+        peers = [{"IP": x, "State": "online" if x != "gone" else "offline"} for x in ("A", "B", "R", "gone", "foreign")]
+        panel = {"Members": ["A", "B", "R", "gone"], "Paths": [report]}
+        self.assertEqual(self.client["path_choices"](panel, peers, "A"), [peers[2]])
+
     def test_credential_stays_in_pipe(self):
         for mode in ("submit", "cancel", "timeout", "too-long"):
             with self.subTest(mode=mode):

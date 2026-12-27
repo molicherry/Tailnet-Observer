@@ -34,6 +34,7 @@
 | --- | --- |
 | 在容器中运行面板、VPN 和私有中继 | [Docker Compose 指南](../../deploy/docker/README.md) · Linux amd64 和 arm64，两个镜像，五个独立角色 |
 | 在第二台主机运行中继 | [私有中继指南](PRIVATE-DERP.md) · 面板统一查看，管理操作独立审批 |
+| 为一对 Full 客户端选择路径 | [手动指定与自动择优](PRIVATE-PATH.md) · 双方同意后使用内网中继，直连恢复后自动模式可回切 |
 | 使用 Linux 宿主机的 VPN | [原生安装](../SYSTEMD.md) · 复用运行中的客户端，干净的 x86_64 systemd 主机默认同时安装 Full |
 | 让接收端拥有独立的设备身份 | [独立 Server](../../deploy/docker/README.md#独立-server) · 使用用户态网络，无需 TUN 设备 |
 | 增加 Windows 或 Linux 设备 | [接入采集器](../PRIVATE-RUNTIME.md#多采集器接入) · 在面板中逐台审批 |
@@ -47,7 +48,7 @@
 2. **登录 Full。** [默认 Compose](../../deploy/docker/compose.yml) 让 Server 复用 Full 的节点和地址。可用浏览器登录，也可在终端隐藏提示里输入专属 Tailscale Auth Key。宿主机 VPN 保持原状。
 3. **配对并打开面板。** 按[双终端操作步骤](../../deploy/docker/README.md#配对-windows-读取端)完成首次绑定。在配对的 Windows 设备上打开已核实的私网地址，到服务器上批准首个浏览器。
 4. **核对首报。** 要观察接收端本身，在「设置 → 接收端本机采集」中开启采集，确认下一批样本时间更新。其他设备从「采集器」页面接入。
-5. **检查中继。** 默认组合复用 Full 的网络身份。先[核对 `primary` 的状态](PRIVATE-DERP.md#一台机器)，再用管理员账号打开「私有中继」。转发需要已有的 Tailnet 通路，不改变现有业务路径或 DERP Map。
+5. **检查中继。** 默认组合复用 Full 的网络身份。先[核对 `primary` 的状态](PRIVATE-DERP.md#一台机器)，再用管理员账号打开「私有中继」。转发需要已有的 Tailnet 通路，单独部署中继不会改变业务路径或 DERP Map。
 
 Server 已内置 Web 面板。默认通过经验证的 Tailscale 链路使用 HTTP 和 TCP `8080`，请保持端口仅在私网可达。[可选 HTTPS](../SCHEME-C-FIELD-TEST.md) 需要自己的域名和受公共 CA 信任的证书。
 

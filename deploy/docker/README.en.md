@@ -211,6 +211,8 @@ observer_compose exec manager observer-derp-manager status
 
 For a previously enrolled independent relay, keep the project name and volumes, select [compose.independent.yml](compose.independent.yml) instead of the default file and verify the binding. Never swap state directories across modes. A [second host](../../docs/PRIVATE-DERP.md#manage-a-second-relay) needs only one relay node.
 
+Deploying a relay does not redirect traffic. To use it for a specific Full connection, [configure both endpoints](../../docs/PRIVATE-PATH.md). Compare measurements and verify that packet counters increase on the selected relay.
+
 The relay accepts TCP 33433 only at its verified tailnet address. Limit network access to the intended test devices. The manager has no network port. Keep public ports, tunnels and external STUN disabled. Leave the official DERP map unchanged. See the [private relay guide](../../docs/PRIVATE-DERP.md) for dashboard operations.
 
 In the Windows pairing terminal, check the credentials and leave the collector running in the foreground. If you open a new terminal, set `$dir` to the directory used during pairing.

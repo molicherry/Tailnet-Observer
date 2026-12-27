@@ -33,6 +33,7 @@ const (
 	AndroidLoginPatch    = "0011-android-login-followup.patch"
 	AndroidHealthPatch   = "0012-android-health-start.patch"
 	QualityPatch         = "0006-passive-quality.patch"
+	PathPatch            = "0013-full-private-path.patch"
 	RelayPatch           = "0007-observed-relays.patch"
 	ReceivePatch         = "wireguard-go/0001-passive-receive.patch"
 	TransportModule      = "github.com/tailscale/wireguard-go@v0.0.0-20261204003109-5d2f71d36889"
@@ -44,7 +45,7 @@ func basePatches() []string {
 }
 
 func OfficialPatches() []string {
-	return append(basePatches(), QualityPatch, RelayPatch, ReceivePatch)
+	return append(basePatches(), QualityPatch, RelayPatch, ReceivePatch, PathPatch)
 }
 
 func PatchPath(name string) string {
@@ -98,7 +99,7 @@ func WindowsPatches(preserve bool) []string {
 	if preserve {
 		patches = append(patches, WindowsPreservePatch)
 	}
-	return append(patches, WindowsRevisionPatch, QualityPatch, RelayPatch, ReceivePatch)
+	return append(patches, WindowsRevisionPatch, QualityPatch, RelayPatch, ReceivePatch, PathPatch)
 }
 
 func PatchWindows(ctx context.Context, src string) error {
@@ -152,7 +153,13 @@ func patchOfficial(ctx context.Context, src string, patches, extraFiles []string
 		}
 	}
 	var files bytes.Buffer
-	args := []string{"-l", "wgengine/magicsock/derp.go", "wgengine/magicsock/endpoint.go",
+	args := []string{"-l", "net/observerpath", "ipn/localapi/observer_path.go",
+		"ipn/ipnlocal/observer_path.go", "ipn/ipnlocal/observer_path_dial.go", "ipn/ipnlocal/observer_path_linux.go",
+		"ipn/ipnlocal/observer_path_windows.go", "ipn/ipnlocal/observer_path_userspace.go",
+		"ipn/ipnlocal/observer_path_test.go", "ipn/localapi/observer_path_test.go",
+		"wgengine/magicsock/observer_path_lab.go", "wgengine/magicsock/observer_path_regular.go", "wgengine/magicsock/observer_path_test.go",
+		"wgengine/magicsock/observer_paths.go", "wgengine/magicsock/observer_tunnel.go", "wgengine/magicsock/observer_path_disabled.go",
+		"wgengine/magicsock/derp.go", "wgengine/magicsock/endpoint.go",
 		"wgengine/magicsock/relaymanager.go", "wgengine/magicsock/observer_relay.go", "wgengine/magicsock/observer_relay_test.go",
 		"derp/derphttp/derphttp_client.go", "derp/derphttp/observer_relay_test.go", "ipn/localapi/observer_relay.go", "ipn/localapi/observer_relay_test.go",
 		"wgengine/magicsock/observer_quality.go", "wgengine/magicsock/observer_quality_test.go",

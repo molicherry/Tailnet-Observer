@@ -34,6 +34,7 @@ Which devices are talking to each other? Did a direct connection switch to DERP?
 | --- | --- |
 | Run a dashboard, a VPN and a private relay | [Docker Compose](deploy/docker/README.en.md) · Linux amd64 or arm64, two images, five isolated roles |
 | Add a relay on a second host | [Private relay guide](docs/PRIVATE-DERP.md) · one dashboard, locally approved management |
+| Choose a path for one pair of Full clients | [Manual and automatic switching](docs/PRIVATE-PATH.md) · both endpoints opt in, with a fallback to the normal path |
 | Use the Linux machine’s own VPN | [Native installation](docs/SYSTEMD.md) · reuses a running client or prepares Full on a clean x86_64 systemd host |
 | Give the receiver a separate device identity | [Standalone Server](deploy/docker/README.en.md#standalone-server) · userspace networking, no TUN device required |
 | Add a Windows or Linux device | [Collector setup](docs/PRIVATE-RUNTIME.md#多采集器接入) · approve each new writer in the dashboard |
@@ -47,7 +48,7 @@ Which devices are talking to each other? Did a direct connection switch to DERP?
 2. **Sign in to Full.** In the [default Compose stack](deploy/docker/compose.yml), Server shares Full’s node and address. Choose browser sign-in or a dedicated Tailscale Auth Key in the hidden terminal prompt. The host VPN stays unchanged.
 3. **Pair the reader and open the dashboard.** Follow the [two-terminal walkthrough](deploy/docker/README.en.md#pair-the-windows-reader). Open the verified private URL from the paired Windows device and approve the first browser on the server.
 4. **Check the first report.** Enable **Settings → Collect on this receiver** to include the receiver itself. Check that the next sample advances. Use **Collectors** to add other devices.
-5. **Check the relay.** The default stack shares Full’s network identity. [Verify `primary`](docs/PRIVATE-DERP.md#one-host) and open **Private relays** as an administrator. Forwarding needs a working tailnet connection. It leaves application routes and the DERP map unchanged.
+5. **Check the relay.** The default stack shares Full’s network identity. [Verify `primary`](docs/PRIVATE-DERP.md#one-host) and open **Private relays** as an administrator. Forwarding needs a working tailnet connection. Deploying a relay alone leaves application routes and the DERP map unchanged.
 
 The dashboard is embedded in Server. The default listener uses HTTP on TCP `8080` over a verified Tailscale connection. Keep the port private. [Optional HTTPS](docs/SCHEME-C-FIELD-TEST.md) uses your own domain and a publicly trusted certificate.
 

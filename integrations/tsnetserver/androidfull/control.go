@@ -13,6 +13,7 @@ import (
 type action struct {
 	Session, Kind, Key, Name string
 	Enabled                  bool
+	Relays                   []string `json:",omitempty"`
 }
 
 // ref keeps raw node/profile identifiers out of the UI. A stale picker
@@ -47,7 +48,12 @@ func (c *Client) Control(raw string) error {
 	if err != nil {
 		return err
 	}
+	if a.Kind != "path" && a.Relays != nil {
+		return errUnavailable
+	}
 	switch a.Kind {
+	case "path":
+		return c.setPath(ctx, s, a)
 	case "share", "stopShare", "removeShare":
 		return c.share(ctx, s, a)
 	case "cancelTransfer":

@@ -78,6 +78,8 @@ tailnet-observer login
 按 [ADR-0080](../../docs/adr/0080-observer-versions.md) 与 [ADR-0081](../../docs/adr/0081-observed-relays.md)，
 连接和监控页可核对本机 Observer 版本及服务端回执。配套的 `observer-agent-full.service` 使用 `NotifyAccess=main`。
 升级时须同步安装套件和系统中的单元文件，并在重载 systemd 后重启采集器。仅在当前服务的主进程有最近 90 秒的有效回执时显示接收端版本。
+新版 Linux Full 的「设备」页提供「选路」，命令行通过 `tailnet-observer paths` 查看。两端各自允许相同的私有中继后，可[手动指定或自动择优](../../docs/zh-CN/PRIVATE-PATH.md)，例如 `sudo tailnet-observer path PEER_IP auto RELAY_IP`。将占位符换成当前设备的 Tailnet IPv4，每端指定对方作为 PEER_IP。用 `sudo tailnet-observer path PEER_IP off` 恢复上游选路。详见 [ADR-0089](../../docs/adr/0089-full-private-path.md)。
+
 普通用户在「设备」和 `devices` 可查看当前路径。已确认的 DERP 显示节点短名，有区域代码时一并显示。已核实的设备中继显示设备短名。缺失时不采用首选区域。
 
 | 操作 | 命令 |

@@ -43,6 +43,7 @@ type settings struct {
 	HasExit                                      bool
 }
 type snapshot struct {
+	Transport     *transportPanel `json:"Transport,omitempty"`
 	ClientVersion string
 	ServerVersion string
 	ServerReceipt string
@@ -212,6 +213,12 @@ func parse(args []string) (action, error) {
 	}
 	a := action{name: args[0]}
 	switch a.name {
+	case "paths":
+	case "path", "path-window":
+		if a.name == "path" && len(args) == 2 && args[1] == "list" {
+			return action{name: "paths"}, nil
+		}
+		return parsePath(args)
 	case "-h", "--help", "help":
 		a.name = "help"
 	case "status", "snapshot", "desktop", "tray", "login", "login-window", "login-key", "login-key-window", "connect", "disconnect", "logout", "devices":
@@ -244,7 +251,7 @@ func parse(args []string) (action, error) {
 
 func (a action) readonly() bool {
 	switch a.name {
-	case "status", "snapshot", "devices":
+	case "status", "snapshot", "devices", "paths":
 		return true
 	}
 	return false

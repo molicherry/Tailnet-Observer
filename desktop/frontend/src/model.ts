@@ -7,6 +7,7 @@ export interface Report {
   tray?: boolean
   controls?: Controls
   connections?: import('./links').Connections
+  transport?: import('./paths').Panel
   monitor?: { state: string; registration: string; receipt?: string; serverVersion?: string; samples?: import('./links').EchoSample[]; secondSamples?: import('./links').EchoSample[]; paired?: boolean; canPair?: boolean; action?: MonitorAction; revision?: string; configure?: boolean; compare?: boolean; retrying?: boolean; canProbe?: boolean; probing?: boolean; canPassive?: boolean; probeExcluded?: boolean; startup?: string }
   platform: {
     windows_build: number
@@ -31,7 +32,7 @@ declare global {
     runtime?: { EventsOn?(name: string, callback: (value: unknown) => void): () => void }
     go?: { main?: { Desktop?: {
       Inspect(): Promise<Report>
-      Control(action: LocalAction | MonitorAction, revision: string): Promise<string>
+      Control(action: LocalAction | MonitorAction | import('./paths').PathAction, revision: string): Promise<string>
       Directory?(revision: string, left: number, top: number, width: number, height: number,
         viewportWidth: number, viewportHeight: number): Promise<string>
     } } }
@@ -338,6 +339,8 @@ const responses: Record<string, string> = {
   browser: '已请求打开 Tailscale 官方页面。请在浏览器中授权，然后刷新状态。',
   'key-invalid': '请填写完整的设备入网密钥。',
   'key-submitted': '已提交入网请求。请核对最新状态，部分网络还需要管理员批准。',
+  'path-set': '已保存本次选路设置。请看当前路径和对端验证状态。',
+  'path-native': '已恢复默认选路。是否直连取决于当前网络。',
   requested: '本机服务已接收请求。实际连接状态以上方最近一次检查为准。',
   cancelled: '操作已取消。', refresh: '状态已变化或操作已过期，请核对刷新后的状态。',
   unavailable: '本次操作不可用，请检查本机服务和当前账号权限。',

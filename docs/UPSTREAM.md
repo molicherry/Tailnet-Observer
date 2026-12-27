@@ -36,7 +36,7 @@
 随后应用 [0008 平台适配](../upstream/tailscale/0008-android-platform.patch)、[0009 探测适配](../upstream/tailscale/0009-android-echo.patch) 和 [0010 私有收件箱](../upstream/tailscale/0010-android-private-inbox.patch)。
 0008 接入系统 VPN、DNS 和应用内目录授权。0009 在核对回包的源、目的和标识后通知等待方，注入队列繁忙时直接拒绝。
 0010 仅在 Android Full 构建中启用上游 Taildrop 的本地文件实现。文件先落入当前账号的应用私有目录，导出仍使用 Android 系统文件选择器。构建会核对 Android 实际选入的源文件。
-按 [ADR-0085](adr/0085-android-login-followup.md)，最后应用 [0011 登录结果等待](../upstream/tailscale/0011-android-login-followup.patch) 和 [0012 健康检查初始化](../upstream/tailscale/0012-android-health-start.patch)。0011 给同一登录申请的单次网络等待加上时限，保留原节点身份、拒绝和限流处理。0012 用已有互斥锁保护定时器首次赋值，不改变检查频率。升级上游时要先复核对应回归用例，再逐项判断是否仍需携带补丁。
+按 [ADR-0085](adr/0085-android-login-followup.md)，应用 [0011 登录结果等待](../upstream/tailscale/0011-android-login-followup.patch) 和 [0012 健康检查初始化](../upstream/tailscale/0012-android-health-start.patch)。0011 给同一登录申请的单次网络等待加上时限，保留原节点身份、拒绝和限流处理。0012 用已有互斥锁保护定时器首次赋值，不改变检查频率。升级上游时要先复核对应回归用例，再逐项判断是否仍需携带补丁。
 不应用 0004 的 Windows 服务身份接管。接收端仍保留旧 Android v1.106.4 写入校验。
 Android 的 JNI 和系统 VPN 适配器保留在本仓，构建时核对只有一个 Tailscale 核心，不引入 FlClash 或 MetaCubeX。
 
@@ -51,7 +51,9 @@ Android 的 JNI 和系统 VPN 适配器保留在本仓，构建时核对只有�
 按 [ADR-0081](adr/0081-observed-relays.md) 的 T11、T26、T37、T40，DERP 发送端按成功写入的连接代次识别具体服务器。
 首次切换与触发切换的异步写入配对。后续换区、重连或延迟完成不能改写另一条路径。
 设备中继仅在已选分配能核实中继公钥时由本机投影解析为可见短名。核心不输出该公钥、不更改选路。
-只回退名称扩展时移除 0007，保留 0006 和配套传输补丁，重新构建并验签。
+[0013 私有选路](../upstream/tailscale/0013-full-private-path.patch) 依赖 0007。按 [ADR-0089](adr/0089-full-private-path.md) 对应 D04、T26、T40、T45、T46、T67，Linux、Windows 及独立 Android 的 Full 核心在通用补丁后加上可选的按对端传输控制。Android 后续仍单独应用 0008 至 0012。未启用时保持普通选路。MetaCubeX、SDK 和遥测适配器均没有控制入口。
+选路走单独的本机读写接口，同网 PeerAPI 只提供已经授权的当次公开会话信息。仅在带指定实验标签的 Go 测试二进制内允许测试用包监听器，详见[验收方法](TESTING.md#full-私有路径切换)。
+回退路径控制时先从客户端和构建清单移除 0013。再回退名称扩展时方可移除 0007，保留 0006 和配套传输补丁，重新构建并验签。
 
 按 [ADR-0048](adr/0048-windows-preserve-identity.md)，仅显式构建同机候选时追加
 [0004](../upstream/tailscale/0004-windows-preserve-identity.patch) 和 `observer_preserve` 标签。

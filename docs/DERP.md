@@ -1,6 +1,6 @@
 # DERP.md — DERP 自动部署、条件发布与回滚规范
 
-> 本文说明公开 DERP 的设计基线。已实现的内网预览见[私有中继部署与测试](zh-CN/PRIVATE-DERP.md)和 [ADR-0086](adr/0086-derp-product-boundary.md)。它只在已有 Tailnet 内转发，不修改策略或官方 DERP Map。
+> 本文说明公开 DERP 的设计基线。已实现的内网预览见[私有中继部署与测试](zh-CN/PRIVATE-DERP.md)和 [ADR-0086](adr/0086-derp-product-boundary.md)。它只在已有 Tailnet 内转发，不修改策略或官方 DERP Map。客户端按对端的可选传输控制见[使用指南](zh-CN/PRIVATE-PATH.md)与 [ADR-0089](adr/0089-full-private-path.md)，Manager 不接受客户端选路请求。
 > 权威依据：[PRD.md](../PRD.md)（第 9 节；`D08`、`D10`、`T46`、`T48–T52`、`T58`、`T70–T72`、`T79`、`T80`）
 
 ---

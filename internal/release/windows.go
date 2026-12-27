@@ -146,13 +146,16 @@ func CurrentWindowsBuild(record []byte, version string) bool {
 		patches = append(patches, "0004-windows-preserve-identity.patch")
 	}
 	patches = append(patches, "0005-windows-full-revision.patch")
-	// Recognize only complete ordered generations, including the two
+	// Recognize only complete ordered generations, including the
 	// previously signed generations needed for upgrades and rollback.
 	switch len(lines) - 7 - len(patches) {
 	case 2:
 		patches = append(patches, "0006-passive-quality.patch", "wireguard-go/0001-passive-receive.patch")
-	case 3:
+	case 3, 4:
 		patches = append(patches, "0006-passive-quality.patch", "0007-observed-relays.patch", "wireguard-go/0001-passive-receive.patch")
+		if len(lines) == 8+len(patches) {
+			patches = append(patches, "0013-full-private-path.patch")
+		}
 	}
 	if len(lines) != 7+len(patches) || lines[0] != "Tailnet Observer Windows Full amd64 "+version ||
 		!strings.HasPrefix(lines[1], "Private development build. Unsigned. ") ||

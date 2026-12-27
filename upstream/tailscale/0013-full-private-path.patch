@@ -1,0 +1,2698 @@
+diff --git a/ipn/ipnlocal/observer_path.go b/ipn/ipnlocal/observer_path.go
+new file mode 100644
+index 0000000..19618b6
+--- /dev/null
++++ b/ipn/ipnlocal/observer_path.go
+@@ -0,0 +1,260 @@
++// SPDX-License-Identifier: MIT
++
++//go:build observer_full
++
++package ipnlocal
++
++import (
++	"context"
++	"encoding/json"
++	"errors"
++	"io"
++	"net"
++	"net/http"
++	"net/netip"
++	"regexp"
++	"strings"
++	"time"
++
++	"tailscale.com/ipn"
++	"tailscale.com/net/observerpath"
++	"tailscale.com/net/tsaddr"
++	"tailscale.com/tailcfg"
++	"tailscale.com/tailcfg/nodecap"
++	"tailscale.com/wgengine/magicsock"
++)
++
++const observerPublicOffer = "/v0/observer-path"
++const observerSiteHeader = "X-Observer-Site"
++const observerRelayPort = 33433
++
++var errPathNotReady = errors.New("private path not ready")
++var pathID = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$`)
++
++func validObserverID(id string) bool {
++	return pathID.MatchString(id) && !strings.Contains(strings.ToLower(id), "tskey-")
++}
++
++type ObserverPathChange struct {
++	Self   string   `json:"self"`
++	Peer   string   `json:"peer"`
++	Mode   string   `json:"mode"`
++	Relays []string `json:"relays"`
++}
++
++type observerNetwork struct {
++	b               *LocalBackend
++	self            magicsock.ObserverMember
++	network         tailcfg.StableTailnetID
++	domain, control string
++}
++
++func memberForPath(n tailcfg.NodeView, network tailcfg.StableTailnetID) (magicsock.ObserverMember, bool) {
++	var none magicsock.ObserverMember
++	if !n.Valid() || !validObserverID(string(n.StableID())) || n.Key().IsZero() || n.Expired() || !n.KeyExpiry().IsZero() && !time.Now().Before(n.KeyExpiry()) ||
++		n.HasCap(nodecap.OnlyTCP443) || n.HasCap(nodecap.DisableRelayClient) ||
++		n.Sharer() != 0 || n.IsJailed() || n.IsWireGuardOnly() || !n.Hostinfo().Valid() || n.Hostinfo().ShareeNode() ||
++		n.StableTailnetID() != "" && network != n.StableTailnetID() {
++		return none, false
++	}
++	for _, p := range n.Addresses().All() {
++		if ip := p.Addr(); p.IsSingleIP() && ip.Is4() && tsaddr.IsTailscaleIP(ip) && ip != tsaddr.TailscaleServiceIP() && !ip.IsUnspecified() {
++			return magicsock.ObserverMember{ID: string(n.StableID()), Key: n.Key(), Addr: ip}, true
++		}
++	}
++	return none, false
++}
++
++func (b *LocalBackend) observerNetwork() (observerNetwork, bool) {
++	nm := b.NetMapNoPeers()
++	prefs := b.Prefs()
++	if b.State() != ipn.Running || nm == nil || !prefs.Valid() || !prefs.WantRunning() || prefs.LoggedOut() || prefs.ShieldsUp() || nm.StableTailnetID() == "" && nm.Domain == "" {
++		return observerNetwork{}, false
++	}
++	self, ok := memberForPath(nm.SelfNode, nm.StableTailnetID())
++	return observerNetwork{b: b, self: self, network: nm.StableTailnetID(), domain: nm.Domain, control: prefs.ControlURL()}, ok
++}
++
++func (v observerNetwork) peer(n magicsock.ObserverMember) (tailcfg.NodeView, bool) {
++	node, u, ok := v.b.WhoIs("tcp", netip.AddrPortFrom(n.Addr, 0))
++	if !ok || u.ID != node.User() {
++		return tailcfg.NodeView{}, false
++	}
++	m, ok := memberForPath(node, v.network)
++	if !ok || n != m || m.Key == v.self.Key || m.ID == v.self.ID {
++		return tailcfg.NodeView{}, false
++	}
++	byKey, owner, ok := v.b.WhoIsNodeKey(m.Key)
++	if !ok || byKey.User() != owner.ID || byKey.ID() != node.ID() || owner.ID != u.ID {
++		return tailcfg.NodeView{}, false
++	}
++	match, ok := memberForPath(byKey, v.network)
++	return node, ok && match == m
++}
++
++func (v observerNetwork) Current(n magicsock.ObserverMember) bool {
++	now, ok := v.b.observerNetwork()
++	if !ok || now != v {
++		return false
++	}
++	if n == v.self {
++		return true
++	}
++	_, ok = v.peer(n)
++	return ok
++}
++
++// Only stable IDs from this machine's current map are accepted. Address,
++// port, URL, and secret material are never accepted from a UI or a peer.
++func (b *LocalBackend) SetObserverPath(req ObserverPathChange) error {
++	c := b.MagicConn()
++	if c == nil || !validObserverID(req.Peer) || req.Peer == req.Self || !validObserverID(req.Self) || len(req.Relays) > observerpath.MaxRelays {
++		return errPathNotReady
++	}
++	nm := b.NetMapNoPeers()
++	if nm == nil || !nm.SelfNode.Valid() || string(nm.SelfNode.StableID()) != req.Self {
++		return errPathNotReady
++	}
++	if req.Mode == "off" && len(req.Relays) == 0 {
++		c.ObserverClearPath(req.Peer)
++		return nil
++	}
++	v, ok := b.observerNetwork()
++	all := b.NetMapWithPeers()
++	if !ok || all == nil || v.self.ID != req.Self {
++		return errPathNotReady
++	}
++	lookup := func(id string) (magicsock.ObserverMember, bool) {
++		for _, p := range all.Peers {
++			if string(p.StableID()) == id {
++				return memberForPath(p, v.network)
++			}
++		}
++		return magicsock.ObserverMember{}, false
++	}
++	peer, ok := lookup(req.Peer)
++	if !ok {
++		return errPathNotReady
++	}
++	var relays []magicsock.ObserverMember
++	for _, id := range req.Relays {
++		relay, ok := lookup(id)
++		if !ok {
++			return errPathNotReady
++		}
++		relays = append(relays, relay)
++	}
++	return c.ObserverSetPath(v, v.self, peer, req.Mode, relays)
++}
++
++// The peer endpoint only exports the public per-session offer for an
++// existing mutual pair. It never creates a session or takes instructions.
++func init() { RegisterPeerAPIHandler(observerPublicOffer, observerPeerOffer) }
++
++func observerPeerOffer(h PeerAPIHandler, w http.ResponseWriter, r *http.Request) {
++	w.Header().Set("Cache-Control", "no-store")
++	refuse := func() { http.Error(w, "unavailable", http.StatusNotFound) }
++	site := r.Header.Get(observerSiteHeader)
++	if r.Method != http.MethodGet || r.URL.RawQuery != "" || r.URL.RawPath != "" || r.URL.ForceQuery || r.ContentLength != 0 || len(r.Header.Values(observerSiteHeader)) != 1 || !validObserverID(site) || len(r.Header.Values("Origin")) != 0 || len(r.Header.Values("Referer")) != 0 {
++		refuse()
++		return
++	}
++	b := h.LocalBackend()
++	v, ok := b.observerNetwork()
++	if !ok || !h.Self().Valid() || v.self.Key != h.Self().Key() {
++		refuse()
++		return
++	}
++	p, ok := memberForPath(h.Peer(), v.network)
++	if !ok || p.Addr != h.RemoteAddr().Addr().Unmap() || !v.Current(p) {
++		refuse()
++		return
++	}
++	c := b.MagicConn()
++	if c == nil {
++		refuse()
++		return
++	}
++	o, ok := c.ObserverOffer(v.self.Key, p.Key, site)
++	if !ok {
++		refuse()
++		return
++	}
++	w.Header().Set("Content-Type", "application/json")
++	if err := json.NewEncoder(w).Encode(o); err != nil {
++		return
++	}
++}
++
++func (v observerNetwork) Connect(ctx context.Context, relay magicsock.ObserverMember) (net.Conn, error) {
++	return v.dial(ctx, relay, observerRelayPort)
++}
++
++func (v observerNetwork) dial(ctx context.Context, to magicsock.ObserverMember, port uint16) (net.Conn, error) {
++	if ctx.Err() != nil || port == 0 || to == v.self || !v.Current(to) {
++		return nil, errPathNotReady
++	}
++	dst := netip.AddrPortFrom(to.Addr, port)
++	d := v.b.Dialer()
++	if d == nil {
++		return nil, errPathNotReady
++	}
++	var conn net.Conn
++	var err error
++	if d.UseNetstackForIP != nil && d.UseNetstackForIP(to.Addr) {
++		if d.NetstackDialTCP == nil {
++			return nil, errPathNotReady
++		}
++		conn, err = d.NetstackDialTCP(ctx, dst)
++	} else {
++		conn, err = observerKernelDial(ctx, d.TUNName(), v.self.Addr, dst)
++	}
++	if err != nil || conn == nil {
++		return nil, errPathNotReady
++	}
++	local, e := netip.ParseAddrPort(conn.LocalAddr().String())
++	remote, f := netip.ParseAddrPort(conn.RemoteAddr().String())
++	if e != nil || f != nil || local.Addr().Unmap() != v.self.Addr || remote.Addr().Unmap() != dst.Addr() || remote.Port() != port || ctx.Err() != nil || !v.Current(to) {
++		return nil, errors.Join(errPathNotReady, conn.Close())
++	}
++	return conn, nil
++}
++
++func (v observerNetwork) Offer(ctx context.Context, peer, relay magicsock.ObserverMember) (magicsock.ObserverOffer, error) {
++	var offer magicsock.ObserverOffer
++	node, ok := v.peer(peer)
++	if !ok || !v.Current(relay) {
++		return offer, errPathNotReady
++	}
++	ports := extractPeerAPIPorts(node.Hostinfo().Services().AsSlice())
++	if ports.v4 == 0 {
++		return offer, errPathNotReady
++	}
++	dst := netip.AddrPortFrom(peer.Addr, ports.v4).String()
++	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+dst+observerPublicOffer, nil)
++	if err != nil {
++		return offer, errPathNotReady
++	}
++	req.Header.Set(observerSiteHeader, relay.ID)
++	tr := &http.Transport{DisableKeepAlives: true, DisableCompression: true, MaxResponseHeaderBytes: 4096,
++		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
++			if addr != dst || network != "tcp" {
++				return nil, errPathNotReady
++			}
++			return v.dial(ctx, peer, ports.v4)
++		}}
++	defer tr.CloseIdleConnections()
++	res, err := tr.RoundTrip(req)
++	if err != nil {
++		return offer, errPathNotReady
++	}
++	defer res.Body.Close()
++	if res.StatusCode != http.StatusOK || res.Header.Get("Content-Type") != "application/json" {
++		return offer, errPathNotReady
++	}
++	body, err := io.ReadAll(io.LimitReader(res.Body, 1025))
++	if err != nil || len(body) > 1024 || json.Unmarshal(body, &offer) != nil || offer.App.IsZero() || offer.Seal.IsZero() || !v.Current(peer) || !v.Current(relay) {
++		return magicsock.ObserverOffer{}, errPathNotReady
++	}
++	return offer, nil
++}
+diff --git a/ipn/ipnlocal/observer_path_dial.go b/ipn/ipnlocal/observer_path_dial.go
+new file mode 100644
+index 0000000..704742b
+--- /dev/null
++++ b/ipn/ipnlocal/observer_path_dial.go
+@@ -0,0 +1,42 @@
++// SPDX-License-Identifier: MIT
++
++//go:build observer_full && (windows || (linux && !android))
++
++package ipnlocal
++
++import (
++	"context"
++	"net"
++	"net/netip"
++	"syscall"
++)
++
++func observerKernelDial(ctx context.Context, device string, src netip.Addr, target netip.AddrPort) (net.Conn, error) {
++	if device == "" || !src.Is4() || !target.Addr().Is4() {
++		return nil, errPathNotReady
++	}
++	iface, err := net.InterfaceByName(device)
++	if err != nil || iface.Index <= 0 || iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
++		return nil, errPathNotReady
++	}
++	addresses, err := iface.Addrs()
++	if err != nil {
++		return nil, errPathNotReady
++	}
++	for _, a := range addresses {
++		if p, e := netip.ParsePrefix(a.String()); e == nil && p.Addr().Unmap() == src {
++			d := net.Dialer{LocalAddr: net.TCPAddrFromAddrPort(netip.AddrPortFrom(src, 0)), Control: func(network, addr string, r syscall.RawConn) error {
++				if network != "tcp4" || addr != target.String() {
++					return errPathNotReady
++				}
++				var bind error
++				if err := r.Control(func(fd uintptr) { bind = observerBind(fd, iface) }); err != nil || bind != nil {
++					return errPathNotReady
++				}
++				return nil
++			}}
++			return d.DialContext(ctx, "tcp4", target.String())
++		}
++	}
++	return nil, errPathNotReady
++}
+diff --git a/ipn/ipnlocal/observer_path_linux.go b/ipn/ipnlocal/observer_path_linux.go
+new file mode 100644
+index 0000000..b003131
+--- /dev/null
++++ b/ipn/ipnlocal/observer_path_linux.go
+@@ -0,0 +1,14 @@
++// SPDX-License-Identifier: MIT
++
++//go:build observer_full && linux && !android
++
++package ipnlocal
++
++import (
++	"golang.org/x/sys/unix"
++	"net"
++)
++
++func observerBind(fd uintptr, iface *net.Interface) error {
++	return unix.BindToDevice(int(fd), iface.Name)
++}
+diff --git a/ipn/ipnlocal/observer_path_test.go b/ipn/ipnlocal/observer_path_test.go
+new file mode 100644
+index 0000000..74ca887
+--- /dev/null
++++ b/ipn/ipnlocal/observer_path_test.go
+@@ -0,0 +1,89 @@
++// SPDX-License-Identifier: MIT
++
++//go:build observer_full
++
++package ipnlocal
++
++import (
++	"net"
++	"net/http"
++	"net/http/httptest"
++	"net/netip"
++	"testing"
++	"time"
++
++	"tailscale.com/tailcfg"
++	"tailscale.com/tailcfg/nodecap"
++	"tailscale.com/types/key"
++)
++
++func TestObserverPrivateMemberBoundaries(t *testing.T) {
++	valid := tailcfg.Node{ID: 1, StableID: "verified", User: 1, StableTailnetID: "net", Key: key.NewNode().Public(), Addresses: []netip.Prefix{netip.MustParsePrefix("100.64.0.2/32")}, Hostinfo: (&tailcfg.Hostinfo{}).View()}
++	if m, ok := memberForPath(valid.View(), "net"); !ok || m.ID != "verified" || m.Key != valid.Key || m.Addr != valid.Addresses[0].Addr() {
++		t.Fatal("member not resolved")
++	}
++	for _, mutate := range []func(*tailcfg.Node){
++		func(n *tailcfg.Node) { n.Expired = true },
++		func(n *tailcfg.Node) { n.CapMap = tailcfg.NodeCapMap{nodecap.OnlyTCP443: nil} },
++		func(n *tailcfg.Node) { n.CapMap = tailcfg.NodeCapMap{nodecap.DisableRelayClient: nil} },
++		func(n *tailcfg.Node) { n.KeyExpiry = time.Now().Add(-time.Minute) },
++		func(n *tailcfg.Node) { n.IsJailed = true },
++		func(n *tailcfg.Node) { n.Sharer = 7 },
++		func(n *tailcfg.Node) { n.Key = key.NodePublic{} },
++		func(n *tailcfg.Node) { n.StableID = "not/an/id" },
++		func(n *tailcfg.Node) { n.StableTailnetID = "other" },
++		func(n *tailcfg.Node) { n.Hostinfo = (&tailcfg.Hostinfo{ShareeNode: true}).View() },
++		func(n *tailcfg.Node) { n.Addresses = []netip.Prefix{netip.MustParsePrefix("192.0.2.3/32")} },
++		func(n *tailcfg.Node) { n.Addresses = []netip.Prefix{netip.MustParsePrefix("100.64.0.0/16")} },
++		func(n *tailcfg.Node) { n.Addresses = []netip.Prefix{netip.MustParsePrefix("100.100.100.100/32")} },
++	} {
++		n := valid
++		mutate(&n)
++		if _, ok := memberForPath(n.View(), "net"); ok {
++			t.Fatal("invalid member accepted")
++		}
++	}
++}
++
++func TestObserverOfferRefusesMalformed(t *testing.T) {
++	for _, test := range []struct{ method, extra, site string }{
++		{"POST", "", "site"}, {"GET", "?relay=site", "site"}, {"GET", "", ""}, {"GET", "", "https://example.invalid"}, {"GET", "", "site,site"},
++		{"GET", "origin", "site"}, {"GET", "repeat", "site"},
++	} {
++		r := httptest.NewRequest(test.method, observerPublicOffer, nil)
++		r.Header.Set(observerSiteHeader, test.site)
++		switch test.extra {
++		case "origin":
++			r.Header.Add("Origin", "https://example.invalid")
++		case "repeat":
++			r.Header.Add(observerSiteHeader, "second")
++		default:
++			r.URL.RawQuery = test.extra
++		}
++		w := httptest.NewRecorder()
++		observerPeerOffer(nil, w, r)
++		if w.Code != http.StatusNotFound || w.Header().Get("Cache-Control") != "no-store" {
++			t.Fatal("leaked peer details")
++		}
++	}
++}
++
++func TestObserverPathNoNetworkFallback(t *testing.T) {
++	for _, src := range []netip.Addr{netip.MustParseAddr("100.64.0.2"), netip.IPv6Loopback()} {
++		if c, err := observerKernelDial(t.Context(), "", src, netip.MustParseAddrPort("100.64.0.3:33433")); err == nil || c != nil {
++			t.Fatal("unbound connection accepted")
++		}
++	}
++	ifaces, err := net.Interfaces()
++	if err != nil {
++		t.Fatal(err)
++	}
++	for _, iface := range ifaces {
++		if iface.Flags&net.FlagLoopback == 0 {
++			continue
++		}
++		if c, err := observerKernelDial(t.Context(), iface.Name, netip.MustParseAddr("127.0.0.1"), netip.MustParseAddrPort("127.0.0.1:33433")); err == nil || c != nil {
++			t.Fatal("loopback interface accepted")
++		}
++	}
++}
+diff --git a/ipn/ipnlocal/observer_path_userspace.go b/ipn/ipnlocal/observer_path_userspace.go
+new file mode 100644
+index 0000000..bc1649d
+--- /dev/null
++++ b/ipn/ipnlocal/observer_path_userspace.go
+@@ -0,0 +1,15 @@
++// SPDX-License-Identifier: MIT
++
++//go:build observer_full && (android || (!linux && !windows))
++
++package ipnlocal
++
++import (
++	"context"
++	"net"
++	"net/netip"
++)
++
++func observerKernelDial(context.Context, string, netip.Addr, netip.AddrPort) (net.Conn, error) {
++	return nil, errPathNotReady
++}
+diff --git a/ipn/ipnlocal/observer_path_windows.go b/ipn/ipnlocal/observer_path_windows.go
+new file mode 100644
+index 0000000..9c6198e
+--- /dev/null
++++ b/ipn/ipnlocal/observer_path_windows.go
+@@ -0,0 +1,16 @@
++// SPDX-License-Identifier: MIT
++
++//go:build observer_full && windows
++
++package ipnlocal
++
++import (
++	"golang.org/x/sys/windows"
++	"math/bits"
++	"net"
++)
++
++func observerBind(fd uintptr, iface *net.Interface) error {
++	const ipUnicastIF = 31
++	return windows.SetsockoptInt(windows.Handle(fd), windows.IPPROTO_IP, ipUnicastIF, int(bits.ReverseBytes32(uint32(iface.Index))))
++}
+diff --git a/ipn/localapi/observer_path.go b/ipn/localapi/observer_path.go
+new file mode 100644
+index 0000000..309c73b
+--- /dev/null
++++ b/ipn/localapi/observer_path.go
+@@ -0,0 +1,93 @@
++// SPDX-License-Identifier: MIT
++
++//go:build observer_full
++
++package localapi
++
++import (
++	"bytes"
++	"encoding/json"
++	"io"
++	"net/http"
++
++	"tailscale.com/ipn/ipnlocal"
++	"tailscale.com/wgengine/magicsock"
++)
++
++func init() { Register("observer/path", (*Handler).serveObserverPath) }
++
++type observerPathResponse struct {
++	Self  string                       `json:"self"`
++	Paths []magicsock.ObserverPathView `json:"paths"`
++}
++
++func (h *Handler) serveObserverPath(w http.ResponseWriter, r *http.Request) {
++	w.Header().Set("Cache-Control", "no-store")
++	if !h.PermitRead || r.Method == http.MethodPost && !h.PermitWrite {
++		http.Error(w, "permission denied", http.StatusForbidden)
++		return
++	}
++	if r.Method != http.MethodGet && r.Method != http.MethodPost {
++		http.Error(w, "method not supported", http.StatusMethodNotAllowed)
++		return
++	}
++	if r.URL.RawQuery != "" || r.URL.ForceQuery || r.URL.RawPath != "" || len(r.Header.Values("Origin")) != 0 || len(r.Header.Values("Referer")) != 0 ||
++		r.Method == http.MethodGet && (r.ContentLength != 0 || len(r.TransferEncoding) != 0) {
++		http.Error(w, "invalid path request", http.StatusBadRequest)
++		return
++	}
++	if r.Method == http.MethodPost {
++		if len(r.Header.Values("Content-Type")) != 1 || r.Header.Get("Content-Type") != "application/json" ||
++			len(r.Header.Values("X-Observer-Path")) != 1 || r.Header.Get("X-Observer-Path") != "1" || r.Body == nil {
++			http.Error(w, "invalid path request", http.StatusBadRequest)
++			return
++		}
++		body, err := io.ReadAll(io.LimitReader(r.Body, 1025))
++		req, valid := observerPathRequest(body)
++		if err != nil || !valid || r.Context().Err() != nil {
++			http.Error(w, "invalid path request", http.StatusBadRequest)
++			return
++		}
++		if h.b.SetObserverPath(req) != nil {
++			http.Error(w, "path unavailable", http.StatusConflict)
++			return
++		}
++	}
++	nm := h.b.NetMapNoPeers()
++	c := h.b.MagicConn()
++	if nm == nil || !nm.SelfNode.Valid() || c == nil {
++		http.Error(w, "network unavailable", http.StatusServiceUnavailable)
++		return
++	}
++	w.Header().Set("Content-Type", "application/json")
++	if err := json.NewEncoder(w).Encode(observerPathResponse{Self: string(nm.SelfNode.StableID()), Paths: c.ObserverPaths(nm.SelfNode.Key())}); err != nil {
++		return
++	}
++}
++
++// This privileged endpoint accepts only the canonical four fields,
++// including for off. Reject duplicate or case-folded fields as ambiguous.
++func observerPathRequest(body []byte) (ipnlocal.ObserverPathChange, bool) {
++	var v ipnlocal.ObserverPathChange
++	if len(body) == 0 || len(body) > 1024 {
++		return v, false
++	}
++	d := json.NewDecoder(bytes.NewReader(body))
++	if t, err := d.Token(); err != nil || t != json.Delim('{') {
++		return v, false
++	}
++	fields := map[string]any{"self": &v.Self, "peer": &v.Peer, "mode": &v.Mode, "relays": &v.Relays}
++	for d.More() {
++		t, err := d.Token()
++		name, ok := t.(string)
++		if err != nil || !ok || fields[name] == nil || d.Decode(fields[name]) != nil {
++			return v, false
++		}
++		delete(fields, name)
++	}
++	last, err := d.Token()
++	if err != nil || last != json.Delim('}') || len(fields) != 0 || d.Decode(new(any)) != io.EOF || v.Peer == "" || v.Self == "" || v.Mode == "" {
++		return v, false
++	}
++	return v, true
++}
+diff --git a/ipn/localapi/observer_path_test.go b/ipn/localapi/observer_path_test.go
+new file mode 100644
+index 0000000..2f9e8ce
+--- /dev/null
++++ b/ipn/localapi/observer_path_test.go
+@@ -0,0 +1,58 @@
++// SPDX-License-Identifier: MIT
++
++//go:build observer_full
++
++package localapi
++
++import (
++	"net/http/httptest"
++	"strings"
++	"testing"
++)
++
++func TestObserverPathLocalPermissions(t *testing.T) {
++	const valid = `{"self":"local","peer":"target","mode":"manual","relays":["site"]}`
++	if _, ok := observerPathRequest([]byte(valid)); !ok {
++		t.Fatal("rejected typed request")
++	}
++	for _, body := range []string{valid + valid, strings.Repeat(" ", 1024) + valid, strings.Replace(valid, `"self"`, `"Self"`, 1), strings.Replace(valid, `"self"`, `"peer":"other","self"`, 1), strings.Replace(valid, `"self"`, `"url":"https://example.invalid","self"`, 1), `{}`, `[]`} {
++		if _, ok := observerPathRequest([]byte(body)); ok {
++			t.Fatal("ambiguous or malformed request accepted")
++		}
++	}
++	for _, test := range []struct {
++		method      string
++		read, write bool
++		extra       string
++		code        int
++	}{
++		{"GET", false, true, "", 403}, {"POST", false, true, "", 403}, {"POST", true, false, "", 403}, {"PATCH", true, true, "", 405},
++		{"GET", true, true, "origin", 400}, {"POST", true, true, "origin", 400}, {"POST", true, true, "query", 400},
++		{"POST", true, true, "missing", 400}, {"POST", true, true, "duplicate", 400}, {"POST", true, true, "content", 400},
++	} {
++		h := &Handler{PermitRead: test.read, PermitWrite: test.write}
++		r := httptest.NewRequest(test.method, "/localapi/v0/observer/path", nil)
++		if test.method == "POST" {
++			r = httptest.NewRequest(test.method, "/localapi/v0/observer/path", strings.NewReader(valid))
++		}
++		r.Header.Set("Content-Type", "application/json")
++		r.Header.Set("X-Observer-Path", "1")
++		switch test.extra {
++		case "origin":
++			r.Header.Set("Origin", "https://example.invalid")
++		case "query":
++			r.URL.RawQuery = "relay=other"
++		case "missing":
++			r.Header.Del("X-Observer-Path")
++		case "duplicate":
++			r.Header.Add("X-Observer-Path", "2")
++		case "content":
++			r.Header.Set("Content-Type", "text/plain")
++		}
++		w := httptest.NewRecorder()
++		h.serveObserverPath(w, r)
++		if w.Code != test.code || w.Header().Get("Cache-Control") != "no-store" || strings.Contains(w.Body.String(), "target") {
++			t.Fatalf("permission case %+v: %d", test, w.Code)
++		}
++	}
++}
+diff --git a/ipn/localapi/observer_relay.go b/ipn/localapi/observer_relay.go
+index f0aefba..8b79265 100644
+--- a/ipn/localapi/observer_relay.go
++++ b/ipn/localapi/observer_relay.go
+@@ -24,6 +24,13 @@ func observerLabel(s string) bool {
+ func observerRelayName(st *ipnstate.Status, target key.NodePublic, path magicsock.ObserverPathKind, relay magicsock.ObserverRelay) string {
+ 	switch path {
+ 	case magicsock.ObserverPathDERP:
++		if relay.Region == "private" && !relay.Peer.IsZero() {
++			label := observerRelayName(st, target, magicsock.ObserverPathPeerRelayIPv4, relay)
++			if label != "" {
++				return "private/" + label
++			}
++			return ""
++		}
+ 		if !observerLabel(relay.Name) {
+ 			return ""
+ 		}
+diff --git a/net/observerpath/policy.go b/net/observerpath/policy.go
+new file mode 100644
+index 0000000..46e59e0
+--- /dev/null
++++ b/net/observerpath/policy.go
+@@ -0,0 +1,320 @@
++// SPDX-License-Identifier: MIT
++
++//go:build observer_full
++
++// Package observerpath compares contemporaneous samples of paths for a
++// single peer. It has no network, control plane or telemetry dependency.
++package observerpath
++
++import (
++	"math"
++	"time"
++)
++
++const (
++	Interval     = 2 * time.Second
++	ReplyTimeout = 1500 * time.Millisecond
++	Lease        = 5 * time.Second
++	MaxRelays    = 3
++	MaxPeers     = 8
++	width        = 10
++	minSamples   = 6
++	hold         = 20 * time.Second
++)
++
++// An empty result means we did not have a verified path to test. A
++// timeout counts only after a challenge was sent on that path.
++type Result struct {
++	Sent bool
++	RTT  time.Duration
++}
++
++type Quality struct {
++	Sent    int      `json:"sent"`
++	Replies int      `json:"replies"`
++	Loss    *float64 `json:"loss_pct,omitempty"`
++	RTT     *float64 `json:"rtt_ms,omitempty"`
++	Jitter  *float64 `json:"jitter_ms,omitempty"`
++}
++
++type window struct {
++	recent    [width]time.Duration
++	count     int
++	last, ack time.Time
++	misses    int
++}
++
++func (w *window) add(now time.Time, r Result) {
++	if !r.Sent || r.RTT < 0 || !w.last.IsZero() && (now.Sub(w.last) > Lease || now.Before(w.last)) {
++		*w = window{}
++	}
++	if !r.Sent || r.RTT < 0 {
++		return
++	}
++	if r.RTT > ReplyTimeout {
++		r.RTT = 0
++	}
++	if w.count == width {
++		copy(w.recent[:], w.recent[1:])
++		w.count--
++	}
++	w.recent[w.count] = r.RTT
++	w.count++
++	w.last = now
++	if r.RTT == 0 {
++		w.misses++
++	} else {
++		w.misses = 0
++		w.ack = now
++	}
++}
++
++type stats struct {
++	Quality
++	slow, jumps int
++	alive       bool
++}
++
++func (w *window) read(now time.Time) stats {
++	var q stats
++	if w.count == 0 || now.Before(w.last) || now.Sub(w.last) > Lease {
++		return q
++	}
++	q.Sent = w.count
++	var sum, variation, prev time.Duration
++	var pairs int
++	for _, v := range w.recent[:w.count] {
++		if v > 0 {
++			q.Replies++
++			sum += v
++			if v >= 120*time.Millisecond {
++				q.slow++
++			}
++			if prev > 0 {
++				delta := (v - prev).Abs()
++				variation += delta
++				pairs++
++				if delta >= 25*time.Millisecond {
++					q.jumps++
++				}
++			}
++		}
++		prev = v
++	}
++	loss := 100 * float64(q.Sent-q.Replies) / float64(q.Sent)
++	q.Loss = &loss
++	if q.Replies > 0 {
++		ms := float64(sum) / float64(time.Millisecond) / float64(q.Replies)
++		q.RTT = &ms
++		q.alive = w.misses < 2 && !now.Before(w.ack) && now.Sub(w.ack) < Lease
++	}
++	if pairs > 0 {
++		ms := float64(variation) / float64(time.Millisecond) / float64(pairs)
++		q.Jitter = &ms
++	}
++	return q
++}
++
++// Version 1 compares time in ms, twice the average absolute RTT change
++// and a penalty of 4 ms per percentage point of missed probes.
++func (q stats) ready() bool {
++	return q.Sent >= minSamples && q.RTT != nil && q.Jitter != nil
++}
++func (q stats) score() float64 {
++	if !q.ready() {
++		return math.Inf(1)
++	}
++	return *q.RTT + 2*(*q.Jitter) + 4*(*q.Loss)
++}
++func (q stats) poor() bool {
++	if q.Sent < minSamples {
++		return false
++	}
++	// Never let one late or lost sample win several overlapping windows.
++	return q.Sent-q.Replies >= 2 || q.ready() && (q.slow >= 3 && *q.RTT >= 120 || q.jumps >= 3 && *q.Jitter >= 25)
++}
++func (q stats) recovered() bool {
++	return q.ready() && q.alive && *q.Loss <= 1 && *q.RTT <= 90 && *q.Jitter <= 12
++}
++func (q stats) eligible() bool {
++	return q.ready() && q.alive && *q.Loss <= 5 && *q.RTT <= 180 && *q.Jitter <= 30
++}
++func (q stats) beats(other stats) bool {
++	if !q.eligible() {
++		return false
++	}
++	if !other.ready() {
++		return other.Sent >= minSamples && other.Sent-other.Replies >= 2
++	}
++	return other.score()-q.score() >= math.Max(20, other.score()*.2)
++}
++
++// Tick commits one synchronized sample set. Only the scheduler calls it.
++// Slot zero always means the native transport, never "guaranteed direct".
++type Selector struct {
++	windows                   [MaxRelays + 1]window
++	last, switched            time.Time
++	current, candidate, votes int
++	reason                    string
++}
++
++type Sample struct {
++	Result
++	// Asked is a peer preference returned with this round's authenticated
++	// echo. It is consulted only when the local user selected assist mode.
++	Asked bool
++	// A new physical endpoint or session cannot inherit a previous score.
++	Changed bool
++}
++
++type Decision struct {
++	Active  int
++	Reason  string
++	Quality [MaxRelays + 1]Quality
++}
++
++func (s *Selector) resetVote() { s.candidate = 0; s.votes = 0 }
++func (s *Selector) use(now time.Time, i int, why string) {
++	if s.current != i {
++		s.switched = now
++	}
++	s.current = i
++	s.reason = why
++	s.resetVote()
++}
++
++func (s *Selector) vote(now time.Time, i, need int, why string) {
++	if s.candidate != i {
++		s.candidate = i
++		s.votes = 0
++	}
++	s.votes++
++	if s.votes >= need {
++		s.use(now, i, why)
++	} else if i == 0 {
++		s.reason = "checking_direct"
++	} else {
++		s.reason = "checking_relay"
++	}
++}
++
++func (s *Selector) Tick(now time.Time, mode string, samples [MaxRelays + 1]Sample) Decision {
++	var q [MaxRelays + 1]stats
++	var out Decision
++	// Clock jumps and suspend cut all leases. Re-reading a cached
++	// snapshot can never advance the voting state.
++	if !s.last.IsZero() && (now.Before(s.last) || now.Sub(s.last) > Lease) {
++		*s = Selector{}
++	}
++	advance := s.last.IsZero() || now.Sub(s.last) >= Interval/2
++	for i, r := range samples {
++		if advance {
++			if r.Changed {
++				s.windows[i] = window{}
++				if s.current == i && i != 0 {
++					s.use(now, 0, "session_changed")
++				}
++				if i == 0 || i == s.candidate {
++					s.resetVote()
++				}
++			}
++			s.windows[i].add(now, r.Result)
++		}
++		q[i] = s.windows[i].read(now)
++		out.Quality[i] = q[i].Quality
++	}
++	if advance {
++		s.last = now
++		s.choose(now, mode, q, samples)
++	}
++	out.Active, out.Reason = s.current, s.reason
++	return out
++}
++
++func (s *Selector) choose(now time.Time, mode string, q [MaxRelays + 1]stats, samples [MaxRelays + 1]Sample) {
++	switch mode {
++	case "manual":
++		if q[1].alive {
++			s.use(now, 1, "manual")
++		} else {
++			s.use(now, 0, "relay_unavailable")
++		}
++		return
++	case "assist":
++		for i := 1; i < len(q); i++ {
++			if q[i].alive && samples[i].Asked && samples[i].RTT > 0 {
++				s.use(now, i, "assisting")
++				return
++			}
++		}
++		// A missing pong makes the peer's preference unknown until the
++		// next round. A real reply without Asked is an explicit withdrawal.
++		// Never retain the previous request beyond the same short lease.
++		if i := s.current; i > 0 && q[i].alive && samples[i].Sent && samples[i].RTT == 0 {
++			s.reason = "assisting"
++			return
++		}
++		s.use(now, 0, "waiting_peer")
++		return
++	case "auto":
++	default:
++		s.use(now, 0, "native")
++		return
++	}
++	best := 0
++	for i := 1; i < len(q); i++ {
++		if q[i].eligible() && (best == 0 || q[i].score() < q[best].score()) {
++			best = i
++		}
++	}
++	direct := q[0]
++	if s.current > 0 {
++		active := q[s.current]
++		if !active.alive {
++			s.use(now, 0, "relay_unavailable")
++			return
++		}
++		if now.Sub(s.switched) < hold && active.eligible() {
++			s.resetVote()
++			s.reason = "holding"
++			return
++		}
++		if direct.recovered() || direct.alive && direct.ready() && !direct.poor() && (!active.ready() || direct.score() <= active.score()+10) {
++			s.vote(now, 0, 4, "direct_recovered")
++			return
++		}
++		if best > 0 && best != s.current && q[best].beats(active) && (!direct.ready() || q[best].beats(direct)) {
++			s.vote(now, best, 3, "better_relay")
++			return
++		}
++		if direct.ready() && direct.alive && (!active.ready() || direct.score()+15 < active.score()) {
++			s.vote(now, 0, 3, "direct_better")
++			return
++		}
++		s.resetVote()
++		s.reason = "relaying"
++		return
++	}
++	if !s.switched.IsZero() && now.Sub(s.switched) < hold {
++		s.resetVote()
++		s.reason = "cooldown"
++		return
++	}
++	if direct.poor() && best != 0 && q[best].beats(direct) {
++		s.vote(now, best, 3, "better_relay")
++		return
++	}
++	s.resetVote()
++	switch {
++	case direct.Sent == 0:
++		s.reason = "direct_unknown"
++	case direct.Sent < minSamples:
++		s.reason = "sampling"
++	case !direct.poor():
++		s.reason = "native_preferred"
++	case best == 0:
++		s.reason = "relay_unavailable"
++	default:
++		s.reason = "no_advantage"
++	}
++}
+diff --git a/net/observerpath/policy_test.go b/net/observerpath/policy_test.go
+new file mode 100644
+index 0000000..05c0fc6
+--- /dev/null
++++ b/net/observerpath/policy_test.go
+@@ -0,0 +1,255 @@
++// SPDX-License-Identifier: MIT
++
++//go:build observer_full
++
++package observerpath
++
++import (
++	"testing"
++	"time"
++)
++
++type samples = [MaxRelays + 1]Sample
++
++func probes(ms ...int) (set samples) {
++	for i, x := range ms {
++		set[i] = Sample{Result: Result{Sent: x >= 0, RTT: time.Duration(max(0, x)) * time.Millisecond}}
++	}
++	return
++}
++
++type clock struct {
++	Selector
++	at time.Time
++}
++
++func (c *clock) tick(m string, v samples) Decision {
++	if c.at.IsZero() {
++		c.at = time.Unix(1000, 0)
++	}
++	c.at = c.at.Add(Interval)
++	return c.Tick(c.at, m, v)
++}
++
++func TestObserverPreferredRoutes(t *testing.T) {
++	for _, tc := range []struct {
++		why                string
++		direct             []int
++		relay, other, want int
++	}{
++		{"fast direct", []int{24}, 12, 18, 0},
++		{"poor latency", []int{190}, 60, 35, 2},
++		{"jitter", []int{25, 105}, 70, 80, 1},
++		{"loss", []int{30, 0, 32, 31}, 45, 65, 1},
++		{"no replies", []int{0}, 45, 65, 1},
++		{"unknown", []int{-1}, 45, 65, 0},
++		{"small margin", []int{140}, 123, 154, 0},
++		{"bad relay", []int{360}, 190, 270, 0},
++		{"no relay", []int{260}, 0, -1, 0},
++		{"single spike", []int{20, 20, 20, 20, 20, 20, 20, 1350, 20, 20}, 30, 45, 0},
++		{"single loss", []int{20, 20, 20, 20, 20, 0, 20, 20, 20, 20}, 30, 45, 0},
++	} {
++		t.Run(tc.why, func(t *testing.T) {
++			var c clock
++			var d Decision
++			for k := range 24 {
++				d = c.tick("auto", probes(tc.direct[k%len(tc.direct)], tc.relay, tc.other))
++				if (k < 7 || tc.want == 0) && d.Active != 0 {
++					t.Fatalf("early selection at %d: %v", k, d)
++				}
++			}
++			if d.Active != tc.want {
++				t.Fatalf("want %d: %+v", tc.want, d)
++			}
++		})
++	}
++}
++
++func TestObserverRejectUnstableRelay(t *testing.T) {
++	// A lower average RTT alone should never justify a switch.
++	for _, alt := range [][]int{{8, 96, 10, 94}, {20, 22, 0, 25}, {12, 0, 0, 0}} {
++		var c clock
++		for i := range 60 {
++			d := c.tick("auto", probes(256, alt[i%len(alt)], 260))
++			if d.Active != 0 {
++				t.Fatalf("unstable relay selected at %d: %+v", i, d)
++			}
++			if i >= 5 && d.Reason != "relay_unavailable" {
++				t.Fatal("quality guard not reported", d)
++			}
++		}
++	}
++}
++
++func TestObserverDiscontinuityAndMinimumVotes(t *testing.T) {
++	var c clock
++	for range 7 {
++		if c.tick("auto", probes(240, 45)).Active != 0 {
++			t.Fatal("early decision")
++		}
++	}
++	newPeer := probes(240, 45)
++	newPeer[1].Changed = true
++	if d := c.tick("auto", newPeer); d.Active != 0 || d.Quality[1].Sent != 1 {
++		t.Fatal("votes crossed session change")
++	}
++	for range 6 {
++		if c.tick("auto", probes(240, 45)).Active != 0 {
++			t.Fatal("stale vote")
++		}
++	}
++	if c.tick("auto", probes(240, 45)).Active != 1 {
++		t.Fatal("three distinct votes required")
++	}
++	for i := range 4 {
++		if c.tick("auto", probes(20, 45)).Active != 1 {
++			t.Fatal("early recovery", i)
++		}
++	}
++	for range 25 {
++		if c.tick("auto", probes(70, 17)).Active == 0 {
++			break
++		}
++	}
++	if c.current != 0 {
++		t.Fatal("healthy direct did not regain priority")
++	}
++	for range 9 {
++		if c.tick("auto", probes(250, 17)).Active != 0 {
++			t.Fatal("switched during cooldown")
++		}
++	}
++}
++
++func TestObserverRecoveryAndLease(t *testing.T) {
++	var c clock
++	for range 10 {
++		c.tick("auto", probes(210, 33))
++	}
++	if d := c.tick("auto", probes(18, 33)); d.Active != 1 {
++		t.Fatal(d)
++	}
++	for range 3 {
++		if d := c.tick("auto", probes(24, 33)); d.Active != 1 {
++			t.Fatal(d)
++		}
++	}
++	for range 15 {
++		c.tick("auto", probes(28, 33))
++	}
++	if c.current != 0 {
++		t.Fatal("did not return to healthy direct")
++	}
++	for range 20 {
++		c.tick("auto", probes(190, 34))
++	}
++	if d := c.tick("auto", probes(170, 0)); d.Active != 1 {
++		t.Fatal("flapped on one missed probe", d)
++	}
++	if d := c.tick("auto", probes(170, 0)); d.Active != 0 {
++		t.Fatal("lost relay kept", d)
++	}
++	for range 3 {
++		if d := c.tick("auto", probes(178, 30)); d.Active != 0 {
++			t.Fatal("ignored cooldown", d)
++		}
++	}
++	c.at = c.at.Add(time.Minute)
++	if d := c.tick("auto", probes(220, 30)); d.Active != 0 || d.Quality[1].Sent != 1 {
++		t.Fatal(d)
++	}
++}
++
++func TestObserverManualAndAssist(t *testing.T) {
++	var c clock
++	if d := c.tick("manual", probes(7, 0)); d.Active != 0 || d.Quality[1].RTT != nil || *d.Quality[1].Loss != 100 {
++		t.Fatal(d)
++	}
++	if d := c.tick("manual", probes(7, 80)); d.Active != 1 {
++		t.Fatal(d)
++	}
++	if d := c.tick("manual", probes(8, -1)); d.Active != 0 || d.Quality[1].Loss != nil {
++		t.Fatal(d)
++	}
++	if d := c.tick("assist", probes(7, 30)); d.Active != 0 {
++		t.Fatal(d)
++	}
++	v := probes(7, 30, 22)
++	v[2].Asked = true
++	if d := c.tick("assist", v); d.Active != 2 {
++		t.Fatal(d)
++	}
++	if d := c.tick("off", v); d.Active != 0 {
++		t.Fatal(d)
++	}
++}
++func TestObserverAssistWithdrawalAndExpiry(t *testing.T) {
++	for _, tc := range []struct {
++		name string
++		next samples
++		want int
++	}{
++		{"one timeout", probes(12, 0), 1},
++		{"withdrawal", probes(12, 23), 0},
++		{"session gone", probes(12, -1), 0},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			var c clock
++			yes := probes(12, 23)
++			yes[1].Asked = true
++			if d := c.tick("assist", yes); d.Active != 1 {
++				t.Fatal(d)
++			}
++			if d := c.tick("assist", tc.next); d.Active != tc.want {
++				t.Fatalf("unexpected assist decision: %+v", d)
++			}
++			if d := c.tick("assist", probes(12, 0)); d.Active != 0 {
++				t.Fatalf("kept expired preference: %+v", d)
++			}
++		})
++	}
++}
++
++func TestObserverLossAndJitter(t *testing.T) {
++	var c clock
++	var d Decision
++	for _, v := range []int{30, 40, 0, 75, 45} {
++		d = c.tick("auto", probes(v, 10))
++	}
++	q := d.Quality[0]
++	if q.Sent != 5 || q.Replies != 4 || *q.Loss != 20 || *q.RTT != 47.5 || *q.Jitter != 20 {
++		t.Fatalf("%+v", q)
++	}
++	for range 10 {
++		d = c.Tick(c.at, "auto", probes(300, 30))
++	}
++	if d.Active != 0 || d.Quality[0].Sent != 5 {
++		t.Fatal("repeated sample")
++	}
++	v := probes(250, 24)
++	v[0].Changed = true
++	d = c.tick("auto", v)
++	if d.Quality[0].Sent != 1 || d.Quality[0].Jitter != nil {
++		t.Fatal("endpoint carried history", d)
++	}
++}
++func TestObserverRelayReplacement(t *testing.T) {
++	var c clock
++	for range 10 {
++		c.tick("auto", probes(260, 42, 97))
++	}
++	if c.current != 1 {
++		t.Fatal()
++	}
++	for range 20 {
++		c.tick("auto", probes(260, 120, 32))
++	}
++	if c.current != 2 {
++		t.Fatal("did not prefer better relay")
++	}
++	v := probes(240, 80, 24)
++	v[2].Changed = true
++	if d := c.tick("auto", v); d.Active != 0 {
++		t.Fatal("reused old session after rekey", d)
++	}
++}
+diff --git a/wgengine/magicsock/derp.go b/wgengine/magicsock/derp.go
+index ca20049..db4e0cc 100644
+--- a/wgengine/magicsock/derp.go
++++ b/wgengine/magicsock/derp.go
+@@ -517,9 +517,10 @@ func (c *Conn) setPeerLastDerpLocked(peer key.NodePublic, regionID, homeID tailc
+ // get at the packet contents they need to call copyBuf to copy it
+ // out, which also releases the buffer.
+ type derpReadResult struct {
+-	regionID tailcfg.DERPRegionID
+-	n        int // length of data received
+-	src      key.NodePublic
++	observerSource *endpoint // non-nil only for an authenticated private transport packet
++	regionID       tailcfg.DERPRegionID
++	n              int // length of data received
++	src            key.NodePublic
+ 	// copyBuf is called to copy the data to dst.  It returns how
+ 	// much data was copied, which will be n if dst is large
+ 	// enough. copyBuf can only be called once.
+@@ -747,12 +748,32 @@ func (c *Conn) processDERPReadResult(dm derpReadResult, b []byte) (n int, ep *en
+ 	var regionID tailcfg.DERPRegionID
+ 	n, regionID = dm.n, dm.regionID
+ 	ncopy := dm.copyBuf(b)
++	if dm.observerSource != nil && ncopy == 0 {
++		// The matching private session may have been revoked between
++		// delivery and copying. This is not a truncated WireGuard packet.
++		return 0, nil
++	}
+ 	if ncopy != n {
+ 		err := fmt.Errorf("received DERP packet of length %d that's too big for WireGuard buf size %d", n, ncopy)
+ 		c.logf("magicsock: %v", err)
+ 		return 0, nil
+ 	}
+ 
++	if dm.observerSource != nil {
++		// Private traffic must not update default DERP routing, allocation
++		// callbacks or home region. WireGuard still authenticates every byte.
++		c.mu.Lock()
++		source, ok := c.peerMap.endpointForNodeKey(dm.src)
++		c.mu.Unlock()
++		if !ok || source != dm.observerSource {
++			return 0, nil
++		}
++		source.noteRecvActivity(epAddr{ap: netip.AddrPortFrom(tailcfg.DerpMagicIPAddr, 0)}, mono.Now())
++		source.recordRxDERP(0, uint64(n))
++		c.metrics.inboundPacketsDERPTotal.Add(1)
++		c.metrics.inboundBytesDERPTotal.Add(int64(n))
++		return n, source
++	}
+ 	srcAddr := epAddr{ap: netip.AddrPortFrom(tailcfg.DerpMagicIPAddr, uint16(regionID))}
+ 	pt, isGeneveEncap := packetLooksLike(b[:n])
+ 	if pt == packetLooksLikeDisco &&
+diff --git a/wgengine/magicsock/endpoint.go b/wgengine/magicsock/endpoint.go
+index 6e908a2..cfa5349 100644
+--- a/wgengine/magicsock/endpoint.go
++++ b/wgengine/magicsock/endpoint.go
+@@ -63,6 +63,7 @@ type endpoint struct {
+ 	lastRecvUDPAny        mono.AtomicTime // last time there were incoming UDP packets from this peer of any kind
+ 	numStopAndResetAtomic int64
+ 	observerCounters
++	observerPathEndpoint
+ 	debugUpdates *ringlog.RingLog[EndpointChange]
+ 
+ 	// These fields are initialized once and never modified.
+@@ -1150,6 +1151,11 @@ func (de *endpoint) send(flow int, buffs [][]byte, offset int, forceMirror bool)
+ 	de.lastSendAny = now
+ 	de.mu.Unlock()
+ 
++	// The original discovery and handshake logic above remains live.
++	// Only a mutually authorized Full session may take a transport batch.
++	if de.observerEnqueue(buffs, offset) {
++		return nil
++	}
+ 	if !udpAddr.ap.IsValid() && !derpAddr.IsValid() {
+ 		// Make a last ditch effort to see if we have a DERP route for them. If
+ 		// they contacted us over DERP and we don't know their UDP endpoints or
+@@ -1978,6 +1984,9 @@ func pktLenToPingSize(mtu tstun.WireMTU, is6 bool) int {
+ //
+ // It reports whether m.TxID corresponds to a ping that this endpoint sent.
+ func (de *endpoint) handlePongConnLocked(m *disco.Pong, di *discoInfo, src epAddr) (knownTxID bool) {
++	if de.observerDirectReply(m, src) {
++		return true
++	}
+ 	de.mu.Lock()
+ 	defer de.mu.Unlock()
+ 
+diff --git a/wgengine/magicsock/magicsock.go b/wgengine/magicsock/magicsock.go
+index b7ae16a..6524708 100644
+--- a/wgengine/magicsock/magicsock.go
++++ b/wgengine/magicsock/magicsock.go
+@@ -280,8 +280,9 @@ type Conn struct {
+ 	usingCachedNetmap atomic.Bool
+ 
+ 	// observerSub holds the optional non-blocking path-change subscriber.
+-	observerSub atomic.Pointer[ObserverPathSubscription]
+-	observerLog atomic.Pointer[observerJournal]
++	observerSub   atomic.Pointer[ObserverPathSubscription]
++	observerLog   atomic.Pointer[observerJournal]
++	observerPaths observerPathBook
+ 
+ 	// ============================================================
+ 	// mu guards all following fields; see userspaceEngine lock
+@@ -659,6 +660,7 @@ func NewConn(opts Options) (*Conn, error) {
+ 		return nil, errors.New("magicsock.Options.EventBus must be non-nil")
+ 	}
+ 
++	observerPathTestNetwork(&opts)
+ 	c := newConn(opts.logf())
+ 	if !opts.ForceDiscoKey.IsZero() {
+ 		c.discoAtomic.Set(opts.ForceDiscoKey)
+@@ -2878,6 +2880,9 @@ func (c *Conn) SetPrivateKey(privateKey key.NodePrivate) error {
+ 	if newKey.Equal(oldKey) {
+ 		return nil
+ 	}
++	// Invalidate all local path grants even on a rapid A -> B -> A
++	// change that a periodic identity check could miss.
++	c.observerPaths.reset()
+ 	c.privateKey = newKey
+ 	c.havePrivateKey.Store(!newKey.IsZero())
+ 
+@@ -3166,6 +3171,9 @@ func (c *Conn) setNetworkMapInternal(self tailcfg.NodeView, peers []tailcfg.Node
+ 	peersSnap := c.peerSnapshotLocked()
+ 	isClosed := c.closed
+ 	c.usingCachedNetmap.Store(isCached)
++	if isCached || !relayClientEnabled {
++		c.observerPaths.reset()
++	}
+ 	if !self.Valid() {
+ 		c.initializedAt = mono.Now() // the netmap is being reset
+ 	}
+@@ -3756,6 +3764,7 @@ func (c *Conn) Close() error {
+ 		return nil
+ 	}
+ 	c.closing.Store(true)
++	c.observerPaths.reset()
+ 	if c.derpCleanupTimerArmed {
+ 		c.derpCleanupTimer.Stop()
+ 	}
+diff --git a/wgengine/magicsock/observer.go b/wgengine/magicsock/observer.go
+index 929b0c8..094be44 100644
+--- a/wgengine/magicsock/observer.go
++++ b/wgengine/magicsock/observer.go
+@@ -344,9 +344,16 @@ func (c *Conn) SnapshotObserverPeerTraffic() []ObserverPeerTraffic {
+ 	out := make([]ObserverPeerTraffic, 0, len(c.peerMap.byNodeKey))
+ 	c.peerMap.forEachEndpoint(func(ep *endpoint) {
+ 		selected := ObserverPathKind(ep.observerSelected.Load())
++		currentRelay := ep.observerCurrentRelay(selected)
++		passive := ep.observerPassiveLocked()
++		if private, ok := ep.observerPrivateRelay(); ok {
++			selected, currentRelay = ObserverPathDERP, private
++			// A physical-path heartbeat is not a forwarded RTT.
++			passive.Kind, passive.Count = ObserverPathUnknown, 0
++		}
+ 		out = append(out, ObserverPeerTraffic{
+-			Relay:                  ep.observerCurrentRelay(selected),
+-			Passive:                ep.observerPassiveLocked(),
++			Relay:                  currentRelay,
++			Passive:                passive,
+ 			Generation:             ep.observerEpoch(),
+ 			Selected:               selected,
+ 			NodeID:                 ep.nodeID,
+diff --git a/wgengine/magicsock/observer_journal.go b/wgengine/magicsock/observer_journal.go
+index cf600df..a7fad98 100644
+--- a/wgengine/magicsock/observer_journal.go
++++ b/wgengine/magicsock/observer_journal.go
+@@ -62,6 +62,11 @@ func (de *endpoint) observerChoiceFrom(kind ObserverPathKind, server key.NodePub
+ 
+ // No callback, disk access or waiting on readers on the endpoint path.
+ func (de *endpoint) logObserverChoice(old, next ObserverPathKind, from, to ObserverRelay, firstWrite *observerFirstWrite) {
++	// Keep measuring the underlying native choice without recording it
++	// as a switch while the private transport is in use.
++	if _, ok := de.observerPrivateRelay(); ok && !from.private() && !to.private() {
++		return
++	}
+ 	// A later loss of selection must not turn renegotiation into a first
+ 	// choice. Keep the bit even before the first journal subscriber.
+ 	first := next != ObserverPathUnknown && !de.observerChosen.Swap(true) && old == ObserverPathUnknown
+diff --git a/wgengine/magicsock/observer_path_disabled.go b/wgengine/magicsock/observer_path_disabled.go
+new file mode 100644
+index 0000000..7acca52
+--- /dev/null
++++ b/wgengine/magicsock/observer_path_disabled.go
+@@ -0,0 +1,17 @@
++// SPDX-License-Identifier: MIT
++
++//go:build !observer_full
++
++package magicsock
++
++import "tailscale.com/disco"
++
++type observerPathBook struct{}
++type observerPathEndpoint struct{}
++
++func (*observerPathBook) reset() {}
++
++func (*endpoint) observerEnqueue([][]byte, int) bool           { return false }
++func (*endpoint) observerDirectReply(*disco.Pong, epAddr) bool { return false }
++func (*endpoint) observerPrivateRelay() (ObserverRelay, bool)  { return ObserverRelay{}, false }
++func (ObserverRelay) private() bool                            { return false }
+diff --git a/wgengine/magicsock/observer_path_lab.go b/wgengine/magicsock/observer_path_lab.go
+new file mode 100644
+index 0000000..83299f5
+--- /dev/null
++++ b/wgengine/magicsock/observer_path_lab.go
+@@ -0,0 +1,43 @@
++// SPDX-License-Identifier: MIT
++
++//go:build observer_full && integration && observer_derp_lab
++
++package magicsock
++
++import (
++	"sync"
++	"testing"
++
++	"tailscale.com/types/nettype"
++)
++
++// Assign one upstream test-only listener to the next laboratory tsnet node.
++// This file is excluded from every product build.
++var observerLab struct {
++	sync.Mutex
++	next nettype.PacketListener
++}
++
++func ObserverLabNextListener(next nettype.PacketListener) {
++	if !testing.Testing() {
++		panic("private path laboratory requires go test")
++	}
++	observerLab.Lock()
++	defer observerLab.Unlock()
++	if next != nil && observerLab.next != nil {
++		panic("unused laboratory listener")
++	}
++	observerLab.next = next
++}
++
++func observerPathTestNetwork(opts *Options) {
++	observerLab.Lock()
++	defer observerLab.Unlock()
++	if observerLab.next != nil {
++		if opts.TestOnlyPacketListener != nil || !testing.Testing() {
++			panic("conflicting laboratory listener")
++		}
++		opts.TestOnlyPacketListener = observerLab.next
++		observerLab.next = nil
++	}
++}
+diff --git a/wgengine/magicsock/observer_path_regular.go b/wgengine/magicsock/observer_path_regular.go
+new file mode 100644
+index 0000000..5cd553a
+--- /dev/null
++++ b/wgengine/magicsock/observer_path_regular.go
+@@ -0,0 +1,8 @@
++// SPDX-License-Identifier: MIT
++
++//go:build !observer_full || !integration || !observer_derp_lab
++
++package magicsock
++
++// The in-process datagram fabric is absent from the shipped core.
++func observerPathTestNetwork(*Options) {}
+diff --git a/wgengine/magicsock/observer_path_test.go b/wgengine/magicsock/observer_path_test.go
+new file mode 100644
+index 0000000..8baad03
+--- /dev/null
++++ b/wgengine/magicsock/observer_path_test.go
+@@ -0,0 +1,311 @@
++// SPDX-License-Identifier: MIT
++
++//go:build observer_full
++
++package magicsock
++
++import (
++	"bytes"
++	"context"
++	"encoding/binary"
++	"errors"
++	"net"
++	"net/netip"
++	"sync"
++	"testing"
++	"time"
++
++	"github.com/tailscale/wireguard-go/device"
++	"tailscale.com/disco"
++	"tailscale.com/net/observerpath"
++	"tailscale.com/tstime/mono"
++	"tailscale.com/types/key"
++)
++
++func observerTestLane(t *testing.T) (*observerPolicy, *observerSession) {
++	t.Helper()
++	ctx, cancel := context.WithCancel(t.Context())
++	t.Cleanup(cancel)
++	p := &observerPolicy{ctx: ctx, cancel: cancel, ep: &endpoint{}, mode: "manual"}
++	l := &observerLane{policy: p, relay: ObserverMember{Key: key.NewNode().Public(), ID: "site"}}
++	p.lanes = []*observerLane{l}
++	s := &observerSession{lane: l, ctx: ctx, queue: make(chan observerBatch, 1), abort: make(chan struct{}, 1)}
++	s.ready.Store(true)
++	l.session.Store(s)
++	return p, s
++}
++
++func TestObserverChallengeMustBeCurrentAndMutual(t *testing.T) {
++	p, s := observerTestLane(t)
++	next := func() *observerChallenge {
++		a := newObserverChallenge(p, s)
++		a.start = time.Now().Add(-time.Millisecond)
++		a.sent.Store(true)
++		return a
++	}
++	a := next()
++	a.reply(128)
++	if a.answer.Load() != 0 {
++		t.Fatal("unknown pong flags")
++	}
++	a.reply(0)
++	if !s.receiving() || s.usable() {
++		t.Fatal("missing peer receive confirmation")
++	}
++	a.reply(observerReady)
++	if s.usable() {
++		t.Fatal("duplicate reply refreshed lease")
++	}
++	a = next()
++	a.start = time.Now().Add(-observerpath.ReplyTimeout - time.Second)
++	a.reply(observerReady)
++	if s.usable() || a.sample(time.Now()).RTT != 0 {
++		t.Fatal("late response accepted")
++	}
++	a = next()
++	a.reply(observerReady | observerAsked)
++	if !s.usable() || !a.sample(a.start.Add(observerpath.Interval)).Asked {
++		t.Fatal("fresh pair unavailable")
++	}
++	s.accepting.Store(int64(mono.Now().Add(-1)))
++	if s.usable() {
++		t.Fatal("expired receive lease")
++	}
++	p.stop()
++	a = next()
++	a.reply(observerReady)
++	if a.answer.Load() != 0 || s.receiving() {
++		t.Fatal("policy resurrected after revoke")
++	}
++}
++
++func TestObserverSameClockTickReply(t *testing.T) {
++	p, s := observerTestLane(t)
++	a := newObserverChallenge(p, s)
++	a.sent.Store(true)
++	a.replyAfter(observerReady, -time.Nanosecond)
++	if s.usable() || a.answer.Load() != 0 {
++		t.Fatal("backward clock")
++	}
++	a.replyAfter(observerReady, 0)
++	sample := a.sample(a.start.Add(observerpath.Interval))
++	if !sample.Sent || sample.RTT <= 0 || !s.usable() {
++		t.Fatal("counted authenticated reply as loss")
++	}
++}
++
++func TestObserverDirectOrigin(t *testing.T) {
++	p, _ := observerTestLane(t)
++	a := newObserverChallenge(p, nil)
++	a.dst = epAddr{ap: netip.MustParseAddrPort("192.0.2.10:40000")}
++	a.start = time.Now().Add(-time.Millisecond)
++	p.ep.attempt.Store(a)
++	msg := &disco.Pong{TxID: a.nonce}
++	if !p.ep.observerDirectReply(msg, epAddr{ap: netip.MustParseAddrPort("192.0.2.11:40000")}) || a.answer.Load() != 0 {
++		t.Fatal("accepted other source")
++	}
++	other := *msg
++	other.TxID[0] ^= 1
++	if p.ep.observerDirectReply(&other, a.dst) {
++		t.Fatal("consumed upstream probe")
++	}
++	if !p.ep.observerDirectReply(msg, a.dst) || a.answer.Load() == 0 {
++		t.Fatal("direct pong missed")
++	}
++	p.stop()
++	if p.ep.attempt.Load() != nil || p.ep.observerDirectReply(msg, a.dst) {
++		t.Fatal("stale challenge")
++	}
++}
++
++func TestObserverBatchOwnershipAndCongestion(t *testing.T) {
++	p, s := observerTestLane(t)
++	makeFrame := func(typ uint32) []byte {
++		b := make([]byte, 8+device.MessageTransportSize)
++		binary.LittleEndian.PutUint32(b[8:], typ)
++		return b
++	}
++	d := makeFrame(device.MessageTransportType)
++	frame := bytes.Clone(d[8:])
++	batch := [][]byte{d, d}
++	p.ep.via.Store(s)
++	if p.ep.observerEnqueue(batch, 8) {
++		t.Fatal("unauthorized transport")
++	}
++	s.until.Store(int64(mono.Now().Add(observerpath.Lease)))
++	s.accepting.Store(s.until.Load())
++	for _, bad := range [][][]byte{nil, {}, {d, makeFrame(1)}, {d, d[:9]}, make([][]byte, observerMaxBatch+1)} {
++		if p.ep.observerEnqueue(bad, 8) {
++			t.Fatal("non-transport batch accepted")
++		}
++	}
++	if p.ep.observerEnqueue(batch, -1) || p.ep.observerEnqueue(batch, len(d)+1) || s.queued.Load() != 0 {
++		t.Fatal("unsafe offset")
++	}
++	if !p.ep.observerEnqueue(batch, 8) {
++		t.Fatal("valid batch bypassed")
++	}
++	if p.ep.observerEnqueue(batch, 8) || !s.dead.Load() {
++		t.Fatal("congested session retained")
++	}
++	clear(d)
++	out := <-s.queue
++	if out.size != len(frame)*2 || !bytes.Equal(out.frames[1], frame) || s.queued.Load() != int64(out.size) {
++		t.Fatal("retained caller buffer or partial charge")
++	}
++}
++
++type pathOfflineNetwork struct{}
++
++func (pathOfflineNetwork) Current(n ObserverMember) bool {
++	return n.ID != "" && n.Addr.IsValid() && !n.Key.IsZero()
++}
++func (pathOfflineNetwork) Connect(context.Context, ObserverMember) (net.Conn, error) {
++	return nil, errors.New("test: no relay")
++}
++func (pathOfflineNetwork) Offer(context.Context, ObserverMember, ObserverMember) (ObserverOffer, error) {
++	return ObserverOffer{}, errors.New("test: no offer")
++}
++
++type pathSiteRemoved struct{ pathOfflineNetwork }
++
++func (pathSiteRemoved) Current(n ObserverMember) bool { return n.ID != "gone" }
++
++func TestObserverRevokedSiteCannotRendezvous(t *testing.T) {
++	c, _, _, _ := newObserverTestConn(t)
++	t.Cleanup(func() {
++		if err := closeObserverTestConn(c); err != nil {
++			t.Error(err)
++		}
++	})
++	peer := addObserverTestPeer(c, 2, "100.64.0.2")
++	own := ObserverMember{"A", netip.MustParseAddr("100.64.0.1"), key.NewNode().Public()}
++	c.publicKeyAtomic.Store(own.Key)
++	p, s := observerTestLane(t)
++	p.self = own
++	p.peer = ObserverMember{"B", peer.nodeAddr, peer.publicKey}
++	p.network = pathSiteRemoved{}
++	p.ep = peer
++	c.observerPaths.peers = map[key.NodePublic]*observerPolicy{peer.publicKey: p}
++	if _, ok := c.ObserverOffer(own.Key, peer.publicKey, "site"); !ok {
++		t.Fatal("current site not offered")
++	}
++	s.lane.relay.ID = "gone"
++	if _, ok := c.ObserverOffer(own.Key, peer.publicKey, "gone"); ok || p.valid() {
++		t.Fatal("issued public offer for revoked site")
++	}
++	p.run()
++	if len(c.ObserverPaths(own.Key)) != 0 || p.ctx.Err() == nil {
++		t.Fatal("kept stale policy")
++	}
++}
++
++type observerRotateNetwork struct {
++	pathOfflineNetwork
++	trigger func()
++}
++
++func (v observerRotateNetwork) Current(n ObserverMember) bool {
++	v.trigger()
++	return v.pathOfflineNetwork.Current(n)
++}
++
++func TestObserverIdentityRotationDiscardsPendingAndActiveGrants(t *testing.T) {
++	c, _, _, _ := newObserverTestConn(t)
++	t.Cleanup(func() {
++		if err := closeObserverTestConn(c); err != nil {
++			t.Error(err)
++		}
++	})
++	delete(c.activeDerp, 900) // artificial writer has no DERP shutdown functions
++	original := c.privateKey
++	peer := addObserverTestPeer(c, 2, "100.64.0.2")
++	own := ObserverMember{"A", netip.MustParseAddr("100.64.0.1"), original.Public()}
++	b := ObserverMember{"B", peer.nodeAddr, peer.publicKey}
++	r := ObserverMember{"R", netip.MustParseAddr("100.64.0.3"), key.NewNode().Public()}
++	c.publicKeyAtomic.Store(own.Key)
++	set := func(n ObserverNetwork) error {
++		return c.ObserverSetPath(n, own, b, "manual", []ObserverMember{r})
++	}
++	if err := set(pathOfflineNetwork{}); err != nil {
++		t.Fatal(err)
++	}
++	c.observerPaths.mu.Lock()
++	previous := c.observerPaths.peers[b.Key]
++	c.observerPaths.mu.Unlock()
++	if err := c.SetPrivateKey(original); err != nil || previous == nil || previous.ctx.Err() != nil {
++		t.Fatal("grant changed on identical key")
++	}
++	rotate := sync.OnceFunc(func() {
++		for _, k := range []key.NodePrivate{key.NewNode(), original} {
++			if err := c.SetPrivateKey(k); err != nil {
++				t.Fatal(err)
++			}
++		}
++	})
++	if set(observerRotateNetwork{trigger: rotate}) == nil || c.publicKeyAtomic.Load() != own.Key ||
++		previous.ctx.Err() == nil || len(c.ObserverPaths(own.Key)) != 0 {
++		t.Fatal("reused a grant across rapid return to the original identity")
++	}
++	if err := set(pathOfflineNetwork{}); err != nil {
++		t.Fatal("fresh local approval failed", err)
++	}
++	c.ObserverClearPath(b.ID)
++}
++
++func TestObserverConcurrentRevokeAndNesting(t *testing.T) {
++	c, _, _, _ := newObserverTestConn(t)
++	t.Cleanup(func() {
++		if err := closeObserverTestConn(c); err != nil {
++			t.Error(err)
++		}
++	})
++	peer := addObserverTestPeer(c, 2, "100.64.0.2")
++	site := addObserverTestPeer(c, 3, "100.64.0.3")
++	own := ObserverMember{"A", netip.MustParseAddr("100.64.0.1"), key.NewNode().Public()}
++	b := ObserverMember{"B", peer.nodeAddr, peer.publicKey}
++	r := ObserverMember{"R", site.nodeAddr, site.publicKey}
++	alt := ObserverMember{"X", netip.MustParseAddr("100.64.0.4"), key.NewNode().Public()}
++	c.publicKeyAtomic.Store(own.Key)
++	n := pathOfflineNetwork{}
++	set := func(peer ObserverMember, relay ObserverMember) error {
++		return c.ObserverSetPath(n, own, peer, "manual", []ObserverMember{relay})
++	}
++	if err := set(b, r); err != nil {
++		t.Fatal(err)
++	}
++	if set(r, alt) == nil || set(b, b) == nil || set(b, own) == nil || set(own, b) == nil {
++		t.Fatal("recursive path accepted")
++	}
++	if len(c.ObserverPaths(alt.Key)) != 0 {
++		t.Fatal("exposed another profile")
++	}
++	c.ObserverClearPath(b.ID)
++	if set(r, alt) != nil || set(b, r) == nil {
++		t.Fatal("overrode carrying transport")
++	}
++	c.ObserverClearPath(r.ID)
++	var wg sync.WaitGroup
++	for range 6 {
++		wg.Go(func() {
++			for range 20 {
++				if err := set(b, r); err != nil {
++					t.Error(err)
++					return
++				}
++				if v := c.ObserverPaths(own.Key); len(v) > 1 || len(v) > 0 && v[0].Relay != "" {
++					t.Error("premature activation")
++					return
++				}
++				if _, ok := c.ObserverOffer(own.Key, b.Key, r.ID); ok {
++					t.Error("offer before relay handshake")
++				}
++				c.ObserverClearPath(b.ID)
++			}
++		})
++	}
++	wg.Wait()
++	if peer.via.Load() != nil || len(c.ObserverPaths(own.Key)) != 0 {
++		t.Fatal("revoked policy retained")
++	}
++}
+diff --git a/wgengine/magicsock/observer_paths.go b/wgengine/magicsock/observer_paths.go
+new file mode 100644
+index 0000000..eba5a22
+--- /dev/null
++++ b/wgengine/magicsock/observer_paths.go
+@@ -0,0 +1,508 @@
++// SPDX-License-Identifier: MIT
++
++//go:build observer_full
++
++package magicsock
++
++import (
++	"context"
++	"errors"
++	"net"
++	"net/netip"
++	"slices"
++	"sync"
++	"sync/atomic"
++	"time"
++
++	"tailscale.com/disco"
++	"tailscale.com/net/observerpath"
++	"tailscale.com/net/stun"
++	"tailscale.com/tstime/mono"
++	"tailscale.com/types/key"
++)
++
++// Only the local backend may resolve a user-chosen stable ID into a
++// current, unshared member. None of these keys are exposed in path status.
++type ObserverMember struct {
++	ID   string
++	Addr netip.Addr
++	Key  key.NodePublic
++}
++type ObserverOffer struct {
++	App  key.NodePublic  `json:"app"`
++	Seal key.DiscoPublic `json:"seal"`
++}
++type ObserverNetwork interface {
++	Current(ObserverMember) bool
++	Connect(context.Context, ObserverMember) (net.Conn, error)
++	Offer(context.Context, ObserverMember, ObserverMember) (ObserverOffer, error)
++}
++
++type ObserverCandidate struct {
++	ID      string               `json:"id"`
++	State   string               `json:"state"`
++	Quality observerpath.Quality `json:"quality"`
++}
++type ObserverPathView struct {
++	Peer     string               `json:"peer"`
++	Mode     string               `json:"mode"`
++	Relay    string               `json:"relay,omitempty"`
++	Reason   string               `json:"reason"`
++	Direct   observerpath.Quality `json:"direct"`
++	Relays   []ObserverCandidate  `json:"relays"`
++	Updated  int64                `json:"updated"`
++	Sent     uint64               `json:"sent"`
++	Received uint64               `json:"received"`
++}
++
++type observerPathBook struct {
++	epoch atomic.Uint64
++	mu    sync.Mutex // configuration only, never acquired in the packet path
++	peers map[key.NodePublic]*observerPolicy
++}
++type observerPathEndpoint struct {
++	via     atomic.Pointer[observerSession]
++	attempt atomic.Pointer[observerChallenge]
++	probing atomic.Bool
++}
++
++type observerPolicy struct {
++	ctx            context.Context
++	cancel         context.CancelFunc
++	ep             *endpoint
++	network        ObserverNetwork
++	self, peer     ObserverMember
++	mode           string
++	lanes          []*observerLane
++	view           atomic.Pointer[ObserverPathView]
++	sent, received atomic.Uint64
++}
++
++type observerLane struct {
++	policy  *observerPolicy
++	relay   ObserverMember
++	session atomic.Pointer[observerSession]
++}
++
++var errObserverPath = errors.New("private path unavailable")
++
++func observerDistinct(a, b ObserverMember) bool {
++	return a.Key != b.Key && a.ID != b.ID && a.Addr != b.Addr
++}
++
++func (c *Conn) observerEndpoint(k key.NodePublic) *endpoint {
++	c.mu.Lock()
++	defer c.mu.Unlock()
++	if c.closed || c.usingCachedNetmap.Load() {
++		return nil
++	}
++	ep, _ := c.peerMap.endpointForNodeKey(k)
++	return ep
++}
++
++// reset runs under Conn.mu when the local identity or its authority
++// changes. The configuration lock must never be held across a backend
++// call, network I/O or acquisition of Conn.mu. stop only signals workers.
++func (b *observerPathBook) reset() {
++	b.mu.Lock()
++	defer b.mu.Unlock()
++	b.epoch.Add(1)
++	for k, p := range b.peers {
++		p.stop()
++		delete(b.peers, k)
++	}
++}
++
++func (c *Conn) ObserverSetPath(network ObserverNetwork, self, peer ObserverMember, mode string, relays []ObserverMember) error {
++	epoch := c.observerPaths.epoch.Load()
++	if network == nil || !observerDistinct(self, peer) || !network.Current(self) || !network.Current(peer) || c.connCtx.Err() != nil {
++		return errObserverPath
++	}
++	switch mode {
++	case "manual":
++		if len(relays) != 1 {
++			return errObserverPath
++		}
++	case "auto", "assist":
++		if len(relays) < 1 || len(relays) > observerpath.MaxRelays {
++			return errObserverPath
++		}
++	default:
++		return errObserverPath
++	}
++	for i, r := range relays {
++		if !observerDistinct(self, r) || !observerDistinct(peer, r) || !network.Current(r) {
++			return errObserverPath
++		}
++		for _, other := range relays[:i] {
++			if !observerDistinct(other, r) {
++				return errObserverPath
++			}
++		}
++	}
++	ep := c.observerEndpoint(peer.Key)
++	if ep == nil || ep.isWireguardOnly || ep.disco.Load() == nil || c.publicKeyAtomic.Load() != self.Key {
++		return errObserverPath
++	}
++	book := &c.observerPaths
++	book.mu.Lock()
++	defer book.mu.Unlock()
++	if c.closing.Load() || book.epoch.Load() != epoch || c.publicKeyAtomic.Load() != self.Key || c.usingCachedNetmap.Load() {
++		return errObserverPath
++	}
++	if book.peers == nil {
++		book.peers = make(map[key.NodePublic]*observerPolicy)
++	}
++	old := book.peers[peer.Key]
++	if old == nil && len(book.peers) >= observerpath.MaxPeers {
++		return errObserverPath
++	}
++	// A relay must never itself send its carrying TCP connection into
++	// another override. Enforce this even across different target peers.
++	for _, p := range book.peers {
++		if p == old {
++			continue
++		}
++		if !observerDistinct(p.peer, peer) {
++			return errObserverPath
++		}
++		for _, lane := range p.lanes {
++			if !observerDistinct(lane.relay, peer) {
++				return errObserverPath
++			}
++		}
++		for _, r := range relays {
++			if !observerDistinct(p.peer, r) {
++				return errObserverPath
++			}
++		}
++	}
++	if old != nil {
++		old.stop()
++	}
++	ctx, cancel := context.WithCancel(c.connCtx)
++	p := &observerPolicy{ctx: ctx, cancel: cancel, ep: ep, network: network, self: self, peer: peer, mode: mode}
++	for _, r := range relays {
++		p.lanes = append(p.lanes, &observerLane{policy: p, relay: r})
++	}
++	p.publish(observerpath.Decision{Reason: "connecting"})
++	book.peers[peer.Key] = p
++	go p.run()
++	return nil
++}
++
++// Disabling must work even when a remote device stopped responding.
++func (c *Conn) ObserverClearPath(peer string) {
++	b := &c.observerPaths
++	b.mu.Lock()
++	defer b.mu.Unlock()
++	for k, p := range b.peers {
++		if p.peer.ID == peer {
++			p.stop()
++			delete(b.peers, k)
++		}
++	}
++}
++
++func (c *Conn) ObserverPaths(self key.NodePublic) []ObserverPathView {
++	b := &c.observerPaths
++	b.mu.Lock()
++	defer b.mu.Unlock()
++	out := make([]ObserverPathView, 0, len(b.peers))
++	for _, p := range b.peers {
++		if p.self.Key != self || p.ctx.Err() != nil {
++			continue
++		}
++		v := *p.view.Load()
++		v.Sent = p.sent.Load()
++		v.Received = p.received.Load()
++		if v.Relay != "" {
++			link := p.ep.via.Load()
++			if !link.usable() || link.lane.relay.ID != v.Relay {
++				v.Relay = ""
++				v.Reason = "relay_unavailable"
++			}
++		}
++		out = append(out, v)
++	}
++	slices.SortFunc(out, func(a, b ObserverPathView) int {
++		if a.Peer < b.Peer {
++			return -1
++		}
++		if a.Peer > b.Peer {
++			return 1
++		}
++		return 0
++	})
++	return out
++}
++
++// Offers contain only per-connection public keys. They are read through
++// the existing authenticated PeerAPI by the specifically configured peer.
++func (c *Conn) ObserverOffer(self, peer key.NodePublic, relay string) (ObserverOffer, bool) {
++	b := &c.observerPaths
++	b.mu.Lock()
++	p := b.peers[peer]
++	b.mu.Unlock()
++	// Membership checks may acquire backend locks. Do not hold the
++	// configuration lock while performing them.
++	if p != nil && p.self.Key == self && p.valid() {
++		for _, l := range p.lanes {
++			if s := l.session.Load(); l.relay.ID == relay && s != nil && !s.dead.Load() && s.ctx.Err() == nil && p.ctx.Err() == nil {
++				return s.offer, true
++			}
++		}
++	}
++	return ObserverOffer{}, false
++}
++
++func (p *observerPolicy) stop() {
++	p.cancel()
++	p.selectPath(nil)
++	if v := p.ep.attempt.Load(); v != nil && v.owner == p {
++		p.ep.attempt.CompareAndSwap(v, nil)
++	}
++}
++func (p *observerPolicy) valid() bool {
++	if p.ctx.Err() != nil || p.ep.c.publicKeyAtomic.Load() != p.self.Key || p.ep.c.observerEndpoint(p.peer.Key) != p.ep || !p.network.Current(p.self) || !p.network.Current(p.peer) {
++		return false
++	}
++	// A site going offline is handled by the normal lease and retry path.
++	// Actual loss of identity, membership or the address invalidates the
++	// entire choice. Do not silently rebind a stable ID or reuse old votes.
++	for _, lane := range p.lanes {
++		if !p.network.Current(lane.relay) {
++			return false
++		}
++	}
++	return true
++}
++
++func (p *observerPolicy) run() {
++	var wg sync.WaitGroup
++	defer func() {
++		b := &p.ep.c.observerPaths
++		b.mu.Lock()
++		if b.peers[p.peer.Key] == p {
++			p.stop()
++			delete(b.peers, p.peer.Key)
++		}
++		b.mu.Unlock()
++		wg.Wait()
++	}()
++	for _, l := range p.lanes {
++		wg.Go(l.run)
++	}
++	var selector observerpath.Selector
++	var previous [observerpath.MaxRelays + 1]*observerChallenge
++	var lastAddr epAddr
++	var links [observerpath.MaxRelays]*observerSession
++	timer := time.NewTicker(observerpath.Interval)
++	defer timer.Stop()
++	for p.valid() {
++		now := time.Now()
++		var input [observerpath.MaxRelays + 1]observerpath.Sample
++		for i, a := range previous {
++			if a == nil {
++				continue
++			}
++			input[i] = a.sample(now)
++			if i > 0 && (a.link != p.lanes[i-1].session.Load() || a.link.ctx.Err() != nil) {
++				input[i] = observerpath.Sample{Changed: true}
++			}
++		}
++		if previous[0] != nil {
++			d := selector.Tick(now, p.mode, input)
++			var link *observerSession
++			if d.Active > 0 {
++				link = links[d.Active-1]
++			}
++			if !link.usable() {
++				link = nil
++				if d.Active > 0 {
++					d.Active = 0
++					d.Reason = "relay_unavailable"
++				}
++			}
++			if p.ctx.Err() != nil {
++				return
++			}
++			p.selectPath(link)
++			p.publish(d)
++		}
++		paired := false
++		for i, l := range p.lanes {
++			s := l.session.Load()
++			previous[i+1] = nil
++			if s != nil && s.live() {
++				paired = true
++				r := s.probe()
++				r.changed = links[i] != s
++				previous[i+1] = r
++			}
++			links[i] = s
++		}
++		// Never send extra direct challenges before the other user has
++		// consented to at least one matching site.
++		a := p.direct(paired)
++		a.changed = lastAddr != a.dst
++		previous[0] = a
++		lastAddr = a.dst
++		select {
++		case <-p.ctx.Done():
++			return
++		case <-timer.C:
++		}
++	}
++}
++
++func (p *observerPolicy) publish(d observerpath.Decision) {
++	v := ObserverPathView{Peer: p.peer.ID, Mode: p.mode, Reason: d.Reason, Updated: time.Now().Unix(), Direct: d.Quality[0]}
++	for i, l := range p.lanes {
++		state := "connecting"
++		if s := l.session.Load(); s != nil {
++			state = "waiting_peer"
++			if s.ready.Load() {
++				state = "probing"
++			}
++			if s.usable() {
++				state = "ready"
++			}
++			if d.Active == i+1 && s.usable() && p.ep.via.Load() == s {
++				v.Relay = l.relay.ID
++			}
++		}
++		v.Relays = append(v.Relays, ObserverCandidate{ID: l.relay.ID, State: state, Quality: d.Quality[i+1]})
++	}
++	p.view.Store(&v)
++}
++
++func (r ObserverRelay) private() bool { return r.Region == "private" && !r.Peer.IsZero() }
++func (de *endpoint) observerPrivateRelay() (ObserverRelay, bool) {
++	if s := de.via.Load(); s.usable() {
++		return s.label(), true
++	}
++	return ObserverRelay{}, false
++}
++func (p *observerPolicy) selectPath(s *observerSession) {
++	de := p.ep
++	old := de.via.Load()
++	if old == s || old != nil && old.lane.policy != p || s != nil && (p.ctx.Err() != nil || !s.usable()) || !de.via.CompareAndSwap(old, s) {
++		return
++	}
++	// Cancellation can race the exchange above. A replaced policy must
++	// never be able to republish itself after Clear has returned.
++	if s != nil && p.ctx.Err() != nil {
++		de.via.CompareAndSwap(s, nil)
++		return
++	}
++	native := ObserverPathKind(de.observerSelected.Load())
++	from, to := native, native
++	a, b := de.observerCurrentRelay(native), de.observerCurrentRelay(native)
++	if old != nil {
++		from = ObserverPathDERP
++		a = old.label()
++	}
++	if s != nil {
++		to = ObserverPathDERP
++		b = s.label()
++	}
++	de.logObserverChoice(from, to, a, b, nil)
++}
++
++// A separate challenge uses the upstream authenticated disco envelope
++// and current known direct target only. Its pongs are consumed here,
++// outside the discovery, best-address and NAT timing algorithms.
++func (p *observerPolicy) direct(paired bool) *observerChallenge {
++	de := p.ep
++	a := newObserverChallenge(p, nil)
++	if !paired || p.ctx.Err() != nil {
++		return a
++	}
++	de.mu.Lock()
++	dst, di := de.bestAddr.epAddr, de.disco.Load()
++	usable := !de.expired && dst.isDirect() && di != nil && !debugNeverDirectUDP()
++	if _, ok := de.endpointState[dst.ap]; !ok {
++		usable = false
++	}
++	de.mu.Unlock()
++	if !usable || !de.probing.CompareAndSwap(false, true) {
++		return a
++	}
++	a.dst = dst
++	// probing serializes senders, but revocation can still race the
++	// publication. Drop only our own attempt, never a new policy's.
++	de.attempt.Store(a)
++	if p.ctx.Err() != nil {
++		de.attempt.CompareAndSwap(a, nil)
++		de.probing.Store(false)
++		return a
++	}
++	go func() {
++		defer de.probing.Store(false)
++		if p.ctx.Err() != nil || de.attempt.Load() != a {
++			return
++		}
++		sent, err := de.c.sendDiscoMessage(dst, de.publicKey, di.key(), &disco.Ping{TxID: a.nonce, NodeKey: p.self.Key, Padding: 32}, discoVerboseLog)
++		if err == nil && sent {
++			a.sent.Store(true)
++		}
++	}()
++	return a
++}
++func (de *endpoint) observerDirectReply(m *disco.Pong, src epAddr) bool {
++	a := de.attempt.Load()
++	if a == nil || a.nonce != m.TxID {
++		return false
++	}
++	if src == a.dst && src.isDirect() {
++		a.reply(0)
++	}
++	return true
++}
++
++type observerChallenge struct {
++	owner   *observerPolicy
++	link    *observerSession
++	dst     epAddr
++	nonce   stun.TxID
++	start   time.Time
++	sent    atomic.Bool
++	answer  atomic.Int64
++	changed bool
++}
++
++func newObserverChallenge(p *observerPolicy, s *observerSession) *observerChallenge {
++	return &observerChallenge{owner: p, link: s, nonce: stun.NewTxID(), start: time.Now()}
++}
++func (a *observerChallenge) reply(flags byte) {
++	a.replyAfter(flags, time.Since(a.start))
++}
++func (a *observerChallenge) replyAfter(flags byte, v time.Duration) {
++	if v < 0 || v > observerpath.ReplyTimeout || flags & ^byte(observerAsked|observerReady) != 0 || a.owner.ctx.Err() != nil {
++		return
++	}
++	// A valid authenticated reply can arrive in the same monotonic clock
++	// tick on Windows. Reserve zero for *no reply*. Represent a sub-tick
++	// duration by the smallest positive duration (shown as below precision).
++	code := int64(max(v, time.Nanosecond)) << 1
++	if flags&observerAsked != 0 {
++		code++
++	}
++	if a.answer.CompareAndSwap(0, code) && a.link != nil {
++		expires := int64(mono.Now().Add(observerpath.Lease))
++		a.link.until.Store(expires)
++		if flags&observerReady != 0 {
++			a.link.accepting.Store(expires)
++		} else {
++			a.link.accepting.Store(0)
++		}
++	}
++}
++func (a *observerChallenge) sample(now time.Time) observerpath.Sample {
++	code := a.answer.Load()
++	return observerpath.Sample{Changed: a.changed, Asked: code&1 == 1, Result: observerpath.Result{
++		Sent: a.sent.Load() && now.Sub(a.start) >= observerpath.ReplyTimeout && now.Sub(a.start) <= observerpath.Lease,
++		RTT:  time.Duration(code >> 1),
++	}}
++}
+diff --git a/wgengine/magicsock/observer_tunnel.go b/wgengine/magicsock/observer_tunnel.go
+new file mode 100644
+index 0000000..f5b49aa
+--- /dev/null
++++ b/wgengine/magicsock/observer_tunnel.go
+@@ -0,0 +1,359 @@
++// SPDX-License-Identifier: MIT
++
++//go:build observer_full
++
++package magicsock
++
++import (
++	"bufio"
++	"bytes"
++	"context"
++	"encoding/binary"
++	"net"
++	"sync"
++	"sync/atomic"
++	"time"
++
++	"github.com/tailscale/wireguard-go/device"
++	"tailscale.com/derp"
++	"tailscale.com/net/observerpath"
++	"tailscale.com/tstime/mono"
++	"tailscale.com/types/key"
++)
++
++const (
++	observerPing byte = 1
++	observerPong byte = 2
++	observerData byte = 3
++	// Authenticated pong flags. The peer must first have seen a valid
++	// response of its own before it accepts tunneled traffic.
++	observerAsked      byte = 1
++	observerReady      byte = 2
++	observerMaxBytes        = 384 << 10
++	observerMaxBatch        = 128
++	observerWriteLimit      = 1500 * time.Millisecond
++)
++
++// Each connection gets new application keys. No device private key or
++// packet plaintext is available to this transport. Public keys come from
++// the peer's authenticated PeerAPI and never from the relay.
++type observerSession struct {
++	lane        *observerLane
++	ctx         context.Context
++	offer       ObserverOffer
++	ready, dead atomic.Bool
++	until       atomic.Int64
++	accepting   atomic.Int64
++	attempt     atomic.Pointer[observerChallenge]
++	conn        net.Conn
++	client      *derp.Client
++	target      key.NodePublic
++	seal        key.DiscoShared
++	direction   byte
++	abort       chan struct{}
++	control     chan observerControl
++	queue       chan observerBatch
++	queued      atomic.Int64
++}
++
++type observerControl struct {
++	tag       byte
++	challenge *observerChallenge
++	nonce     [12]byte
++}
++type observerBatch struct {
++	frames [][]byte
++	size   int
++}
++
++func (l *observerLane) run() {
++	ctx := l.policy.ctx
++	for ctx.Err() == nil {
++		if l.policy.network.Current(l.relay) {
++			l.connect(ctx)
++		}
++		select {
++		case <-ctx.Done():
++			return
++		case <-time.After(4 * time.Second):
++		}
++	}
++}
++
++func (l *observerLane) connect(parent context.Context) {
++	ctx, cancel := context.WithCancel(parent)
++	defer cancel()
++	dial, finish := context.WithTimeout(ctx, 6*time.Second)
++	conn, err := l.policy.network.Connect(dial, l.relay)
++	finish()
++	if err != nil {
++		return
++	}
++	defer conn.Close()
++	stop := context.AfterFunc(ctx, func() { conn.Close() })
++	defer stop()
++	if conn.SetDeadline(time.Now().Add(6*time.Second)) != nil {
++		return
++	}
++	app, seal := key.NewNode(), key.NewDisco()
++	client, err := derp.NewClient(app, conn, bufio.NewReadWriter(bufio.NewReader(conn), bufio.NewWriter(conn)), func(string, ...any) {})
++	if err != nil {
++		return
++	}
++	first, err := client.Recv()
++	if _, ok := first.(derp.ServerInfoMessage); !ok || err != nil || conn.SetDeadline(time.Time{}) != nil {
++		return
++	}
++	s := &observerSession{lane: l, ctx: ctx, offer: ObserverOffer{App: app.Public(), Seal: seal.Public()}, client: client, conn: conn,
++		queue: make(chan observerBatch, 96), control: make(chan observerControl, 4), abort: make(chan struct{}, 1)}
++	l.session.Store(s)
++	defer l.session.CompareAndSwap(s, nil)
++	defer s.dead.Store(true)
++	// Keep a single public offer visible to the remote peer during rendezvous.
++	// Don't wait forever on an unpaired or silent connection.
++	until := time.Now().Add(time.Minute)
++	for {
++		if ctx.Err() != nil || s.dead.Load() || !l.policy.valid() || !l.policy.network.Current(l.relay) {
++			return
++		}
++		req, end := context.WithTimeout(ctx, 3*time.Second)
++		other, err := l.policy.network.Offer(req, l.policy.peer, l.relay)
++		end()
++		if err == nil && !other.App.IsZero() && !other.Seal.IsZero() && other.App != s.offer.App && other.Seal != s.offer.Seal {
++			s.target = other.App
++			s.seal = seal.Shared(other.Seal)
++			if s.seal.IsZero() {
++				return
++			}
++			if s.offer.App.Compare(s.target) > 0 {
++				s.direction = 1
++			}
++			break
++		}
++		if time.Now().After(until) {
++			return
++		}
++		select {
++		case <-ctx.Done():
++			return
++		case <-s.abort:
++			return
++		case <-time.After(3 * time.Second):
++		}
++	}
++	s.ready.Store(true)
++	var wg sync.WaitGroup
++	wg.Go(func() { defer cancel(); s.read() })
++	wg.Go(func() { defer cancel(); s.write() })
++	idle := time.NewTicker(3 * time.Second)
++	defer idle.Stop()
++	ready := mono.Now()
++	for {
++		select {
++		case <-s.abort:
++			cancel()
++		case <-ctx.Done():
++			s.dead.Store(true)
++			wg.Wait()
++			return
++		case <-idle.C:
++			last := mono.Time(s.until.Load()).Add(-observerpath.Lease)
++			if last < ready {
++				last = ready
++			}
++			if mono.Since(last) > 10*time.Second {
++				cancel()
++			}
++		}
++	}
++}
++
++func (s *observerSession) label() ObserverRelay {
++	return ObserverRelay{Region: "private", Peer: s.lane.relay.Key}
++}
++func (s *observerSession) live() bool {
++	return s != nil && s.ready.Load() && !s.dead.Load() && s.lane.session.Load() == s && s.ctx.Err() == nil
++}
++func (s *observerSession) receiving() bool {
++	return s.live() && mono.Now() < mono.Time(s.until.Load())
++}
++func (s *observerSession) usable() bool {
++	return s.receiving() && mono.Now() < mono.Time(s.accepting.Load())
++}
++
++// Retiring a congested session never waits for a socket or a goroutine.
++func (s *observerSession) retire() {
++	if s.dead.CompareAndSwap(false, true) {
++		select {
++		case s.abort <- struct{}{}:
++		default:
++		}
++	}
++}
++
++func (s *observerSession) probe() *observerChallenge {
++	a := newObserverChallenge(s.lane.policy, s)
++	s.attempt.Store(a)
++	select {
++	case s.control <- observerControl{tag: observerPing, nonce: a.nonce, challenge: a}:
++	default:
++		s.retire()
++	}
++	return a
++}
++
++// Only an ordinary WireGuard transport packet is eligible. In particular
++// handshakes, discovery, MTU work and retries keep their upstream behavior.
++func observerTransport(b []byte) bool {
++	return len(b) >= device.MessageTransportSize && len(b) <= derp.MaxPacketSize-64 && binary.LittleEndian.Uint32(b) == device.MessageTransportType
++}
++
++func (de *endpoint) observerEnqueue(buffs [][]byte, offset int) bool {
++	s := de.via.Load()
++	if !s.usable() || offset < 0 || len(buffs) == 0 || len(buffs) > observerMaxBatch {
++		return false
++	}
++	var n int
++	for _, b := range buffs {
++		if offset > len(b) || !observerTransport(b[offset:]) {
++			return false
++		}
++		n += len(b) - offset
++	}
++	if s.queued.Add(int64(n)) > observerMaxBytes {
++		s.queued.Add(-int64(n))
++		s.retire()
++		return false
++	}
++	// WireGuard immediately reuses these buffers on return. Either own
++	// all packets of the batch or leave the entire batch to the caller.
++	batch := observerBatch{frames: make([][]byte, len(buffs)), size: n}
++	for i, b := range buffs {
++		batch.frames[i] = bytes.Clone(b[offset:])
++	}
++	if s.usable() && de.via.Load() == s {
++		select {
++		case s.queue <- batch:
++			return true
++		default:
++			s.retire()
++		}
++	}
++	s.queued.Add(-int64(n))
++	return false
++}
++
++func (s *observerSession) send(tag byte, b []byte) bool {
++	if s.dead.Load() || s.ctx.Err() != nil || s.conn.SetWriteDeadline(time.Now().Add(observerWriteLimit)) != nil {
++		return false
++	}
++	plain := make([]byte, 2+len(b))
++	plain[0], plain[1] = tag, s.direction
++	copy(plain[2:], b)
++	return s.client.Send(s.target, s.seal.Seal(plain)) == nil
++}
++
++func (s *observerSession) write() {
++	p := s.lane.policy
++	for {
++		select {
++		case <-s.ctx.Done():
++			return
++		case ctl := <-s.control:
++			var b [13]byte
++			copy(b[:], ctl.nonce[:])
++			if ctl.tag == observerPong && s.receiving() {
++				b[12] = observerReady
++				if p.mode != "assist" && p.ep.via.Load() == s && s.usable() {
++					b[12] |= observerAsked
++				}
++			}
++			if !s.send(ctl.tag, b[:]) {
++				return
++			}
++			if ctl.challenge != nil {
++				ctl.challenge.sent.Store(true)
++			}
++		case batch := <-s.queue:
++			for _, b := range batch.frames {
++				if !s.usable() || !s.send(observerData, b) {
++					return
++				}
++				p.ep.recordTxDERP(0, uint64(len(b)))
++				p.sent.Add(1)
++				p.ep.c.metrics.outboundPacketsDERPTotal.Add(1)
++				p.ep.c.metrics.outboundBytesDERPTotal.Add(int64(len(b)))
++			}
++			s.queued.Add(-int64(batch.size))
++		}
++	}
++}
++
++func (s *observerSession) read() {
++	var lastPing time.Time
++	for s.ctx.Err() == nil && !s.dead.Load() {
++		msg, err := s.client.Recv()
++		if err != nil {
++			return
++		}
++		if gone, ok := msg.(derp.PeerGoneMessage); ok && gone.Peer == s.target {
++			return
++		}
++		m, ok := msg.(derp.ReceivedPacket)
++		if !ok || m.Source != s.target || len(m.Data) > derp.MaxPacketSize {
++			continue
++		}
++		// Each connection uses a separate pair of ephemeral keys. Direction
++		// separates reflected frames. The receiver still verifies WireGuard
++		// authentication, ACLs and replay windows with no exceptions.
++		b, ok := s.seal.Open(m.Data)
++		if !ok || len(b) < 2 || b[1] != (s.direction^1) {
++			continue
++		}
++		switch b[0] {
++		case observerPing:
++			if len(b) != 15 || b[14] != 0 || time.Since(lastPing) < 500*time.Millisecond {
++				continue
++			}
++			lastPing = time.Now()
++			select {
++			case s.control <- observerControl{tag: observerPong, nonce: [12]byte(b[2:14])}:
++			default:
++				return
++			}
++		case observerPong:
++			if a := s.attempt.Load(); a != nil && len(b) == 15 && a.nonce == [12]byte(b[2:14]) {
++				a.reply(b[14])
++			}
++		case observerData:
++			if !s.receiving() || !observerTransport(b[2:]) {
++				continue
++			}
++			if !s.inject(b[2:]) {
++				return
++			}
++		}
++	}
++}
++
++func (s *observerSession) inject(b []byte) bool {
++	p := s.lane.policy
++	packet := derpReadResult{src: p.peer.Key, n: len(b), observerSource: p.ep, copyBuf: func(dst []byte) int {
++		if !s.receiving() || p.ctx.Err() != nil {
++			return 0
++		}
++		n := copy(dst, b)
++		if n == len(b) {
++			p.received.Add(1)
++		}
++		return n
++	}}
++	select {
++	case <-s.ctx.Done():
++		return false
++	case p.ep.c.derpRecvCh <- packet:
++		return true
++	case <-time.After(observerWriteLimit):
++		return false
++	}
++}

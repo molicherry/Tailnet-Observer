@@ -26,8 +26,13 @@ const help = `Tailnet Observer · Linux Full
   tailnet-observer login-key  （未登录时在本机终端隐藏输入设备 Auth Key）
   tailnet-observer dns | routes | shields | exit-lan | advertise-exit  on|off
   tailnet-observer exit-node 可用出口的网络地址|off
+  tailnet-observer paths
+  tailnet-observer path 对端IPv4 off
+  tailnet-observer path 对端IPv4 manual 中继IPv4
+  tailnet-observer path 对端IPv4 auto|assist 中继IPv4 [第二台IPv4 第三台IPv4]
   tailnet-observer monitor 接收端的网络地址|on|off
   tailnet-observer probe 在线设备的网络IPv4地址|off
+选路只在本次核心运行有效。两端都需允许同一个内网 DERP。auto 按质量择优，assist 配合另一端。
 回显仅限本次开机内的一个对端，约五分钟一次。停采时清除选择。
 更改操作须使用本机管理员权限。断开、退出和更换出口可能影响远程连接。
 申请后请在已配对面板批准。停用采集不会登出 VPN。
@@ -96,6 +101,12 @@ func process(ctx context.Context, a action) error {
 			s, st, e = snapshotWithLinks(ctx, lc, s, st, p)
 			if e != nil {
 				return e
+			}
+		}
+		if a.name == "snapshot" || a.name == "paths" {
+			s.Transport = readPaths(ctx, lc, st)
+			if a.name == "paths" {
+				return showPaths(os.Stdout, s.Transport, s.Devices)
 			}
 		}
 		s.Probe = probeDisplay(ctx, st)
@@ -188,6 +199,10 @@ func process(ctx context.Context, a action) error {
 	}
 	if err = apply(ctx, lc, a, st, p, private); err != nil {
 		return err
+	}
+	if a.name == "path" || a.name == "path-window" {
+		fmt.Println("已提交本次选路。用 tailnet-observer paths 核对实际路径和对端状态。")
+		return nil
 	}
 	if a.name != "login-window" {
 		fmt.Println("本机已接受操作，请刷新核对实际连接状态。")

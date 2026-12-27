@@ -24,6 +24,12 @@ func TestCurrentWindowsBuild(t *testing.T) {
 		h := header(v)
 		passive := strings.Replace(h, "\n\ntailscaled", "\n"+patch+"0006-passive-quality.patch\n"+patch+"wireguard-go/0001-passive-receive.patch\n\ntailscaled", 1)
 		relay := strings.Replace(passive, patch+"wireguard-go/", patch+"0007-observed-relays.patch\n"+patch+"wireguard-go/", 1)
+		choice := strings.Replace(relay, "\n\ntailscaled", "\n"+patch+"0013-full-private-path.patch\n\ntailscaled", 1)
+		if !CurrentWindowsBuild([]byte(choice), v) ||
+			CurrentWindowsBuild([]byte(strings.Replace(choice, patch+"0007-observed-relays.patch\n", "", 1)), v) ||
+			CurrentWindowsBuild([]byte(strings.Replace(choice, "0013-full-private-path", "0013-other", 1)), v) {
+			t.Fatal("expected exactly the ordered Full path patches", v)
+		}
 		if !CurrentWindowsBuild([]byte(relay), v) ||
 			CurrentWindowsBuild([]byte(strings.Replace(relay, patch+"0006-passive-quality.patch\n", "", 1)), v) ||
 			CurrentWindowsBuild([]byte(strings.Replace(relay, "0007-observed-relays", "0007-other", 1)), v) {

@@ -17,7 +17,7 @@
 
 默认的[合装 Compose](../deploy/docker/compose.yml)使用一个容器内的 Full 节点，接收端复用其身份。默认还会启动独立的私有中继、Manager 和 Runner。独立接收端使用 [compose.server.yml](../deploy/docker/compose.server.yml)。这两种配置均不提供物理宿主机 VPN。要复用物理主机 VPN 或在主机上安装 Full，见[原生部署](SYSTEMD.md)。Server、Lite、Full 的私网配置及双架构构建验证见 [Docker 指南](../deploy/docker/README.md)。生产部署前须有经过签名和实机验收的镜像。Linux Full 开发 ZIP 仍为 amd64。
 
-[私有中继](zh-CN/PRIVATE-DERP.md) 仅用于已连通 Tailnet 内的转发和本机审批管理。未实现自动选路和手动切换。旧[架构示例](../deploy/docker/compose.example.yml) 仅说明规划，不能作为启动文件。可选公网入口另按[独立部署说明](TUNNEL.md)授权。
+[私有中继](zh-CN/PRIVATE-DERP.md) 仅用于已连通 Tailnet 内的转发和本机审批管理。如需单条业务连接借道中继，可在[双方的 Full 客户端](zh-CN/PRIVATE-PATH.md)单独开启自动择优或手动指定，默认关闭。旧[架构示例](../deploy/docker/compose.example.yml) 仅说明规划，不能作为启动文件。可选公网入口另按[独立部署说明](TUNNEL.md)授权。
 
 | 组合 | 使用的 Compose 文件 | 说明 |
 |---|---|---|

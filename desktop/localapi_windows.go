@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/molicherry/Tailnet-Observer/internal/fullpath"
 	"github.com/molicherry/Tailnet-Observer/internal/ingest"
 	"github.com/molicherry/Tailnet-Observer/internal/windowsfull"
 	"github.com/molicherry/Tailnet-Observer/pkg/protocol"
@@ -60,6 +61,11 @@ func (a localOnly) RoundTrip(r *http.Request) (*http.Response, error) {
 		return nil, errControl
 	}
 	switch r.Method + " " + u.RequestURI() {
+	case "POST /localapi/v0/observer/path":
+		if !fullpath.IsWrite(r) {
+			return nil, errControl
+		}
+	case "GET /localapi/v0/observer/path":
 	case "POST /localapi/v0/start":
 		if r.Context().Value(keyStartContext{}) != true || r.Body == nil || r.Body == http.NoBody {
 			return nil, errControl
@@ -185,6 +191,7 @@ func (lc localCore) snapshot(ctx context.Context, sid string, now time.Time) (co
 		s.peers = nativeOptions(st, now, false)
 		s.devices = deviceLines(st, now)
 		s.links = statusLinks(st, n, now)
+		s.pathPeers = pathMembers(st, now)
 	}
 	return s, nil
 }

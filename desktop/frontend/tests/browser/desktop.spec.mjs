@@ -873,6 +873,69 @@ const extensionSample = () => {
   }
 }
 
+test('private path editor keeps drafts local, names both routes and restores the native path', async ({ page }) => {
+  const v = extensionSample()
+  const [peer, relay, extra] = ['a', 'b', 'c'].map(c => c.repeat(32))
+  v.transport = {
+    devices: v.connections.rows.slice(0,3).map(({ slot, name }, i) => ({ slot, name, key: [peer, relay, extra][i], online: true })),
+    paths: [],
+  }
+  await page.addInitScript(value => {
+    window.log = []
+    window.go = { main: { Desktop: {
+      Inspect: async () => structuredClone(value),
+      Control: async (action, revision) => {
+        window.log.push([action, revision])
+        const [, mode, peer, relay] = action.split(':')
+        value.transport.paths = mode === 'off' ? [] : [{ mode, peer, relay, sent: 23, received: 16, reason: 'better_relay',
+          updated: Date.parse(value.at) / 1000, direct: { sent: 10, replies: 8, loss_pct: 20, rtt_ms: 180, jitter_ms: 18 },
+          relays: [{ id: relay, state: 'ready', quality: { sent: 10, replies: 10, loss_pct: 0, rtt_ms: 30, jitter_ms: 2 } }] }]
+        return mode === 'off' ? 'path-native' : 'path-set'
+      },
+    } } }
+  }, v)
+  await page.goto('http://desktop.invalid')
+  await openPage(page, '对端连接')
+  await page.locator('.link-row').first().click()
+  await page.getByRole('button', { name: '选择路径', exact: true }).click()
+  const panel = page.locator('.path-picker')
+  const button = name => panel.getByRole('button', { name, exact: true })
+  await expect(panel.getByLabel('连接到')).toHaveValue(peer)
+  await button('手动指定').click()
+  await button('home-nas').click()
+  await button('travel-laptop').click()
+  await expect(button('home-nas')).toHaveAttribute('aria-pressed', 'false')
+  await button('配合对端').click()
+  await button('home-nas').click()
+  await expect(panel.getByText('已选 2 / 3')).toBeVisible()
+  await button('自动择优').click()
+  await button('travel-laptop').click()
+  expect(await page.evaluate(() => window.log)).toEqual([])
+  await button('应用设置').click()
+  await expect(panel.getByRole('status')).toContainText('已保存本次选路设置')
+  await expect(page.locator('.toast')).toHaveCount(0)
+  await expect(panel.locator('.path-toggle')).toContainText(/经 home-nas\s*studio-pc/)
+  await expect(panel.locator('.readings')).toContainText('180 ms')
+  await expect(panel.locator('.selected')).toContainText('30 ms')
+  await expect(panel.locator('.readings')).toContainText('20%')
+  await expect(panel.locator('.details')).toContainText('发 23 / 收 16')
+  for (const width of [1080, 740, 455]) {
+    await page.setViewportSize({width, height:740})
+    expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+  }
+  await button('默认路径').click()
+  await button('恢复默认').click()
+  await expect(panel.locator('.readings')).toHaveCount(0)
+  expect(await page.evaluate(() => window.log)).toEqual([
+    ['path:auto:' + peer + ':' + relay, v.controls.revision],
+    ['path:off:' + peer, v.controls.revision],
+  ])
+  expect(await page.evaluate(() => Object.keys(localStorage).some(k => k.includes('path')))).toBe(false)
+  await openPage(page, '帮助')
+  await page.getByText('怎样在直连卡顿时自动切到内网中继？').click()
+  await expect(page.getByText(/两边都允许同一台已运行 Observer DERP/)).toBeVisible()
+})
+
 test('monitor introduction is optional and can never grant consent', async ({ page }) => {
   const current = extensionSample()
   current.monitor = { revision: current.controls.revision, action: 'monitor-start', state: 'stopped',
