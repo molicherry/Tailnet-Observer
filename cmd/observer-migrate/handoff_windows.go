@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"time"
 
 	"github.com/molicherry/Tailnet-Observer/internal/windowsfull"
 )
@@ -64,16 +65,17 @@ type winHost interface {
 	canReplaceMissing(context.Context) error
 	replaceMissing(context.Context, []byte) error
 	unit(context.Context) (winUnit, error)
-	observe(context.Context, winUnit, bool) (identity, string, error)
+	observe(context.Context, winUnit, winObservation) (identity, string, error)
 	change(context.Context, winUnit, winChange, bool) (winUnit, error)
 }
 
 type winMachine struct {
-	host     winHost
-	vault    winVault
-	kit      string
-	preserve bool
-	daemon   string
+	host        winHost
+	vault       winVault
+	kit         string
+	preserve    bool
+	daemon      string
+	predecessor *winRecord
 }
 
 func (m *winMachine) now() (stamp, error)      { return m.host.clock() }
@@ -100,8 +102,15 @@ func (m *winMachine) state(ctx context.Context) ([]byte, error) {
 	return m.host.store(ctx)
 }
 
-func (m *winMachine) observe(ctx context.Context, u winUnit) (identity, string, error) {
-	id, v, err := m.host.observe(ctx, u, m.preserve)
+// Only the operation that actually started this service can supply the
+// original identity for a bounded startup wait. A guard replay cannot renew it.
+type winObservation struct {
+	preserve bool
+	startup  *identity
+}
+
+func (m *winMachine) observe(ctx context.Context, u winUnit, startup *identity) (identity, string, error) {
+	id, v, err := m.host.observe(ctx, u, winObservation{preserve: m.preserve, startup: startup})
 	if !m.preserve {
 		id.Addresses = ""
 		id.Device = ""
@@ -132,7 +141,7 @@ func (m *winMachine) preflight(ctx context.Context) (baseline, error) {
 	if err != nil || windowsEnvelope(b, m.preserve) == "" {
 		return baseline{}, errors.Join(errStore, err)
 	}
-	id, live, err := m.observe(ctx, u)
+	id, live, err := m.observe(ctx, u, nil)
 	if errors.Is(err, errVersion) {
 		return baseline{}, errVersion
 	}
@@ -145,6 +154,15 @@ func (m *winMachine) preflight(ctx context.Context) (baseline, error) {
 	original := baseline{Identity: id, Version: v, Enabled: u.automatic, Invocation: u.instance, Installation: hash([]byte(u.layout + measure)), Daemon: m.daemon}
 	if !original.validMode(m.preserve) {
 		return baseline{}, errPreserve
+	}
+	if prior := m.predecessor; prior != nil {
+		// The original has restarted since the 25d rollback. Its service
+		// instance may differ, but all other baseline fields must agree.
+		want := prior.Trial.Original
+		want.Invocation = original.Invocation
+		if original != want || m.kit != prior.Kit {
+			return baseline{}, errIdentity
+		}
 	}
 	return original, nil
 }
@@ -177,6 +195,10 @@ func (m *winMachine) backup(ctx context.Context, t transaction, stopped bool) (s
 		defer clear(before)
 		if err != nil || windowsFormat(before) != format {
 			return "", errBackup
+		}
+	} else if m.predecessor != nil {
+		if err := m.vault.archiveRestored(ctx, *m.predecessor); err != nil {
+			return "", err
 		}
 	}
 	if ctx.Err() != nil || m.vault.sealed(winBackupName(t.ID, stopped), b, false) != nil {
@@ -320,7 +342,23 @@ func (m *winMachine) inspect(ctx context.Context, t transaction) (identity, erro
 	if err != nil || !u.valid() || !u.full || !u.running || u.automatic != expectAuto || u.instance != t.Invocation {
 		return identity{}, errNative
 	}
-	id, _, observation := m.observe(ctx, u)
+	var startup *identity
+	if t.preserves() && t.Phase == switching && t.Candidate == "" {
+		now, err := m.now()
+		if err != nil || !t.Start.live(now) {
+			return identity{}, errExpired
+		}
+		// The new wait is part of the trial, never extra time after it.
+		remaining := min(window-(now.Uptime-t.Start.Uptime), window-time.Duration(now.UTC-t.Start.UTC)*time.Second)
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeoutCause(ctx, remaining, errExpired)
+		defer cancel()
+		startup = &t.Original.Identity
+	}
+	id, _, observation := m.observe(ctx, u, startup)
+	if errors.Is(context.Cause(ctx), errExpired) {
+		return identity{}, errExpired
+	}
 	if t.preserves() && observation == nil {
 		if err := m.currentWrite(ctx, t); err != nil {
 			return identity{}, err
@@ -398,6 +436,7 @@ func (m *winMachine) restore(ctx context.Context, t transaction) error {
 	if u.full || u.automatic != t.Original.Enabled {
 		return errNative
 	}
+	var startup *identity
 	if !u.running {
 		if t.Stopped != "" {
 			if err := m.frozen(ctx, t, restoreStopped); err != nil {
@@ -424,6 +463,9 @@ func (m *winMachine) restore(ctx context.Context, t transaction) error {
 		if err != nil {
 			return errNative
 		}
+		if t.preserves() && t.Attempts == 0 {
+			startup = &t.Original.Identity
+		}
 	}
 	if !u.valid() || !u.running || u.full || u.automatic != t.Original.Enabled {
 		return errNative
@@ -431,7 +473,7 @@ func (m *winMachine) restore(ctx context.Context, t transaction) error {
 	if t.preserves() && m.vault.onlyHandoff("") != nil {
 		return errStore
 	}
-	id, v, err := m.observe(ctx, u)
+	id, v, err := m.observe(ctx, u, startup)
 	if errors.Is(err, errWinOriginalTimeout) {
 		return errWinOriginalTimeout
 	}

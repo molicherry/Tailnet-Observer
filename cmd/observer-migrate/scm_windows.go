@@ -13,6 +13,7 @@ import (
 	"unsafe"
 
 	"github.com/molicherry/Tailnet-Observer/internal/windowsfull"
+	"github.com/molicherry/Tailnet-Observer/internal/windowsupdate"
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/svc"
 	"golang.org/x/sys/windows/svc/mgr"
@@ -48,6 +49,9 @@ func (h nativeWindows) kit(ctx context.Context, preserve bool) (string, string, 
 		}
 		prior := filepath.Dir(h.paths.RecoverySlot(false).Recovery)
 		// Verify the exact signed pair independently of any launcher.
+		if windowsfull.ManifestDigest(ctx, prior) == windowsupdate.RestoredRecovery {
+			return h.predecessorKit(ctx)
+		}
 		if h.pins.VerifyPreviousWizard(ctx, prior, h.key) != nil && h.pins.VerifyStableWizard(ctx, prior, h.key) != nil {
 			return "", "", errKit
 		}

@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"errors"
+	"io"
 	"path/filepath"
 	"time"
 
@@ -13,20 +14,20 @@ import (
 	"golang.org/x/sys/windows/svc/mgr"
 )
 
-func (h nativeWindows) wizard(parent context.Context, restoreOnly bool) error {
+func (h nativeWindows) wizard(parent context.Context, restoreOnly bool, out io.Writer) error {
 	// A separate wizard lock must never exclude the guard's periodic sweep.
 	for _, dir := range []string{filepath.Dir(h.paths.Recovery), h.vault.dir} {
 		if err := h.vault.access.directory(parent, dir, false); err != nil {
-			return showWizardResult(transaction{}, err)
+			return showWizardResult(out, transaction{}, err)
 		}
 	}
 	f, err := h.vault.open(winWizardLock, windows.GENERIC_WRITE, 0, windows.OPEN_ALWAYS)
 	if err != nil {
-		return showWizardResult(transaction{}, err)
+		return showWizardResult(out, transaction{}, err)
 	}
 	w := winWizard{run: h.run, prepare: h.prepareWizardGuard, node: h.wizardNode, ask: wizardAsk, restoreOnly: restoreOnly}
 	t, err := w.open(parent)
-	return showWizardResult(t, errors.Join(err, f.Close()))
+	return showWizardResult(out, t, errors.Join(err, f.Close()))
 }
 
 // Only provision a missing recovery service on a fresh signed deployment.

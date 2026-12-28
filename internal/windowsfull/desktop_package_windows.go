@@ -229,6 +229,16 @@ func Desktop25c() map[string]string {
 	}
 }
 
+// Desktop25d matches the complete companion from the signed 25d installer.
+func Desktop25d() map[string]string {
+	files := Desktop25c()
+	files[desktopName] = "222913a8bc18eea71e0794466c3689b723b9a1f284f59c66a8deb5712565295e"
+	files[monitorName] = "e698c60a60b3f0620d65b56ec4b7aec3dee0495c2d08144ab907a0186bf741e0"
+	files["Wails-LICENSE.txt"] = "70f2f640bb4c50423b49c25c71f58c100fb24f177fd2c99580e829e3e4427169"
+	files["BUILD.txt"] = "006163900b7d4da6e7672e2cdd0f6ca50a8738e4da22101cbae79c6765e0f344"
+	return files
+}
+
 func desktopRelease(files map[string]string) (string, error) {
 	switch {
 	case maps.Equal(files, Desktop21h()):
@@ -261,6 +271,8 @@ func desktopRelease(files map[string]string) (string, error) {
 		return "24d", nil
 	case maps.Equal(files, Desktop25c()):
 		return "25c", nil
+	case maps.Equal(files, Desktop25d()):
+		return "25d", nil
 	default:
 		return "", errTrial
 	}

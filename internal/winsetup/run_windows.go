@@ -14,6 +14,7 @@ import (
 
 	"github.com/molicherry/Tailnet-Observer/internal/release"
 	"github.com/molicherry/Tailnet-Observer/internal/windowsfull"
+	"github.com/molicherry/Tailnet-Observer/internal/windowsupdate"
 	"golang.org/x/sys/windows"
 )
 
@@ -130,6 +131,7 @@ const (
 	currentKit  generation = ""
 	previousKit generation = "Previous"
 	stableKit   generation = "Stable"
+	guard25d    generation = "25d"
 )
 
 func (k Keys) operator(ctx context.Context, lock *windowsfull.TrialLock, p windowsfull.TrialPaths, i inspection, payload fs.FS) (generation, error) {
@@ -139,6 +141,10 @@ func (k Keys) operator(ctx context.Context, lock *windowsfull.TrialLock, p windo
 			return currentKit, errPair
 		}
 		return currentKit, nil
+	}
+	if i.evidence == journalPresent && (p == p.RecoverySlot(false) || p.UsesRefreshRecovery()) &&
+		windowsfull.ManifestDigest(ctx, dir) == windowsupdate.RestoredRecovery {
+		return guard25d, k.pin25d(ctx, lock, dir)
 	}
 	if p.UsesUpdatedRecovery() || (i.evidence != preparedOnly && i.evidence != journalPresent) {
 		return currentKit, errPair
@@ -180,6 +186,11 @@ func (k Keys) wizard(ctx context.Context, p windowsfull.TrialPaths, i inspection
 	if err != nil {
 		return err
 	}
+	// Never fall through to the previous wizard to start a new trial. An
+	// old run is owned by its old operator until explicitly handed over.
+	if previous == guard25d {
+		return errPriorRun
+	}
 	args := []string{"windows", "wizard"}
 	// Do not start or keep a different Full build. Missing or damaged
 	// candidate files should not disable an authentic recovery operator.
@@ -192,13 +203,29 @@ func (k Keys) wizard(ctx context.Context, p windowsfull.TrialPaths, i inspection
 	// No operator decisions, credentials or identifiers on the command line.
 	child := exec.CommandContext(ctx, p.Recovery, args...)
 	child.Dir = dir
+	return runMigrationWizard(child)
+}
+
+// The child is the pinned operator above. Only its documented failure exit
+// can supply a diagnostic. Any other result keeps the normal exit semantics.
+func runMigrationWizard(child *exec.Cmd) error {
 	child.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
-	err = child.Run()
+	var out statusBuffer
+	defer clear(out.b[:])
+	child.Stdout = &out
+	err := child.Run()
 	var exit *exec.ExitError
 	if errors.As(err, &exit) && exit.ExitCode() == 4 {
-		return ErrExplained
+		return explainedWizardError(out.b[:out.n])
 	}
 	return err
+}
+
+func explainedWizardError(output []byte) error {
+	if notice, ok := windowsfull.ParseWizardNotice(output); ok {
+		return errors.Join(ErrExplained, notice)
+	}
+	return ErrExplained
 }
 
 func (k Keys) matchFull(ctx context.Context, lock *windowsfull.TrialLock, p windowsfull.TrialPaths, payload fs.FS, kind generation) bool {
@@ -206,13 +233,25 @@ func (k Keys) matchFull(ctx context.Context, lock *windowsfull.TrialLock, p wind
 		if kind != currentKit {
 			return false
 		}
-		old, err := k.prior(ctx, lock, filepath.Dir(p.RecoverySlot(false).Recovery), payload)
-		if err != nil {
-			return false
+		dir := filepath.Dir(p.RecoverySlot(false).Recovery)
+		if windowsfull.ManifestDigest(ctx, dir) == windowsupdate.RestoredRecovery {
+			if k.pin25d(ctx, lock, dir) != nil || windowsfull.ManifestDigest(ctx, filepath.Dir(p.Recovery)) != targetRecovery {
+				return false
+			}
+			kind = guard25d
+		} else {
+			old, err := k.prior(ctx, lock, dir, payload)
+			if err != nil {
+				return false
+			}
+			kind = old
 		}
-		kind = old
 	}
 	_, _, err := lock.VerifyPreservedTrial(ctx, p, public(k.Migration))
+	if kind == guard25d {
+		return err == nil && windowsfull.ManifestDigest(ctx, p.FullDir) == windowsupdate.RestoredFull &&
+			samePart(ctx, payload, "Full", p.FullDir)
+	}
 	if err != nil || !samePart(ctx, payload, string(kind)+"Full", p.FullDir) {
 		return false
 	}
@@ -382,6 +421,13 @@ func Run(ctx context.Context, payload fs.FS, keys Keys) (err error) {
 			return e
 		},
 		wizard: func(c context.Context, p windowsfull.TrialPaths, i inspection) error {
+			if i.evidence == journalPresent {
+				var e error
+				p, e = keys.prepareRestored(c, p, i, payload, &trace)
+				if e != nil {
+					return e
+				}
+			}
 			if i.evidence == preparedOnly {
 				var e error
 				p, e = keys.prepareRecovery(c, p, i, payload, checks.revised, &trace)

@@ -102,6 +102,9 @@ func main() {
 				os.Exit(4)
 			}
 			fmt.Fprintln(os.Stderr, "observer-migrate:", err)
+			if issue, ok := err.(interface{ WindowsMigrationExit() int }); ok {
+				os.Exit(issue.WindowsMigrationExit())
+			}
 			os.Exit(1)
 		}
 		return

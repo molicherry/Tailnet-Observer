@@ -38,7 +38,7 @@ func (e managedEngine) identity(ctx context.Context, u winUnit) (identity, error
 	if !u.running {
 		return identity{}, errNative
 	}
-	id, _, err := e.m.host.observe(ctx, u, true)
+	id, _, err := e.m.host.observe(ctx, u, winObservation{preserve: true})
 	if err != nil {
 		return identity{}, errors.Join(errIdentity, err)
 	}

@@ -25,7 +25,7 @@ func buildRecovery(ctx context.Context, root, key string, env []string) error {
 
 // Produce an additional private recovery release without rebuilding either
 // previously accepted VPN core. The two modes never share a service path.
-func buildMaintenance(parent context.Context, name, full, public string) error {
+func buildGuard(parent context.Context, name, full, public string, managed bool) error {
 	if runtime.GOOS != "windows" || runtime.GOARCH != "amd64" || runtime.Version() != pinned.OfficialGo || public == "" || full == "" {
 		return release.ErrInvalid
 	}
@@ -43,8 +43,25 @@ func buildMaintenance(parent context.Context, name, full, public string) error {
 	if err != nil || release.Verify(ctx, full, release.Target{Version: release.WindowsPreserve, Arch: "amd64"}, pub) != nil {
 		return release.ErrInvalid
 	}
+	manifest, err := os.ReadFile(filepath.Join(full, release.Manifest))
+	if err != nil || fmt.Sprintf("%x", sha256.Sum256(manifest)) != windowsupdate.Full {
+		return release.ErrInvalid
+	}
 	env := []string{"GOOS=windows", "GOARCH=amd64", "GOAMD64=v1", "GOARM64=v8.0", "CGO_ENABLED=0"}
-	return compileRecovery(ctx, root, full, key, env, true)
+	if err := compileRecovery(ctx, root, full, key, env, managed); err != nil {
+		return err
+	}
+	after, err := os.ReadFile(filepath.Join(full, release.Manifest))
+	if err != nil || !bytes.Equal(manifest, after) || release.Verify(ctx, full, release.Target{Version: release.WindowsPreserve, Arch: "amd64"}, pub) != nil {
+		return release.ErrInvalid
+	}
+	if !managed {
+		record, err := os.ReadFile(filepath.Join(root, "BUILD.txt"))
+		if err != nil || !bytes.Contains(record, []byte("\n"+windowsupdate.RestoredMark+"\n")) {
+			return release.ErrInvalid
+		}
+	}
+	return ctx.Err()
 }
 
 func compileRecovery(ctx context.Context, dir, full, key string, env []string, managed bool) error {
@@ -70,10 +87,15 @@ func compileRecovery(ctx context.Context, dir, full, key string, env []string, m
 			if err != nil {
 				return err
 			}
-			ld += fmt.Sprintf(" -X main.qualityManifest=%x", sha256.Sum256(manifest))
-			if managed && fmt.Sprintf("%x", sha256.Sum256(manifest)) == windowsupdate.Full {
-				mark = release.MaintenanceMark + "\nManaged Full inventories: " + windowsupdate.Full + "/" + windowsupdate.Clean + "\n"
-				ld += " -X main.recoveryRole=managed-v1"
+			id := fmt.Sprintf("%x", sha256.Sum256(manifest))
+			ld += " -X main.qualityManifest=" + id
+			if id == windowsupdate.Full {
+				if managed {
+					mark = release.MaintenanceMark + "\nManaged Full inventories: " + windowsupdate.Full + "/" + windowsupdate.Clean + "\n"
+					ld += " -X main.recoveryRole=managed-v1"
+				} else if id == windowsupdate.RestoredFull {
+					mark = windowsupdate.RestoredMark + "\n"
+				}
 			}
 		}
 	}

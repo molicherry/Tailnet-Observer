@@ -294,6 +294,13 @@ func checkTrial(ctx context.Context, m machine, t transaction) error {
 	return ctx.Err()
 }
 
+// Keep the first inspection separate from any subsequent rollback error.
+// Only the generic identity failure is visible to error traversal or logs.
+type firstIdentityFailure struct{ reason error }
+
+func (firstIdentityFailure) Error() string { return errIdentity.Error() }
+func (firstIdentityFailure) Unwrap() error { return errIdentity }
+
 func begin(ctx context.Context, m machine, t *transaction, old baseline) error {
 	var id [16]byte
 	if _, err := rand.Read(id[:]); err != nil {
@@ -352,7 +359,11 @@ func begin(ctx context.Context, m machine, t *transaction, old baseline) error {
 		// running instance before asking for independent business proof.
 		current, observeErr := m.inspect(ctx, *t)
 		if observeErr != nil || current != old.Identity {
-			return revert(m, t, errIdentity)
+			cause := errIdentity
+			if t.Schema == preserveSchema {
+				cause = firstIdentityFailure{reason: observeErr}
+			}
+			return revert(m, t, cause)
 		}
 		if err = checkTrial(ctx, m, *t); err != nil {
 			return revert(m, t, err)

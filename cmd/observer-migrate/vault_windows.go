@@ -337,11 +337,16 @@ func (d winVault) load() (winRecord, error) {
 	if json.Unmarshal(b, &r) != nil || !r.valid() {
 		return winRecord{}, errInvalid
 	}
-	raw, err := json.Marshal(r)
-	if err != nil || !bytes.Equal(b, raw) {
+	if !matchesRecord(b, r) {
 		return winRecord{}, errInvalid
 	}
 	return r, nil
+}
+
+func matchesRecord(b []byte, r winRecord) bool {
+	raw, err := json.Marshal(r)
+	defer clear(raw)
+	return err == nil && bytes.Equal(b, raw)
 }
 
 func (d winVault) save(r winRecord) error {

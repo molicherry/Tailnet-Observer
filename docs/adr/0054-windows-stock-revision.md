@@ -4,6 +4,8 @@
 承接 [ADR-0048](0048-windows-preserve-identity.md)、[ADR-0052](0052-windows-prepared-retry.md)
 及 [ADR-0053](0053-windows-setup-diagnostics.md)。
 
+后续决策见 [ADR-0117](0117-restored-windows-guard.md)。该例外仅适用于经核实已恢复原版的特定 25d 组合。
+
 ## 现象与范围
 
 已核对的官方 x64 1.106.6 MSI 中，服务的 PE 文件版本为 1.106.6，运行时版本多了一个修订段。

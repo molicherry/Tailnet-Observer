@@ -127,6 +127,11 @@ func (i inspection) decision() (route, []string) {
 			return blocked, []string{"destination"}
 		}
 	}
+	return i.originalDecision()
+}
+
+func (i inspection) originalDecision() (route, []string) {
+	e := i.stock
 	if e.Service == "missing" {
 		if e.StateFile == "missing" && i.data == "missing" && i.programs == "missing" {
 			return clean, nil

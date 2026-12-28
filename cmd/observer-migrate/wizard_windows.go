@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"io"
 	"time"
 
 	"github.com/molicherry/Tailnet-Observer/internal/ingest"
@@ -74,7 +75,7 @@ func (w winWizard) open(ctx context.Context) (transaction, error) {
 		if _, err := w.step(ctx, t, "plan", ""); err != nil {
 			return t, err
 		}
-		ok, err = w.ask("迁移检查通过\n\n即将备份、停止原版并切换到 Windows Full。VPN 和远程桌面可能中断。请先保存工作，核对现有业务、远程桌面、DNS 和路由。未在 15 分钟内确认将触发回退。\n\n上述条件均已满足，现在切换吗？")
+		ok, err = w.ask("迁移检查通过\n\n即将备份、停止原版并切换到 Windows Full。VPN 和远程桌面可能中断。请先保存工作，核对现有业务、远程桌面、DNS 和路由。\n\n首次启动核验最多需要 60 秒，请勿重复启动安装程序。未在 15 分钟内确认将触发回退。\n\n上述条件均已满足，现在切换吗？")
 		if err != nil || !ok {
 			return t, err
 		}
@@ -158,7 +159,51 @@ func wizardAsk(message string) (bool, error) {
 	return result == 6, err // IDYES
 }
 
+func wizardNotice(t transaction, err error) windowsfull.WizardNotice {
+	if err == nil {
+		return windowsfull.WizardNotice{}
+	}
+	n := windowsfull.WizardNotice{Trial: "-", Recovery: "CHECK"}
+	var first firstIdentityFailure
+	if errors.As(err, &first) {
+		switch e := first.reason; {
+		case errors.Is(e, errWinFullSilent):
+			n.Trial = "MIG01"
+		case errors.Is(e, errWinFullStarting):
+			n.Trial = "MIG02"
+		case errors.Is(e, errPending) && !errors.Is(e, errStarting):
+			n.Trial = "MIG03"
+		case e == nil || errors.Is(e, errWinStartupConflict):
+			n.Trial = "MIG04"
+		case errors.Is(e, errNative):
+			n.Trial = "MIG05"
+		case errors.Is(e, errVersion):
+			n.Trial = "MIG06"
+		case errors.Is(e, errStore):
+			n.Trial = "MIG07"
+		case errors.Is(e, errExpired):
+			n.Trial = "MIG09"
+		default:
+			n.Trial = "MIG08"
+		}
+	}
+	switch {
+	case errors.Is(err, errWinResultUnknown):
+		n.Recovery = "WAIT"
+	case t.Phase == rescue:
+		n.Recovery = "CONSOLE"
+	case t.Phase == recovering && errors.Is(err, errWinOriginalTimeout):
+		n.Recovery = "TIMEOUT"
+	case t.Phase == recovering:
+		n.Recovery = "WAIT"
+	}
+	return n
+}
+
 func wizardResult(t transaction, err error) string {
+	if message := wizardNotice(t, err).Error(); message != "" {
+		return message
+	}
 	switch {
 	case t.Phase == restored && errors.Is(err, errWizardRestored):
 		return "未能再次核对原节点身份，已恢复原版并验证身份。请重新检查远程桌面与业务。"
@@ -168,10 +213,6 @@ func wizardResult(t transaction, err error) string {
 		return "恢复记录显示已回到原版。请重新连接并核对远程桌面与实际业务。"
 	case err == nil && t.ID == "":
 		return "已取消。未切换 VPN。已准备的恢复组件会保留。"
-	case t.Phase == rescue:
-		return "需要独立控制台介入。请保留恢复记录，不要强行替换状态或反复回退。"
-	case t.Phase == recovering || errors.Is(err, errWinResultUnknown):
-		return "尚未确认原版恢复完成。请在独立控制台查看状态，不要重复执行回退。"
 	case errors.Is(err, errExclusive):
 		return "另一个迁移操作正在进行。请稍后查看状态，不要删除锁文件。"
 	case errors.Is(err, errWinGuard):
@@ -202,14 +243,18 @@ func wizardResult(t transaction, err error) string {
 	}
 }
 
-func showWizardResult(t transaction, err error) error {
+func showWizardResult(w io.Writer, t transaction, err error) error {
 	flags := uint32(windows.MB_ICONINFORMATION)
 	if err != nil {
 		flags = windows.MB_ICONERROR
 	}
 	_, display := wizardDialog(wizardResult(t, err), flags)
 	if display == nil && err != nil {
-		return errors.Join(errWizardExplained, err)
+		var write error
+		if line := wizardNotice(t, err).Line(); line != "" {
+			_, write = io.WriteString(w, line)
+		}
+		return errors.Join(errWizardExplained, err, write)
 	}
 	return errors.Join(err, display)
 }

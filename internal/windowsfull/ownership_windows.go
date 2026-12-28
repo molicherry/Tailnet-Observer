@@ -51,6 +51,53 @@ func ownershipID(id string) bool {
 	return len(id) == 32 && strings.Trim(id, "0123456789abcdef") == ""
 }
 
+// PinRestoredBackups also freezes the retired receipt. The signed migration
+// operator (not setup) authenticates its contents and both sealed backups.
+func (l *TrialLock) PinRestoredBackups(ctx context.Context, p TrialPaths, admin *windows.SID, id string) error {
+	if l.PinCommittedBackups(ctx, p, admin, id) != nil || l.pin(ctx, p.Private, []string{id + ".closed"}) != nil {
+		return errTrial
+	}
+	f := l.files[len(l.files)-1]
+	st, err := f.Stat()
+	if err != nil || !st.Mode().IsRegular() || st.Size() != ownerRecord ||
+		!TrialHandle(admin, windows.Handle(f.Fd()), false, false) {
+		return errTrial
+	}
+	return ctx.Err()
+}
+
+// RestoredInventory limits a guard handover to the single closed transaction
+// covered by ADR-0117. Never infer permission from a count of backup files.
+func RestoredInventory(ctx context.Context, dir, id string) (ok bool) {
+	if !ownershipID(id) || ctx.Err() != nil {
+		return false
+	}
+	want := map[string]bool{
+		"trial.record": true, "writer.lock": true, "wizard.lock": true, "recovery.pulse": true,
+		id + "-before.bin": true, id + "-stopped.bin": true, id + ".closed": true,
+	}
+	f, err := os.Open(dir)
+	if err != nil {
+		return false
+	}
+	defer func() {
+		if f.Close() != nil {
+			ok = false
+		}
+	}()
+	names, err := f.ReadDir(len(want) + 1)
+	if err != nil || len(names) != len(want) {
+		return false
+	}
+	for _, entry := range names {
+		if !entry.Type().IsRegular() || !want[entry.Name()] {
+			return false
+		}
+		delete(want, entry.Name())
+	}
+	return ctx.Err() == nil && len(want) == 0
+}
+
 // The shared receipt layout is defined by ADR-0048 and Tailscale patch
 // 0004. Its two slots allow the running daemon to replace the identity store
 // without waiting for this check. Only compare the exact current bytes.

@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"github.com/molicherry/Tailnet-Observer/internal/windowsupdate"
 	"io"
 	"os"
 	"os/signal"
@@ -17,6 +16,7 @@ import (
 
 	kitrelease "github.com/molicherry/Tailnet-Observer/internal/release"
 	"github.com/molicherry/Tailnet-Observer/internal/windowsfull"
+	"github.com/molicherry/Tailnet-Observer/internal/windowsupdate"
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/svc"
 )
@@ -31,6 +31,7 @@ const trialHelp = `observer-migrate.exe windows (separate local migration build,
   plan [--preserve-identity]
   begin --recovery-console --baseline-verified (--relogin | --preserve-identity)
   status
+  check-restored (signed, read-only 25d compatibility check)
   verify RUN_ID EXPECTED_NODE_ID  (original ID for --preserve-identity)
   confirm RUN_ID --business-verified
   rollback RUN_ID --recovery-console
@@ -63,7 +64,7 @@ func trialCommand(args []string) (command, bool) {
 		len(args) == 4 && args[0] == "begin" && args[1] == "--recovery-console" && args[2] == "--baseline-verified" && args[3] == "--preserve-identity" {
 		return command{action: args[0], preserve: true}, true
 	}
-	if len(args) == 1 && (args[0] == "guard" || args[0] == "wizard") {
+	if len(args) == 1 && (args[0] == "guard" || args[0] == "wizard" || args[0] == "check-restored") {
 		return command{action: args[0]}, true
 	}
 	c, ok := parse(args)
@@ -151,11 +152,20 @@ func runWindowsTrial(args []string, w io.Writer) error {
 	defer stop()
 	ctx, cancel := context.WithTimeout(parent, 3*time.Minute)
 	defer cancel()
+	if cmd.action == "check-restored" {
+		// This is a separate read-only entry, never a portable localTrial.
+		// It cannot open the writer lock or reach the migration dispatcher.
+		if err := checkRestoredOnly(ctx); err != nil {
+			return restoredFailure(err)
+		}
+		_, err := fmt.Fprintln(w, "restored-25d verified")
+		return err
+	}
 	wizard := cmd.action == "wizard" || cmd.action == "wizard-restore"
 	host, err := localTrial(ctx, cmd.action == "guard")
 	if err != nil {
 		if wizard {
-			return showWizardResult(transaction{}, errTrialDenied)
+			return showWizardResult(w, transaction{}, errTrialDenied)
 		}
 		return errTrialDenied
 	}
@@ -181,7 +191,7 @@ func runWindowsTrial(args []string, w io.Writer) error {
 	}
 	if wizard {
 		// No operation lock or command timeout spans a human decision.
-		return host.wizard(parent, cmd.action == "wizard-restore")
+		return host.wizard(parent, cmd.action == "wizard-restore", w)
 	}
 	if cmd.action == "guard" {
 		if svc.Run(windowsfull.RecoveryService, winGuard{host}) != nil {

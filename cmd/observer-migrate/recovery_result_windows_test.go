@@ -65,7 +65,7 @@ func TestWinOriginalReadiness(t *testing.T) {
 					}
 					return u, ctx.Err()
 				}
-				id, v, err := pollWindowsIdentity(ctx, u, true, probe, sample)
+				id, v, err := pollWindowsIdentity(ctx, u, winObservation{preserve: true}, probe, sample)
 				elapsed := time.Since(start)
 				if kind == "ready" {
 					if err != nil || id != h.base.Identity || v != h.base.Version || elapsed != 300*time.Millisecond {
@@ -99,13 +99,13 @@ func TestWinOriginalReadiness(t *testing.T) {
 	}
 }
 
-func (h *slowOriginal) observe(ctx context.Context, u winUnit, preserve bool) (identity, string, error) {
+func (h *slowOriginal) observe(ctx context.Context, u winUnit, options winObservation) (identity, string, error) {
 	if h.next != nil && !u.full && u.running {
 		err := h.next
 		h.next = nil
 		return identity{}, "", err
 	}
-	return h.mockWindows.observe(ctx, u, preserve)
+	return h.mockWindows.observe(ctx, u, options)
 }
 
 func TestWinRecoveryProgress(t *testing.T) {

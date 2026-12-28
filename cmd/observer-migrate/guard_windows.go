@@ -143,6 +143,15 @@ func winAction(ctx context.Context, host winHost, v winVault, cmd command) (resu
 		}
 	}
 	if (cmd.action == "begin" || cmd.action == "plan") && (t.Phase == restored || t.ID == "") {
+		if h, ok := host.(nativeWindows); ok && h.restoredSlot(ctx) {
+			if !cmd.preserve {
+				return t, errState
+			}
+			if err := m.verifyRestored(ctx, r); err != nil {
+				return t, err
+			}
+			m.predecessor = &r
+		}
 		m.kit, m.daemon, m.preserve = "", "", cmd.preserve
 	}
 	err = execute(ctx, m, &t, cmd)

@@ -98,7 +98,7 @@ func (h *mockWindows) replaceMissing(ctx context.Context, b []byte) error {
 	return ctx.Err()
 }
 func (h *mockWindows) unit(ctx context.Context) (winUnit, error) { return h.u, ctx.Err() }
-func (h *mockWindows) observe(ctx context.Context, u winUnit, _ bool) (identity, string, error) {
+func (h *mockWindows) observe(ctx context.Context, u winUnit, _ winObservation) (identity, string, error) {
 	if !u.running || u != h.u {
 		return identity{}, "", errNative
 	}

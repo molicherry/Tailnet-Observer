@@ -110,9 +110,12 @@ func (t *attemptTrace) add(step attemptStep) {
 func (t *attemptTrace) failure(err error, checks diagnosticLog) {
 	t.add(stepFailed)
 	var detail string
+	var notice windowsfull.WizardNotice
 	switch {
 	case len(checks.issues) > 0:
 		detail = "原版预检未通过，未执行切换。涉及项目　" + strings.Join(checks.issues, "、") + "。"
+	case errors.Is(err, ErrExplained) && errors.As(err, &notice) && notice.Error() != "":
+		detail = notice.Error()
 	case errors.Is(err, ErrExplained):
 		detail = "迁移向导已显示错误，未返回具体项目。"
 	case errors.Is(err, context.DeadlineExceeded):
@@ -264,7 +267,12 @@ func (r *diagnosticLog) recordPhase(i inspection, phase string) {
 		r.note("REC03", "已确认保留 Full。独立安装不再提供原版恢复。")
 	case i.transferInProgress || i.ownership != productMissing || i.originalUnavailable:
 		r.fail("REC03", "当前安装归属与恢复记录尚未核对一致。请使用独立控制台检查，勿重复转换或恢复。", errOwnership)
-	case phase == phases["console-required"] || phase == phases["recovering"]:
+	case phase == phases["console-required"]:
+		if i.stock.Service == "running" && i.stock.Layout == "standard" && i.stock.RunningImage == "path_matched" {
+			phase = "原版进程正在运行，恢复记录尚未确认原节点、地址和策略。" + phase
+		}
+		r.fail("REC03", phase, errPair)
+	case phase == phases["recovering"]:
 		r.fail("REC03", phase, errPair)
 	default:
 		r.note("REC03", phase)
@@ -331,20 +339,31 @@ func (r *diagnosticLog) recovery(ctx context.Context, k Keys, p windowsfull.Tria
 		r.fail("KIT01", problemMessage(err), errPair)
 		return
 	}
-	if previous != currentKit {
+	if previous == guard25d {
+		r.good("KIT01", "已核实 25d 的恢复程序签名。")
+	} else if previous != currentKit {
 		r.good("KIT01", "上一批恢复程序已验签，沿用原有版本限制。")
 	} else if p.UsesUpdatedRecovery() {
 		r.good("KIT01", "已核实更新后的恢复组件签名。")
 	} else {
 		r.good("KIT01", "本批恢复程序已验签。")
 	}
+	var run recordedRun
 	if i.evidence == journalPresent {
-		r.recordPhase(i, recordedPhase(ctx, p))
+		run = readRecordedRun(ctx, p)
+		r.recordPhase(i, phases[run.phase])
 	}
 	match := k.matchFull(ctx, &lock, p, payload, previous)
 	r.condition("KIT02", match, "Full 签名、驱动和配套版本核验通过。", "Full 文件或签名不匹配。请保留现有文件和备份。")
 	if match && canUpdate {
 		r.note("KIT04", "迁移前需更新空闲恢复组件。选择“迁移现有 Tailscale”，在“检查并继续”后单独确认。原版保持运行。")
+	}
+	if match && previous == guard25d && run.phase == "restored" {
+		if p != p.RecoverySlot(false) || !restoredEligible(i, run) || !windowsfull.RestoredInventory(ctx, p.Private, run.id) {
+			r.fail("REC05", "原版、恢复服务或旧记录的材料不完整。请保留原版和备份。", errRestoreProof)
+		} else {
+			r.note("KIT04", "上次已恢复原版。选择“继续或恢复已有迁移”后可单独更新恢复组件。更新前会核对原节点与封存备份，切换 VPN 仍需另行确认。")
+		}
 	}
 }
 

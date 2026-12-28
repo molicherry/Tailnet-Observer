@@ -23,6 +23,15 @@ func TestRefreshCLI(t *testing.T) {
 }
 
 func TestWinTrialCLI(t *testing.T) {
+	if c, ok := trialCommand([]string{"check-restored"}); !ok || c.action != "check-restored" || c.preserve {
+		t.Fatal("missing read-only proof")
+	}
+	if _, ok := parse([]string{"check-restored"}); ok {
+		t.Fatal("proof leaked to ordinary CLI")
+	}
+	if err := runWindowsTrial([]string{"check-restored"}, new(bytes.Buffer)); err == nil {
+		t.Fatal("accepted unpinned compatibility check")
+	}
 	for _, args := range [][]string{{"plan", "--preserve-identity"}, {"begin", "--recovery-console", "--baseline-verified", "--preserve-identity"}} {
 		if c, ok := trialCommand(args); !ok || !c.preserve || c.action != args[0] {
 			t.Fatal("missing dedicated same-device mode")
@@ -41,6 +50,7 @@ func TestWinTrialCLI(t *testing.T) {
 	}
 	for _, args := range [][]string{
 		nil, {"watch"}, {"check-original"}, {"guard-stop"}, {"plan", "--path"}, {"begin"}, {"guard", "--command"}, {"verify", demoRun, "https://example.invalid"},
+		{"check-restored", "path"}, {"check-restored", "--recovery-console"}, {"check-restored", "--preserve-identity"},
 		{"wizard", "--confirm"}, {"wizard", "--relogin"}, {"wizard", "path"},
 		{"wizard", "--restore-only", "--confirm"}, {"wizard-restore"},
 		{"rollback", demoRun}, {"confirm", demoRun}, {"begin", "--relogin", "--baseline-verified", "--recovery-console"},

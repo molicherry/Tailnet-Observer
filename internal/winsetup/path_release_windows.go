@@ -13,7 +13,7 @@ import (
 // maintenance program compiled only after the Full signature is verified.
 const (
 	targetMSI      = "91d0d9cb59076d30336e95d6dbf22e9238a486dccf7630f1a00bb65609b5b7c3"
-	targetRecovery = "75516a7caa466f3592510b53514986b7c28a49c3732cfa4bcf0fec4245d43193"
+	targetRecovery = "4d54decee1a7370827cf6e370b8cb37b91e13fa1eafe9d252f5a8a1e0737fb2d"
 )
 
 // Called only after VerifyMaintenance pins and authenticates the release.

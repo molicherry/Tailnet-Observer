@@ -70,6 +70,13 @@ func (k Keys) pinUpdate(ctx context.Context, lock *windowsfull.TrialLock, p wind
 // If the process dies, either the original service is still selected or
 // the new signed slot is visible and can be rechecked on the next launch.
 func (k Keys) stageRecovery(ctx context.Context, p windowsfull.TrialPaths, admin *windows.SID, payload fs.FS) error {
+	return k.stageGuard(ctx, p, admin, payload, preparedOnly)
+}
+
+func (k Keys) stageGuard(ctx context.Context, p windowsfull.TrialPaths, admin *windows.SID, payload fs.FS, evidence recoveryEvidence) error {
+	if evidence != preparedOnly && evidence != journalPresent {
+		return errGuardBusy
+	}
 	dir := filepath.Dir(p.RecoverySlot(true).Recovery)
 	if windowsfull.TrialLocation(ctx, dir, true) != "missing" {
 		return errChanged
@@ -91,7 +98,12 @@ func (k Keys) stageRecovery(ctx context.Context, p windowsfull.TrialPaths, admin
 		if errors.Join(verify, lock.Close()) != nil || !windowsfull.TrialDirectory(ctx, admin, root, false) {
 			return errPair
 		}
-		if recoveryFiles(ctx, p.Private) != preparedOnly || ctx.Err() != nil {
+		if evidence == journalPresent {
+			if err := k.proveRestored(ctx, root, payload); err != nil {
+				return err
+			}
+		}
+		if recoveryFiles(ctx, p.Private) != evidence || ctx.Err() != nil {
 			return errGuardBusy
 		}
 		return moveNew(root, dir)

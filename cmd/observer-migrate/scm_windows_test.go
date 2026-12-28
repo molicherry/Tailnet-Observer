@@ -131,7 +131,7 @@ func TestMeasuredOriginalBuild(t *testing.T) {
 			})
 			id, v, err := observeMeasuredWindows(t.Context(), rt, c.trial, func() ([]netip.Addr, error) {
 				return []netip.Addr{netip.MustParseAddr("100.64.0.10")}, nil
-			}, c.pe, c.sha)
+			}, c.pe, c.sha, nil)
 			if c.ok {
 				if err != nil || states != 2 || prefs != 2 || v != file || !id.Policy.Unattended || id.Node != hash([]byte("client-a")) {
 					t.Fatal("expected verified original", err)

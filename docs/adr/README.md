@@ -126,3 +126,5 @@
 - [0113-android-ci-review.md](0113-android-ci-review.md) — 在现有 Windows CI 中核对独立 Android Full 整包
 - [0114-runner-rollback-write.md](0114-runner-rollback-write.md) — 私有中继回退记录写入失败后禁止恢复同一试用
 - [0115-relay-check-time.md](0115-relay-check-time.md) — 分开核对私有中继的心跳时间与实测时间
+- [0116-windows-startup-readiness.md](0116-windows-startup-readiness.md) — 同机迁移时区分 Windows 服务启动、身份核验和回退
+- [0117-restored-windows-guard.md](0117-restored-windows-guard.md) — 仅为已恢复原版的 25d 迁移旁装新版恢复组件

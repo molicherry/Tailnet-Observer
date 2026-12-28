@@ -30,6 +30,7 @@ func main() {
 	preserve := flag.Bool("preserve-identity", false, "build a dedicated same-device trial (requires -migration-wintun)")
 	public := flag.String("migration-pub", "", "optional Ed25519 PUBLIC KEY PEM file for recovery, omission disables live trials")
 	managed := flag.String("maintenance-for", "", "build only the managed update guard pinned to a previously signed Full directory")
+	recovery := flag.String("recovery-for", "", "build only the migration guard for the pinned, signed Full directory")
 	flag.Parse()
 	if flag.NArg() != 0 || *name == "" {
 		flag.Usage()
@@ -37,11 +38,13 @@ func main() {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	var err error
-	if *managed != "" {
-		if *arch != "amd64" || *gui || *driver != "" || *trial != "" || *preserve {
+	if *managed != "" || *recovery != "" {
+		if *arch != "amd64" || *gui || *driver != "" || *trial != "" || *preserve || *managed != "" && *recovery != "" {
 			err = release.ErrInvalid
+		} else if *recovery != "" {
+			err = buildGuard(ctx, *name, *recovery, *public, false)
 		} else {
-			err = buildMaintenance(ctx, *name, *managed, *public)
+			err = buildGuard(ctx, *name, *managed, *public, true)
 		}
 	} else {
 		err = buildWindowsMode(ctx, *name, *arch, *gui, *driver, *trial, *public, *preserve)

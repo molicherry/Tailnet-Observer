@@ -12,6 +12,10 @@ import (
 )
 
 func TestPathReleasePinsAndPurpose(t *testing.T) {
+	if public(windowsupdate.RestoredRecovery) == nil || targetRecovery == windowsupdate.RestoredRecovery ||
+		windowsupdate.Full != windowsupdate.RestoredFull || release.ApprovedWindowsPair(windowsupdate.Full, windowsupdate.RestoredRecovery) {
+		t.Fatal("restored exception widened the prepared-only release set")
+	}
 	pins := map[string]bool{}
 	for _, id := range []string{windowsupdate.Full, windowsupdate.Clean, targetMSI, targetRecovery} {
 		if public(id) == nil || release.RefreshSource(id) || windowsfull.CleanSource(id) || id == windowsfull.ManagedQualityRecovery || id == windowsfull.CleanQualityMSI || id == release.ManagedPathRecovery || id == windowsfull.CleanPathMSI || pins[id] {

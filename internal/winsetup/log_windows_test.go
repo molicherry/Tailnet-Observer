@@ -9,6 +9,8 @@ import (
 	"io/fs"
 	"net/http"
 	"net/netip"
+	"os"
+	"os/exec"
 	"strconv"
 	"strings"
 	"testing"
@@ -275,5 +277,106 @@ func TestDiagnosticInSetupFailure(t *testing.T) {
 			t.Fatal("missing known MSI result", code)
 		}
 		assertSafe(t, message)
+	}
+}
+
+func TestWizardNoticeAndCurrentRecoveryAreSeparate(t *testing.T) {
+	var trace attemptTrace
+	trace.add(stepWizard)
+	notice := windowsfull.WizardNotice{Trial: "MIG02", Recovery: "TIMEOUT"}
+	err := explainedWizardError([]byte(notice.Line()))
+	if !errors.Is(err, ErrExplained) {
+		t.Fatal("should not show a second error dialog")
+	}
+	trace.failure(errors.Join(err, errors.New("private-marker")), diagnosticLog{})
+	for _, phase := range []string{"console-required", "recovering", "restored"} {
+		i := observed(resume)
+		i.stock = observed(preserve).stock
+		var r diagnosticLog
+		r.history(trace)
+		r.recordPhase(i, phases[phase])
+		v := r.view(time.Now())
+		if !strings.Contains(v.text, notice.Error()) || !strings.Contains(v.text, phases[phase]) || strings.Contains(v.text, "未返回具体项目") || !r.priorFailure {
+			t.Fatal("lost prior failure or live status")
+		}
+		if (r.first == nil) != (phase == "restored") || strings.Contains(v.text, "原版进程正在运行") != (phase == "console-required") {
+			t.Fatal("running process incorrectly settled the recovery record")
+		}
+		assertSafe(t, v.text)
+	}
+	for _, state := range []string{"stopped", "missing", "unknown"} {
+		i := observed(preserve)
+		i.stock.Service = state
+		var r diagnosticLog
+		r.recordPhase(i, phases["console-required"])
+		if r.first == nil || strings.Contains(r.view(time.Now()).text, "原版进程正在运行") {
+			t.Fatal("invented stock readiness")
+		}
+	}
+}
+
+func TestWizardNoticeRejectsUnknownOutput(t *testing.T) {
+	const line = "OW1 MIG02 TIMEOUT\n"
+	for _, data := range []string{"", "private-marker", line + line, line + "private-marker", "OW2 MIG02 TIMEOUT\n", "OW1 MIG02 CHECK",
+		"OW1 - CHECK\n", "OW1 MIG02 READY\n", "OW1 private-marker WAIT\n", "OW1 MIG02 TIMEOUT\x00\n", "OW1  MIG02 WAIT\n", strings.Repeat("a", 4096)} {
+		err := explainedWizardError([]byte(data))
+		if err != ErrExplained {
+			t.Fatal("noncanonical or old wizard output was trusted")
+		}
+		var trace attemptTrace
+		trace.failure(err, diagnosticLog{})
+		var r diagnosticLog
+		r.history(trace)
+		result := r.view(time.Now()).text
+		if !strings.Contains(result, "未返回具体项目") || strings.Contains(result, "MIG02") {
+			t.Fatal("missing safe legacy fallback")
+		}
+		assertSafe(t, result)
+	}
+}
+
+func TestWizardNoticeChildExit(t *testing.T) {
+	const key = "OBSERVER_TEST_WIZARD_NOTICE"
+	if scenario := os.Getenv(key); scenario != "" {
+		msg := "OW1 MIG02 TIMEOUT\n"
+		switch scenario {
+		case "old":
+			msg = ""
+		case "extra":
+			msg += "private-marker\n"
+		case "too-long":
+			msg += strings.Repeat("private-marker", 500)
+		}
+		if _, err := os.Stdout.WriteString(msg); err != nil {
+			os.Exit(2)
+		}
+		switch scenario {
+		case "ok":
+			os.Exit(0)
+		case "other":
+			os.Exit(1)
+		}
+		os.Exit(4)
+	}
+	for _, scenario := range []string{"reported", "old", "extra", "too-long", "ok", "other"} {
+		t.Run(scenario, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			self, err := os.Executable()
+			if err != nil {
+				t.Fatal(err)
+			}
+			child := exec.CommandContext(ctx, self, "-test.run=^TestWizardNoticeChildExit$")
+			child.Env = append(os.Environ(), key+"="+scenario)
+			err = runMigrationWizard(child)
+			var notice windowsfull.WizardNotice
+			if (err == nil) != (scenario == "ok") || errors.Is(err, ErrExplained) != (scenario != "ok" && scenario != "other") ||
+				errors.As(err, &notice) != (scenario == "reported") || scenario == "reported" && notice.Line() != "OW1 MIG02 TIMEOUT\n" {
+				t.Fatal("exit code or redacted notice changed")
+			}
+			if err != nil {
+				assertSafe(t, err.Error())
+			}
+		})
 	}
 }

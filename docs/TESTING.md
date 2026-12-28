@@ -920,6 +920,30 @@ go test -race -count=12 -timeout=3m -mod=readonly '-tags=observer_migration,inte
 检查 12 秒截止点与轮询同时触发、调用取消、登录要求、身份漂移、记录变化、写入失败、
 三次恢复耗尽以及 30 秒查询上限。核对原服务没有重复启动，备份未覆盖原状态。
 
+按 [ADR-0116](adr/0116-windows-startup-readiness.md) 在 Windows x64 隔离复核同机迁移、恢复与向导提示（T22、T40、AT12、AT24）。
+
+```powershell
+go test -race -count=3 -tags observer_migration -run 'TestWin(ColdStart|SlowHandoff|StartingIdentity)|TestWizard(Notice|PreservesFirst)' ./cmd/observer-migrate ./internal/winsetup
+```
+
+用模拟时钟复现第 48 秒就绪，确认新服务和刚恢复的原版都要核验原节点。覆盖首次无响应、中途停答、启动超过 60 秒、
+明确要求登录、服务实例变化、身份冲突、调用超时及试用只剩两秒。按 5 秒间隔并发运行守护检查，
+核对两次启动等待期间写锁均由原操作持有，守护检查不消耗恢复次数。恢复重试不得重复获得启动等待时间。
+检查向导能同时显示首次失败与重新核实的恢复状态。空回执、附加文本和未知分类不得显示为已知原因。此检查不代替实机切换。
+
+### Windows 已恢复事务的兼容检查
+
+按 [ADR-0117](adr/0117-restored-windows-guard.md) 在 Windows x64 上复核已恢复原版的 25d 组合（D03、T22、T40、AT12、AT24）。
+
+```powershell
+go test -race -count=1 -tags=observer_migration -run 'TestRestored|TestGuard|TestWinTrialCLI' ./cmd/observer-migrate ./internal/winsetup
+```
+
+仅用临时目录和模拟服务验证。覆盖两份机器级 DPAPI 备份、已关闭交接文件、原版正常更新状态、
+错误阶段、额外文件、内容或身份不符、锁冲突、只读检查、取消、服务切换中断及失败后的旧服务恢复。
+核对已封存的旧记录不会被覆盖，只有确认新试用后才归档原密文。实际安装验收须独立签发，
+对最终 EXE 回读校验，再由管理员核对本机原配组件。只读检查不代替恢复服务切换、VPN 迁移及业务验收。
+
 ### Windows 路径与中断测试
 
 按 T40、T73 和 AT12 复核 Windows 路径时，在支持 8.3 短名的卷上用同一临时目录的长名和短名

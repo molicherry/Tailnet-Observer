@@ -48,6 +48,7 @@ func (e installerExit) guidance() string {
 func problemMessage(err error) string {
 	var problem preflightProblem
 	var msi installerExit
+	var issue windowsfull.RestoredIssue
 	switch {
 	case errors.As(err, &msi):
 		return msi.guidance()
@@ -55,6 +56,12 @@ func problemMessage(err error) string {
 		return "KIT08　未能确认恢复服务的最终状态，已停止迁移。请保留两套程序，重新打开安装包查看诊断日志。"
 	case errors.Is(err, errGuardReverted):
 		return "KIT07　更新未完成。已重新核实旧恢复服务运行中，未切换 VPN。"
+	case errors.As(err, &issue) && issue.Error() != "":
+		return issue.Error()
+	case errors.Is(err, errPriorRun):
+		return "REC04　此记录仍须由原 25d 恢复程序处理。请保留现有组件，按原试用期限和恢复记录操作。"
+	case errors.Is(err, errRestoreProof):
+		return "REC05　未能核对 25d 的原版连接、身份、封存备份或交接记录。已停止更新，请保留原版及所有恢复文件。"
 	case errors.Is(err, errGuardBusy):
 		return "KIT05　恢复目录忙、权限不符、出现新记录或原版状态改变。请关闭其他迁移向导后重新检查。"
 	case errors.Is(err, errGuardConfig), errors.Is(err, errGuardRestart):
@@ -98,7 +105,7 @@ var phases = map[string]string{
 	"committing":              "正在确认，请勿再次切换。",
 	"committed":               "已确认保留 Full。只有需要回到原版时才选择恢复。",
 	"recovering":              "正在回退，勿反复请求恢复或停用恢复服务。",
-	"console-required":        "需要独立控制台介入，请保留原版和备份。",
+	"console-required":        "自动恢复次数已用完。请通过独立控制台用原配恢复程序核对状态，保留原版和备份，不要重复迁移或重新登录。",
 	"restored":                "记录显示已恢复原版。请再次核对原版连接和业务。",
 }
 
