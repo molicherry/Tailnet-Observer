@@ -11,7 +11,7 @@ import (
 	"github.com/molicherry/Tailnet-Observer/internal/storage"
 )
 
-func serviceHandler(_ context.Context, _ string, cfg *listenerConfig, db *storage.Store) (http.Handler, *storage.WebAuth, error) {
+func serviceHandler(_ context.Context, _ string, cfg *listenerConfig, db *storage.Store) (http.Handler, *dashboardResources, error) {
 	h, err := server.NewPrivateHandler(db, cfg.grant)
 	return h, nil, err
 }

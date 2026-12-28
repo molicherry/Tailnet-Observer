@@ -1,5 +1,12 @@
 # ROADMAP.md — 开发阶段与 Phase 0 执行计划
 
+> [Phase 4 交付核对与后续验收](PHASE4-EXIT-REVIEW.md)区分两站点现场记录、本地修复和仍需实测的项目，并列出 Phase 5、Phase 6 的证据要求。
+
+> Phase 6 的[开发版兼容矩阵](zh-CN/COMPATIBILITY.md)和[升级说明](zh-CN/UPGRADE.md)列出各平台的限制与恢复顺序。实际发行须另验签名制品、实机证据和交付清单。
+> Phase 5 的[私网关联诊断](adr/0093-private-diagnostic-evidence.md)覆盖同源多对端转中继、停报后入站数据及选定前后窗口的质量变化。仅验证已有证据能够支持的规则，未完成全部故障现场验收或长期运行验证。
+> R03、R04 在 Windows Full 开发版的[本机视图](adr/0098-local-underlay-evidence.md)提供基于时间和计数的线索。R11 在[私有中继双端记录](adr/0097-paired-site-timeouts.md)中比较同一站点的同类超时。均只有隔离回放证据。
+> [本机底层网络](PRIVATE-RUNTIME.md#本机底层网络)读取核心已有的 UDP、IPv4、IPv6 与映射发现证据，补充 T8 的非主动路径。仍需独立实验网验证。
+> [单次体检](PRIVATE-RUNTIME.md#本机单次体检)在 Windows Full 与 Linux Full 开发版中补充了 R13、R14 的部分本机证据。未验收真实分片故障、受控 DNS 拦截或跨平台网络，不能据此关闭 AT07。
 > [Phase 3 交付核对](PHASE3-EXIT-REVIEW.md)按 3A、3B、3C 区分已验证内容、缺失实现和实机步骤。
 > [Windows Server 兼容范围](adr/0046-windows-server-full.md)涵盖 2022 和 2025 x64 桌面体验版的独立服务器及成员服务器。[Server 验证记录](../test/phase3c/SERVER-2026-12-20.md)区分平台检查和实机验收。两个版本与 Windows 10/11 分别验收。
 
@@ -25,8 +32,8 @@
 | **Phase 3A Full Linux/Docker** | `upstream/tailscale` 补丁、`observer-agent-full`、迁移工具 | [本地验证](PHASE3A-FULL.md)覆盖开发包与合成私网上报。[Docker 实测](../test/phase3a/DOCKER-2026-12-14.md)已验证私网上报、双链路历史、IPv4 直连和 DERP 计数，部分探测超时。[迁移工具](../deploy/full/MIGRATION.md)支持独立目录重登和限时回退。[断网回放及传输对照](../test/phase3a/RECOVERY-2026-12-15.md)和[迁移故障演练](../test/phase3a/MIGRATION-2026-12-15.md)已完成。[Ubuntu 实网](../test/phase3a/LIVE-2026-12-16.md)已测重新登录、确认后重启、主动撤回和两次故障自动回退。IPv6 直连、Peer Relay、原生产业务对照与完整性能预算仍待实测 |
 | **Phase 3B Mihomo / FlClash** | `upstream/mihomo` & `upstream/flclash`、订阅直配、Tailscale 入站转发（`T81`）、签名 APK | [定向验证](../test/phase3b/LOCAL-2026-12-15.md)覆盖分支补丁、私网写入、三平台 Mihomo 及 Android ARM64 核心。[隔离入站测试](../test/phase3b/INBOUND-2026-12-15.md)在单端重载后首次拨号有超时。[移动端开发包](../test/phase3b/ANDROID-2026-12-15.md)已验证 ARM64 库、独立开发签名、启动、Windows 核心及已 root 手机上的双端口收发。[常规 APK 方案 A 实网复测](../test/phase3b/ANDROID-SUBSCRIPTION-2026-12-17.md#0009-常规-apk-方案-a-实网复测)已验证直配、补传、去重和撤销。按 [ADR-0042](adr/0042-android-device-eligibility.md) 沿用该机补测方案 C、目标隔离、生命周期、同机原版对照和 `AT35` |
 | **Phase 3C Windows Full** | `desktop/`（Wails GUI + 服务 + `wintun.dll` 安装器） | [离线验证](../test/phase3c/LOCAL-2026-12-15.md)覆盖核心构建、桌面本机操作、路径统计、监控开关、托盘消息、[版本和启动状态](../test/phase3c/LOCAL-2026-12-15.md#版本和启动状态复核)、驱动文件、MSI 回读与[签名发行目录和解包文件的核对](../test/phase3c/LOCAL-2026-12-15.md#签名发行目录与程序文件的核对)。已补充[原版只读预检和模拟服务中断恢复](../test/phase3c/LOCAL-2026-12-15.md#原版迁移预检与中断实验)。[Server 2025 独立服务器](../test/phase3c/SERVER-2026-12-20.md#真实切换与显式回退)已验证私有签名、重新登录、RDP 端口连通和显式回退。[同机保留身份实测](../test/phase3c/PRESERVE-SERVER-2026-12-20.md)中节点 ID 和双栈地址保持一致，回退后首次 RDP 端口检查超时，后续五轮通过。各系统仍须分别完成安装、交互登录、业务恢复、重启、无人值守和卸载验收（`AT11`、`AT12`） |
-| **Phase 4 DERP** | [内网转发和独立审批预览](zh-CN/PRIVATE-DERP.md)。后续验收覆盖 Survey、`observer-derp-manager`、`observer-derp-runner`、`T80` 回退 | `AT15–AT22`（`AT19` 留作 P1）、`AT31`、`AT32` 通过 |
-| **Phase 5 深化诊断与长期运行** | `R01–R15` 关联、长期稳定性、SQLite 压测、收益评估 | P0 全量诊断与长期运行达标 |
+| **Phase 4 DERP** | [内网转发、用量与双端对比预览](zh-CN/PRIVATE-DERP.md)。Windows 与 Linux 专项测量已做隔离测试，仍需实机验证。后续验收覆盖`observer-derp-manager`、`observer-derp-runner`、`T80` 回退 | `AT15–AT22`（`AT19` 留作 P1）、`AT31`、`AT32` 通过 |
+| **Phase 5 深化诊断与长期运行** | `R01–R15` 关联、长期稳定性、[SQLite 回收、写满与并发快照短测](../test/phase5/RECEIVER-STORAGE.md)、收益评估 | P0 全量诊断与长期运行达标 |
 | **Phase 6 正式公开发布** | 兼容矩阵、全平台回归、SBOM/许可/签名清单、发布制品 | 全部 P0 `AT01–AT35` 通过并留档 |
 
 ---

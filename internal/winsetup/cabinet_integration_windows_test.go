@@ -3,16 +3,19 @@
 package winsetup
 
 import (
+	"debug/buildinfo"
 	"flag"
-	"github.com/molicherry/Tailnet-Observer/internal/windowsfull"
-	"github.com/molicherry/Tailnet-Observer/internal/windowsupdate"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/molicherry/Tailnet-Observer/internal/release"
+	"github.com/molicherry/Tailnet-Observer/internal/windowsfull"
+	"github.com/molicherry/Tailnet-Observer/internal/windowsupdate"
 )
 
 var (
-	msiInputs = flag.String("msi-inputs", "", "directory of verified release inputs (early, prior, quality and target)")
+	msiInputs = flag.String("msi-inputs", "", "directory of verified release inputs (early, prior, quality, path and target)")
 	msiTrust  = flag.String("msi-key", "", "expected Ed25519 public key in hex")
 )
 
@@ -23,7 +26,8 @@ func TestMSIUpgradeReadback(t *testing.T) {
 	for _, source := range []struct{ name, id, daemon string }{
 		{"early", windowsfull.CleanFirst, "75d93ddb779cbca1ccf3f1ed2789fccfee4cc38188839be9e1dd666269f2fe41"},
 		{"prior", windowsfull.CleanDesktop, "75d93ddb779cbca1ccf3f1ed2789fccfee4cc38188839be9e1dd666269f2fe41"},
-		{"target", windowsupdate.Clean, "529e9fee668b95b2829c2e2ffa29272edbf810d3d3419924a79075b5b81062b9"},
+		{"path", windowsfull.CleanPath, "529e9fee668b95b2829c2e2ffa29272edbf810d3d3419924a79075b5b81062b9"},
+		{"target", windowsupdate.Clean, "33c4ac165c80a4dd4a774b693b7db72834d687088773e612cb85bb108692c36f"},
 		{"quality", windowsfull.CleanQuality, "bccd47a798dcbf3722233f993d56300f34a0c72ba3a31c0634fff770c7ee6e04"},
 	} {
 		t.Run(source.name, func(t *testing.T) {
@@ -46,12 +50,29 @@ func TestMSIUpgradeReadback(t *testing.T) {
 			if err != nil || id != source.id || daemon != source.daemon || len(kit) != 64 || windowsfull.CheckPackageDriver(ctx, dest) != nil {
 				t.Fatalf("image mismatch %s %s %v", id, daemon, err)
 			}
+			want := release.WindowsLegacyGo
+			if source.name == "target" {
+				want = release.WindowsGo
+			}
+			record, err := os.ReadFile(filepath.Join(dest, "BUILD.txt"))
+			if err != nil || release.WindowsBuildToolchain(record, release.WindowsDevelopment) != want {
+				t.Fatal("unexpected MSI toolchain record", err)
+			}
+			for _, name := range []string{"tailscaled.exe", "tailscale.exe", "observer-agent-full.exe", "observer-doctor.exe", "Observer-Desktop.exe"} {
+				info, err := buildinfo.ReadFile(filepath.Join(dest, name))
+				if err != nil || info.GoVersion != want {
+					t.Fatal("mismatched MSI payload", name, err)
+				}
+			}
 			t.Logf("verified 15 files, inventory=%s daemon=%s", id, daemon)
+			if source.name == "path" && windowsfull.ManifestDigest(ctx, dir) != windowsfull.CleanPathMSI {
+				t.Fatal("wrong path-generation MSI")
+			}
 			if source.name == "quality" && windowsfull.ManifestDigest(ctx, dir) != windowsfull.CleanQualityMSI {
 				t.Fatal("wrong predecessor MSI")
 			}
 			if source.name == "target" {
-				if windowsfull.ManifestDigest(ctx, dir) != pathMSI {
+				if windowsfull.ManifestDigest(ctx, dir) != targetMSI {
 					t.Fatal("wrong MSI")
 				}
 				target := t.TempDir()

@@ -7,13 +7,14 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"github.com/molicherry/Tailnet-Observer/internal/windowsupdate"
 	"io/fs"
 	"os/exec"
 	"path/filepath"
 	"time"
 
+	"github.com/molicherry/Tailnet-Observer/internal/release"
 	"github.com/molicherry/Tailnet-Observer/internal/windowsfull"
+	"github.com/molicherry/Tailnet-Observer/internal/windowsupdate"
 	"golang.org/x/sys/windows"
 )
 
@@ -159,8 +160,13 @@ func (k Keys) desktopHost(parent context.Context, payload fs.FS, lock *windowsfu
 		host.migrated = true
 	case i.ownership == productMissing && cleanDesktopCandidate(i) && k.Installer != "":
 		host.independent = true
+		record, err := fs.ReadFile(payload, "Clean/BUILD.txt")
+		if err != nil {
+			return none, errDesktop
+		}
+		toolchain := release.WindowsBuildToolchain(record, release.WindowsDevelopment)
 		core, driver, err := cleanDesktopFiles(payload)
-		if err != nil || lock.PinCleanDesktopHost(ctx, p.FullDir, core, driver) != nil {
+		if err != nil || lock.PinCleanDesktopHost(ctx, p.FullDir, core, driver, toolchain) != nil {
 			return none, errDesktop
 		}
 	default:

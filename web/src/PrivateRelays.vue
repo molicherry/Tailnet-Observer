@@ -4,7 +4,9 @@ import { ArrowDownLeft, ArrowUpRight, Check, CircleAlert, Clock3, LockKeyhole, N
 import { request, ApiError } from './api'
 import { ui } from './locale'
 import { display } from './preferences'
-import { actions, fresh, labels, openPlan, permitted, phases, size, states, type RelayDraft, type Relays } from './derp'
+import RelayMeter from './RelayMeter.vue'
+import RelaySurvey from './RelaySurvey.vue'
+import { actions, findMonth, fresh, heartbeat, labels, openPlan, permitted, phases, reportLabel, size, type RelayDraft, type Relays } from './derp'
 
 const props = defineProps<{ value: Relays | null; failed: boolean; csrf: string; now: number; fetched: number }>()
 const emit = defineEmits<{ reload: []; unauthorized: [] }>()
@@ -15,6 +17,7 @@ const abort = new AbortController()
 onBeforeUnmount(() => abort.abort())
 const data = computed(() => props.value?.data)
 const rows = computed(() => data.value?.nodes ?? [])
+const cards = computed(() => rows.value.map(node => ({ node, month: findMonth(props.value, node) })))
 const plans = computed(() => [...(data.value?.plans ?? [])].reverse())
 const clock = computed(() => (data.value?.now ?? 0) + Math.max(0, Math.floor((props.now - props.fetched) / 1000)))
 const live = computed(() => rows.value.filter(n => !props.failed && n.state === 'running' && fresh(n, clock.value)))
@@ -58,23 +61,24 @@ async function propose() {
       <div class="relay-summary">
         <div class="relay-shield"><LockKeyhole/></div>
         <div><h2>{{ ui('仅限本 Tailnet') }}</h2>
-          <p>{{ ui('每条连接都核验来源设备。只统计本服务转发的数据，客户端选路保持不变。') }}</p>
+          <p>{{ ui('每条连接都核验来源设备。由 Full 客户端选择路径，中继管理不会改变选路。') }}</p>
         </div>
         <div class="relay-count"><strong>{{ failed ? '—' : live.length }}</strong> / {{ rows.length }} <span>{{ ui('中继监听中') }}</span></div>
       </div>
       <div v-if="!rows.length" class="relay-empty"><Network/><h2>{{ ui('等待首份节点状态') }}</h2><p>{{ ui('Manager 已连接。请确认 Runner 已配对且能读取本机中继。') }}</p></div>
       <div v-else class="relay-grid">
-        <article class="relay-node" v-for="n in rows" :key="n.node">
+        <article class="relay-node" v-for="{ node: n, month } in cards" :key="n.node + n.revision">
           <header><Server/><h2>{{ n.node }}</h2>
-            <span class="relay-state" :class="{ good: live.includes(n) }">{{ failed ? ui('上次记录') : fresh(n, clock) ? ui(states[n.state]) : ui('Runner 失联') }}</span>
+            <span class="relay-state" :class="{ good: live.includes(n) }">{{ failed ? ui('上次记录') : ui(reportLabel(n, clock)) }}</span>
           </header>
           <div class="relay-endpoint">{{ n.endpoint || '—' }} <span>{{ n.version }}</span></div>
-          <div v-if="!fresh(n, clock)" class="relay-warn">{{ ui('无法确认当前服务是否可用。下方是最后一次报告。') }}</div>
+          <div v-if="!heartbeat(n, clock)" class="relay-warn">{{ ui('无法确认当前服务是否可用。下方是最后一次报告。') }}</div>
           <div v-else-if="n.state === 'unavailable'" class="relay-warn">{{ ui('Runner 可达。请检查中继进程、入网状态和本机套接字。') }}</div>
+          <div v-else-if="!fresh(n, clock)" class="relay-warn">{{ ui('已收到心跳，正在等待新的中继检查结果。若持续出现，请核对两端时钟。') }}</div>
           <div v-else-if="n.state === 'unverified'" class="relay-warn">{{ ui('无法核对本机所属网络，已停止接收连接。') }}</div>
           <div v-else-if="n.state === 'conflict'" class="relay-warn">{{ ui('请核对内网地址、接口绑定和端口占用。') }}</div>
           <dl class="relay-stats">
-            <div><dt><Network/>{{ ui('当前会话') }}</dt><dd>{{ n.counters?.clients ?? '—' }}</dd></div>
+            <div><dt><Network/>{{ ui(live.includes(n) ? '当前会话' : '上次会话数') }}</dt><dd>{{ n.counters?.clients ?? '—' }}</dd></div>
             <div><dt><ArrowDownLeft/>{{ ui('中继接收') }}</dt><dd>{{ size(n.counters?.received_bytes) }}</dd></div>
             <div><dt><ArrowUpRight/>{{ ui('中继转发') }}</dt><dd>{{ size(n.counters?.sent_bytes) }}</dd></div>
           </dl>
@@ -83,7 +87,12 @@ async function propose() {
             <div><dt>{{ ui('拒绝的会话') }}</dt><dd>{{ n.counters?.denied ?? '—' }}</dd></div>
             <div><dt>{{ ui('本轮统计开始') }}</dt><dd>{{ stamp(n.since) }}</dd></div>
             <div><dt>{{ ui('最近心跳') }}</dt><dd>{{ stamp(n.seen) }}</dd></div>
+            <div><dt>{{ ui('最近检查') }}</dt><dd>{{ stamp(n.checked) }}</dd></div>
           </dl>
+          <RelayMeter v-if="month" :month="month" :clock="clock" :csrf="csrf"
+            :stale="failed || !live.includes(n)" :editable="!openPlan(plans, n.node)"
+            @reload="emit('reload')" @unauthorized="emit('unauthorized')"/>
+          <p v-else class="relay-small">{{ value.usage ? ui('等待本期首份读数') : ui('本期用量暂不可读') }}</p>
           <div v-if="openPlan(plans, n.node)" class="relay-plan"><Clock3/>{{ ui(phases[openPlan(plans, n.node)!.phase]) }}</div>
           <div v-else class="relay-actions">
             <template v-for="action in actions" :key="action">
@@ -93,7 +102,8 @@ async function propose() {
           </div>
         </article>
       </div>
-      <p class="relay-small">{{ ui('计数从本次监听开始，不代表供应商账单。没有转发样本时无法评价中继收益。') }}</p>
+      <p class="relay-small">{{ ui('进程计数从本次监听开始，周期用量单独累计。中继流量含选路探测。网卡流量和供应商账单未知，没有对端证据时无法评价收益。') }}</p>
+      <RelaySurvey/>
       <section class="relay-log">
         <h2><ShieldCheck/>{{ ui('操作申请') }}</h2>
         <p>{{ ui('这里仅提交申请。管理员在独立 Manager 上核对目标和摘要，启停后还需在期限内确认。') }}</p>

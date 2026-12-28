@@ -113,6 +113,17 @@ func embedDesktop(ctx context.Context, work string) error {
 		if strings.HasSuffix(name, ".exe") || name == "BUILD.txt" {
 			continue
 		}
+		if name == "Wails-LICENSE.txt" {
+			// A new desktop may intentionally accompany an older signed core.
+			terms, err := pinned.DesktopLicenses(ctx, desktopDir, filepath.Join(out, "Observer-Desktop.exe"), "amd64")
+			if err != nil {
+				return err
+			}
+			if err := os.WriteFile(filepath.Join(out, name), terms, 0600); err != nil {
+				return err
+			}
+			continue
+		}
 		src := filepath.Join(base, "Full", name)
 		if name == "Desktop-Notices.txt" {
 			src = filepath.Join(desktopDir, "frontend", "dist", "licenses.txt")

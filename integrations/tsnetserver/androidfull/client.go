@@ -27,7 +27,7 @@ type View struct {
 	Report                           Report
 	Transfer                         TransferView
 	Probes                           []Probe
-	Paths                            []fullpath.Path `json:",omitempty"`
+	Paths                            []fullpath.View `json:",omitempty"`
 }
 
 type engine interface {

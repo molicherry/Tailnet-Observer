@@ -78,8 +78,8 @@ func CheckPayload(ctx context.Context, root string, keys Keys) (err error) {
 			lock.VerifyMaintenance(ctx, maintenance, public(keys.Migration)) != nil ||
 			!matchesMaintenance(ctx, maintenance) ||
 			windowsfull.ManifestDigest(ctx, filepath.Join(root, "Full")) != windowsupdate.Full ||
-			windowsfull.ManifestDigest(ctx, filepath.Join(root, "Recovery")) != pathRecovery ||
-			windowsfull.ManifestDigest(ctx, filepath.Join(root, "Clean")) != pathMSI {
+			windowsfull.ManifestDigest(ctx, filepath.Join(root, "Recovery")) != targetRecovery ||
+			windowsfull.ManifestDigest(ctx, filepath.Join(root, "Clean")) != targetMSI {
 			return errPackage
 		}
 	default:

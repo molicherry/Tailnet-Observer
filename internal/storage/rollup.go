@@ -234,6 +234,9 @@ func (s *Store) expireHistory(ctx context.Context, now time.Time) error {
 // MaintainHistory processes closed hours outside ingest transactions. Caller
 // owns the worker, cancellation and a fixed-code error notification.
 func (s *Store) MaintainHistory(ctx context.Context, warn func()) {
+	done := make(chan struct{})
+	go func() { defer close(done); s.watchDisk(ctx) }()
+	defer func() { <-done }()
 	timer := time.NewTimer(0)
 	defer timer.Stop()
 	var nextExpiry time.Time

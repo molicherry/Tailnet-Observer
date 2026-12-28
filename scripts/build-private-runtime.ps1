@@ -70,7 +70,7 @@ try {
     $env:GOAMD64 = 'v1'
     $env:GOARM64 = 'v8.0'
     $version = go env GOVERSION
-    if ($LASTEXITCODE -ne 0 -or $version -ne 'go1.27.4') { throw 'Build this kit with Go 1.27.4' }
+    if ($LASTEXITCODE -ne 0 -or $version -ne 'go1.27.5') { throw 'Build this kit with Go 1.27.5' }
     if ($LinuxArch -eq 'amd64') {
         Push-Location -LiteralPath $repo
         try {

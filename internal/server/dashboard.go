@@ -14,12 +14,13 @@ import (
 // The Web projection is an allowlist. In particular, new protocol fields,
 // diagnostic bodies and machine bindings are never serialized implicitly.
 type dashboardView struct {
-	Overview    *networkTopology    `json:"overview,omitempty"`
-	ServerTime  time.Time           `json:"server_time"`
-	Collector   *dashboardCollector `json:"collector"`
-	Links       []dashboardLink     `json:"links"`
-	Roster      *CollectorRoster    `json:"roster,omitempty"`
-	Diagnostics diagnostics.Report  `json:"diagnostics"`
+	Correlations *diagnostics.Correlations `json:"correlations,omitempty"`
+	Overview     *networkTopology          `json:"overview,omitempty"`
+	ServerTime   time.Time                 `json:"server_time"`
+	Collector    *dashboardCollector       `json:"collector"`
+	Links        []dashboardLink           `json:"links"`
+	Roster       *CollectorRoster          `json:"roster,omitempty"`
+	Diagnostics  diagnostics.Report        `json:"diagnostics"`
 }
 
 func (v dashboardView) diagnose() diagnostics.Report {
@@ -35,7 +36,11 @@ func (v dashboardView) diagnose() diagnostics.Report {
 }
 
 type dashboardCollector struct {
+	clock    *receiptEstimate
+	queue    *protocol.QueueHealth
+	eventGap bool
 	dashboardPresence
+	clockWarning   bool
 	clientVersion  string                      // projected explicitly only for the administrator
 	Underlay       *dialSummary                `json:"underlay,omitempty"`
 	Mode           protocol.AgentMode          `json:"mode"`
@@ -134,6 +139,8 @@ func projectSnapshot(nodes []storage.Node, cfg PrivateConfig, now time.Time) (da
 			return dashboardView{}, errors.New("unexpected dashboard source")
 		}
 		c.clientVersion = n.ClientVersion
+		c.queue = n.Queue
+		c.eventGap = s.Core != nil && s.Core.EventGap
 		c.ProbeMode = s.ProbeMode
 		c.Hostname, c.OS, c.ReceivedAt, c.CanReadPath = s.Hostname, s.OS, n.ReceivedAt, s.Capabilities.CanReadPathKind
 		for _, ip := range []string{s.Binding.TailnetIPv4, s.Binding.TailnetIPv6} {
@@ -146,6 +153,9 @@ func projectSnapshot(nodes []storage.Node, cfg PrivateConfig, now time.Time) (da
 		c.ReportingUntil = &reportingUntil
 		d := s.LatestDiagnostic
 		if d != nil && d.NodeID == n.NodeID && d.TransportMode == ns.Channel && !d.CapturedAt.IsZero() {
+			estimate, warning := cfg.clocks.read(n, now)
+			c.clock = estimate
+			c.clockWarning = d.TimeQualityWarning || warning
 			c.SampledAt, c.Cache = &d.CapturedAt, d.OfflineCacheStatus
 			// A future timestamp must never extend the observation window.
 			if !cfg.liteOnly && s.AgentMode != protocol.AgentModeEmbedded {

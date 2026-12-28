@@ -48,6 +48,14 @@
 
 **遇到拒绝时**，先看「采集」的状态。暂时断网会退避重试。授权已拒绝、过期或撤销时，自动采集和测量停止，VPN 仍可用。确认要恢复后，在手机重新申请，由管理员重新核对批准。新申请不会补发旧授权下的积压。注册冲突或其他不可重试的错误需先核对接收端记录与版本，详见 [ADR-0084](adr/0084-android-collector-rejection.md)。
 
+### 回执间隔和手机休眠
+
+「采集」显示最近一次成功的批次回执，可能对应补传。超过 90 秒仍无新回执时，先核对接收端历史。仅凭过期回执无法判断 VPN 是否断开。
+
+开发版在同一轮采集期间对比 Android 的[系统运行时钟](https://developer.android.com/reference/android/os/SystemClock)。若应用退到后台后出现明显的深度睡眠，同时出现长回执间隔，可能在本机显示 [R09 低置信度线索](adr/0104-android-receipt-gap.md)，包含观测区间、估计休眠时长与后续回执情况。网络变化或服务端异常也可能影响上报。页面没显示提示不代表手机从未休眠。
+
+提示仅保留最近一次，最多 15 分钟。切换采集实例或断开连接后清空。不会上传手机休眠记录，不申请额外权限，也不会为诊断唤醒手机。进程被系统终止后不使用跨进程数据推断原因。
+
 ## 设置和工具
 
 | 入口 | 如何使用 | 注意事项 |
@@ -63,7 +71,20 @@
 
 ## 本地构建与覆盖升级
 
-使用 Windows x64、PowerShell 7.2+、Git、Go 1.27.4、JDK 17 和 NDK r28c。准备 Android SDK Platform 34、Build Tools 34.0.0 的 `core-lambda-stubs.jar`、Build Tools 37.0.0 的打包和签名工具。在仓库根目录运行，路径变量指向已有工具链。
+### 只核对构建结果
+
+准备下方工具链后，如无需安装，可选 [未签名核验模式](adr/0113-android-ci-review.md)。使用与开发包相同的核心、资源和版本生成步骤，不调用签名工具，不连接设备。不能与 `-LocalDevelopmentSigner` 同用。
+
+```powershell
+./android/test-full-review.ps1
+./android/build-full.ps1 -Sdk $env:ANDROID_HOME -Jdk $env:JAVA_HOME -Ndk $env:ANDROID_NDK_HOME -Out android-full-review -ReviewUnsigned
+```
+
+在 `build/android-full-review/` 查看 `Observer-Full-android-arm64-review-unsigned.apk`、同名的 `.cdx.json` 和 `SHA256SUMS`。脚本会比较原生库、DEX 和许可文本并复核 16 KiB 对齐。未签名 APK **不能用于安装或分发**。打算装到手机时请选择下一节的开发构建。
+
+### 开发包和本机签名
+
+使用 Windows x64、PowerShell 7.2+、Git、Go 1.27.5、JDK 17 和 NDK r28c。准备 Android SDK Platform 34、Build Tools 34.0.0 的 `core-lambda-stubs.jar`、Build Tools 37.0.0 的打包和签名工具。在仓库根目录运行，路径变量指向已有工具链。
 
 ```powershell
 ./android/build-full.ps1 -Sdk $env:ANDROID_HOME -Jdk $env:JAVA_HOME -Ndk $env:ANDROID_NDK_HOME -Out android-full-preview
@@ -85,4 +106,4 @@ Initialize-FullDevelopmentSigner $env:JAVA_HOME
 
 本地开发签名保存在当前用户独占目录，口令用 Windows 当前用户的 DPAPI 保护。不要上传、提交或用于正式发布。仅在包名和证书完全匹配、版本号递增且状态格式兼容时使用 Android 正常更新。要回到旧代码，使用同一开发签名和更高版本号重新构建已验证兼容的版本，不强制降级或覆盖不兼容数据。
 
-若 Platform 34 和 Build Tools 34.0.0 在另一套 SDK，另传 `-PlatformJar` 指向其 `platforms/android-34/android.jar`。[构建脚本](../android/build-full.ps1) 在 `build/<名称>-core` 重放[上游补丁](UPSTREAM.md)，检查 ARM64 JNI 库 16 KiB 对齐、单一核心、许可、入口、包名和签名，在 `build/<名称>` 生成 `Observer-Full-android-arm64-dev.apk` 和 `SHA256SUMS`。公开发行仍需 T30、T41、T55、T56、AT28 对应的独立签名与升级验收。
+若 Platform 34 和 Build Tools 34.0.0 在另一套 SDK，另传 `-PlatformJar` 指向其 `platforms/android-34/android.jar`。[构建脚本](../android/build-full.ps1) 在 `build/<名称>-core` 重放[上游补丁](UPSTREAM.md)，检查 ARM64 JNI 库 16 KiB 对齐、单一核心、许可、入口、包名和签名，在 `build/<名称>` 生成 `Observer-Full-android-arm64-dev.apk`、`SHA256SUMS` 和 `Observer-Full-android-arm64-dev.cdx.json`。构建会在本机生成并回读这份不完整的 CycloneDX 清单，核对 APK、DEX、JNI 库、资源、Go 模块与许可小节。见[单独复核与变更反例](TESTING.md#独立-android-full-整包核对)和 [ADR-0105](adr/0105-android-full-inventory.md)。公开发行仍需 T30、T41、T55、T56、AT28 对应的独立签名与升级验收。

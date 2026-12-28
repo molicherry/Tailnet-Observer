@@ -40,6 +40,9 @@ func TestOutboxFileLimit(t *testing.T) {
 		if err := q.db.QueryRowContext(ctx, "SELECT min(id),count(*),sum(length(payload)) FROM pending").Scan(&oldest, &count, &used); err != nil || oldest+count != i+1 || used >= q.maxBytes {
 			t.Fatal("unexpected retained prefix or payload pressure")
 		}
+		if q.discarded.Load() != uint64(i-count) {
+			t.Fatal("page limit counted rolled back or duplicate evictions", i)
+		}
 		if gap != (last != 0 && oldest > last) || gap != (b.Node.LatestDiagnostic.OfflineCacheStatus == protocol.OfflineCacheDegradedDropped) {
 			t.Fatal("incorrect loss signal", i)
 		}
@@ -90,6 +93,9 @@ func TestOutboxLimitFailureRollsBack(t *testing.T) {
 	later := now.Add(sampleInterval)
 	if _, err := q.record(ctx, later, s.batch(q, node, later)); !errors.Is(err, errOutbox) {
 		t.Fatal("impossible limit accepted")
+	}
+	if q.discarded.Load() != 0 {
+		t.Fatal("rolled back page evictions counted")
 	}
 	if err := q.close(); err != nil {
 		t.Fatal(err)

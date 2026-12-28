@@ -392,7 +392,11 @@ func TestPrivateCounterReadRechecksOwner(t *testing.T) {
 			if tc == "mixed" {
 				s.links.frame.Self = "another"
 			}
-			record, err := json.Marshal(s.links.frame)
+			net := &full.CachedNetwork{At: time.Now().UTC(), UDP4: "reply", Regions4: 3, UDP6: "unknown", Mapping: "unchanged", UPnP: "unknown", PMP: "unseen", PCP: "detected"}
+			record, err := json.Marshal(struct {
+				full.Frame
+				Network *full.CachedNetwork
+			}{s.links.frame, net})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -401,7 +405,7 @@ func TestPrivateCounterReadRechecksOwner(t *testing.T) {
 			tr := localOnly{mockIPC(func(r *http.Request) (*http.Response, error) {
 				switch r.Method + " " + r.URL.RequestURI() {
 				case "GET /localapi/v0/observer/full":
-					if r.Header.Get(full.PassiveHeader) != "1" || r.Header.Get(protocol.RelaysHeader) != "1" {
+					if r.Header.Get(full.PassiveHeader) != "1" || r.Header.Get(protocol.RelaysHeader) != "1" || r.Header.Get(full.NetworkHeader) != full.NetworkFormat {
 						t.Fatal("missing passive read opt-in")
 					}
 					res := mockResponse(200, string(record))
@@ -427,6 +431,9 @@ func TestPrivateCounterReadRechecksOwner(t *testing.T) {
 			}
 			if (s.links.frame.Source != "") != (tc == "ok") {
 				t.Fatal("counter gate")
+			}
+			if (s.links.environment != nil) != (tc == "ok") || s.links.environment != nil && *s.links.environment != *net {
+				t.Fatal("network check crossed the profile gate")
 			}
 		})
 	}

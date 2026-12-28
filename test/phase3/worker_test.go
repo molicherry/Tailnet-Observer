@@ -243,21 +243,25 @@ func (a *instrument) run(ctx context.Context, in setup, dir string) error {
 	if a.mode == protocol.AgentModeEmbedded {
 		return embedded.Run(ctx, embedded.Config{Server: ns.ServerURL, ServerNodeID: ns.ServerNodeID, ServerTailnetIP: pin, StateDir: dir, Self: ns.LocalNodeID, Token: token}, a)
 	}
-	return lite.RunContinuous(ctx, lite.ContinuousConfig{
+	cfg := lite.ContinuousConfig{
 		QueuePath: filepath.Join(dir, "outbox.sqlite"), Namespace: ns, AgentID: in.Agent, Token: token,
 		Policy: sdk.DialPolicyConfig{ServerBaseURL: ns.ServerURL, TransportMode: ns.Channel, ExpectedServerNodeID: ns.ServerNodeID,
 			AllowTailnetHTTP: true, ServerTailnetIP: pin, TailnetDialer: a, Timeout: 10 * time.Second,
 			VerifyTailnetPeer: func(ctx context.Context, ip netip.Addr, id string) error {
 				return a.Verify(ctx, ns.LocalNodeID, ip, id)
 			}},
-		ReadCore: a.Capture, Collect: func(ctx context.Context) (protocol.NodeSnapshot, error) {
+		Collect: func(ctx context.Context) (protocol.NodeSnapshot, error) {
 			data, err := a.Status(ctx)
 			if err != nil {
 				return protocol.NodeSnapshot{}, err
 			}
 			return lite.ParseStatus(data, ns.TailnetID)
 		},
-	})
+	}
+	if a.mode == protocol.AgentModeFull {
+		cfg.ReadCore = a.Capture
+	}
+	return lite.RunContinuous(ctx, cfg)
 }
 
 func newInstrument(t *testing.T, in setup) *instrument {
@@ -266,7 +270,17 @@ func newInstrument(t *testing.T, in setup) *instrument {
 	peers := map[string]any{}
 	for j := 1; j < nodes; j++ {
 		id := node((in.Index + j) % nodes)
-		peers[id] = map[string]any{"ID": id, "Active": j <= active}
+		peer := map[string]any{"ID": id, "Active": j <= active}
+		if in.Mode == protocol.AgentModeLite && j <= active {
+			// A home relay and peer totals alone prove neither a selected DERP
+			// path nor path-specific packet counters. Keep half unobserved.
+			peer["Relay"] = "lab"
+			peer["TxBytes"], peer["RxBytes"] = 4096, 8192
+			if j <= active/2 {
+				peer["CurAddr"] = fmt.Sprintf("192.0.2.%d:41641", j)
+			}
+		}
+		peers[id] = peer
 	}
 	raw, err := json.Marshal(map[string]any{"BackendState": "Running", "Peer": peers,
 		"Self": map[string]any{"ID": node(in.Index), "OS": runtime.GOOS, "TailscaleIPs": []string{fmt.Sprintf("100.64.0.%d", in.Index+1)}}})
@@ -280,7 +294,7 @@ func newInstrument(t *testing.T, in setup) *instrument {
 func runWorker(t *testing.T) {
 	var in setup
 	if err := json.NewDecoder(io.LimitReader(os.Stdin, 4096)).Decode(&in); err != nil || in.Index < 0 || in.Index >= writers ||
-		(in.Mode != protocol.AgentModeFull && in.Mode != protocol.AgentModeEmbedded) || in.Namespace.LocalNodeID != node(in.Index) {
+		(in.Mode != protocol.AgentModeFull && in.Mode != protocol.AgentModeEmbedded && in.Mode != protocol.AgentModeLite) || in.Namespace.LocalNodeID != node(in.Index) {
 		t.Fatal("invalid child setup")
 	}
 	a := newInstrument(t, in)
@@ -363,7 +377,11 @@ func runWorker(t *testing.T) {
 		result.Connections = connections.snapshot()
 	}
 	result.Samples = a.reads.Load()
-	if result.Samples != int64(count) || a.captures.Load() != 2*result.Samples {
+	expectedCaptures := 2 * result.Samples
+	if in.Mode == protocol.AgentModeLite {
+		expectedCaptures = 0
+	}
+	if result.Samples != int64(count) || a.captures.Load() != expectedCaptures {
 		t.Fatal("unexpected number of samples")
 	}
 	raw, err := json.Marshal(result)

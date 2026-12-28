@@ -26,7 +26,7 @@ func snapshotWithLinks(ctx context.Context, lc *local.Client, initial snapshot, 
 		return snapshot{}, nil, errCore
 	}
 	read, cancel := context.WithTimeout(ctx, 1200*time.Millisecond)
-	f, e := full.ReadLocalFrame(read, lc.DoLocalRequest, string(st.Self.ID), "linux")
+	f, cached, e := full.ReadLocalOverview(read, lc.DoLocalRequest, string(st.Self.ID), "linux")
 	cancel()
 	after, err := lc.Status(ctx)
 	if err != nil || ctx.Err() != nil || !same(st, after) {
@@ -41,6 +41,10 @@ func snapshotWithLinks(ctx context.Context, lc *local.Client, initial snapshot, 
 			quality[id] = &localReading{Slot: hex.EncodeToString(h[:16]), Reading: r}
 		}
 	}
-	v, err := summarizeWithLinks(after, prefs, time.Now(), quality, f.Peers)
+	now := time.Now()
+	v, err := summarizeWithLinks(after, prefs, now, quality, f.Peers)
+	if err == nil && e == nil {
+		v.Environment = networkText(cached, now)
+	}
 	return v, after, err
 }

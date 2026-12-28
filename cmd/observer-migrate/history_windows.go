@@ -9,7 +9,6 @@ import (
 	"errors"
 	"io"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/molicherry/Tailnet-Observer/internal/release"
@@ -21,116 +20,167 @@ import (
 func (h nativeWindows) previousUpdate(ctx context.Context, source string, live refreshImage, saved winRecord) (err error) {
 	kind := windowsfull.ManagedKind(source)
 	p := h.paths
-	history, err := p.QualityHistory(ctx, live.Manifest)
+	if kind != "" && kind != windowsfull.ManagedClean && kind != windowsfull.ManagedOwner {
+		return errRegistration
+	}
+	media := make(map[string]refreshImage, 2)
+	steps, err := p.PreviousUpdates(ctx, live.Manifest, func(ctx context.Context, path string) (string, error) {
+		archive := h
+		archive.paths.FullDir = path
+		var disk refreshDisk = archive
+		if kind == windowsfull.ManagedClean {
+			disk = cleanDisk{archive}
+		}
+		old, e := disk.inspect(ctx, liveImage)
+		if e != nil || !old.valid() {
+			return "", errKit
+		}
+		media[path] = old
+		return old.Manifest, nil
+	})
 	if err != nil {
-		return errState
+		return errors.Join(errState, err)
 	}
 	if kind == "" {
 		var guards windowsfull.TrialLock
 		defer func() { err = errors.Join(err, guards.Close()) }()
-		if history == windowsfull.ManagedQuality || guards.VerifyBaseRecovery(ctx, p, live.Manifest, h.key) != nil {
+		if guards.VerifyBaseRecovery(ctx, p, live.Manifest, h.key) != nil {
 			return errKit
 		}
 	}
-	if history == windowsfull.NoQualityUpdate {
-		return ctx.Err()
-	}
-
-	archive := h
-	archive.paths.FullDir = p.QualityBackup()
-	var disk refreshDisk = archive
-	if kind == windowsfull.ManagedClean {
-		disk = cleanDisk{archive}
-	}
-	old, err := disk.inspect(ctx, liveImage)
-	if err != nil || !old.valid() {
-		return errKit
-	}
-	if history == windowsfull.RetainedQuality {
-		if kind == windowsfull.ManagedClean {
-			return errRegistration
+	var receipts coreHistory
+	if kind != windowsfull.ManagedClean {
+		receipts, err = h.vault.coreReceipts(ctx)
+		if err != nil {
+			return err
 		}
-		return h.vault.verifyQualityReceipt(ctx, old, live, saved)
 	}
-	if kind != windowsfull.ManagedClean && kind != windowsfull.ManagedOwner {
-		return errRegistration
+	for _, step := range steps {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		old, ok := media[step.Backup]
+		if !ok || old.Manifest != step.Old || live.Manifest != step.Next {
+			return errState
+		}
+		if step.Managed {
+			if kind == "" {
+				return errRegistration
+			}
+			saved, err = h.previousManaged(ctx, kind, step, old, live, saved)
+		} else {
+			if kind == windowsfull.ManagedClean {
+				return errRegistration
+			}
+			saved, err = receipts.consume(old, live, saved)
+		}
+		if err != nil {
+			return err
+		}
+		live = old
 	}
-	var guard windowsfull.TrialLock
-	defer func() { err = errors.Join(err, guard.Close()) }()
-	dir := filepath.Dir(p.QualityMaintenance().Recovery)
-	v := winVault{dir: p.QualityMaintenanceVault(), access: h.vault.access}
-	if v.access.directory(ctx, v.dir, false) != nil || v.access.directory(ctx, dir, false) != nil ||
-		guard.VerifyMaintenance(ctx, dir, h.key) != nil || windowsfull.ManifestDigest(ctx, dir) != windowsfull.QualityMaintenanceManifest {
-		return errPrivate
-	}
-	r, ok, err := v.readManagedGeneration(windowsfull.QualityCommitted, true)
-	if err != nil || !ok || r.Kind != kind || r.Old != old || r.Next != live || r.Ready == "" || r.Retries != 0 ||
-		(r.owned() && r.record(true, saved.Trial.Invocation) != saved) {
+	// An extra receipt is an orphaned update, not a fresh installation.
+	if len(receipts) != 0 {
 		return errState
 	}
-	return (managedEngine{private: v}).backups(ctx, r)
+	return ctx.Err()
 }
 
-// The previous operator committed by renaming the protected pending
-// envelope. Its purpose string remains the original pending filename.
-// Never accept more than one candidate or infer success from an archive.
-func (v winVault) qualityReceipt(ctx context.Context) (name string, err error) {
+func (h nativeWindows) previousManaged(ctx context.Context, kind windowsfull.ManagedKind, step windowsfull.PastUpdate, old, live refreshImage, saved winRecord) (prior winRecord, err error) {
+	var guard windowsfull.TrialLock
+	defer func() { err = errors.Join(err, guard.Close()) }()
+	v := winVault{dir: step.Vault, access: h.vault.access}
+	if v.access.directory(ctx, v.dir, false) != nil || v.access.directory(ctx, step.Operator, false) != nil ||
+		guard.VerifyMaintenance(ctx, step.Operator, h.key) != nil || windowsfull.ManifestDigest(ctx, step.Operator) != step.OperatorManifest {
+		return prior, errPrivate
+	}
+	r, ok, err := v.readManagedGeneration(step.Committed, true)
+	if err != nil || !ok || r.Kind != kind || r.Old != old || r.Next != live || r.Ready == "" || r.Retries != 0 ||
+		(r.owned() && r.record(true, saved.Trial.Invocation) != saved) {
+		return prior, errState
+	}
+	return r.Source, (managedEngine{private: v}).backups(ctx, r)
+}
+
+// Only the two historical releases can be targets here. Index by the
+// authenticated destination, never by modification time or directory order.
+type coreHistory map[string]coreRefresh
+
+func (history coreHistory) consume(old, live refreshImage, saved winRecord) (winRecord, error) {
+	r, ok := history[live.Manifest]
+	if !ok || r.Old != old || r.Next != live || r.record(true, saved.Trial.Invocation) != saved {
+		return winRecord{}, errState
+	}
+	delete(history, live.Manifest)
+	return r.Source, nil
+}
+
+// Earlier operators committed by renaming the protected pending envelope.
+// The DPAPI purpose remains the original pending filename.
+func (v winVault) coreReceipts(ctx context.Context) (history coreHistory, err error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if v.access.directory(ctx, v.dir, false) != nil {
-		return "", errPrivate
+		return nil, errPrivate
 	}
 	d, err := os.Open(v.dir)
 	if err != nil {
-		return "", errPrivate
+		return nil, errPrivate
 	}
 	defer func() { err = errors.Join(err, d.Close()) }()
+	history = make(coreHistory, 2)
 	for n := 0; n < 4096 && ctx.Err() == nil; {
 		names, e := d.Readdirnames(64)
 		if e == io.EOF {
-			if name == "" {
-				return "", errState
-			}
-			return name, ctx.Err()
+			return history, ctx.Err()
 		}
 		if e != nil || len(names) == 0 {
-			return "", errPrivate
+			return nil, errPrivate
 		}
 		n += len(names)
 		for _, candidate := range names {
-			if !strings.HasPrefix(candidate, "core-update-") || !strings.HasSuffix(candidate, ".committed") {
+			lower := strings.ToLower(candidate)
+			if !strings.HasPrefix(lower, "core-update-") || !strings.HasSuffix(lower, ".committed") {
 				continue
 			}
 			sum := strings.TrimSuffix(strings.TrimPrefix(candidate, "core-update-"), ".committed")
-			if name != "" || !digest.MatchString(sum) {
-				return "", errState
+			if candidate != lower || len(history) >= 2 || !digest.MatchString(sum) {
+				return nil, errState
 			}
-			name = candidate
+			r, e := v.readCoreReceipt(ctx, candidate)
+			if e != nil {
+				return nil, e
+			}
+			if _, dup := history[r.Next.Manifest]; dup {
+				return nil, errState
+			}
+			history[r.Next.Manifest] = r
 		}
 	}
-	return "", errors.Join(errPrivate, ctx.Err())
+	return nil, errors.Join(errPrivate, ctx.Err())
 }
 
-func (v winVault) verifyQualityReceipt(ctx context.Context, old, live refreshImage, saved winRecord) error {
-	name, err := v.qualityReceipt(ctx)
-	if err != nil {
-		return err
+func (v winVault) readCoreReceipt(ctx context.Context, name string) (coreRefresh, error) {
+	if err := ctx.Err(); err != nil {
+		return coreRefresh{}, err
 	}
 	sealed, err := v.read(name, 32768)
 	defer clear(sealed)
 	if err != nil || name != "core-update-"+hash(sealed)+".committed" {
-		return errPrivate
+		return coreRefresh{}, errPrivate
 	}
 	data, err := protectWin(sealed, refreshJournal, false)
 	defer clear(data)
 	var r coreRefresh
-	if err != nil || len(data) > 16384 || json.Unmarshal(data, &r) != nil || !release.PreQualitySource(r.Old.Manifest) ||
-		!r.validPair(windowsfull.ManagedQualityFull) || r.Old != old || r.Next != live || r.Ready == "" || r.Retries != 0 ||
-		r.record(true, saved.Trial.Invocation) != saved {
-		return errState
+	if err != nil || len(data) > 16384 || json.Unmarshal(data, &r) != nil ||
+		!release.EarlierFull(r.Old.Manifest, r.Next.Manifest) || !r.validPair(r.Next.Manifest) || r.Ready == "" || r.Retries != 0 {
+		return coreRefresh{}, errState
 	}
 	encoded, err := json.Marshal(r)
 	defer clear(encoded)
 	if err != nil || !bytes.Equal(encoded, data) {
-		return errInvalid
+		return coreRefresh{}, errInvalid
 	}
-	return ctx.Err()
+	return r, ctx.Err()
 }

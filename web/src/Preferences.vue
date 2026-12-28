@@ -4,10 +4,11 @@ import { computed, onMounted, onUnmounted, ref, shallowRef } from 'vue'
 import { Check, CircleAlert, Languages, Monitor, Moon, Plus, Radio, RotateCw, SlidersHorizontal, Sun, Trash2, UserRound, Users, X } from '@lucide/vue'
 import { ApiError, request, type Session } from './api'
 import LocalFull from './LocalFull.vue'
+import StorageStatus from './StorageStatus.vue'
 import HostCollector from './HostCollector.vue'
 import { display, prefer, locales, themes, refreshOptions, reportOptions, storageUnavailable } from './preferences'
 
-interface Settings { report_seconds: typeof reportOptions[number]; readers: string[]; sessions: number; receiver_mode?: 'host' | 'standalone'; host_collection?: boolean }
+interface Settings { storage?: unknown; report_seconds: typeof reportOptions[number]; readers: string[]; sessions: number; receiver_mode?: 'host' | 'standalone'; host_collection?: boolean }
 const props = defineProps<{ session: Session }>()
 const emit = defineEmits<{ unauthorized: [] }>()
 const admin = computed(() => !props.session.read_only && !props.session.viewer)
@@ -42,7 +43,7 @@ function failure(err: unknown, editing = false) {
   if (editing) dialogError.value = message
   else error.value = message
 }
-async function readConfig(save = false, keepStatus = false) {
+async function readConfig(save = false, keepStatus = false, storageOnly = false) {
   if (!admin.value || busy.value || lifecycle.signal.aborted) return
   const payload = save && config.value ? { report_seconds: proposed.value, previous_seconds: config.value.report_seconds } : undefined
   busy.value = true
@@ -52,6 +53,10 @@ async function readConfig(save = false, keepStatus = false) {
     const data = await request<Settings>('settings', payload ? props.session.csrf : undefined, payload, lifecycle.signal)
     if (!data || !reportOptions.includes(data.report_seconds) || !Number.isInteger(data.sessions) || data.sessions < 1 ||
       !Array.isArray(data.readers) || data.readers.length > 16 || data.readers.some(n => typeof n !== 'string' || !loginName.test(n))) throw new ApiError(502)
+    if (storageOnly && config.value) {
+      config.value = { ...config.value, storage: data.storage }
+      return
+    }
     config.value = data
     proposed.value = data.report_seconds
     if (payload) result.value = ui('已保存。兼容的采集器将在下一次私网上报成功后应用新周期。')
@@ -173,6 +178,7 @@ onUnmounted(() => { lifecycle.abort(); clearPasswords() })
       :mode="config.receiver_mode" :csrf="session.csrf" @unauthorized="emit('unauthorized')"/>
     <HostCollector v-if="admin && config?.receiver_mode === 'host' && config.host_collection"
       :csrf="session.csrf" @unauthorized="emit('unauthorized')"/>
+    <StorageStatus v-if="admin && config?.storage !== undefined" :reading="config.storage" :busy="busy" @refresh="readConfig(false, true, true)"/>
     <div v-if="result || error" class="pref-feedback panel" :class="{ caution: error }" role="status">
       <component :is="error ? CircleAlert : Check"/>{{ error || result }}
       <button v-if="error" class="text-link" :disabled="busy" @click="readConfig()">{{ ui('重新读取') }}</button>

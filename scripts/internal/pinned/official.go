@@ -20,7 +20,7 @@ const (
 	OfficialModule       = "tailscale.com@v1.106.4"
 	OfficialRevision     = "495fc46e0376ace00c2c941cafd9d43a7be01e73"
 	OfficialSum          = "h1:ovVFRX+0ftg1mEtfiA6ZO+M3U5UGbQmZE7M9mgA4L7M="
-	OfficialGo           = "go1.27.4"
+	OfficialGo           = "go1.27.5"
 	WindowsModule        = "tailscale.com@v1.106.6"
 	WindowsRevision      = "bd219a1824803eebe7d61aa7454d94c684f2d22d"
 	WindowsSum           = "h1:B74p2QKw74hoeP8ZMTW33+xxdfD81ZA6IQrC5pWStM4="
@@ -34,6 +34,10 @@ const (
 	AndroidHealthPatch   = "0012-android-health-start.patch"
 	QualityPatch         = "0006-passive-quality.patch"
 	PathPatch            = "0013-full-private-path.patch"
+	NetworkPatch         = "0014-cached-network.patch"
+	ProgressPatch        = "0015-path-progress.patch"
+	SecurityPatch        = "0016-security-deps.patch"
+	FailbackPatch        = "0017-path-failback.patch"
 	RelayPatch           = "0007-observed-relays.patch"
 	ReceivePatch         = "wireguard-go/0001-passive-receive.patch"
 	TransportModule      = "github.com/tailscale/wireguard-go@v0.0.0-20261204003109-5d2f71d36889"
@@ -45,7 +49,7 @@ func basePatches() []string {
 }
 
 func OfficialPatches() []string {
-	return append(basePatches(), QualityPatch, RelayPatch, ReceivePatch, PathPatch)
+	return append(basePatches(), QualityPatch, RelayPatch, ReceivePatch, PathPatch, NetworkPatch, ProgressPatch, SecurityPatch, FailbackPatch)
 }
 
 func PatchPath(name string) string {
@@ -99,7 +103,7 @@ func WindowsPatches(preserve bool) []string {
 	if preserve {
 		patches = append(patches, WindowsPreservePatch)
 	}
-	return append(patches, WindowsRevisionPatch, QualityPatch, RelayPatch, ReceivePatch, PathPatch)
+	return append(patches, WindowsRevisionPatch, QualityPatch, RelayPatch, ReceivePatch, PathPatch, NetworkPatch, ProgressPatch, SecurityPatch, FailbackPatch)
 }
 
 func PatchWindows(ctx context.Context, src string) error {
@@ -157,6 +161,7 @@ func patchOfficial(ctx context.Context, src string, patches, extraFiles []string
 		"ipn/ipnlocal/observer_path.go", "ipn/ipnlocal/observer_path_dial.go", "ipn/ipnlocal/observer_path_linux.go",
 		"ipn/ipnlocal/observer_path_windows.go", "ipn/ipnlocal/observer_path_userspace.go",
 		"ipn/ipnlocal/observer_path_test.go", "ipn/localapi/observer_path_test.go",
+		"ipn/localapi/observer_network.go", "ipn/localapi/observer_network_test.go", "ipn/localapi/observer_progress_test.go",
 		"wgengine/magicsock/observer_path_lab.go", "wgengine/magicsock/observer_path_regular.go", "wgengine/magicsock/observer_path_test.go",
 		"wgengine/magicsock/observer_paths.go", "wgengine/magicsock/observer_tunnel.go", "wgengine/magicsock/observer_path_disabled.go",
 		"wgengine/magicsock/derp.go", "wgengine/magicsock/endpoint.go",
@@ -218,6 +223,9 @@ func IsFullTransport(dep *debug.Module) bool {
 // CheckFullTransport checks the final linkage. Applying a patch to
 // staged sources would be insufficient if a different module were linked.
 func CheckFullTransport(info *debug.BuildInfo) error {
+	if err := checkDaemonPins(info); err != nil {
+		return err
+	}
 	for _, dep := range info.Deps {
 		if IsFullTransport(dep) {
 			return nil

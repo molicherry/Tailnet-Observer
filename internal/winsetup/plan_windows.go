@@ -252,13 +252,14 @@ func inspect(parent context.Context) (windowsfull.TrialPaths, inspection, error)
 	// A staged directory is not evidence of activation. Only the configured
 	// service can select it for an existing transaction.
 	quality := dir(filepath.Dir(paths.QualitySlot().Recovery))
+	pathSlot := dir(filepath.Dir(paths.PathSlot().Recovery))
 	refresh := dir(filepath.Dir(paths.RefreshSlot().Recovery))
-	if (i.supplement == "present" || quality == "present" || refresh == "present") && !i.noGuard {
+	if (i.supplement == "present" || quality == "present" || pathSlot == "present" || refresh == "present") && !i.noGuard {
 		selected, err := configuredSlot(ctx, paths)
 		if err != nil {
 			return paths, i, err
 		}
-		if selected.UsesQualityRecovery() || selected.UsesRefreshRecovery() {
+		if selected.UsesQualityRecovery() || selected.UsesPathRecovery() || selected.UsesRefreshRecovery() {
 			if dir(filepath.Dir(selected.Recovery)) != "present" || i.evidence != journalPresent {
 				return paths, i, errGuardConfig
 			}

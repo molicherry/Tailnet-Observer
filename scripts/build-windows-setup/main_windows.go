@@ -304,7 +304,7 @@ func checkLauncher(path, level string) (err error) {
 
 func build(parent context.Context, o options) (err error) {
 	if !o.valid() || runtime.Version() != pinned.OfficialGo {
-		return errors.New("expected Go 1.27.4, a new output name and valid signed packages or -preview")
+		return errors.New("expected Go 1.27.5, a new output name and valid signed packages or -preview")
 	}
 	if err := os.MkdirAll("build", 0755); err != nil {
 		return err

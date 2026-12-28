@@ -169,6 +169,10 @@ func NewHTTPUploader(cfg HTTPUploaderConfig) (*HTTPUploader, error) {
 // SendBatch uploads a single TelemetryBatch, enforcing byte caps, status handling
 // (200/202, 401/403, 409, 429/5xx), and recording two-way T77 clock exchanges.
 func (u *HTTPUploader) SendBatch(ctx context.Context, batch protocol.TelemetryBatch) (protocol.BatchAck, error) {
+	return u.sendBatch(ctx, batch, nil)
+}
+
+func (u *HTTPUploader) sendBatch(ctx context.Context, batch protocol.TelemetryBatch, feedback *privateFeedback) (protocol.BatchAck, error) {
 	u.mu.Lock()
 	scrubbed := u.scrubbed
 	u.mu.Unlock()
@@ -177,11 +181,8 @@ func (u *HTTPUploader) SendBatch(ctx context.Context, batch protocol.TelemetryBa
 	}
 	t1 := u.clock.Now()
 	batch.SentAt = t1
-	if batch.ClockExchange == nil {
-		batch.ClockExchange = &protocol.ClockExchangeWire{T1: t1}
-	} else {
-		batch.ClockExchange.T1 = t1
-	}
+	// Replace the copy's clock value, never caller-owned or replayed data.
+	batch.ClockExchange = &protocol.ClockExchangeWire{T1: t1}
 
 	rawJSON, err := protocol.EncodeBatchJSON(&batch)
 	if err != nil {
@@ -225,6 +226,14 @@ func (u *HTTPUploader) SendBatch(ctx context.Context, batch protocol.TelemetryBa
 	versions := u.clientVersion != "" && u.client.Channel == ChannelVerifiedTailnet
 	if versions {
 		req.Header.Set(protocol.ClientVersionHeader, u.clientVersion)
+		if feedback != nil {
+			if feedback.queue != nil {
+				req.Header.Set(protocol.QueueHealthHeader, feedback.queue.HeaderValue())
+			}
+			if value := feedback.previous.header(u.endpointURL, batch, t1); value != "" {
+				req.Header.Set(protocol.ClockReceiptHeader, value)
+			}
+		}
 	}
 	if u.sampleSeconds != 0 && u.client.Channel == ChannelVerifiedTailnet &&
 		(batch.Node.AgentMode == protocol.AgentModeLite || batch.Node.AgentMode == protocol.AgentModeFull) {
@@ -287,7 +296,14 @@ func (u *HTTPUploader) SendBatch(ctx context.Context, batch protocol.TelemetryBa
 		h := resp.Header.Values(protocol.RelaysHeader)
 		ack.RelaysV1 = len(h) == 1 && h[0] == "1" && ack.QuarantinedCount == 0 && batch.Node.AgentMode == protocol.AgentModeFull
 	}
+	if versions && feedback != nil {
+		feedback.next = privateReceipt(u.endpointURL, batch, ack, t1, t4)
+	}
 	if u.estimator != nil && ack.ClockExchange != nil {
+		if !matchesExchange(batch, ack, t1, t4) {
+			u.clockRejects.Add(1)
+			return ack, nil
+		}
 		sample := protocol.ExchangeSample{
 			T1: t1,
 			T2: ack.ClockExchange.T2,

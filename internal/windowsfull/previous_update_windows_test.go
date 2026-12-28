@@ -15,14 +15,14 @@ import (
 func TestQualityHistoryIsUnambiguous(t *testing.T) {
 	for _, tc := range []struct {
 		source, archive, record string
-		want                    QualityHistory
+		want                    historyKind
 		block                   bool
 	}{
-		{release.RevisionFullManifest, "missing", "missing", NoQualityUpdate, false},
-		{ManagedQualityFull, "missing", "missing", NoQualityUpdate, false},
-		{ManagedQualityFull, "present", "missing", RetainedQuality, false},
-		{ManagedQualityFull, "present", "present", ManagedQuality, false},
-		{CleanQuality, "present", "present", ManagedQuality, false},
+		{release.RevisionFullManifest, "missing", "missing", noHistory, false},
+		{ManagedQualityFull, "missing", "missing", noHistory, false},
+		{ManagedQualityFull, "present", "missing", retainedHistory, false},
+		{ManagedQualityFull, "present", "present", managedHistory, false},
+		{CleanQuality, "present", "present", managedHistory, false},
 		{CleanQuality, "present", "missing", 0, true},
 		{CleanQuality, "missing", "present", 0, true},
 		{release.RevisionFullManifest, "present", "missing", 0, true},
@@ -31,7 +31,7 @@ func TestQualityHistoryIsUnambiguous(t *testing.T) {
 		{ManagedQualityFull, "present", "access_denied", 0, true},
 		{ManagedQualityFull, "missing", "present", 0, true},
 	} {
-		got, err := classifyQuality(tc.source, tc.archive, tc.record)
+		got, err := (previousSlot{full: ManagedQualityFull, clean: CleanQuality}).classify(tc.source, tc.archive, tc.record)
 		if (err != nil) != tc.block || got != tc.want {
 			t.Fatalf("archive %s receipt %s classification %d, error %v", tc.archive, tc.record, got, err)
 		}
@@ -56,12 +56,12 @@ func TestPreviousUpdateCannotReuseNewPaths(t *testing.T) {
 		t.Fatal("mixed service or record generations")
 	}
 	ctx := t.Context()
-	if _, err := p.QualityHistory(ctx, CleanQuality); err != nil {
+	if _, err := p.previousSlots()[1].history(ctx, CleanQuality); err != nil {
 		t.Fatal(err)
 	}
 	cancelled, stop := context.WithCancel(ctx)
 	stop()
-	if _, err := p.QualityHistory(cancelled, CleanQuality); err == nil {
+	if _, err := p.previousSlots()[1].history(cancelled, CleanQuality); err == nil {
 		t.Fatal("ignored cancellation")
 	}
 	if err := os.MkdirAll(p.QualityMaintenanceVault(), 0700); err != nil {
@@ -71,7 +71,7 @@ func TestPreviousUpdateCannotReuseNewPaths(t *testing.T) {
 	if err := os.WriteFile(pending, []byte("pending"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := p.QualityHistory(ctx, CleanQuality); err == nil {
+	if _, err := p.previousSlots()[1].history(ctx, CleanQuality); err == nil {
 		t.Fatal("previous transaction still active")
 	}
 	if err := os.Remove(pending); err != nil {
@@ -80,7 +80,7 @@ func TestPreviousUpdateCannotReuseNewPaths(t *testing.T) {
 	if err := os.MkdirAll(p.QualityNext(), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := p.QualityHistory(ctx, CleanQuality); err == nil {
+	if _, err := p.previousSlots()[1].history(ctx, CleanQuality); err == nil {
 		t.Fatal("overlooked previous staging")
 	}
 }

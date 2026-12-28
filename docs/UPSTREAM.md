@@ -53,7 +53,13 @@ Android 的 JNI 和系统 VPN 适配器保留在本仓，构建时核对只有�
 设备中继仅在已选分配能核实中继公钥时由本机投影解析为可见短名。核心不输出该公钥、不更改选路。
 [0013 私有选路](../upstream/tailscale/0013-full-private-path.patch) 依赖 0007。按 [ADR-0089](adr/0089-full-private-path.md) 对应 D04、T26、T40、T45、T46、T67，Linux、Windows 及独立 Android 的 Full 核心在通用补丁后加上可选的按对端传输控制。Android 后续仍单独应用 0008 至 0012。未启用时保持普通选路。MetaCubeX、SDK 和遥测适配器均没有控制入口。
 选路走单独的本机读写接口，同网 PeerAPI 只提供已经授权的当次公开会话信息。仅在带指定实验标签的 Go 测试二进制内允许测试用包监听器，详见[验收方法](TESTING.md#full-私有路径切换)。
-回退路径控制时先从客户端和构建清单移除 0013。再回退名称扩展时方可移除 0007，保留 0006 和配套传输补丁，重新构建并验签。
+[0014 本机网络摘要](../upstream/tailscale/0014-cached-network.patch) 按 [ADR-0096](adr/0096-cached-network-check.md) 对应 T8、T26、T40、T74，紧跟 0013 并先于 Android 专用补丁。仅 Linux 和 Windows Full 的本机概览请求 `X-Observer-Network: cached-1`。检查时间和三态结果取自已完成的报告。读取不触发新检查，采集器不订阅，旧版仍按原帧工作。
+
+[0015 自动判断进度](../upstream/tailscale/0015-path-progress.patch) 按 [ADR-0103](adr/0103-path-decision-evidence.md) 对应 D04、T26、T40、T45、T67，紧跟 0014 并先于 Android 专用补丁。本机 Full 只读 `GET` 在明确请求 `X-Observer-Decision: 1` 时附上同一轮计数，兼容既有 0013 和 0014。旧读端与写入回执保持原字段。
+
+[0016 安全依赖](../upstream/tailscale/0016-security-deps.patch) 与 [0017 直连回切](../upstream/tailscale/0017-path-failback.patch) 在 0015 后依次应用，再接 Android 专用补丁。按 [ADR-0106](adr/0106-security-builder-pins.md) 和 [ADR-0112](adr/0112-path-failback.md) 核对 T23、T26、T45、T55、T67。新 Full 构建将依赖版本、编译器和两份补丁作为一组验证。Windows 历史签发记录仍使用原有链条。仅含 0016 的中间构建不能用于升级或恢复。
+
+回退到旧一代时使用完整、已验签的旧包。研发回退网络摘要时先核对后续补丁的依赖关系，按逆序移除相关变更，再移除 0014 的本机读取与补丁，保留已签的历史记录。回退路径控制时再从客户端和构建清单移除 0013。再回退名称扩展时方可移除 0007，保留 0006 和配套传输补丁，重新构建并验签。
 
 按 [ADR-0048](adr/0048-windows-preserve-identity.md)，仅显式构建同机候选时追加
 [0004](../upstream/tailscale/0004-windows-preserve-identity.patch) 和 `observer_preserve` 标签。

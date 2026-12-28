@@ -9,8 +9,10 @@ param(
     [Parameter(Mandatory)][ValidatePattern('^[A-Za-z0-9_-]{1,48}$')][string]$Out,
     [string]$PlatformJar,
     [ValidateRange(1,2100000000)][int]$VersionCode = 2,
-    [switch]$LocalDevelopmentSigner
+    [switch]$LocalDevelopmentSigner,
+    [switch]$ReviewUnsigned
 )
+if ($ReviewUnsigned -and $LocalDevelopmentSigner) { throw 'ReviewUnsigned cannot use a signing identity' }
 . (Join-Path $PSScriptRoot 'dev-tools.ps1')
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 if (!$PlatformJar) { $PlatformJar = Join-Path $Sdk 'platforms/android-34/android.jar' }
@@ -18,6 +20,11 @@ $platform = (Get-Item -LiteralPath $PlatformJar).FullName
 $platformSdk = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $platform))
 $lambda = (Get-Item -LiteralPath (Join-Path $platformSdk 'build-tools/34.0.0/core-lambda-stubs.jar')).FullName
 $tools = Get-AndroidTools (Resolve-Path -LiteralPath $Sdk).Path (Resolve-Path -LiteralPath $Jdk).Path (Resolve-Path -LiteralPath $Ndk).Path
+if ($ReviewUnsigned) {
+    $javac = & $tools.Javac -version 2>&1
+    Assert-AndroidStep 'JDK version'
+    if (($javac -join "`n") -cnotmatch '(?m)^javac 17(?:[. ]|$)') { throw 'Review requires JDK 17' }
+}
 $dir = New-AndroidDirectory $Out
 $work = Join-Path $dir 'work'
 $null = New-Item -ItemType Directory -Path $work
@@ -38,8 +45,11 @@ try {
     $env:GOOS = 'windows'
     $env:GOARCH = 'amd64'
     $env:CGO_ENABLED = '0'
-    if ((go env GOVERSION) -ne 'go1.27.4') { throw 'Use Go 1.27.4 for the Android Full core' }
+    if ((go env GOVERSION) -ne 'go1.27.5') { throw 'Use Go 1.27.5 for the Android Full core' }
     $revision = (Select-String -LiteralPath 'internal/buildversion/version.go' -Pattern '^const Current = "([a-zA-Z0-9.+-]+)"$').Matches[0].Groups[1].Value
+    $inventoryTool = Join-Path $work 'phase3-bom.exe'
+    go build -mod=readonly -trimpath -buildvcs=false -o $inventoryTool ./scripts/phase3-bom
+    Assert-AndroidStep 'inventory tool'
     $stage = "$Out-core"
     go run -mod=readonly ./scripts/stage-android-full -out $stage
     Assert-AndroidStep 'pinned upstream'
@@ -115,19 +125,37 @@ try {
     Add-AndroidFile $archive 'lib/arm64-v8a/libobserver.so' $lib $true
 } finally { $archive.Dispose() }
 $name = 'Observer-Full-android-arm64-dev.apk'
-if ($LocalDevelopmentSigner) {
+if ($ReviewUnsigned) {
+    $name = 'Observer-Full-android-arm64-review-unsigned.apk'
+    $candidate = Join-Path $dir $name
+    if (Test-Path -LiteralPath $candidate) { throw 'Refusing to replace an existing review APK' }
+    & $tools.Align -P 16 4 $unsigned $candidate
+    Assert-AndroidStep 'review alignment'
+    & $tools.Align -c -P 16 4 $candidate
+    Assert-AndroidStep 'review alignment check'
+} elseif ($LocalDevelopmentSigner) {
     . (Join-Path $PSScriptRoot 'local-full-signing.ps1')
     Complete-LocalFullApk $tools $dir $name
 } else {
     Complete-DevelopmentApk $tools $dir $name 26
 }
 $apk = Join-Path $dir $name
+Assert-AndroidFullPayload $apk $work
 $manifest = @(& $tools.Aapt dump badging $apk)
 Assert-AndroidStep 'manifest validation'
 if (!($manifest -cmatch "^package: name='org[.]tailnetobserver[.]full[.]dev' versionCode='$VersionCode' versionName='$revision-dev'") -or
     !($manifest -cmatch "^launchable-activity: name='org[.]tailnetobserver[.]full[.]MainActivity'") -or
     !($manifest -cmatch "^native-code: 'arm64-v8a'\s*$") -or !($manifest -cmatch "^(minSdkVersion|sdkVersion):'26'$") -or
     !($manifest -cmatch "^targetSdkVersion:'34'$")) { throw 'Unexpected Android Full package identity' }
+$report = [IO.Path]::ChangeExtension($apk, 'cdx.json')
+& $inventoryTool -android-full $apk -out $report
+Assert-AndroidStep 'Android Full inventory'
+& $inventoryTool -android-full $apk -check $report
+Assert-AndroidStep 'Android Full inventory readback'
 $hash = (Get-FileHash -LiteralPath $apk).Hash.ToLowerInvariant()
 "$hash  $name" | Set-Content -LiteralPath (Join-Path $dir 'SHA256SUMS') -Encoding ascii
-"Verified $name $revision $hash"
+if ($ReviewUnsigned) {
+    "Build review only, unsigned and not installable: $name $revision $hash"
+} else {
+    "Verified $name $revision $hash"
+}

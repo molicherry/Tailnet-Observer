@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/molicherry/Tailnet-Observer/internal/derpipc"
 	d "github.com/molicherry/Tailnet-Observer/pkg/protocol/derp"
@@ -79,5 +81,34 @@ func TestEnrollmentPublication(t *testing.T) {
 				t.Fatal("replaced")
 			}
 		})
+	}
+}
+
+func TestEnrollmentDoesNotPublishAtDeadline(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	synctest.Test(t, func(t *testing.T) {
+		ctx := pendingDeadline{t.Context(), time.Now().Add(time.Second)}
+		called := false
+		err := stageNode(ctx, dir, "relay", func(live context.Context, tmp string) (identity, error) {
+			called = true
+			if err := os.WriteFile(filepath.Join(tmp, "tailscaled.state"), []byte("synthetic"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(time.Until(ctx.at))
+			if live.Err() != nil {
+				t.Fatal("deadline notification was not delayed")
+			}
+			return identity{scope: d.Hash("test")}, nil
+		})
+		if !called || !errors.Is(err, errNotMember) {
+			t.Fatal("missing rejection of expired enrollment")
+		}
+	})
+	files, err := os.ReadDir(dir)
+	if err != nil || len(files) != 0 {
+		t.Fatal("expired enrollment left state or receipt")
 	}
 }

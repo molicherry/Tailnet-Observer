@@ -182,7 +182,7 @@ func buildWindowsMode(parent context.Context, name, arch string, desktop bool, d
 		return errors.New("unexpected upstream version for the Windows kit")
 	}
 	if runtime.Version() != pinned.OfficialGo {
-		return errors.New("use Go 1.27.4")
+		return errors.New("use Go 1.27.5")
 	}
 	ctx, cancel := context.WithTimeout(parent, 45*time.Minute)
 	defer cancel()

@@ -144,6 +144,11 @@ func TestFullPrivateEndToEnd(t *testing.T) {
 						version = "24e"
 					}
 					r.Header.Set(protocol.ClientVersionHeader, version)
+					queue := "1/0/0/0"
+					if version == "24e" {
+						queue = "1/4/6/8"
+					}
+					r.Header.Set(protocol.QueueHealthHeader, queue)
 				})
 				version, relays := w.Header().Get(protocol.ServerVersionHeader), w.Header().Get(protocol.RelaysHeader)
 				if want == 200 && (version != buildversion.Current || relays != "1") || want != 200 && (version != "" || relays != "") {
@@ -244,9 +249,35 @@ func TestFullPrivateEndToEnd(t *testing.T) {
 				!strings.Contains(f.request(t, b, webPrefix+"topology", nil, 200).Body.String(), "lab/2b") {
 				t.Fatal("current projection lost the server version or latest selected DERP")
 			}
+			diagnostic := func(r *http.Request) { r.Header.Set("X-Observer-Diagnostics", "1") }
+			t.Run("private-correlation-opt-in", func(t *testing.T) {
+				if strings.Contains(w.Body.String(), "correlations") {
+					t.Fatal("ordinary read triggered diagnostic query")
+				}
+				test := f.request(t, b, web+"/snapshot", nil, 200, diagnostic)
+				var current dashboardView
+				if err := json.Unmarshal(test.Body.Bytes(), &current); err != nil || current.Correlations == nil ||
+					current.Correlations.Version != diagnostics.CorrelationVersion || len(current.Correlations.Findings) != 0 ||
+					strings.Contains(test.Body.String(), testCoreID) || strings.Contains(test.Body.String(), "time_quality_warning") {
+					t.Fatal("wrong diagnostic evidence", err)
+				}
+				for _, wrong := range []string{"0", "true", "01", "1,1"} {
+					call := f.request(t, b, web+"/snapshot", nil, 200, func(r *http.Request) { r.Header.Set("X-Observer-Diagnostics", wrong) })
+					if strings.Contains(call.Body.String(), "correlations") {
+						t.Fatal("unexpected opt-in")
+					}
+				}
+			})
 			versions := make(map[string]string)
 			for _, source := range v.Roster.Sources {
 				versions[source.AgentID] = source.ClientVersion
+				d := source.Delivery
+				if source.AgentID == agent && (d == nil || d.Queue == nil || *d.Queue != (protocol.QueueHealth{Pending: 4, Discarded: 6, SampleFailures: 8}) || !d.ReceivedAt.Equal(*v.Collector.ReceivedAt)) {
+					t.Fatal("latest Full queue counters did not follow the winning snapshot")
+				}
+				if source.AgentID != agent && d != nil && d.Queue != nil {
+					t.Fatal("queue counters from a different collector")
+				}
 			}
 			if versions[agent] != "24e" || versions[other] != "" {
 				t.Fatal("late, duplicate or unversioned sample overwrote another collector's version")
@@ -268,6 +299,7 @@ func TestFullPrivateEndToEnd(t *testing.T) {
 			f.request(t, b, revokePath, decision, 204)
 			f.request(t, b, ingestPath, mustJSON(t, last), 401, writer)
 			f.request(t, b, web+"/snapshot", nil, 404)
+			f.request(t, b, web+"/snapshot", nil, 404, diagnostic)
 			f.request(t, b, ingestPath, mustJSON(t, lb), 200, lw)
 			f.request(t, b, liteWeb+"/snapshot", nil, 200)
 		})

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/molicherry/Tailnet-Observer/internal/derpipc"
+	"github.com/molicherry/Tailnet-Observer/internal/storage"
 	d "github.com/molicherry/Tailnet-Observer/pkg/protocol/derp"
 )
 
@@ -44,8 +45,9 @@ func (a *dashboardAPI) privateDERP(w http.ResponseWriter, r *http.Request, now t
 		}
 	}
 	type reply struct {
-		Status string      `json:"status"`
-		Data   *d.Overview `json:"data,omitempty"`
+		Status string                `json:"status"`
+		Data   *d.Overview           `json:"data,omitempty"`
+		Usage  *[]storage.RelayMonth `json:"usage,omitempty"`
 	}
 	if !a.sessions.valid(s, a.now()) {
 		http.Error(w, "login required", http.StatusUnauthorized)
@@ -72,5 +74,16 @@ func (a *dashboardAPI) privateDERP(w http.ResponseWriter, r *http.Request, now t
 		respond(w, reply{Status: "unavailable"})
 		return
 	}
-	respond(w, reply{Status: "ready", Data: &view})
+	result := reply{Status: "ready", Data: &view}
+	// A stale or failed meter cannot block a view or change a draft result.
+	if draft == nil && a.cfg.RelayUsage != nil {
+		if months, readErr := a.cfg.RelayUsage.Months(ctx, view); readErr == nil {
+			result.Usage = &months
+		}
+	}
+	if !a.sessions.valid(s, a.now()) {
+		http.Error(w, "login required", http.StatusUnauthorized)
+		return
+	}
+	respond(w, result)
 }

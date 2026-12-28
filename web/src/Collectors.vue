@@ -4,6 +4,7 @@ import { computed, ref } from 'vue'
 import { ArrowRight, Check, Clock3, Download, Laptop, Monitor, Plus, Radio, ShieldCheck, X } from '@lucide/vue'
 import { age, clientVersion, current, modeName, samplingPeriod, sourceState, timeText, type Source, type View } from './model'
 import { observerVersion } from '../../ui/observer'
+import ReportDelivery from './ReportDelivery.vue'
 import { joinCommand } from './collectors'
 import type { Decision } from './api'
 
@@ -157,7 +158,7 @@ function minutes(iso: string) {
       <div class="panel-head">
         <h2>{{ ui('已授权 ·') }} {{ sources.length }}</h2>
         <span class="caption server-version">{{ ui('服务端版本') }} <b>{{ observerVersion(roster?.server_version) || ui('未提供') }}</b></span>
-        <span class="caption"><Radio/>{{ fresh }} {{ ui('个采集器有新鲜采样') }}</span>
+        <span class="caption"><Radio/>{{ ui('新鲜采样') }} · {{ fresh }} / {{ sources.length }}</span>
       </div>
       <div v-for="s in sources" :key="s.agent_id" class="source-row">
         <span :class="['icon-tile', { blue: !s.primary }]"><Laptop v-if="s.primary"/><Monitor v-else/></span>
@@ -188,6 +189,7 @@ function minutes(iso: string) {
           <button class="text-link" :disabled="busy" @click="emit('choose', s)">{{ ui('查看视角') }}<ArrowRight/></button>
           <button v-if="!s.primary" class="revoke" :disabled="busy" @click="confirmID = s.agent_id">{{ ui('撤销') }}</button>
         </div>
+        <ReportDelivery :source="s" :now="view.now"/>
         <div v-if="!s.primary && confirmID === s.agent_id" class="revoke-confirm">
           <p>{{ ui('撤销后该凭据将永久失效，已有历史保留。') }}<template v-if="modeName(s) === 'Full'">{{ ui('Windows 桌面用户可在「配置监控」中重新申请。命令行接入请使用新目录。') }}</template><template v-else>{{ ui('重新接入需用新目录申请。') }}</template></p>
           <button class="text-link" @click="confirmID = ''">{{ ui('取消') }}</button>

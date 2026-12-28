@@ -54,7 +54,7 @@ $nodes.snapshot.peers | Format-Table peer_node_id, path_type, activity, rtt_ms
 ./scripts/test-lite-local.ps1
 ```
 
-[独立服务原型](../integrations/tsnetserver/README.md)使用 Go 1.27.4。
+[独立服务原型](../integrations/tsnetserver/README.md)使用 Go 1.27.5。
 在已准备好依赖的该模块目录下，可额外调用本机 LocalAPI 检查 WhoIs。
 测试从当前状态选择已有直连活动的对端，每个地址族最多一次，用模拟端口比对稳定节点 ID。
 无符合条件的对端时输出 SKIP。此测试不拨号、不启动服务、不验证真实入站授权。

@@ -240,11 +240,12 @@ func (l *TrialLock) verify(ctx context.Context, p TrialPaths, key ed25519.Public
 		return "", "", errTrial
 	}
 	record, err := release.BuildRecord(ctx, p.FullDir, files["BUILD.txt"])
-	if err != nil || !release.CurrentWindowsBuild(record, target) {
+	toolchain := release.WindowsBuildToolchain(record, target)
+	if err != nil || toolchain == "" {
 		return "", "", errTrial
 	}
 	info, err := buildinfo.ReadFile(p.Core(true))
-	if err != nil || !kitBuild(info, "tailscale.com/cmd/tailscaled", tags) || info.GoVersion != "go1.27.4" || CheckPackageDriver(ctx, p.FullDir) != nil || ctx.Err() != nil {
+	if err != nil || !kitBuild(info, "tailscale.com/cmd/tailscaled", tags) || info.GoVersion != toolchain || CheckPackageDriver(ctx, p.FullDir) != nil || ctx.Err() != nil {
 		return "", "", errTrial
 	}
 	daemon := files["tailscaled.exe"]

@@ -13,6 +13,20 @@ import { targets } from './scan.mjs'
 const tag = 'v0.8.0-beta.1'
 const source = path => readFileSync(new URL('../../' + path, import.meta.url), 'utf8').replaceAll('\r\n', '\n')
 
+test('both image jobs require Runner reproduction to write and recheck the inventory', () => {
+  for (const job of ['ci', 'ghcr']) {
+    const workflow = source('.github/workflows/' + job + '.yml')
+    const loop = workflow.split('for bin in ')[1].split('\n            done')[0]
+    assert.ok(loop.includes('flags=()'))
+    const proof = loop.indexOf('if [[ "$bin" == observer-derp-runner ]]; then flags=(-runner-rebuild "$arch"); fi')
+    const invoke = 'build/phase3-bom -in "build/image-input/$arch/$bin" "${flags[@]}" '
+    const write = loop.indexOf(invoke + '-out "build/image-$arch-$bin.cdx.json"')
+    const check = loop.indexOf(invoke + '-check "build/image-$arch-$bin.cdx.json"')
+    assert.ok(proof >= 0 && write > proof && check > write, job)
+    assert.doesNotMatch(loop, /\|\|\s*(?:true|:|continue)|set \+e/)
+  }
+})
+
 test('CI builds local indexes, checks staged applications and preserves the Full privilege split', () => {
   const dockerfile = source('deploy/docker/Dockerfile')
   assert.match(dockerfile, /debian:bookworm-slim@sha256:[a-f0-9]{64}/)

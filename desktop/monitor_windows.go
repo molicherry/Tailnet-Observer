@@ -609,6 +609,10 @@ func followMonitor(cmd *exec.Cmd, binding windowsfull.MonitorHello, target windo
 	if err != nil {
 		return errMonitor
 	}
+	return followDesktopFrame(cmd, frame, out)
+}
+
+func followDesktopFrame(cmd *exec.Cmd, frame []byte, out eventWriter) error {
 	cmd.Stdout = out
 	cmd.WaitDelay = 7 * time.Second
 	stdin, err := cmd.StdinPipe()
@@ -636,6 +640,8 @@ func followMonitor(cmd *exec.Cmd, binding windowsfull.MonitorHello, target windo
 }
 
 func (d *Desktop) withoutService(message string) (Overview, error) {
+	d.packetLast = nil
+	d.surveyLast = nil
 	d.hideDirectory()
 	d.stopSharing()
 	d.tray.Store(nil)

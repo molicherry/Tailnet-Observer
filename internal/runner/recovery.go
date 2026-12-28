@@ -19,9 +19,10 @@ type Journal struct {
 	HighWater int64     `json:"high_water,omitempty"`
 }
 type Guard struct {
-	mu      sync.Mutex
-	journal Journal
-	persist func(context.Context, Journal) error
+	mu              sync.Mutex
+	journal         Journal
+	persist         func(context.Context, Journal) error
+	rollbackPending bool
 }
 
 func OpenGuard(path string, enabled bool) (*Guard, error) {
@@ -32,17 +33,37 @@ func OpenGuard(path string, enabled bool) (*Guard, error) {
 		}
 		g.journal = Journal{Enabled: enabled}
 	}
-	j := g.journal
-	if j.HighWater < 0 || j.Last != nil && (!d.ID(j.Last.ID) || !d.Digest(j.Last.Digest)) {
-		return nil, derpipc.ErrDenied
-	}
-	if p := j.Trial; p != nil && (!p.Valid() || !d.Changes(p.Action) || p.Phase != "approved" || p.Issued != j.HighWater || j.Last == nil || j.Last.Phase != "awaiting_commit" || !j.Last.Matches(*p) || j.Enabled != (p.Action == "stop")) {
+	if !g.journal.valid() {
 		return nil, derpipc.ErrDenied
 	}
 	return g, nil
 }
 
+// Initial state has no receipt. Every saved plan advances the replay
+// barrier and must carry either a terminal result or the exact live trial.
+func (j Journal) valid() bool {
+	if j.Last == nil {
+		return j.Trial == nil && j.HighWater == 0
+	}
+	if j.HighWater <= 0 || !d.ID(j.Last.ID) || !d.Digest(j.Last.Digest) {
+		return false
+	}
+	switch j.Last.Phase {
+	case "completed", "rolled_back", "failed":
+		return j.Trial == nil
+	case "awaiting_commit":
+		p := j.Trial
+		return p != nil && p.Valid() && d.Changes(p.Action) && p.Phase == "approved" &&
+			p.Issued == j.HighWater && j.Last.Matches(*p) && j.Enabled == (p.Action == "stop")
+	default:
+		return false
+	}
+}
+
 func (g *Guard) store(ctx context.Context, j Journal) error {
+	if !j.valid() {
+		return derpipc.ErrDenied
+	}
 	if err := g.persist(ctx, j); err != nil {
 		return err
 	}
@@ -62,17 +83,40 @@ func (j Journal) desired() bool {
 func (g *Guard) Step(ctx context.Context, now int64, report d.Report, task d.Task) (bool, *d.Result, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	j := g.journal
-	if !report.Valid() {
-		return j.Enabled, j.Last, derpipc.ErrDenied
+	desired, receipt, err := g.step(ctx, now, report, task)
+	if receipt == nil {
+		return desired, nil, err
 	}
+	// Callers can retain or serialize the receipt after releasing the lock.
+	result := *receipt
+	return desired, &result, err
+}
+
+func (g *Guard) step(ctx context.Context, now int64, report d.Report, task d.Task) (bool, *d.Result, error) {
+	j := g.journal
+	valid := report.Valid()
 	if p := j.Trial; p != nil {
-		if p.Revision != report.Revision || p.Node != report.Node || !p.Live(now) || report.State == "conflict" || report.State == "unverified" || report.State == "login" {
+		// A failed rollback write leaves the old trial in the last durable
+		// journal. Do not let a later healthy poll or confirmation rearm it.
+		mustRollback := !valid || p.Revision != report.Revision || p.Node != report.Node || !p.Live(now) ||
+			(report.State != "running" && report.State != "stopped")
+		if g.rollbackPending || mustRollback {
 			back := p.Result("rolled_back")
 			j.Trial = nil
 			j.Last = &back
-			return j.Enabled, j.Last, g.store(ctx, j)
+			if err := g.store(ctx, j); err != nil {
+				g.rollbackPending = true
+				return j.Enabled, nil, err
+			}
+			g.rollbackPending = false
+			if !valid {
+				return j.Enabled, nil, derpipc.ErrDenied
+			}
+			return j.Enabled, j.Last, nil
 		}
+	}
+	if !valid {
+		return j.Enabled, nil, derpipc.ErrDenied
 	}
 	p := task.Plan
 	if p == nil {

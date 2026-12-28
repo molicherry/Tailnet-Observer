@@ -7,11 +7,13 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"errors"
+	"math"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/molicherry/Tailnet-Observer/internal/ingest"
@@ -27,6 +29,11 @@ type outbox struct {
 	agent    string
 	maxBytes int64
 	maxPages int64
+
+	// Committed counters are scoped to this open target. They never enter
+	// pending payloads, so an old queue cannot report another session's totals.
+	discarded      atomic.Uint64
+	sampleFailures atomic.Uint64
 }
 
 var (
@@ -185,6 +192,7 @@ func encodePending(b *protocol.TelemetryBatch) ([]byte, error) {
 // collector gap and never masquerades as a VPN state or an empty snapshot.
 func (q *outbox) record(ctx context.Context, now time.Time, b *protocol.TelemetryBatch) (bool, error) {
 	var gap bool
+	var discarded uint64
 	err := q.write(ctx, func(tx *sql.Tx) error {
 		removed, err := tx.ExecContext(ctx, "DELETE FROM pending WHERE captured<=?", now.Add(-protocol.DefaultDiskSpoolRetention).UnixNano())
 		if err != nil {
@@ -194,6 +202,7 @@ func (q *outbox) record(ctx context.Context, now time.Time, b *protocol.Telemetr
 		if err != nil {
 			return err
 		}
+		discarded = uint64(n)
 		var last, used int64
 		if err := tx.QueryRowContext(ctx, `SELECT last_sample,gap,(SELECT coalesce(sum(length(payload)),0) FROM pending)
 			FROM binding WHERE id=1`).Scan(&last, &gap, &used); err != nil {
@@ -224,11 +233,17 @@ func (q *outbox) record(ctx context.Context, now time.Time, b *protocol.Telemetr
 			if err == nil && int64(len(data)) <= q.maxBytes {
 				remaining := q.maxBytes - int64(len(data))
 				if used > remaining {
-					if _, err := tx.ExecContext(ctx, `DELETE FROM pending WHERE id IN (
+					evicted, err := tx.ExecContext(ctx, `DELETE FROM pending WHERE id IN (
 						SELECT id FROM (SELECT id,sum(length(payload)) OVER (ORDER BY id DESC) AS size FROM pending)
-						WHERE size>?)`, remaining); err != nil {
+						WHERE size>?)`, remaining)
+					if err != nil {
 						return err
 					}
+					n, err := evicted.RowsAffected()
+					if err != nil || n < 1 {
+						return errOutbox
+					}
+					discarded += uint64(n)
 				}
 				row, err := tx.ExecContext(ctx, "INSERT INTO pending(captured,payload) VALUES(?,?)", now.UnixNano(), data)
 				if err != nil {
@@ -238,24 +253,29 @@ func (q *outbox) record(ctx context.Context, now time.Time, b *protocol.Telemetr
 				if err != nil {
 					return err
 				}
-				if err := q.fitPages(ctx, tx, id, b, &gap); err != nil {
+				if err := q.fitPages(ctx, tx, id, b, &gap, &discarded); err != nil {
 					return err
 				}
 				_, err = tx.ExecContext(ctx, "UPDATE binding SET last_sample=?,gap=0 WHERE id=1", now.UnixNano())
 				return err
 			}
+			// The valid batch itself cannot fit the per-batch or byte limit.
+			discarded++
 			gap = true
 		}
 		_, err = tx.ExecContext(ctx, "UPDATE binding SET gap=1 WHERE id=1")
 		return err
 	})
+	if err == nil {
+		q.discarded.Add(discarded)
+	}
 	return gap, err
 }
 
 // fitPages includes SQLite metadata and internal fragmentation in the
 // committed file limit (ADR-0025). The serialized payload limit alone
 // cannot bound those pages. A rollback leaves the previous queue intact.
-func (q *outbox) fitPages(ctx context.Context, tx *sql.Tx, latest int64, b *protocol.TelemetryBatch, gap *bool) error {
+func (q *outbox) fitPages(ctx context.Context, tx *sql.Tx, latest int64, b *protocol.TelemetryBatch, gap *bool, discarded *uint64) error {
 	for {
 		var used int64
 		if err := tx.QueryRowContext(ctx, "SELECT page_count-freelist_count FROM pragma_page_count(), pragma_freelist_count()").Scan(&used); err != nil {
@@ -285,6 +305,7 @@ func (q *outbox) fitPages(ctx context.Context, tx *sql.Tx, latest int64, b *prot
 		if n, err := r.RowsAffected(); err != nil || n != 1 {
 			return errOutbox
 		}
+		(*discarded)++
 	}
 }
 
@@ -296,31 +317,42 @@ func (q *outbox) matches(b *protocol.TelemetryBatch) bool {
 }
 
 func (q *outbox) first(ctx context.Context, now time.Time) (int64, *protocol.TelemetryBatch, error) {
-	var id, captured int64
+	id, b, _, err := q.firstForReport(ctx, now)
+	return id, b, err
+}
+
+// Count the remaining rows in the same read snapshot as the queue head.
+// Only the scheduler owns delivery and sampling for this process.
+func (q *outbox) firstForReport(ctx context.Context, now time.Time) (int64, *protocol.TelemetryBatch, *protocol.QueueHealth, error) {
+	var id, captured, pending int64
 	var data []byte
-	err := q.db.QueryRowContext(ctx, `SELECT id,captured,CASE WHEN length(payload)<=? THEN payload END
-		FROM pending ORDER BY id LIMIT 1`, protocol.MaxUncompressedBatchBytes).Scan(&id, &captured, &data)
+	err := q.db.QueryRowContext(ctx, `SELECT id,captured,(SELECT count(*) FROM pending)-1,CASE WHEN length(payload)<=? THEN payload END
+		FROM pending ORDER BY id LIMIT 1`, protocol.MaxUncompressedBatchBytes).Scan(&id, &captured, &pending, &data)
 	if errors.Is(err, sql.ErrNoRows) {
-		return 0, nil, nil
+		return 0, nil, nil, nil
 	}
 	if err != nil {
-		return 0, nil, errOutbox
+		return 0, nil, nil, errOutbox
 	}
 	if captured <= now.Add(-protocol.DefaultDiskSpoolRetention).UnixNano() {
 		if _, err := q.record(ctx, now, nil); err != nil {
-			return 0, nil, err
+			return 0, nil, nil, err
 		}
-		return q.first(ctx, now)
+		return q.firstForReport(ctx, now)
 	}
 	b, err := protocol.DecodeBatchJSON(bytes.NewReader(data))
 	if err != nil || !q.matches(b) || b.Node.LatestDiagnostic.CapturedAt.UnixNano() != captured {
-		return 0, nil, errOutbox
+		return 0, nil, nil, errOutbox
 	}
 	digest, err := b.ComputeContentDigest()
 	if err != nil || digest != b.PayloadSHA256 {
-		return 0, nil, errOutbox
+		return 0, nil, nil, errOutbox
 	}
-	return id, b, nil
+	discarded, failed := q.discarded.Load(), q.sampleFailures.Load()
+	if pending < 0 || pending > math.MaxUint32 || discarded > math.MaxUint32 || failed > math.MaxUint32 {
+		return id, b, nil, nil
+	}
+	return id, b, &protocol.QueueHealth{Pending: uint32(pending), Discarded: uint32(discarded), SampleFailures: uint32(failed)}, nil
 }
 
 // Never remove by position. Retention can evict the in-flight row during

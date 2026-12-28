@@ -64,8 +64,12 @@ func TestWindowsMigrationRelease(t *testing.T) {
 		}
 	}
 	exe := filepath.Join(dir, "observer-migrate.exe")
+	record, err := release.BuildRecord(ctx, dir, files["BUILD.txt"])
+	if err != nil {
+		t.Fatal("missing recovery provenance", err)
+	}
 	info, err := buildinfo.ReadFile(exe)
-	if err != nil || info.GoVersion != "go1.27.4" ||
+	if err != nil || !recoveryCompiler(record, info.GoVersion, revisionWizard) ||
 		!kitBuild(info, "github.com/molicherry/Tailnet-Observer/cmd/observer-migrate", "ts_omit_logtail,observer_migration") {
 		t.Fatal("wrong recovery build")
 	}

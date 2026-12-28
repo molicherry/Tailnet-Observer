@@ -16,7 +16,7 @@ import (
 
 func TestWindowsFullCLI(t *testing.T) {
 	ctx := t.Context()
-	for _, args := range [][]string{nil, {"full-inspect"}, {"full-run", "relative"}, {"server-init", t.TempDir()}, {"lite-join", t.TempDir()}, {"lite-core-run", t.TempDir()}, {"embedded-issue", t.TempDir(), "device"}, {"full-check", t.TempDir(), "synthetic-private-content"}} {
+	for _, args := range [][]string{nil, {"full-run", "--desktop-survey"}, {"full-run", "--desktop-survey", "100.64.1.1"}, {"full-run", "--desktop-check"}, {"full-run", "--desktop-check", "100.64.1.1"}, {"full-inspect"}, {"full-run", "relative"}, {"server-init", t.TempDir()}, {"lite-join", t.TempDir()}, {"lite-core-run", t.TempDir()}, {"embedded-issue", t.TempDir(), "device"}, {"full-check", t.TempDir(), "synthetic-private-content"}} {
 		if err := windowsFullCLI(ctx, args); err == nil || strings.Contains(err.Error(), "synthetic-private-content") {
 			t.Fatal("unsafe action or diagnostic")
 		}

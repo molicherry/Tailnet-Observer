@@ -31,10 +31,10 @@ CI 不持有发布私钥、Android 发布证书、服务器或 Tailnet 凭据。
 | 必需任务 | 自动核对内容 |
 |---|---|
 | `go-scaffold` | Go 格式、模块完整性、静态检查、普通与竞态测试、架构守卫、编译和语句覆盖率。单独运行 G08 的 SQLite 并发读写、在线备份、保留清理和磁盘预算 |
-| `private-dashboard` | Web 依赖、单测、构建和浏览器验证。检查私有中继的角色权限、三节点隔离收发、管理签名和丢回执恢复。用重放的 Full 补丁做[本机路径切换实验](TESTING.md#full-私有路径切换)，包括双中继择优和直连恢复。核对容器入网命令、面板资源和软件物料清单（SBOM） |
-| `linux-full` | 固定上游补丁、amd64 开发包、[原生合装和 ARM64 仅接收端套件](SYSTEMD.md)的构建与只读校验、断网容器对照、迁移故障恢复、包摘要与部署示例。另核对[私有中继进程权限与无 VPN 拒绝](../test/phase4/roles.sh)、[双架构程序、SBOM、两个本地 OCI 索引、默认与分机 Compose 配置](../deploy/docker/README.md) |
+| `private-dashboard` | Web 依赖、单测、构建和浏览器验证。检查私有中继的角色权限、三节点隔离收发、管理签名和丢回执恢复。用重放的 Full 补丁做[本机路径切换实验](TESTING.md#full-私有路径切换)，逐项核对选择器、本机接口和传输层的测试结果，包括双中继择优、直连回切条件改变时重新计数、权限、服务撤销和会话失效。核对容器入网命令、面板资源和软件物料清单（SBOM） |
+| `linux-full` | 固定上游补丁、amd64 开发包、[原生合装和 ARM64 仅接收端套件](SYSTEMD.md)的构建与只读校验、断网容器对照、迁移故障恢复、包摘要与部署示例。核对 Full 压缩包内全部五个程序、两套原生包各自的接收端和 Windows x64 Lite，逐个生成并回读清单、扫描依赖。接收端还核对面板资源与 npm 锁文件。另核对[私有中继进程权限与无 VPN 拒绝](../test/phase4/roles.sh)、[双架构程序、SBOM、两个本地 OCI 索引、默认与分机 Compose 配置](../deploy/docker/README.md) |
 | `embedded` | Mihomo 和 FlClash 补丁与适配器、三种目标产物、SBOM、断网容器里的入站重载与首连。未验证实机 Android 生命周期 |
-| `windows-full` | 原生安装条件与受限 MSI 会话、模拟迁移与恢复、采集短测、Lite 和 Full 接收端重新绑定、GUI 和客户端接口、x64 与 ARM64 开发包及 SBOM。未对现网执行安装 |
+| `windows-full` | 原生安装条件与受限 MSI 会话、模拟迁移与恢复、采集短测、[Full 回执与 HTTP 流量](../test/phase5/FULL-FEEDBACK.md)、Lite 和 Full 接收端重新绑定、GUI 和客户端接口、x64 与 ARM64 开发包及 SBOM。在同一作业[无签名构建独立 Android Full](adr/0113-android-ci-review.md)，核对 APK、13 种异常输入及包内原生库扫描。未对现网执行安装 |
 | `docs-check` | PRD 稳定编号、文档链接、格式、公开文档双语互链 |
 | `supply-chain` | 工作流静态检查、CI 与发布规则测试、Go 根模块源码与两份 npm 锁文件扫描 |
 

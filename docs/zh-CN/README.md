@@ -12,6 +12,8 @@
   <a href="../../deploy/docker/README.md"><strong>Docker 部署</strong></a> ·
   <a href="../SYSTEMD.md">Linux 原生安装</a> ·
   <a href="../../desktop/README.md">Windows 客户端</a> ·
+  <a href="COMPATIBILITY.md">兼容范围</a> ·
+  <a href="UPGRADE.md">升级与回退</a> ·
   <a href="CHANGELOG.md">更新日志</a> ·
   <a href="CONTRIBUTING.md">参与贡献</a> ·
   <a href="../../LICENSE">MIT 许可证</a>
@@ -56,7 +58,11 @@ Server 已内置 Web 面板。默认通过经验证的 Tailscale 链路使用 HT
 
 - **拓扑与状态**　按设备名、IP 或稳定 ID 查找节点，分别显示在线状态、密钥过期、采集器上报和链路活跃情况。
 - **路径历史**　按方向对比 IPv4 直连、IPv6 直连、Peer Relay 和 DERP。没有反向观测时保留未知，不同采集器的结论冲突时可以逐项核对。
-- **流量与质量**　分别统计业务、监控专用和混合链路的收发字节与包数。新版 Full 核心默认利用隧道序号缺口估算入站丢包，利用现有心跳统计延迟和抖动。客户端和私网面板都能查看，采集时不额外发探测包。[可选主动探测](../PROTOCOL.md#full-被动连接质量)单列超时比例。两者均不能确定具体应用的丢包率。
+- **流量与质量**　分别统计业务、监控专用和混合链路的收发字节与包数。新版 Full 核心默认利用隧道序号缺口估算入站丢包，利用现有心跳统计延迟和抖动。客户端和私网面板都能查看，采集时不额外发探测包。[可选主动探测](../PROTOCOL.md#full-被动连接质量)单列超时比例。私网面板还会在[收发统计](../PRIVATE-RUNTIME.md#用途统计)旁标出同一时段内已上报的探测回应和超时，与小时比例分开展示。这些数据均不能确定具体应用的丢包率。
+- **链路诊断**　选择 Full 查看多条直连先后转中继、对端停报后本机仍有收包的[时间与依据](../PRIVATE-RUNTIME.md#按业务链路排查t8t10t37t46t77)，也可对比选定时间前后的链路质量。查看时不发起探测。
+- **本机底层网络（开发版）**　Windows Full 的「诊断与版本」和 Linux Full 的 `tailnet-observer status` 可查看[最近的 UDP 回应和映射特征](../PRIVATE-RUNTIME.md#本机底层网络)。只读取已有记录，不发起新探测，不向服务端发送路由器信息。
+- **私有中继测量（开发版）**　在 Windows 或 Linux 上[用两台 Full 对照测量](PRIVATE-DERP.md#在两台-full-上对比私有中继)。两端选择相同站点，在浏览器内对照记录。测量不会更改选路策略。
+- **按需体检（开发版）**　Windows Full 采集获批并运行后，进入「诊断与版本 → 对端体检」。Linux Full 可用 `sudo /opt/observer-full/bin/tailnet-observer diagnose --confirm PEER_IPV4`。[对照两次小包和一次大包](../PRIVATE-RUNTIME.md#本机单次体检)，也可单独选择系统 DNS 检查。结果留在本机，不能由此判断物理 MTU 或业务丢包。
 - **私有中继状态**　查看活跃会话、接收和转发量、拒绝的连接与上次报告时间。面板可以提交操作申请，由管理员在独立的 Manager 本机批准。
 
 <details>
@@ -84,7 +90,7 @@ Server 已内置 Web 面板。默认通过经验证的 Tailscale 链路使用 HT
 
 ## 本地开发
 
-根模块需要 Go `1.26.1+`。私网套件和镜像构建固定使用 Go `1.27.4`，面板使用 Node.js 24 和 npm。以下命令在仓库根目录执行，竞态检测需要受支持的 C 工具链。
+根模块最低要求为 Go `1.26.1`。要复现 CI，请使用 `1.26.12`。私网套件和镜像构建固定使用 Go `1.27.5`，面板使用 Node.js 24 和 npm。以下命令在仓库根目录执行，竞态检测需要受支持的 C 工具链。
 
 ```sh
 go vet ./...

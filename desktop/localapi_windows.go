@@ -192,6 +192,9 @@ func (lc localCore) snapshot(ctx context.Context, sid string, now time.Time) (co
 		s.devices = deviceLines(st, now)
 		s.links = statusLinks(st, n, now)
 		s.pathPeers = pathMembers(st, now)
+		if st.TUN && st.CurrentTailnet != nil {
+			s.surveyNetwork = string(st.CurrentTailnet.StableID)
+		}
 	}
 	return s, nil
 }

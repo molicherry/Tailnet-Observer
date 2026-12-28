@@ -116,6 +116,25 @@ func historyPath(path string, now time.Time) (string, string, bool) {
 	return id, window, found && route == "history" && valid && ingest.ValidID(id)
 }
 
+// Only the private browser API for an active core grant can compare. Use
+// canonical paths to share the existing read budget without accepting query
+// strings or arbitrary time zones.
+func relayComparisonPath(path string, now time.Time) (peer string, cut int64, hours int, ok bool) {
+	rest, found := strings.CutPrefix(path, webPrefix+"links/")
+	id, rest, split := strings.Cut(rest, "/history/compare/")
+	a, b, pair := strings.Cut(rest, "/")
+	if !found || !split || !pair || !ingest.ValidID(id) || len(a) > 11 || len(b) > 2 {
+		return "", 0, 0, false
+	}
+	sec, e1 := strconv.ParseInt(a, 10, 64)
+	n, e2 := strconv.Atoi(b)
+	if e1 != nil || e2 != nil || strconv.FormatInt(sec, 10) != a || strconv.Itoa(n) != b ||
+		!storage.ValidRelayRange(sec, n, now) {
+		return "", 0, 0, false
+	}
+	return id, sec, n, true
+}
+
 // Check the browser session again on completion. A different tab may log
 // out during a database read, or the session may expire.
 func (a *dashboardAPI) read(w http.ResponseWriter, r *http.Request, now time.Time) {
@@ -129,9 +148,11 @@ func (a *dashboardAPI) read(w http.ResponseWriter, r *http.Request, now time.Tim
 		path, agent = webPrefix+route, id
 	}
 	peer, window, historyRequest := historyPath(path, now)
+	other, cut, hours, comparison := relayComparisonPath(path, now)
+	comparison = comparison && !a.public && ingest.CoreCollector(agent)
 	topology := !a.public && r.URL.Path == webPrefix+"topology"
 	events := !a.public && r.URL.Path == webPrefix+"events"
-	if r.Method != http.MethodGet || (!historyRequest && !topology && !events && path != webPrefix+"snapshot") {
+	if r.Method != http.MethodGet || (!comparison && !historyRequest && !topology && !events && path != webPrefix+"snapshot") {
 		http.NotFound(w, r)
 		return
 	}
@@ -142,14 +163,28 @@ func (a *dashboardAPI) read(w http.ResponseWriter, r *http.Request, now time.Tim
 	}
 	var data any
 	var err error
-	if historyRequest {
+	if historyRequest || comparison {
 		if !a.historyLimit.allow(now) {
 			slowDown(w)
 			return
 		}
 		var cfg PrivateConfig
 		cfg, err = resolveSource(r.Context(), a.cfg, agent, now)
-		if err == nil {
+		if err == nil && comparison {
+			if cfg.trafficPurpose(other) != "business" {
+				err = storage.ErrLinkUnavailable
+			} else {
+				data, err = a.db.CompareRelay(r.Context(), cfg.Namespace, cfg.AgentID, other, cut, hours, now)
+				// The grant may have changed while loading a long window.
+				if err == nil {
+					var fresh PrivateConfig
+					fresh, err = resolveSource(r.Context(), a.cfg, agent, a.now())
+					if err == nil && fresh.Namespace.Key() != cfg.Namespace.Key() {
+						err = storage.ErrLinkUnavailable
+					}
+				}
+			}
+		} else if err == nil {
 			var h LinkHistory
 			h, err = rangedHistory(r.Context(), a.db, cfg, peer, now, window)
 			if a.public {
@@ -176,6 +211,9 @@ func (a *dashboardAPI) read(w http.ResponseWriter, r *http.Request, now time.Tim
 			if err == nil {
 				v.Overview = &graph
 			}
+		} else if err == nil && !a.public && singleHeader(r, "X-Observer-Diagnostics", "1") && a.topologyRead.TryLock() {
+			defer a.topologyRead.Unlock()
+			err = a.addCorrelations(r.Context(), &v, agent, !session.viewer)
 		}
 		data = v
 	}

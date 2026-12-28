@@ -78,6 +78,8 @@ tailnet-observer login
 按 [ADR-0080](../../docs/adr/0080-observer-versions.md) 与 [ADR-0081](../../docs/adr/0081-observed-relays.md)，
 连接和监控页可核对本机 Observer 版本及服务端回执。配套的 `observer-agent-full.service` 使用 `NotifyAccess=main`。
 升级时须同步安装套件和系统中的单元文件，并在重载 systemd 后重启采集器。仅在当前服务的主进程有最近 90 秒的有效回执时显示接收端版本。
+开发版支持在首页或以普通用户执行 `tailnet-observer status` 查看[底层网络](../../docs/PRIVATE-RUNTIME.md#本机底层网络)。使用兼容的核心与客户端时，即使未配置采集也可查看近期 STUN 和映射协议发现结果。只读操作不会触发新的外部探测。
+
 新版 Linux Full 的「设备」页提供「选路」，命令行通过 `tailnet-observer paths` 查看。两端各自允许相同的私有中继后，可[手动指定或自动择优](../../docs/zh-CN/PRIVATE-PATH.md)，例如 `sudo tailnet-observer path PEER_IP auto RELAY_IP`。将占位符换成当前设备的 Tailnet IPv4，每端指定对方作为 PEER_IP。用 `sudo tailnet-observer path PEER_IP off` 恢复上游选路。详见 [ADR-0089](../../docs/adr/0089-full-private-path.md)。
 
 普通用户在「设备」和 `devices` 可查看当前路径。已确认的 DERP 显示节点短名，有区域代码时一并显示。已核实的设备中继显示设备短名。缺失时不采用首选区域。
@@ -137,6 +139,8 @@ Full 默认被动上报路径和加密收发计数。需要参考丢包时，在
 面板按同一来源和测量方法统计已发请求中未按期收到回显的比例，不用收发差推算业务丢包。对端禁回显也可能造成超时。
 独立前台调试可在停止服务后，以采集账号执行 `./bin/observer-agent-full full-run /var/lib/observer-agent-full --probe-peer STABLE_NODE_ID`，
 此选择随进程结束。容器不使用宿主机选择文件。
+
+本机管理员还可使用 [私有中继专项测量](../../docs/zh-CN/PRIVATE-DERP.md#在两台-full-上对比私有中继)。它与回显共用预算。放置 `/etc/tailnet-observer.no-probes` 文件可禁用这两项操作。该文件不负责控制独立的 Full 选路策略，关闭选路需单独使用 `tailnet-observer path 对端IPv4 off`。
 
 ## 隔离 Docker 验证
 

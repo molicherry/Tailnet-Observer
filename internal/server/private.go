@@ -24,6 +24,7 @@ import (
 // PrivateConfig is supplied by the trusted listener, never decoded from a request.
 // A grant is valid for exactly one agent instance and one server target.
 type PrivateConfig struct {
+	clocks                    *collectorClocks
 	periods                   *samplePeriods
 	reports                   *reportMeter
 	reportSeconds             func(context.Context) (int, error)
@@ -38,6 +39,7 @@ type PrivateConfig struct {
 	HostCollector             *HostCollector           // private in-process grant only
 	LocalFull                 LocalFullInstaller       // private, locally preauthorized installation only
 	DERP                      DERPConsole              // local Manager view and drafts only
+	RelayUsage                *storage.RelayUsage      // receiver-only, not a manager capability
 	Fallback                  *FallbackAccess          // nil unless the operator enables the separate origin runtime
 }
 
@@ -225,6 +227,7 @@ func (a *privateAPI) ingest(w http.ResponseWriter, r *http.Request) {
 	}
 	writer.reportSeconds = a.cfg.reportSeconds
 	writer.periods = a.cfg.periods
+	writer.clocks = a.cfg.clocks
 	writer.reports = a.cfg.reports
 	submitSnapshot(w, r, a.db, limit, writer, func(b protocol.TailnetBinding) bool { return writer.matches(b, r.RemoteAddr) }, nil)
 }
@@ -281,16 +284,21 @@ func submitSnapshot(w http.ResponseWriter, r *http.Request, db *storage.Store, l
 		return
 	}
 	var clientVersion string
+	var queue *protocol.QueueHealth
 	if authorized == nil {
 		clientVersion = protocol.ReportedVersion(r.Header.Values(protocol.ClientVersionHeader))
+		if clientVersion != "" {
+			queue = protocol.ReportedQueueHealth(r.Header.Values(protocol.QueueHealthHeader))
+		}
 	}
 	var ack protocol.BatchAck
+	var published bool
 	err = writer.commit(r.Context(), func() error {
 		var ingestErr error
 		if authorized != nil && !authorized() {
 			return storage.ErrCollectorDenied
 		}
-		ack, ingestErr = db.IngestWithClientVersion(r.Context(), b, clientVersion)
+		ack, published, ingestErr = db.IngestWithClientHealth(r.Context(), b, clientVersion, queue)
 		return ingestErr
 	})
 	if err != nil {
@@ -305,6 +313,9 @@ func submitSnapshot(w http.ResponseWriter, r *http.Request, db *storage.Store, l
 			if ingest.FullCollector(writer.agent) {
 				w.Header().Set(protocol.RelaysHeader, "1")
 			}
+		}
+		if published && clientVersion != "" && ack.QuarantinedCount == 0 {
+			writer.clocks.remember(b, ack, r.Header.Values(protocol.ClockReceiptHeader))
 		}
 		writer.reports.record(writer.agent, len(data), time.Now().UTC())
 		ack.PassiveV1 = ingest.FullCollector(writer.agent) && ack.QuarantinedCount == 0

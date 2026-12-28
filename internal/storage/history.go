@@ -138,7 +138,8 @@ func recordFrame(ctx context.Context, tx *sql.Tx, b *protocol.TelemetryBatch, f 
 }
 
 func pruneFrames(ctx context.Context, tx *sql.Tx, oldestID, cutoff int64) error {
-	if _, err := tx.ExecContext(ctx, `DELETE FROM link_frames WHERE id<=?`, oldestID); err != nil {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM link_frames WHERE id IN
+        (SELECT id FROM link_frames WHERE id<=? ORDER BY id LIMIT 64)`, oldestID); err != nil {
 		return fmt.Errorf("bound history size: %w", err)
 	}
 	_, err := tx.ExecContext(ctx, `DELETE FROM link_frames WHERE id IN

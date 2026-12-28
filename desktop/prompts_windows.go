@@ -117,6 +117,6 @@ func choosePeer(ctx context.Context, choices []exitChoice, purpose string) (int,
 func newDesktop() *Desktop {
 	return &Desktop{
 		monitor: &desktopMonitor{start: installedMonitor, configure: promptEnrollment, compare: compareEnrollment},
-		actions: &localActions{read: readManaged, confirm: confirmLocal, key: promptJoinKey, choose: choosePeer, tools: nativeTools()},
+		actions: &localActions{survey: installedSurvey, packet: installedPacket, read: readManaged, confirm: confirmLocal, key: promptJoinKey, choose: choosePeer, tools: nativeTools()},
 	}
 }

@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test'
 import { readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
+import { underlayFixture } from '../underlay-fixture.mjs'
 
 // Only the compiled local files are served. No access to the user's account,
 // daemon, login pages, browser profile or general network.
@@ -208,6 +209,40 @@ const managed = {
     dns: true, routes: false, unattended: false, usingExit: false, advertising: false,
   },
 }
+
+test('underlay uses already collected STUN results only and invalidates on profile loss', async ({ page }, info) => {
+  const n = { at: '2026-11-30T23:54:01Z', udp4: 'reply', regions4: 2, udp6: 'no-reply', regions6: 0,
+    mapping: 'varies', upnp: 'unseen', pmp: 'detected', pcp: 'unknown' }
+  await page.addInitScript(snapshot => {
+    window.snapshot = snapshot
+    window.actions = []
+    window.go = { main: { Desktop: { Inspect: async () => structuredClone(window.snapshot),
+      Control: async action => window.actions.push(action) } } }
+  }, { ...managed, environment: n })
+  await page.goto('http://desktop.invalid')
+  await openPage(page, '诊断与版本')
+  const panel = page.getByRole('region', { name: '底层网络' })
+  const refresh = () => page.getByRole('button', { name: '刷新', exact: true }).click()
+  await expect(panel).toContainText('核心检查于')
+  await expect(panel).toContainText('2 个区域')
+  await expect(panel).toContainText('未见回应')
+  await expect(panel).toContainText('随目标变化')
+  await expect(panel.getByRole('button')).toHaveCount(0)
+  for (const width of [1080, 730, 350]) {
+    await page.setViewportSize({ width, height: 830 })
+    expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth + 1 && el.getBoundingClientRect().right <= innerWidth)).toBe(true)
+    await panel.screenshot({ path: info.outputPath('network-' + width + '.png'), animations: 'disabled' })
+  }
+  await page.evaluate(() => { window.snapshot.at = '2026-12-01T00:09:01Z' })
+  await refresh()
+  await expect(panel).toContainText('未取得近 15 分钟')
+  await expect(panel).not.toContainText('随目标变化')
+  await page.evaluate(() => { window.snapshot.at = '2026-12-01T00:03:00Z'; delete window.snapshot.controls })
+  await refresh()
+  await expect(panel).toHaveCount(0)
+  expect(await page.evaluate(() => window.actions)).toEqual([])
+  await expect(page.locator('body')).not.toContainText('must-never-appear')
+})
 
 test('rail shows the current machine only and drops stale names and titles', async ({ page }) => {
   const name = 'laptop-' + 'x'.repeat(56)
@@ -872,6 +907,293 @@ const extensionSample = () => {
     ] },
   }
 }
+
+test('network evidence shows both directions, clears on contrary checks and only navigates locally', async ({ page }, info) => {
+  await page.addInitScript(value => {
+    window.snapshot = value
+    window.commands = []
+    window.go = { main: { Desktop: { Inspect: async () => structuredClone(window.snapshot),
+      Control: async action => window.commands.push(action) } } }
+  }, underlayFixture(extensionSample()))
+  await page.goto('http://desktop.invalid')
+  await openPage(page, '诊断与版本')
+  const card = page.getByRole('region', { name: '底层网络' })
+  const evidence = card.locator('.evidence')
+  await expect(evidence).toContainText('R04 · underlay-1')
+  await expect(evidence).toContainText('studio-pc')
+  await expect(evidence).toContainText('IPv4 直连')
+  const pick = evidence.getByLabel('查看其他方向')
+  await pick.selectOption({ index: 1 })
+  await expect(evidence).toContainText('R03 · underlay-1')
+  await expect(evidence).toContainText('travel-laptop')
+  await expect(evidence).toContainText('0 / 8')
+  await expect(evidence).toContainText('9 / 9')
+  // The selector deliberately still lists every device. Only its selected
+  // option and the evidence below may describe the current direction.
+  await expect(pick.locator('option')).toHaveCount(2)
+  await expect(pick.locator('option:checked')).toHaveText('2 / 2 · travel-laptop · R03')
+  await expect(evidence.locator('strong bdi')).toHaveText('travel-laptop')
+  expect(await evidence.evaluate(el => {
+    const content = el.cloneNode(true)
+    content.querySelector('select').remove()
+    return content.textContent
+  })).not.toMatch(/studio-pc|R04|直连切至|路径事件/)
+  for (const width of [1080, 730, 350]) {
+    await page.setViewportSize({ width, height: 830 })
+    expect(await card.evaluate(el => el.scrollWidth <= el.clientWidth + 1 && el.getBoundingClientRect().right <= innerWidth)).toBe(true)
+    await card.screenshot({ path: info.outputPath('underlay-' + width + '.png'), animations: 'disabled' })
+  }
+  const refresh = () => page.getByRole('button', { name: '刷新', exact: true }).click()
+  await page.evaluate(() => { window.snapshot.environment.udp4 = 'unknown' })
+  await refresh()
+  await expect(pick).toHaveCount(0)
+  await expect(evidence).toContainText('R04 · underlay-1')
+  await expect(evidence).not.toContainText('travel-laptop')
+  await expect(evidence).not.toContainText('R03')
+  await expect(evidence.locator('strong bdi')).toHaveText('studio-pc')
+  await card.screenshot({ path: info.outputPath('underlay-v6.png'), animations: 'disabled' })
+  await evidence.getByRole('button', { name: '查看路径事件' }).click()
+  await expect(page.getByRole('heading', { level: 1, name: '对端连接' })).toBeVisible()
+  await openPage(page, '诊断与版本')
+  await page.evaluate(() => { Object.assign(window.snapshot.environment, { udp6: 'reply', regions6: 1 }) })
+  await refresh()
+  await expect(evidence).toHaveCount(0)
+  await expect(card).toContainText('1 个区域')
+  expect(await page.evaluate(() => window.commands)).toEqual([])
+})
+
+test('private relay survey uses local confirmation, optional sharing and separate cancellation', async ({ page }, info) => {
+  const v = structuredClone(managed)
+  const x = 'd'.repeat(32), y = 'e'.repeat(32)
+  const code = '0123456789abcdef'.repeat(2)
+  const devices = (left, right) => [{ key: left, name: 'relay-north' }, { key: right, name: 'relay-south' }]
+  v.monitor = { action: 'monitor-stop', registration: 'approved', state: 'running', revision: v.controls.revision }
+  v.packet = { devices: devices('6'.repeat(32), '7'.repeat(32)), dns: true }
+  v.survey = { devices: devices(x, y) }
+  await page.addInitScript(value => {
+    window.actions = []
+    window.snapshot = value
+    window.go = { main: { Desktop: {
+      Inspect: async () => structuredClone(value),
+      Control: async (action, revision) => {
+        window.actions.push([action, revision])
+        if (action === 'survey-cancel') {
+          window.finish('cancelled')
+          return 'survey-canceling'
+        }
+        if (window.actions.length > 1) return new Promise(resolve => { window.finish = resolve })
+        const end = Date.parse(value.at)
+        value.survey.last = value.survey.devices.map(d => d.key)
+        value.survey.result = {
+          method: 'private_derp_pair_v1', consent: 'local_once',
+          started_ms: end - 4400, ended_ms: end, status: 'partial', sites: [
+            { position: 1, outcome: 'complete', rounds_started: 3, verified_rounds_ns: [27110000, 32000000, 23500000], below_clock_resolution: 0 },
+            { position: 2, outcome: 'timeout', rounds_started: 0, verified_rounds_ns: [], below_clock_resolution: 0 },
+          ],
+        }
+        value.survey.comparison = JSON.stringify({
+          group: 'f'.repeat(32), origin: '1'.repeat(32), relays: ['2'.repeat(32), '3'.repeat(32)],
+          observation: value.survey.result,
+        })
+        return 'survey-partial'
+      },
+    } } }
+  }, v)
+  await page.goto('http://desktop.invalid')
+  await openPage(page, '诊断与版本')
+  const tab = page.getByRole('button', { name: '私有中继测量', exact: true })
+  await tab.click()
+  await expect(tab).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByRole('region', { name: '对端体检' })).toHaveCount(0)
+  const box = page.getByRole('region', { name: '私有中继测量' })
+  const [a, b] = [box.getByRole('combobox', { name: /候选一/ }), box.getByRole('combobox', { name: /候选二/ })]
+  const share = box.getByRole('checkbox')
+  const start = box.getByRole('button', { name: '开始测量' })
+  await expect(start).toBeDisabled()
+  await expect(b).toBeDisabled()
+  await a.selectOption(x)
+  await expect(b.locator('option')).toHaveCount(2)
+  await b.selectOption(y)
+  await share.check()
+  const input = box.getByLabel('本轮对照码')
+  await input.fill('not a code')
+  await expect(input).toHaveValue('')
+  await expect(start).toBeDisabled()
+  await input.fill(code)
+  await expect(start).toBeEnabled()
+  expect(await page.evaluate(() => window.actions)).toEqual([])
+  await start.click()
+  const result = box.getByRole('group', { name: '中继测量结果' })
+  await expect(result).toContainText('27.11 ms')
+  await expect(result).toContainText('步骤超时')
+  await expect(result).toContainText('尚未进入收发')
+  await expect(result).not.toContainText('丢包率 100%')
+  await expect(share).not.toBeChecked()
+  await expect(input).toHaveCount(0)
+  for (const width of [1080, 350]) {
+    await page.setViewportSize({ width, height: 820 })
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+    await box.screenshot({ path: info.outputPath('survey-' + width + '.png') })
+  }
+  await result.getByText('查看双端对照记录').click()
+  const receipt = await box.getByLabel('本轮对照记录').inputValue()
+  expect(JSON.parse(receipt).observation.status).toBe('partial')
+  expect(receipt).not.toContain(code)
+  await page.setViewportSize({ width: 1080, height: 820 })
+  const download = page.waitForEvent('download')
+  await page.getByRole('button', { name: '导出脱敏摘要' }).click()
+  const text = await readFile(await (await download).path(), 'utf8')
+  const local = await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]))
+  for (const field of [x, code, y, 'relay-north', 'relay-south', '27110000', 'private_derp_pair_v1']) {
+    expect(text).not.toContain(field)
+    expect(local).not.toContain(field)
+  }
+  await a.selectOption(y)
+  await expect(b).toHaveValue('')
+  await expect(result).toHaveCount(0)
+  await start.click()
+  await box.getByRole('button', { name: '取消测量' }).click()
+  await expect(box.getByRole('status')).toContainText('取消')
+  await start.click()
+  await expect(box.getByRole('button', { name: '取消测量' })).toBeVisible()
+  await openPage(page, '本机概览')
+  await expect.poll(() => page.evaluate(() => window.actions)).toEqual([
+    'survey:' + x + ':' + y + ':' + code, 'survey:' + y + '::', 'survey-cancel', 'survey:' + y + '::', 'survey-cancel',
+  ].map(a => [a, v.controls.revision]))
+  await page.evaluate(() => { window.snapshot.monitor.registration = 'rejected' })
+  await page.getByRole('button', { name: '刷新', exact: true }).click()
+  await openPage(page, '诊断与版本')
+  await expect(tab).toHaveCount(0)
+  await expect(box).toHaveCount(0)
+})
+
+test('packet check is opt in and remains local through refresh, cancellation and hidden states', async ({ page }, info) => {
+  const v = structuredClone(managed)
+  v.monitor = { action: 'monitor-stop', registration: 'approved', state: 'running', revision: v.controls.revision }
+  const peer = 'd'.repeat(32), other = 'e'.repeat(32)
+  v.packet = { devices: [{ key: peer, name: 'studio-pc' }, { key: other, name: 'kitchen-tablet' }], dns: true }
+  await page.addInitScript(value => {
+    window.actions = []
+    window.snapshot = value
+    window.go = { main: { Desktop: {
+      Inspect: async () => structuredClone(value),
+      Control: async (action, revision) => {
+        window.actions.push([action, revision])
+        if (action === 'packet-cancel') {
+          window.finish('cancelled')
+          return 'packet-canceling'
+        }
+        if (window.actions.length > 1) return new Promise(resolve => { window.finish = resolve })
+        const end = Date.parse(value.at)
+        value.packet.last = value.packet.devices[0].key
+        value.packet.result = {
+          method: 'icmp4_df_1', status: 'complete', selected: 'direct_ipv4', started: end - 1947, ended: end,
+          echoes: [{ bytes: 44, outcome: 'reply', rttUs: 10981 }, { bytes: 1228, outcome: 'timeout' },
+            { bytes: 44, outcome: 'reply', rttUs: 12106 }],
+          dns: { status: 'resolved', ipv4: 'fake', ipv6: 'missing' },
+        }
+        return 'packet-complete'
+      },
+    } } }
+  }, v)
+  await page.goto('http://desktop.invalid')
+  await openPage(page, '诊断与版本')
+  const box = page.getByRole('region', { name: '对端体检' })
+  const choose = box.getByRole('combobox', { name: '在线设备' })
+  const dns = box.getByRole('checkbox')
+  const start = box.getByRole('button', { name: '开始体检' })
+  await expect(start).toBeDisabled()
+  await expect(dns).not.toBeChecked()
+  await choose.selectOption(peer)
+  await dns.check()
+  await choose.selectOption(other)
+  await expect(dns).not.toBeChecked()
+  await choose.selectOption(peer)
+  await dns.check()
+  expect(await page.evaluate(() => window.actions)).toEqual([])
+  await start.click()
+  const result = box.getByRole('group', { name: '本次体检结果' })
+  await expect(result).toContainText('10.98 ms')
+  await expect(result).toContainText('等待超时')
+  await expect(result).toContainText('R13')
+  await expect(result).toContainText('R14')
+  await expect(dns).not.toBeChecked()
+  await expect(page.locator('body')).not.toContainText(peer)
+  for (const width of [1080, 730, 350]) {
+    await page.setViewportSize({ width, height: 760 })
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+    await page.screenshot({ path: info.outputPath('packet-' + width + '.png'), fullPage: true })
+  }
+  const download = page.waitForEvent('download')
+  await page.getByRole('button', { name: '导出脱敏摘要' }).click()
+  const text = await readFile(await (await download).path(), 'utf8')
+  for (const field of [peer, 'studio-pc', 'FakeIP', 'icmp4_df_1', '10981', 'R14']) expect(text).not.toContain(field)
+  await choose.selectOption(other)
+  await expect(result).toHaveCount(0)
+  await start.click()
+  await box.getByRole('button', { name: '取消体检' }).click()
+  await expect(box.getByRole('status')).toContainText('取消')
+  await expect(start).toBeEnabled()
+  await start.click()
+  await expect(box.getByRole('button', { name: '取消体检' })).toBeVisible()
+  await openPage(page, '本机概览')
+  await expect.poll(() => page.evaluate(() => window.actions)).toEqual([
+    'packet:dns:' + peer, 'packet:ip:' + other, 'packet-cancel', 'packet:ip:' + other, 'packet-cancel',
+  ].map(x => [x, v.controls.revision]))
+  await page.evaluate(() => { window.snapshot.monitor.registration = 'rejected' })
+  await openPage(page, '诊断与版本')
+  await page.getByRole('button', { name: '刷新', exact: true }).click()
+  await expect(box).toHaveCount(0)
+})
+
+test('auto decision shows the real vote and excludes a slow but reachable site', async ({ page }, info) => {
+  const v = extensionSample()
+  const [peer, relay, extra] = ['a', 'b', 'c'].map(c => c.repeat(32))
+  v.transport = {
+    devices: v.connections.rows.slice(0,3).map(({ slot, name }, i) => ({ slot, name, key: [peer, relay, extra][i], online: true })),
+    paths: [{
+      mode: 'auto', peer, sent: 0, received: 0, reason: 'checking_relay', updated: Date.parse(v.at) / 1000,
+      direct: { sent: 10, replies: 9, loss_pct: 10, rtt_ms: 160, jitter_ms: 48 },
+      relays: [
+        { id: relay, state: 'ready', quality: { sent: 10, replies: 10, loss_pct: 0, rtt_ms: 30, jitter_ms: 2 } },
+        { id: extra, state: 'ready', quality: { sent: 10, replies: 10, loss_pct: 0, rtt_ms: 701, jitter_ms: 125 } },
+      ],
+      hints: { target: 1, votes: 2, need: 3, wait: 0,
+        direct: '1 次超时 · 5 次高延迟 · 4 次大幅波动 · 296.0 分',
+        relays: ['达到候选门槛 · 34.0 分 · 连续确认 2/3 轮','往返超 180 ms · 抖动超 30 ms · 951.0 分'] },
+    }],
+  }
+  await page.addInitScript(value => {
+    window.log = []
+    window.go = { main: { Desktop: {
+      Inspect: async () => structuredClone(value),
+      Control: async action => { window.log.push(action); return '' },
+    } } }
+  }, v)
+  await page.goto('http://desktop.invalid')
+  await openPage(page, '对端连接')
+  await page.locator('.path-toggle').click()
+  const panel = page.locator('.path-picker')
+  await expect(panel.locator('.decision')).toContainText('正在确认中继优势')
+  await expect(panel.locator('.voting')).toContainText('连续确认 2/3 轮')
+  await expect(panel.locator('.votes .filled')).toHaveCount(2)
+  await expect(panel.locator('.selected')).toHaveCount(0)
+  await expect(panel.getByText('travel-laptop', {exact:true}).first()).toBeVisible()
+  await expect(panel.locator('.path-note').last()).toContainText('往返超 180 ms')
+  for (const width of [1080, 670, 350]) {
+    await page.setViewportSize({width, height:930})
+    await panel.scrollIntoViewIfNeeded()
+    expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth + 1 && Array.from(el.querySelectorAll('.path-note, .path-metrics')).every(r => r.scrollWidth <= r.clientWidth+1))).toBe(true)
+    if (width !== 670 && process.env.OBSERVER_DESKTOP_PREVIEW === '1') {
+      await panel.screenshot({ path: info.outputPath('choice-' + width + '.png'), animations: 'disabled' })
+    }
+  }
+  await panel.getByText('看懂本轮判断').click()
+  await expect(panel.getByText(/直连超时过多/)).toBeVisible()
+  await expect(panel.locator('.votes .filled')).toHaveCount(2)
+  await expect(panel.getByRole('button', {name:'应用设置'})).toBeDisabled()
+  expect(await page.evaluate(() => window.log)).toEqual([])
+})
 
 test('private path editor keeps drafts local, names both routes and restores the native path', async ({ page }) => {
   const v = extensionSample()

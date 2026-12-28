@@ -52,6 +52,7 @@ func NewPrivateDashboard(db *storage.Store, cfg PrivateConfig, accounts *storage
 		cfg.reportSeconds = accounts.ReportSeconds
 		cfg.reports = &reportMeter{}
 		cfg.periods = &samplePeriods{}
+		cfg.clocks = &collectorClocks{}
 		if cfg.HostCollector != nil {
 			cfg.periods = &cfg.HostCollector.periods
 		}
@@ -59,6 +60,9 @@ func NewPrivateDashboard(db *storage.Store, cfg PrivateConfig, accounts *storage
 	machine, err := NewPrivateHandler(db, cfg)
 	if err != nil {
 		return nil, err
+	}
+	if cfg.RelayUsage != nil && (cfg.DERP == nil || !cfg.RelayUsage.BoundTo(WebScope(cfg))) {
+		return nil, errors.New("unbound private relay meter")
 	}
 	if accounts == nil || !accounts.BoundTo(WebScope(cfg)) || assets == nil {
 		return nil, errors.New("missing private dashboard resources")
@@ -140,7 +144,7 @@ func (a *dashboardAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.Method + " " + r.URL.Path {
 	case "GET " + webPrefix + "settings", "POST " + webPrefix + "settings", "POST " + webPrefix + "accounts",
-		"GET " + webPrefix + "derp", "POST " + webPrefix + "derp",
+		"GET " + webPrefix + "derp", "POST " + webPrefix + "derp", "POST " + webPrefix + "derp-usage",
 		"GET " + webPrefix + "local-full", "POST " + webPrefix + "local-full",
 		"GET " + webPrefix + "host-collector", "POST " + webPrefix + "host-collector":
 		a.settings(w, r, now)

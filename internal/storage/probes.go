@@ -18,6 +18,12 @@ const maxProbeSamples = 256
 // Keep generated traffic separate from the selected application paths.
 // Only a link visible in this same read transaction can be queried.
 func loadProbes(ctx context.Context, tx *sql.Tx, namespace, agent, peer string, start, end time.Time) ([]ingest.ProbeFields, bool, error) {
+	return loadProbeSamples(ctx, tx, namespace, agent, peer, start, end, nil)
+}
+
+// visit receives validated events while their source clock and sequence are
+// still available. Only aggregate projections leave storage.
+func loadProbeSamples(ctx context.Context, tx *sql.Tx, namespace, agent, peer string, start, end time.Time, visit func(protocol.Event, ingest.ProbeFields)) ([]ingest.ProbeFields, bool, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT e.payload FROM link_frames f
 		JOIN events e ON e.agent_id=f.agent_id AND e.session_id=f.session_id
 			AND e.sequence BETWEEN f.sequence-f.event_count+1 AND f.sequence
@@ -54,6 +60,9 @@ func loadProbes(ctx context.Context, tx *sql.Tx, namespace, agent, peer string, 
 			return nil, false, ErrInvalid
 		}
 		fields.Peer = e.TargetNodeID
+		if visit != nil {
+			visit(e, fields)
+		}
 		samples = append(samples, fields)
 	}
 	if err := rows.Err(); err != nil {

@@ -36,6 +36,7 @@ public final class ObserverVpn extends VpnService {
     private static volatile JSONObject snapshot = object("idle");
     static volatile boolean visible;
     static volatile boolean showTools;
+    private final ReceiptGap receipts = new ReceiptGap();
     private final AtomicBoolean closing = new AtomicBoolean(false);
     private HandlerThread thread;
     private Handler io;
@@ -345,6 +346,7 @@ public final class ObserverVpn extends VpnService {
                 NetworkCapabilities caps=network==null?null:networks.getNetworkCapabilities(network);
                 if(caps!=null && link!=null) update.put("Transport", caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ?
                         "Wi-Fi" : caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ? "移动网络" : "其他网络");
+                addReceiptEvidence(update);
                 snapshot = update;
                 String message = "connected".equals(state) ? "已连接 · "+scope(update) :
                         "login".equals(state) ? LoginUi.from(update.optString("LoginStage")).title :
@@ -353,7 +355,10 @@ public final class ObserverVpn extends VpnService {
                 JSONObject report=update.optJSONObject("Report");
                 if(report!=null && !"off".equals(report.optString("State","off"))) {
                     switch(report.optString("State")){
-                        case "reporting":message+=" · 已收到上报回执";break;
+                        case "reporting":
+                            message += ReceiptGap.stale(report.optLong("LastAck"),System.currentTimeMillis())
+                                    ? " · 回执待核对" : " · 已收到上报回执";
+                            break;
                         case "pending":message+=" · 等待审批";break;
                         case "denied":message+=" · 采集授权失效";break;
                         case "storageError":
@@ -372,6 +377,45 @@ public final class ObserverVpn extends VpnService {
             } catch (Exception e) { finishVpn("failed"); }
         }
     };
+    // Runs on the existing worker. Retain no identifiers in the time series.
+    private void addReceiptEvidence(JSONObject update) {
+        JSONObject report = update.optJSONObject("Report");
+        if (report == null) { receipts.clear(); return; }
+        long run = report.optLong("MonitorRun");
+        long count = report.optLong("Receipts");
+        report.remove("MonitorRun");
+        report.remove("Receipts");
+        String session = update.optString("Session");
+        String state = report.optString("State");
+        boolean reporting = "reporting".equals(state);
+        if (!"connected".equals(update.optString("State")) || session.isEmpty()
+                || (!reporting && !"delayed".equals(state))) {
+            receipts.clear();
+            return;
+        }
+        if (!session.equals(snapshot.optString("Session"))) receipts.clear();
+        long before = android.os.SystemClock.elapsedRealtime();
+        long awake = android.os.SystemClock.uptimeMillis();
+        long wall = System.currentTimeMillis();
+        long elapsed = android.os.SystemClock.elapsedRealtime();
+        if (elapsed < before || elapsed - before > 50) { receipts.clear(); return; }
+        ReceiptGap.Finding note = receipts.observe(new ReceiptGap.Sample(wall, elapsed, awake, run, count,
+                report.optLong("LastAck"), !visible, reporting));
+        if (note == null) return;
+        try {
+            JSONObject summary = new JSONObject();
+            summary.put("From",note.from);
+            summary.put("To",note.to);
+            summary.put("Sleep",note.sleep);
+            summary.put("AsOf",note.asOf);
+            summary.put("LaterReceipt",count > note.previousReceipts);
+            update.put("ReceiptGap",summary);
+        } catch (org.json.JSONException invalid) {
+            // Missing local evidence must never interrupt an active tunnel.
+            receipts.clear();
+        }
+    }
+
     static String scope(JSONObject update) {
         JSONObject config=update.optJSONObject("Network");
         if(config==null) return "仅 Tailnet 设备";

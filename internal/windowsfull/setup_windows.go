@@ -129,6 +129,16 @@ func wizardRecord(record []byte, generation wizardGeneration) bool {
 	return false
 }
 
+// Recovery records include the compiler reported by debug/buildinfo.
+// Require one canonical value and bind it to the pinned executable.
+func recoveryCompiler(record []byte, version string, generation wizardGeneration) bool {
+	if version != release.WindowsLegacyGo && (generation != revisionWizard || version != release.WindowsGo) {
+		return false
+	}
+	return bytes.Count(record, []byte("\ngo\t")) == 1 &&
+		bytes.Contains(record, []byte("\ngo\t"+version+"\npath\tgithub.com/molicherry/Tailnet-Observer/cmd/observer-migrate\n"))
+}
+
 func (l *TrialLock) verifyWizard(ctx context.Context, dir string, key ed25519.PublicKey, generation wizardGeneration) error {
 	files, err := l.pinRelease(ctx, dir, release.WindowsRecovery, key, "BUILD.txt", "Go-LICENSE.txt", "Sys-LICENSE.txt", "WinIO-LICENSE.txt", "observer-migrate.exe")
 	if err != nil {
@@ -141,7 +151,7 @@ func (l *TrialLock) verifyWizard(ctx context.Context, dir string, key ed25519.Pu
 	}
 	exe := filepath.Join(dir, "observer-migrate.exe")
 	info, err := buildinfo.ReadFile(exe)
-	if err != nil || info.GoVersion != "go1.27.4" ||
+	if err != nil || !recoveryCompiler(record, info.GoVersion, generation) ||
 		!kitBuild(info, "github.com/molicherry/Tailnet-Observer/cmd/observer-migrate", "ts_omit_logtail,observer_migration") {
 		return errTrial
 	}

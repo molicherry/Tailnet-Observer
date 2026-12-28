@@ -17,6 +17,12 @@ func windowsFullCLI(ctx context.Context, args []string) error {
 		_, err := fmt.Println(usage)
 		return err
 	}
+	if len(args) == 2 && args[0] == "full-run" && args[1] == "--desktop-survey" {
+		return desktopSurvey(ctx)
+	}
+	if len(args) == 2 && args[0] == "full-run" && args[1] == "--desktop-check" {
+		return desktopPacket(ctx)
+	}
 	if len(args) == 2 && args[0] == "full-run" && args[1] == "--desktop" {
 		return desktopFull(ctx)
 	}

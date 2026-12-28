@@ -98,11 +98,13 @@ final class PathPanel {
         return (n > 0 && n < .1 ? "<0.1" : String.format(Locale.ROOT, "%.1f", n)) + unit;
     }
 
-    private void quality(LinearLayout card, String name, JSONObject q) {
+    private void quality(LinearLayout card, String name, JSONObject q, String hint) {
         if (q == null) return;
-        ui.line(card, name + "   ·   回包 " + q.optInt("replies") + "/" + q.optInt("sent"), 13, ui.text, true, 14);
-        ui.line(card, "RTT " + metric(q, "rtt_ms", " ms") + "   丢包 " + metric(q, "loss_pct", "%") +
+        String replies = q.optInt("sent") == 0 ? "—" : q.optInt("replies") + "/" + q.optInt("sent");
+        ui.line(card, name + "   ·   回包 " + replies, 13, ui.text, true, 14);
+        ui.line(card, "RTT " + metric(q, "rtt_ms", " ms") + "   超时率 " + metric(q, "loss_pct", "%") +
                 "   抖动 " + metric(q, "jitter_ms", " ms"), 12, ui.hint, false, 5);
+        if (!hint.isEmpty()) ui.line(card, hint, 12, ui.teal, false, 4);
     }
 
     void show(LinearLayout parent) {
@@ -119,15 +121,20 @@ final class PathPanel {
             String via = policy.optString("relay");
             String route = via.isEmpty() ? "默认路径" : "内网 DERP · " + name(via);
             ui.line(card, mode(policy.optString("mode")) + "   →   " + route, 14, ui.teal, true, 8);
-            ui.line(card, reason(policy.optString("reason")), 12, ui.hint, false, 4);
-            quality(card, "直连", policy.optJSONObject("direct"));
+            JSONObject hints = policy.optJSONObject("hints");
+            JSONArray sites = hints == null ? null : hints.optJSONArray("relays");
+            int seconds = hints == null ? 0 : hints.optInt("wait");
+            String wait = seconds > 0 ? " · 采样时剩余约 " + seconds + " 秒" : "";
+            ui.line(card, reason(policy.optString("reason")) + wait, 12, ui.hint, false, 4);
+            quality(card, "直连", policy.optJSONObject("direct"), hints == null ? "" : hints.optString("direct"));
             JSONArray rs = policy.optJSONArray("relays");
             for (int i = 0; rs != null && i < rs.length(); i++) {
                 JSONObject r = rs.optJSONObject(i);
-                if (r != null) quality(card, name(r.optString("id")) + " · " + state(r.optString("state")), r.optJSONObject("quality"));
+                if (r != null) quality(card, name(r.optString("id")) + " · " + state(r.optString("state")), r.optJSONObject("quality"),
+                        sites == null ? "" : sites.optString(i));
             }
             ui.line(card, "本次内网中继  ↑ " + policy.optLong("sent") + " 包   ↓ " + policy.optLong("received") +
-                    " 包\n以上为选路探测结果，与被动业务统计分开。", 12, ui.hint, false, 12);
+                    " 包\n近 10 轮选路探测，分数越低越好。超时率不代表业务丢包率。", 12, ui.hint, false, 12);
         }
         ui.add(card, ui.button("选择连接路径", ui.tinted, ui.teal, v -> choose()), 14);
     }

@@ -1,5 +1,5 @@
 #Requires -Version 7.3
-# Build a private, unsigned two-host test kit. Run from a Go 1.27.4 shell.
+# Build a private, unsigned two-host test kit. Run from a Go 1.27.5 shell.
 [CmdletBinding()]
 param()
 

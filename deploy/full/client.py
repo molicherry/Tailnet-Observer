@@ -210,15 +210,26 @@ def path_text(item, names):
             if n is None:
                 return "—"
             return ("<0.1" if 0 < n < 0.1 else f"{n:.1f}") + unit
-        return ("RTT " + number("rtt_ms", " ms") + "   丢包 " + number("loss_pct", "%") +
+        if not q["sent"]:
+            return "RTT —   超时率 —   抖动 —   回包 —"
+        return ("RTT " + number("rtt_ms", " ms") + "   超时率 " + number("loss_pct", "%") +
                 "   抖动 " + number("jitter_ms", " ms") + f'   回包 {q["replies"]}/{q["sent"]}')
 
     relay = item.get("relay")
     route = "内网 DERP · " + names.get(relay, relay) if relay else "默认路径"
     summary = [PATH_MODES[item["mode"]] + "  →  " + route + "   ·   " + PATH_REASON.get(item["reason"], "等待刷新"),
                "直连   " + quality(item["direct"])]
-    for r in item["relays"]:
+    hints = item.get("hints")
+    if hints:
+        if hints["wait"]:
+            summary[0] += f'   ·   采样时剩余约 {hints["wait"]} 秒'
+        summary.append("    " + hints["direct"])
+    for i, r in enumerate(item["relays"]):
         summary.append(names.get(r["id"], r["id"]) + " · " + PATH_STATE[r["state"]] + "   " + quality(r["quality"]))
+        if hints:
+            summary.append("    " + hints["relays"][i])
+    if hints:
+        summary.append("近 10 轮选路探测，分数越低越好。超时率不代表业务丢包率。")
     summary.append(f'本次内网中继  ↑ {item["sent"]} 包   ↓ {item["received"]} 包')
     return "\n".join(summary)
 
@@ -570,6 +581,8 @@ class Observer(Gtk.Application):
         for title, cmd in self.commands():
             actions.pack_start(button(title, lambda t=title, c=cmd: self.request(t, c), cmd != "logout"), False, False, 0)
         home.pack_start(actions, False, False, 2)
+        if state == "Running":
+            row(home, "底层网络", data.get("Environment") or "未取得近 15 分钟内的核心记录。旧版可能不提供此项。")
         online = sum(p["State"] == "online" for p in peers)
         row(home, "网络设备", f"{len(peers)} 台可见 · {online} 台在线" if state == "Running" else "连接后查看设备", button("查看设备", lambda: self.open(1)))
         row(home, "网络设置", "DNS、子网路由、入站保护与出口节点", button("设置", lambda: self.open(2)))

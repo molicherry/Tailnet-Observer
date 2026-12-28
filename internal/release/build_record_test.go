@@ -25,6 +25,46 @@ func TestCurrentWindowsBuild(t *testing.T) {
 		passive := strings.Replace(h, "\n\ntailscaled", "\n"+patch+"0006-passive-quality.patch\n"+patch+"wireguard-go/0001-passive-receive.patch\n\ntailscaled", 1)
 		relay := strings.Replace(passive, patch+"wireguard-go/", patch+"0007-observed-relays.patch\n"+patch+"wireguard-go/", 1)
 		choice := strings.Replace(relay, "\n\ntailscaled", "\n"+patch+"0013-full-private-path.patch\n\ntailscaled", 1)
+		network := strings.Replace(choice, "\n\ntailscaled", "\n"+patch+"0014-cached-network.patch\n\ntailscaled", 1)
+		progress := strings.Replace(network, "\n\ntailscaled", "\n"+patch+"0015-path-progress.patch\n\ntailscaled", 1)
+		secure := strings.Replace(progress, "\n\ntailscaled", "\n"+patch+"0016-security-deps.patch\n\ntailscaled", 1)
+		secure = strings.Replace(secure, WindowsLegacyGo, WindowsGo, 1)
+		secure = strings.Replace(secure, "\n\ntailscaled", "\n"+patch+"0017-path-failback.patch\n\ntailscaled", 1)
+		if WindowsBuildToolchain([]byte(secure), v) != WindowsGo ||
+			WindowsBuildToolchain([]byte(progress), v) != WindowsLegacyGo ||
+			WindowsBuildToolchain([]byte(choice), v) != WindowsLegacyGo {
+			t.Fatal("expected exact toolchain for each supported build")
+		}
+		for _, changed := range []string{
+			strings.Replace(secure, WindowsGo, WindowsLegacyGo, 1),
+			strings.Replace(secure, WindowsGo, "go1.27.50", 1),
+			strings.Replace(choice, WindowsLegacyGo, WindowsGo, 1),
+			strings.Replace(secure, patch+"0015-path-progress.patch\n", "", 1),
+			strings.Replace(secure, "0016-security-deps", "0016-other", 1),
+			strings.Replace(secure, patch+"0016-security-deps.patch\n", "", 1),
+			strings.Replace(secure, patch+"0017-path-failback.patch\n", "", 1),
+			strings.Replace(secure, "0017-path-failback", "0017-other", 1),
+			strings.NewReplacer("0016-security-deps", "0017-path-failback", "0017-path-failback", "0016-security-deps").Replace(secure),
+			strings.Replace(strings.Replace(secure, patch+"0017-path-failback.patch\n", "", 1), WindowsGo, WindowsLegacyGo, 1),
+			strings.Replace(secure, "0015-path-progress", "0016-security-deps", 1),
+			secure + patch + "0016-security-deps.patch\n",
+		} {
+			if CurrentWindowsBuild([]byte(changed), v) {
+				t.Fatal("accepted mixed security generation")
+			}
+		}
+		if !CurrentWindowsBuild([]byte(progress), v) ||
+			CurrentWindowsBuild([]byte(strings.Replace(progress, patch+"0014-cached-network.patch\n", "", 1)), v) ||
+			CurrentWindowsBuild([]byte(strings.Replace(progress, "0015-path-progress", "0015-other", 1)), v) ||
+			CurrentWindowsBuild([]byte(strings.Replace(progress, "0015-path-progress", "0014-cached-network", 1)), v) {
+			t.Fatal("expected path progress after cached network")
+		}
+		if !CurrentWindowsBuild([]byte(network), v) ||
+			CurrentWindowsBuild([]byte(strings.Replace(network, patch+"0013-full-private-path.patch\n", "", 1)), v) ||
+			CurrentWindowsBuild([]byte(strings.Replace(network, "0014-cached-network", "0014-other", 1)), v) ||
+			CurrentWindowsBuild([]byte(strings.Replace(network, "0014-cached-network", "0013-full-private-path", 1)), v) {
+			t.Fatal("expected the cached network patch only after the complete private path chain", v)
+		}
 		if !CurrentWindowsBuild([]byte(choice), v) ||
 			CurrentWindowsBuild([]byte(strings.Replace(choice, patch+"0007-observed-relays.patch\n", "", 1)), v) ||
 			CurrentWindowsBuild([]byte(strings.Replace(choice, "0013-full-private-path", "0013-other", 1)), v) {

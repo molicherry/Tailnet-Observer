@@ -104,7 +104,13 @@ func (r *result) Write(data []byte) (int, error) {
 	return r.Buffer.Write(data)
 }
 func run(ctx context.Context, bin string, args ...string) (string, error) {
+	return runWithInput(ctx, nil, bin, args...)
+}
+func runWithInput(ctx context.Context, input *os.File, bin string, args ...string) (string, error) {
 	child := exec.CommandContext(ctx, bin, args...)
+	if input != nil {
+		child.Stdin = input
+	}
 	child.Dir = "/"
 	child.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL=C", "SYSTEMD_COLORS=0", "SYSTEMD_PAGER=cat"}
 	child.WaitDelay = time.Second

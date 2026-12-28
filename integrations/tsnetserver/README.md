@@ -4,7 +4,7 @@
 [ADR-0005](../../docs/adr/0005-private-runtime-boundaries.md)。
 本模块提供 Lite 实例注册、快照上报、按授权来源查询节点和 24 小时单向历史。Linux 常驻套件另含
 [私网监控面板](../../docs/PRIVATE-RUNTIME.md#私网监控面板)，遵循 [ADR-0012](../../docs/adr/0012-private-dashboard.md)。
-使用 Go 1.27.4 和官方 Tailscale v1.106.4，需在本目录单独构建。
+使用 Go 1.27.5 和官方 Tailscale v1.106.4，需在本目录单独构建。
 
 Linux 的 [Full 开发包](../../docs/PHASE3A-FULL.md) 另带固定补丁的系统核心。使用专用非 root 身份
 执行 `full-inspect NODE_ID TAILNET_ID`、`full-join ABSOLUTE_DIR SERVER_IP SERVER_NODE_ID TAILNET_ID [--https DOMAIN]`、
@@ -89,7 +89,7 @@ Linux 以专用普通账号运行 `field-cert-check DOMAIN`，检查预置证书
 两端均限定本次配对的地址族和私有 TCP 8080。C 保留原始域名的 Host、SNI 和系统
 证书验证，拒绝重定向与 HTTP 降级。申请证书前请注意域名和 SAN 可能永久公开在 CT 日志中。
 
-在已配置 Go 1.27.4 的 PowerShell 7.3+ 中，从仓库根目录运行
+在已配置 Go 1.27.5 的 PowerShell 7.3+ 中，从仓库根目录运行
 `./scripts/build-field-check.ps1`，可生成 `build/observer-field-kit.zip` 和解压版
 `build/field-kit/`。包内有 Linux amd64、Linux arm64、Windows amd64 程序、各自的
 SHA-256 校验值、`start-field-auto.ps1` 及中文方案。测试包不包含插件、已授权的状态、配置或数据库。

@@ -10,6 +10,11 @@ import {
 import { controlView, monitorView, responseText, summarize, type LocalAction, type MonitorAction, type Report } from './model'
 import ConnectionPanel from './ConnectionPanel.vue'
 import { pathPanel, type PathAction } from './paths'
+import PacketCheck from './PacketCheck.vue'
+import RelayCheck from './RelayCheck.vue'
+import { surveyPanel, type SurveyAction } from './survey'
+import CachedNetwork from './CachedNetwork.vue'
+import { packetPanel, type CheckAction } from './packet'
 import QualitySummary from './QualitySummary.vue'
 import HelpPage from './HelpPage.vue'
 import DeviceDirectory from './DeviceDirectory.vue'
@@ -43,6 +48,10 @@ function setupMonitor() {
 const managed = computed(() => !!controls.value && view.value.connected)
 const links = computed(() => connectionView(data.value, managed.value))
 const transport = computed(() => pathPanel(data.value, links.value))
+const packet = computed(() => packetPanel(data.value, controls.value?.revision))
+const survey = computed(() => surveyPanel(data.value, packet.value))
+const relayTab = ref(false)
+watch(survey, value => { if (!value) relayTab.value = false })
 const previews = computed(() => previewsFor(data.value, links.value, monitor.value))
 const history = shallowRef<History>()
 watch(data, snapshot => {
@@ -101,9 +110,29 @@ const transfers = [
   { key: 'sent', label: '发送', icon: ArrowUp },
   { key: 'received', label: '接收', icon: ArrowDown },
 ] as const
-const pending = ref<LocalAction | MonitorAction | PathAction>()
+const pending = ref<LocalAction | MonitorAction | PathAction | CheckAction | SurveyAction>()
 const message = ref('')
 const pathAction = ref(false)
+const packetAction = ref(false)
+const surveyAction = ref(false)
+const surveying = computed(() => !!pending.value?.startsWith('survey:'))
+const checking = computed(() => surveying.value || !!pending.value?.startsWith('packet:'))
+const checkFeedback = computed(() => section.value === 'diagnostics' &&
+  (relayTab.value ? surveyAction.value && survey.value : packetAction.value && packet.value))
+const canceling = ref(false)
+let activeCheck = ''
+async function cancelCheck() {
+  const revision = activeCheck
+  if (!revision || !checking.value || canceling.value) return
+  canceling.value = true
+  try {
+    const kind = surveying.value ? 'survey' : 'packet'
+    const result = await window.go?.main?.Desktop?.Control(kind === 'survey' ? 'survey-cancel' : 'packet-cancel', revision)
+    if (result !== kind + '-canceling' && revision === activeCheck) canceling.value = false
+  } catch {
+    if (revision === activeCheck) canceling.value = false
+  }
+}
 const pathFeedback = computed(() => pathAction.value && section.value === 'connections' && transport.value ?
   (pending.value ? '请在 Windows 本机确认操作。' : message.value) : '')
 const background = ref(false)
@@ -118,6 +147,7 @@ let generation = 0
 let offTray: (() => void) | undefined
 let requested = ''
 function navigate(page: Page, changes?: 'events' | 'presence') {
+  if (section.value !== page && checking.value) void cancelCheck()
   if (section.value !== page && !pending.value) message.value = ''
   initialChanges.value = changes
   section.value = page
@@ -206,11 +236,13 @@ async function inspect(feedback = '', silent = false) {
     }
   }
 }
-async function control(action: LocalAction | MonitorAction | PathAction) {
+async function control(action: LocalAction | MonitorAction | PathAction | CheckAction | SurveyAction) {
   const c = action.startsWith('monitor-') ? monitor.value : controls.value
   const api = window.go?.main?.Desktop
   if (!current || document.hidden || busy.value || !c?.revision || !api) return
   pathAction.value = action.startsWith('path:')
+  packetAction.value = action.startsWith('packet:')
+  surveyAction.value = action.startsWith('survey:')
   if (loading.value) {
     // Inspect consumes a one-use revision. Never replay this click on a
     // different device, profile, or command after an asynchronous read.
@@ -221,6 +253,7 @@ async function control(action: LocalAction | MonitorAction | PathAction) {
   clearTimeout(followUp)
   quickChecks = 0
   pending.value = action
+  if (packetAction.value || surveyAction.value) activeCheck = c.revision
   message.value = ''
   let result: unknown
   try {
@@ -229,6 +262,8 @@ async function control(action: LocalAction | MonitorAction | PathAction) {
     result = 'unconfirmed'
   } finally {
     pending.value = undefined
+    activeCheck = ''
+    canceling.value = false
     if (current && !document.hidden) {
       await inspect(started === generation ? responseText(result) : '')
     }
@@ -238,6 +273,7 @@ async function control(action: LocalAction | MonitorAction | PathAction) {
 function wake() {
   if (!document.hidden) void inspect()
   else {
+    void cancelCheck()
     clearTimeout(followUp)
     quickChecks = 0
     generation++
@@ -254,6 +290,7 @@ onMounted(() => {
   document.addEventListener('visibilitychange', wake)
 })
 onBeforeUnmount(() => {
+  void cancelCheck()
   current = false
   offTray?.()
   compact.removeEventListener('change', followWidth)
@@ -328,7 +365,7 @@ function exportReport() {
         </button>
       </div>
     </header>
-    <p v-if="(pending || message) && !pathFeedback" class="notice toast" role="status" aria-live="polite">
+    <p v-if="(pending || message) && !pathFeedback && !checkFeedback" class="notice toast" role="status" aria-live="polite">
       <LoaderCircle v-if="pending" class="spin"/><Info v-else/>
       {{ pending ? '请在 Windows 本机确认操作。' : message }}
       <button v-if="!pending" aria-label="关闭提示" @click="message = ''"><X/></button>
@@ -606,6 +643,17 @@ function exportReport() {
         </div>
       </section>
       <div v-else-if="section === 'diagnostics'" class="panels">
+        <div v-if="survey" class="diagnostic-tools" role="group" aria-label="单次测量工具">
+          <button type="button" :disabled="busy" :aria-pressed="!relayTab" @click="relayTab = false; message = ''"><Activity/>对端体检</button>
+          <button type="button" :disabled="busy" :aria-pressed="relayTab" @click="relayTab = true; message = ''"><Server/>私有中继测量</button>
+        </div>
+        <RelayCheck v-if="survey && relayTab" :panel="survey" :busy="busy" :checking="surveying" :canceling="canceling"
+          :notice="surveyAction && (!survey.result || message !== responseText('survey-complete')) ? message : ''"
+          @start="control" @cancel="cancelCheck"/>
+        <PacketCheck v-else-if="packet" :panel="packet" :busy="busy" :checking="checking" :canceling="canceling"
+          :notice="packetAction && (!packet.result || message !== responseText('packet-complete')) ? message : ''"
+          @start="control" @cancel="cancelCheck"/>
+        <CachedNetwork v-if="managed && data" :report="data" :links="links" :transport="transport" @connections="navigate('connections', 'events')"/>
         <section aria-labelledby="platform">
           <h3 id="platform"><Cpu/>运行环境</h3>
           <dl>

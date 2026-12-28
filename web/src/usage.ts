@@ -1,6 +1,35 @@
 import { current, modeName } from './model.ts'
-import type { NetworkSnapshot, Purpose } from './network'
-import { confirmedQuality } from './quality.ts'
+import type { NetworkSnapshot, Purpose, Usage } from './network'
+import { confirmedQuality, type ProbeCount, type Quality } from './quality.ts'
+
+// A group must reconcile with the exact measured links, not another writer
+// on the same node. Unknown or partial directions never contribute a zero.
+function intervalActivity(source: NetworkSnapshot['sources'][number], group: Usage, period: NonNullable<Quality['traffic']>) {
+  if (group.purpose === 'monitoring' || !source.links.some(l => l.traffic_purpose === group.purpose && l.quality?.interval_probes)) return
+  const targets = new Set<string>()
+  let measured = 0, received = 0, timedOut = 0
+  const fields = ['tx_bytes', 'rx_bytes', 'tx_packets', 'rx_packets'] as const
+  const totals = fields.map(() => 0n)
+  const mode = modeName(source)
+  for (const l of source.links) {
+    if (l.traffic_purpose !== group.purpose) continue
+    if (!l.target || l.target === source.node_id || targets.has(l.target)) return
+    targets.add(l.target)
+    const q = confirmedQuality(l.quality, mode, source.sampled_at, l.observer_server)
+    const t = q?.traffic
+    if (!t) continue
+    if (t.start !== period.start || t.end !== period.end || t.covered_ms !== period.covered_ms) return
+    measured++
+    for (const [i, k] of fields.entries()) totals[i] += BigInt(t[k])
+    if (q.interval_probes) {
+      received += q.interval_probes.received
+      timedOut += q.interval_probes.timed_out
+    }
+  }
+  if (measured !== group.measured || fields.some((k, i) => totals[i] !== BigInt(period[k])) ||
+    !received && !timedOut || received + timedOut > (mode === 'Full' ? 1 : 36)) return
+  return { method: mode === 'Full' ? 'icmp' : 'disco', received, timed_out: timedOut } satisfies ProbeCount
+}
 
 // Server totals cover just one source and one pair of contiguous frames.
 // Never retain a measured zero after expiry or combine opposite directions.
@@ -19,7 +48,8 @@ export function usageRows(snapshot: NetworkSnapshot, now: number) {
         g.measured < 0 || g.measured > g.directions || s.usage?.filter(other => other.purpose === g.purpose).length !== 1) return []
       const fresh = current(s.fresh_until, now)
       const traffic = fresh && g.measured ? confirmedQuality({ traffic: g.traffic }, modeName(s), s.sampled_at)?.traffic : undefined
-      return [{ source: s, purpose: g.purpose, directions: g.directions, measured: traffic ? g.measured : undefined, traffic }]
+      const interval = traffic && intervalActivity(s, g, traffic)
+      return [{ source: s, purpose: g.purpose, directions: g.directions, measured: traffic ? g.measured : undefined, traffic, interval }]
     })
   })
 }

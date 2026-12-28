@@ -172,6 +172,7 @@ func TestReportingChangeThroughPrivateACK(t *testing.T) {
 			}))
 			defer srv.Close()
 			cfg.Policy.TailnetDialer = loopDial(srv.Listener.Addr().String())
+			trackTestDials(t, &cfg)
 			var intervals []time.Duration
 			acks := 0
 			cfg.Notify = func(msg string) {
@@ -220,7 +221,8 @@ func TestReportingChangeThroughPrivateACK(t *testing.T) {
 			}
 			err = scheduled(ctx, cfg, ticks, func(d time.Duration) { intervals = append(intervals, d) })
 			if !errors.Is(err, context.Canceled) || acks != 3 || count.Load() != 3 || !slices.Equal(intervals, []time.Duration{15 * time.Second}) {
-				t.Fatalf("outbox ack count %d, uploads %d, schedule %v, err %v", acks, count.Load(), intervals, err)
+				t.Fatalf("outbox ack count %d, uploads %d, schedule %v, error=%T deadline=%t",
+					acks, count.Load(), intervals, err, errors.Is(err, context.DeadlineExceeded))
 			}
 		})
 	}

@@ -6,6 +6,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/molicherry/Tailnet-Observer/internal/full"
 	"github.com/molicherry/Tailnet-Observer/internal/statuspath"
 	"github.com/molicherry/Tailnet-Observer/internal/windowsfull"
 	"github.com/molicherry/Tailnet-Observer/pkg/protocol"
@@ -14,27 +15,35 @@ import (
 )
 
 type Desktop struct {
-	setup    bool // Show the optional enrollment step after VPN sign-in.
-	monitor  *desktopMonitor
-	startup  *monitorStartup
-	sharing  atomic.Pointer[driveSession]
-	mu       sync.Mutex
-	ctx      context.Context
-	cancel   context.CancelFunc
-	busy     bool
-	serial   uint64       // invalidates in-flight tray reads before foreground work
-	closing  bool         // protected by mu, disallow new children once quit starts
-	panel    *devicePanel // d.mu guards attachment. Its message loop owns all native controls.
-	actions  *localActions
-	pathSalt string        // renderer handles scoped to this desktop lifetime
-	last     *observation  // accessed exclusively while busy
-	previous *linkBaseline // local counters only, never sent across the bridge
-	trail    linkHistory   // foreground while busy, otherwise under mu
-	attached atomic.Bool
-	tray     atomic.Pointer[trayView] // no identifiers, signals or IPC on the native menu thread
+	measurementKind string             // mu
+	surveyLast      *surveyResult      // serialized foreground tasks
+	packetCancel    context.CancelFunc // mu, bound to one foreground request
+	packetRevision  string             // mu
+	packetLast      *packetResult      // accessed only by a serialized foreground task
+	setup           bool               // Show the optional enrollment step after VPN sign-in.
+	monitor         *desktopMonitor
+	startup         *monitorStartup
+	sharing         atomic.Pointer[driveSession]
+	mu              sync.Mutex
+	ctx             context.Context
+	cancel          context.CancelFunc
+	busy            bool
+	serial          uint64       // invalidates in-flight tray reads before foreground work
+	closing         bool         // protected by mu, disallow new children once quit starts
+	panel           *devicePanel // d.mu guards attachment. Its message loop owns all native controls.
+	actions         *localActions
+	pathSalt        string        // renderer handles scoped to this desktop lifetime
+	last            *observation  // accessed exclusively while busy
+	previous        *linkBaseline // local counters only, never sent across the bridge
+	trail           linkHistory   // foreground while busy, otherwise under mu
+	attached        atomic.Bool
+	tray            atomic.Pointer[trayView] // no identifiers, signals or IPC on the native menu thread
 }
 
 type Overview struct {
+	Survey      *SurveyPanel                `json:"survey,omitempty"`
+	Environment *full.CachedNetwork         `json:"environment,omitempty"`
+	Packet      *PacketPanel                `json:"packet,omitempty"`
 	Transport   *PathPanel                  `json:"transport,omitempty"`
 	LocalName   string                      `json:"localName,omitempty"`
 	Tray        bool                        `json:"tray"`
@@ -218,6 +227,9 @@ func (d *Desktop) Inspect() (Overview, error) {
 	}
 	if out.Controls != nil && d.last != nil && d.last.state.links != nil {
 		out.Network = d.last.state.links.network
+		if env := d.last.state.links.environment; env.ValidAt(time.Now()) {
+			out.Environment = env
+		}
 		out.Connections, d.previous = d.trail.collect(d.last.state, d.previous, true)
 		if out.Connections != nil {
 			out.Network.Paths = &out.Connections.paths
@@ -233,6 +245,8 @@ func (d *Desktop) Inspect() (Overview, error) {
 		return d.withoutService("local check timed out")
 	}
 	out.Monitor = d.monitorSnapshot(out.Connections)
+	out.Packet = d.packetPanel(d.last, out.Monitor)
+	out.Survey = d.surveyPanel(d.last, out.Packet)
 	d.showStartup(ctx, out.Monitor)
 	out.Setup = d.setup
 	out.Tray = d.attached.Load()

@@ -169,7 +169,7 @@ func (k Keys) adoptVerified(parent context.Context, payload fs.FS, proof ownersh
 	defer cancel()
 	p := proof.host.paths
 	local, e := windowsfull.LocalTrialPaths()
-	if e != nil || local.RecoverySlot(p.UsesUpdatedRecovery()) != p && local.QualitySlot() != p && local.RefreshSlot() != p {
+	if e != nil || local.RecoverySlot(p.UsesUpdatedRecovery()) != p && local.QualitySlot() != p && local.PathSlot() != p && local.RefreshSlot() != p {
 		return noOwnershipChange, errChanged
 	}
 	admin, e := windows.CreateWellKnownSid(windows.WinBuiltinAdministratorsSid)

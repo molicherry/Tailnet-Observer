@@ -12,8 +12,8 @@ import (
 // This installer consumes the two pinned inventories plus an independent
 // maintenance program compiled only after the Full signature is verified.
 const (
-	pathMSI      = "d73722d110fbac03dc9e631601de938dddd206aae9c43550985e8262d2acaaba"
-	pathRecovery = "1108024144e2cd1e56f9d418f7a9300542fe621a5e84ce5ed3f244058338b626"
+	targetMSI      = "69444c878f6b5d2bae9ff828e8a9ea15ea9045fa090647d1c34fbd4eccdcacf4"
+	targetRecovery = "36830d9d213a334ad778626eec1548657e22020549c6cd5bfdf7fcad4b2ae76c"
 )
 
 // Called only after VerifyMaintenance pins and authenticates the release.

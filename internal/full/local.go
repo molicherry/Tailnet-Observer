@@ -13,6 +13,10 @@ import (
 // A fixed read-only LocalAPI on the installed core. No arbitrary URL,
 // control writes, external HTTP fallback or local daemon response in errors.
 func ReadLocalCore(ctx context.Context, request func(*http.Request) (*http.Response, error), kind string) ([]byte, error) {
+	return readLocalCore(ctx, request, kind, false)
+}
+
+func readLocalCore(ctx context.Context, request func(*http.Request) (*http.Response, error), kind string, network bool) ([]byte, error) {
 	if ctx.Err() != nil || request == nil || kind != "status" && kind != "observer/full" {
 		return nil, ErrCore
 	}
@@ -24,6 +28,9 @@ func ReadLocalCore(ctx context.Context, request func(*http.Request) (*http.Respo
 	if kind == "observer/full" {
 		req.Header.Set(PassiveHeader, "1")
 		req.Header.Set(protocol.RelaysHeader, "1")
+		if network {
+			req.Header.Set(NetworkHeader, NetworkFormat)
+		}
 	}
 	res, err := request(req)
 	if err != nil || res == nil || res.Body == nil {

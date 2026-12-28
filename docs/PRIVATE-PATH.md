@@ -49,8 +49,17 @@ Two automatic endpoints make independent decisions, so each direction may use a 
 
 - Require at least six rounds. Consider switching after two direct timeouts, or a mean RTT of at least 120 ms with at least three slow samples, or mean jitter of at least 25 ms with at least three such jumps. Without a known direct endpoint, keep the native selection. Missing samples never count as probe loss.
 - A relay needs fresh two-way responses, RTT at most 180 ms, jitter at most 30 ms and at most 5% loss. For comparable scores it must win by both 20 points and 20% for three successive rounds. If too many sent direct probes time out to compute a complete score, a qualifying relay can still win.
-- Hold a healthy selected relay for at least 20 seconds. Prefer direct again after four successive healthy decisions (at most 90 ms RTT, 12 ms jitter and 1% loss) or comparable performance without continued degradation. Three clearly better direct decisions can also trigger failback. Re-entry has a 20-second cooldown.
+- Hold a healthy selected relay for at least 20 seconds. Prefer direct again after four successive healthy decisions (at most 90 ms RTT, 12 ms jitter and 1% loss) or comparable performance without continued degradation. Three clearly better direct decisions can also trigger failback. Each rule requires its own streak. For example, if two healthy rounds are followed by a round where direct is still poor but scores clearly better than the relay, the new count is 1/3. Re-entry has a 20-second cooldown.
 - Repeated missed replies, a closed session, an expired lease, queue overload or local revocation override the hold period. Packets in flight can be lost. Switching cannot guarantee a seamless experience or better performance.
+
+## Understanding one automatic decision
+
+With a compatible Full core and client, the path details or `tailnet-observer paths` show [local decision evidence](adr/0103-path-decision-evidence.md). This needs no monitoring enrollment. Votes stay on the local device. Older cores keep the existing status view.
+
+- **No probe sent** means the window recorded no attempt on that path. A **timeout** requires an actual attempt without a timely valid reply. Jitter needs adjacent successful replies. Neither missing samples nor probe timeouts measure application loss.
+- **Sampling 4/6** means at least two more rounds are needed for comparison. A slow sample has an RTT of at least 120 ms. A large change is a difference of at least 25 ms between adjacent replies. A different direct endpoint or relay session starts a new window for that path.
+- **Available** describes the connection. **Eligible** means the relay meets the quality limits this round. Two sites may both return all ten replies. A site averaging 700 ms is still an option for manual mode but cannot win this automatic comparison.
+- **Confirming 2/3** means two consecutive votes for that path. The switch is still pending. Hold and cooldown seconds are estimates at sample time. Reloading adds no votes and a change in conditions may interrupt confirmation. Check the chosen path and increasing packet counts on both devices.
 
 ## Troubleshooting
 

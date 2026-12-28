@@ -1,0 +1,155 @@
+diff --git a/net/observerpath/policy.go b/net/observerpath/policy.go
+--- a/net/observerpath/policy.go
++++ b/net/observerpath/policy.go
+@@ -155,9 +155,8 @@ type Selector struct {
+ 	windows                   [MaxRelays + 1]window
+ 	last, switched            time.Time
+ 	current, candidate, votes int
+-	// For display only. The selector always uses the argument of vote.
+-	goal   int
+-	reason string
++	goal                      int
++	criterion, reason         string
+ }
+ 
+ type Sample struct {
+@@ -176,7 +175,10 @@ type Decision struct {
+ 	Quality  [MaxRelays + 1]Quality
+ }
+ 
+-func (s *Selector) resetVote() { s.candidate = 0; s.votes = 0 }
++func (s *Selector) resetVote() {
++	s.candidate, s.votes, s.goal = 0, 0, 0
++	s.criterion = ""
++}
+ func (s *Selector) use(now time.Time, i int, why string) {
+ 	if s.current != i {
+ 		s.switched = now
+@@ -187,11 +189,12 @@ func (s *Selector) use(now time.Time, i int, why string) {
+ }
+ 
+ func (s *Selector) vote(now time.Time, i, need int, why string) {
+-	if s.candidate != i {
+-		s.candidate = i
++	// Returning to the default path can mean either recovery or a
++	// relative advantage. Require consecutive votes for the same rule.
++	if s.candidate != i || s.criterion != why || s.goal != need {
++		s.candidate, s.criterion, s.goal = i, why, need
+ 		s.votes = 0
+ 	}
+-	s.goal = need
+ 	s.votes++
+ 	if s.votes >= need {
+ 		s.use(now, i, why)
+diff --git a/net/observerpath/failback_test.go b/net/observerpath/failback_test.go
+new file mode 100644
+--- /dev/null
++++ b/net/observerpath/failback_test.go
+@@ -0,0 +1,107 @@
++// SPDX-License-Identifier: MIT
++
++//go:build observer_full
++
++package observerpath
++
++import "testing"
++
++func checkReturnVote(t *testing.T, d Decision, votes, need int) {
++	t.Helper()
++	if d.Active != 1 || d.Reason != "checking_direct" || d.Progress == nil ||
++		d.Progress.Target != 0 || d.Progress.Need != need || d.Progress.Votes != votes {
++		t.Fatalf("expected direct vote %d/%d on relay 1, got active=%d reason=%s progress=%+v",
++			votes, need, d.Active, d.Reason, d.Progress)
++	}
++}
++
++func TestObserverFailbackDoesNotMixReasons(t *testing.T) {
++	var c clock
++	var d Decision
++	for range 8 {
++		d = c.tick("auto", probes(230, 40))
++	}
++	if d.Active != 1 {
++		t.Fatal("expected established relay")
++	}
++	// Two small changes in an otherwise healthy direct window. At
++	// the end of the hold, direct is healthy but still slower than
++	// the relay. Only the four-round recovery rule can vote.
++	for i := 0; i < 11; i++ {
++		rtt := 75
++		if i == 8 {
++			rtt = 45
++		}
++		d = c.tick("auto", probes(rtt, 40))
++		if i >= 9 {
++			checkReturnVote(t, d, i-8, 4)
++		}
++	}
++	// Both paths spike. Direct is now poor but scores better. It
++	// has not been better for three consecutive decisions.
++	for i := 1; i < 3; i++ {
++		checkReturnVote(t, c.tick("auto", probes(260, 650)), i, 3)
++	}
++	d = c.tick("auto", probes(260, 650))
++	if d.Active != 0 || d.Reason != "direct_better" {
++		t.Fatalf("stable advantage not accepted: %+v", d)
++	}
++}
++
++func TestObserverFailbackStartsFreshOnRecovery(t *testing.T) {
++	var c clock
++	for range 8 {
++		c.tick("auto", probes(300, 170))
++	}
++	// Two losses keep direct poor, but it scores 150 versus 170.
++	// Once only one loss remains the recovery rule takes over.
++	for i := 0; i < 14; i++ {
++		rtt := 70
++		if i == 1 || i == 4 {
++			rtt = 0
++		}
++		d := c.tick("auto", probes(rtt, 170))
++		switch {
++		case i < 9:
++			if d.Active != 1 {
++				t.Fatalf("unsettled relay after %d rounds: %+v", i, d)
++			}
++		case i <= 10:
++			checkReturnVote(t, d, i-8, 3)
++		default:
++			checkReturnVote(t, d, i-10, 4)
++		}
++	}
++	d := c.tick("auto", probes(70, 170))
++	if d.Active != 0 || d.Reason != "direct_recovered" {
++		t.Fatalf("stable recovery not accepted: %+v", d)
++	}
++}
++
++func TestObserverFailbackAlternatingAndUnavailable(t *testing.T) {
++	var c clock
++	for range 8 {
++		c.tick("auto", probes(230, 40))
++	}
++	for range 11 {
++		c.tick("auto", probes(75, 40))
++	}
++	// Alternating rules must never combine into a majority.
++	for i := 0; i < 20; i++ {
++		if i%2 == 0 {
++			c.vote(c.at, 0, 3, "direct_better")
++		} else {
++			c.vote(c.at, 0, 4, "direct_recovered")
++		}
++		if c.current != 1 || c.votes != 1 || c.goal != 3+i%2 {
++			t.Fatalf("mixed vote at round %d: active=%d votes=%d/%d", i, c.current, c.votes, c.goal)
++		}
++	}
++	// A dead relay still overrides a pending vote, without extra delay.
++	checkReturnVote(t, c.tick("auto", probes(75, 0)), 2, 4)
++	d := c.tick("auto", probes(75, 0))
++	if d.Active != 0 || d.Reason != "relay_unavailable" || d.Progress == nil ||
++		d.Progress.Votes != 0 || d.Progress.Need != 0 {
++		t.Fatalf("failed to leave a dead relay: %+v", d)
++	}
++}

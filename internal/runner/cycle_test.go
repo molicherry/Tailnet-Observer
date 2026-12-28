@@ -127,3 +127,80 @@ func TestRunnerRejectsInvalidNameBeforeIO(t *testing.T) {
 		t.Fatal("unexpected runner startup", err)
 	}
 }
+
+// The local watchdog can fail a rollback write before the next pull.
+// A healthy socket on the next cycle is not a durable recovery receipt.
+func TestCycleRollbackBeforeDelivery(t *testing.T) {
+	ctx := t.Context()
+	base, p := trial()
+	n := int64(111)
+	now := func() time.Time { return time.Unix(n, 0) }
+	store := Journal{Enabled: true}
+	refused := errors.New("write refused")
+	broken := false
+	g := Guard{journal: store, persist: func(ctx context.Context, j Journal) error {
+		if broken {
+			return refused
+		}
+		store = j
+		return ctx.Err()
+	}}
+	if on, _, err := g.Step(ctx, n, base, d.Task{Plan: &p}); err != nil || on {
+		t.Fatal("no stop trial")
+	}
+	broken = true
+	n++
+	conflict := base
+	conflict.Checked, conflict.State, conflict.Counters = n, "conflict", nil
+	if on, _, err := g.Step(ctx, n, conflict, d.Task{}); !on || !errors.Is(err, refused) {
+		t.Fatal("the watchdog did not request the previous state")
+	}
+
+	confirm := p
+	confirm.Phase = "confirming"
+	calls := 0
+	ctl := func(ctx context.Context, task d.Task) (d.Poll, error) {
+		calls++
+		r := base
+		r.Checked = n
+		on, last, err := g.Step(ctx, n, r, task)
+		if !on || task.Plan != nil {
+			t.Fatal("repeated a stop or accepted a confirmation on an unhealthy cycle")
+		}
+		return d.Poll{Report: r, Last: last}, err
+	}
+	var reports []d.Poll
+	pull := func(_ context.Context, in d.Poll) (d.Task, error) {
+		reports = append(reports, in)
+		if broken {
+			return d.Task{Plan: &confirm}, nil
+		}
+		return d.Task{}, nil
+	}
+	for range 2 {
+		n++
+		if err := Cycle(ctx, base.Node, now, ctl, pull); !errors.Is(err, refused) {
+			t.Fatal("lost the journal failure")
+		}
+	}
+	if len(reports) != 2 || calls != 2 || store.Trial == nil {
+		t.Fatal("failed checks produced extra actions or hid the old trial")
+	}
+	for _, in := range reports {
+		if in.Last != nil || in.Report.State != "unavailable" || in.Report.Node != base.Node ||
+			in.Report.Counters != nil || in.Report.Checked != 0 || in.Report.Since != 0 {
+			t.Fatal("reported uncommitted recovery to manager")
+		}
+	}
+	broken = false
+	n++
+	if err := Cycle(ctx, base.Node, now, ctl, pull); err != nil || len(reports) != 3 || calls != 3 {
+		t.Fatal("journal recovery did not reach the next poll")
+	}
+	got := reports[2]
+	if got.Report.State != "running" || got.Report.Checked != n || got.Report.Revision != p.Revision ||
+		got.Last == nil || got.Last.Phase != "rolled_back" || !got.Last.Matches(p) || store.Trial != nil ||
+		store.Last == nil || *got.Last != *store.Last {
+		t.Fatal("missing durable rollback and fresh baseline")
+	}
+}

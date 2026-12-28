@@ -82,7 +82,7 @@ foreach ($file in $mdFiles) {
 }
 
 # 3. Verify bilingual key-doc pairs exist and link to each other
-$bilingualDocs = @('README.md', 'CONTRIBUTING.md', 'SECURITY.md', 'CHANGELOG.md')
+$bilingualDocs = @('README.md', 'CONTRIBUTING.md', 'SECURITY.md', 'CHANGELOG.md', 'COMPATIBILITY.md', 'UPGRADE.md')
 foreach ($doc in $bilingualDocs) {
     $enPath = Join-Path $repoRoot $doc
     $zhPath = Join-Path $repoRoot (Join-Path 'docs\zh-CN' $doc)

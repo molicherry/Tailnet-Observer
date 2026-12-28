@@ -15,14 +15,24 @@ import (
 	"github.com/molicherry/Tailnet-Observer/pkg/sdk"
 )
 
+// Only scheduled private sends carry attempt-local evidence. The caller
+// can retain the new receipt only after validating the complete ACK.
+type reportHints struct {
+	version        string
+	seconds        int
+	queue          *protocol.QueueHealth
+	previous, next *sdk.PrivateReceipt
+	continuous     bool
+}
+
 // Report submits one collector batch. A retry must pass the same batch (including
 // BatchID, sequence and snapshot). Only the SDK refreshes transport timestamps.
 // The host must supply an instance-bound dialer and an independent peer check.
 func Report(ctx context.Context, policy sdk.DialPolicyConfig, token protocol.SecretString, batch protocol.TelemetryBatch) (protocol.BatchAck, error) {
-	return reportInterval(ctx, policy, token, batch, 0, buildversion.Current)
+	return reportInterval(ctx, policy, token, batch, &reportHints{version: buildversion.Current})
 }
 
-func reportInterval(ctx context.Context, policy sdk.DialPolicyConfig, token protocol.SecretString, batch protocol.TelemetryBatch, seconds int, version string) (protocol.BatchAck, error) {
+func reportInterval(ctx context.Context, policy sdk.DialPolicyConfig, token protocol.SecretString, batch protocol.TelemetryBatch, hints *reportHints) (protocol.BatchAck, error) {
 	var empty protocol.BatchAck
 	ns := protocol.NamespaceBinding{
 		ServerNodeID: policy.ExpectedServerNodeID, TailnetID: batch.Node.Binding.TailnetID,
@@ -43,7 +53,7 @@ func reportInterval(ctx context.Context, policy sdk.DialPolicyConfig, token prot
 	if err := registerAt(ctx, client, token, reg); err != nil {
 		return empty, err
 	}
-	return uploadInterval(ctx, client, token, batch, seconds, version)
+	return uploadInterval(ctx, client, token, batch, hints)
 }
 
 // ConfirmRegistration checks a new or returning receiver before committing a
@@ -107,21 +117,27 @@ func registerAt(ctx context.Context, client *sdk.VerifiedHTTPClient, token proto
 }
 
 func uploadSnapshot(ctx context.Context, client *sdk.VerifiedHTTPClient, token protocol.SecretString, batch protocol.TelemetryBatch) (protocol.BatchAck, error) {
-	return uploadInterval(ctx, client, token, batch, 0, "")
+	return uploadInterval(ctx, client, token, batch, &reportHints{})
 }
 
-func uploadInterval(ctx context.Context, client *sdk.VerifiedHTTPClient, token protocol.SecretString, batch protocol.TelemetryBatch, seconds int, version string) (protocol.BatchAck, error) {
+func uploadInterval(ctx context.Context, client *sdk.VerifiedHTTPClient, token protocol.SecretString, batch protocol.TelemetryBatch, hints *reportHints) (protocol.BatchAck, error) {
 	var empty protocol.BatchAck
 	up, err := sdk.NewHTTPUploader(sdk.HTTPUploaderConfig{
-		PrivateClientVersion: version,
-		PrivateSampleSeconds: seconds,
+		PrivateClientVersion: hints.version,
+		PrivateSampleSeconds: hints.seconds,
 		Client:               client, Credentials: protocol.CredentialInput{Token: token}, UseGzip: true,
 	})
 	if err != nil {
 		return empty, err
 	}
 	defer up.Scrub()
-	ack, err := up.SendBatch(ctx, batch)
+	var ack protocol.BatchAck
+	var receipt *sdk.PrivateReceipt
+	if hints.continuous && hints.version != "" {
+		ack, receipt, err = up.SendBatchWithFeedback(ctx, batch, hints.queue, hints.previous)
+	} else {
+		ack, err = up.SendBatch(ctx, batch)
+	}
 	if err != nil {
 		return empty, err
 	}
@@ -132,5 +148,6 @@ func uploadInterval(ctx context.Context, client *sdk.VerifiedHTTPClient, token p
 		ack.QuarantinedCount > len(batch.Events) || ack.AcceptedCount+ack.DuplicateCount+ack.QuarantinedCount != len(batch.Events) {
 		return empty, errors.New("server did not confirm this collector batch")
 	}
+	hints.next = receipt
 	return ack, nil
 }

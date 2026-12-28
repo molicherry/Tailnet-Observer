@@ -18,11 +18,18 @@ type registered struct {
 	Scope string `json:"scope"`
 }
 
+// The clock may reach a deadline before the context timer delivers cancellation.
+// Check both at enrollment boundaries, including just before publishing state.
+func enrollmentActive(ctx context.Context) bool {
+	end, limited := ctx.Deadline()
+	return ctx.Err() == nil && (!limited || time.Now().Before(end))
+}
+
 // Join initializes a dedicated userspace identity. The caller holds the
 // enrollment lock. Never open the serving node's state during login.
 func Join(ctx context.Context, dir, name string, input []byte) error {
 	defer clear(input)
-	if !d.Name(name) || !filepath.IsAbs(dir) || ctx.Err() != nil {
+	if !d.Name(name) || !filepath.IsAbs(dir) || !enrollmentActive(ctx) {
 		return joinkey.ErrUnavailable
 	}
 	return joinkey.Consume(input, func(auth string) error {
@@ -56,7 +63,7 @@ func stageWithin(ctx context.Context, dir, name string, timeout time.Duration, l
 		return errNotMember
 	}
 	info, e := os.Lstat(dir)
-	if e != nil || !info.IsDir() || info.Mode().Perm()&0077 != 0 || ctx.Err() != nil {
+	if e != nil || !info.IsDir() || info.Mode().Perm()&0077 != 0 || !enrollmentActive(ctx) {
 		return errNotMember
 	}
 	target := filepath.Join(dir, "vpn")
@@ -74,14 +81,17 @@ func stageWithin(ctx context.Context, dir, name string, timeout time.Duration, l
 	}()
 	live, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	if !enrollmentActive(live) {
+		return errNotMember
+	}
 	me, e := login(live, tmp)
-	if e != nil || !d.Digest(me.scope) || !storedNode(tmp) {
+	if e != nil || !enrollmentActive(live) || !d.Digest(me.scope) || !storedNode(tmp) {
 		return errNotMember
 	}
 	if e := derpipc.Save(live, filepath.Join(tmp, "joined.json"), registered{name, me.scope}); e != nil {
 		return e
 	}
-	if _, e := os.Lstat(target); !errors.Is(e, os.ErrNotExist) || live.Err() != nil {
+	if _, e := os.Lstat(target); !errors.Is(e, os.ErrNotExist) || !enrollmentActive(live) {
 		return errNotMember
 	}
 	if e := os.Rename(tmp, target); e != nil {

@@ -63,6 +63,7 @@ jobs:
             for bin in tailscale tailscaled observer-agent-full observer-server tailnet-observer observer-derp observer-derp-manager observer-derp-runner; do
               flags=()
               if [[ "$bin" == observer-server ]]; then flags=(-web-root web); fi
+              if [[ "$bin" == observer-derp-runner ]]; then flags=(-runner-rebuild "$arch"); fi
               build/phase3-bom -in "build/image-input/$arch/$bin" "${flags[@]}" -out "build/image-$arch-$bin.cdx.json"
               build/phase3-bom -in "build/image-input/$arch/$bin" "${flags[@]}" -check "build/image-$arch-$bin.cdx.json"
             done

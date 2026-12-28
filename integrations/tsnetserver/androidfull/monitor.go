@@ -118,7 +118,23 @@ func (b bound) policy(ns protocol.NamespaceBinding) sdk.DialPolicyConfig {
 type Report struct {
 	State, Address, Agent, Server string
 	LastAck                       int64
+	// In-process UI facts only. Never enter a batch or the binding store.
+	MonitorRun uint64 `json:",omitempty"`
+	Receipts   uint64 `json:",omitempty"`
 }
+
+var monitorRun atomic.Uint64
+
+func newReport(address string) Report {
+	return Report{State: "verifying", Address: address, MonitorRun: monitorRun.Add(1)}
+}
+
+func (r *Report) acknowledge(version string, at time.Time) {
+	r.Server = version
+	r.LastAck = at.UnixMilli()
+	r.Receipts++
+}
+
 type monitor struct {
 	target   target
 	sampling *sampling
@@ -276,7 +292,7 @@ func (m *monitor) rejected(root string, err error) string {
 func beginMonitor(ctx context.Context, root string, b bound, explicit bool, sampling *sampling) *monitor {
 	ctx, cancel := context.WithCancel(ctx)
 	m := &monitor{target: b.target, sampling: sampling, cancel: cancel, done: make(chan struct{})}
-	progress := Report{State: "verifying", Address: b.target.Address}
+	progress := newReport(b.target.Address)
 	emit := func(state string) { progress.State = state; v := progress; m.current.Store(&v) }
 	emit("verifying")
 	go func() {
@@ -365,7 +381,7 @@ func (m *monitor) run(ctx context.Context, root string, b bound, explicit bool, 
 		},
 		ReadCore:     func(ctx context.Context) (full.Frame, error) { return b.src.frame(ctx, t.Origin.Self) },
 		Notify:       func(string) { emit("delayed") },
-		Acknowledged: func(v string) { r.Server = v; r.LastAck = time.Now().UnixMilli(); emit("reporting") },
+		Acknowledged: func(v string) { r.acknowledge(v, time.Now()); emit("reporting") },
 	}
 	defer cfg.Token.Clear()
 	return lite.RunContinuous(ctx, cfg)

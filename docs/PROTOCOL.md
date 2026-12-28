@@ -43,10 +43,10 @@
 ## 2. 时钟偏差估计与时间质量（`T77` / `8.5.1`）
 
 1. **禁止用单次事件滞后推算时钟偏差**：离线两小时后补传会导致 `received_at - observed_at ≈ 7200s`，这属于 `delivery_delay_ms`，不是时钟偏差。
-2. **独立双向时间戳交换**：在注册与周期心跳阶段交换四元组 `(t1, t2, t3, t4)`：
+2. **独立双向时间戳交换**：持续上报时用相邻的两轮请求完成一次交换，涉及四个时刻 `(t1, t2, t3, t4)`：
    - `clock_offset_ms = ((t2 - t1) + (t3 - t4)) / 2`
    - `rtt_ms = (t4 - t1) - (t3 - t2)`
-   - 仅采用合理正值的最近有效样本，结合往返半值与估计老化记录 `clock_uncertainty_ms`。
+   - 仅采用往返时间在 0 至 60 秒内的近期有效样本，结合往返半值与估计老化记录 `clock_uncertainty_ms`。
 3. **「仅打标」与异常时间隔离**：
    - 始终保留原始 `observed_at` 不覆盖；
    - 偏差超过阈值（建议 ±30 秒）或不确定性过大时标注时间质量警告，并在跨节点因果规则中自动降低置信度；
@@ -96,9 +96,13 @@
 
 ## 6. 双向时钟交换与限额框架（Phase 1 已冻结）
 
-### 6.1 双向时钟估计交换载荷骨架（`T77`）
+### 6.1 持续上报的双向对时（`T77`）
 
-注册或周期心跳请求可附带 `client_send_time_ns`（`t1`）；Server 响应返回 `server_recv_time_ns`（`t2`）、`server_send_time_ns`（`t3`）；客户端记录接收时刻 `t4` 并据此计算局部时钟偏移与半往返误差参考。对应纯 Go 标准库实现位于 `pkg/protocol/clock.go`（`ClockExchangeWire`、`ClockEstimator`、`ComputeExchange`）。
+按 [ADR-0111](adr/0111-private-clock-receipts.md) 使用现有批次和 ACK，不增加网络请求。SDK 为本次尝试设置 `sent_at` 和 `clock_exchange.t1`。服务端回显 t1，用本机入库接收和提交后的时间填写 t2、t3。三个字段均为 RFC 3339 时间。SDK 收到 HTTP 响应时在本机记录 t4。批次或响应中未测的时间使用 Go 零值。重试会重新计时，不修改队列中的原始样本。
+
+- SDK 只对同一目标、端点、采集器、实例、启动和会话的下一次私网尝试携带上一份有效回执。须两端都有版本信息、ACK 完整匹配、序号递增且未满 90 秒。注册、前一进程的补传、单次上报和公网备用都不捎带回执。失败时丢弃关联。
+- 私网请求头 `X-Observer-Clock-Receipt` 为单值 `1/<sequence>/<t1>/<t4>`，总长 43 至 61 字节。三个数均为正十进制 int64，不含符号、空格或前导零。序号为上一批的结束序号。后两个数是 Unix 纳秒，自 2020 年起，t4 不早于 t1。额外值、格式错误或无法匹配时只丢弃对时信息。
+- 服务端每个获准来源最多留一个内存槽。需匹配本进程成功提交为当前快照的上次私网回执，序号和 t1 完全相符。t2、t3 只取自服务端。重复、乱序、被隔离或未获选的上报不能刷新读数。拒绝负往返、超限、时序不符及跨轮明显跳时。客户端计时期间的单调与墙上时钟增量相差超过 1 毫秒也不使用。估计不参与事件校正、授权、网络配置或路径选择。
 
 ### 6.2 协议硬限额与 HTTP 响应语义（`ADR-0003` 冻结数值）
 
@@ -202,7 +206,7 @@ WhoIs 不等于读取节点的请求。静态资源同样检查私网身份。We
 | `GET /api/web/v1/snapshot` | 仅登录后读取绑定实例的最新视图，返回服务端时间、采集端和单向链路白名单字段 |
 | `GET /api/web/v1/links/{id}/history` | 登录后读取该实例到当前可见对端的单向历史，返回前再次检查会话 |
 | `GET /api/web/v1/topology`、`GET /api/web/v1/events` | 已登录私网会话的全网快照或事件投影，只含获准来源。顶层 `receiver_mode` 指明接收端身份 |
-| `GET /api/web/v1/settings` | 私网管理员读取 `receiver_mode`、`report_seconds`、只读账号名列表 `readers` 和本管理员会话数 `sessions` |
+| `GET /api/web/v1/settings` | 私网管理员读取 `receiver_mode`、`report_seconds`、只读账号名列表 `readers`、本管理员会话数 `sessions` 和可选的监控库读数 `storage` |
 | `POST /api/web/v1/settings` | 管理员提交 `previous_seconds` 和 `report_seconds`。10、15、30 秒可选，旧值不匹配时返回 409 |
 | `POST /api/web/v1/accounts` | `action` 为 `owner`、`create`、`reset`、`delete`、`signout`。始终要求 `current_password`。除退出其他管理员会话外传 `username`，修改管理员、创建和重置另需 `new_password` |
 | `GET /api/web/v1/local-full` | 私网管理员读取本机安装状态。仅 `ready` 附带本次预置编号 `offer` |
@@ -219,6 +223,8 @@ WhoIs 不等于读取节点的请求。静态资源同样检查私网身份。We
 按 [ADR-0071](adr/0071-server-full-install.md)，`state` 取 `unsupported`、`existing`、`unarmed`、`ready`、`installing`、`installed` 或 `review`。仅安装条件满足且本机管理员已授权时可提交当前 32 位小写十六进制编号。授权变化返回 409，密码错误返回 422，限流返回 429，无法确认领取时返回 503。断开或响应不明确时先查询，禁止自动重发。编号不能单独授予任何权限。面板不会传递主机口令、文件、服务名或命令，不提供 VPN 启停、登录、切换或原版迁移操作。公网入口拒绝此路径。
 
 按 [ADR-0070](adr/0070-host-server.md)，私网设置和全网投影中的 `receiver_mode` 只读，`host` 表示宿主，`standalone` 表示独立节点。随快照返回的 `overview` 也沿用全网投影字段。旧服务可能省略此字段。快照链路的 `observer_server` 标识接收端方向，`host_receiver: true` 额外标识可能混有业务的宿主方向。该方向不计入纯业务统计。不能根据主机名、地址或流量推断这两个标记。网页设置接口拒绝提交 `receiver_mode`，只能在 Linux 本机按[模式切换步骤](SERVER-MODES.md)操作。
+
+[ADR-0101](adr/0101-server-storage-pressure.md) 的 `storage` 仅供私网管理员读取。`read_at`、`measured_at`、`last_full_at` 为服务端 Unix 秒，后两项为 0 表示尚未取得读数、当前进程未记录上报写满。`attempt_failed` 表示上次检查失败，不能将保留的旧值当成当前状态。`paused` 表示最近一次待回写量触发了新批次保护。`database_bytes` 与 `reusable_bytes` 为逻辑主库和库内可复用空间，`main_file_bytes`、`wal_file_bytes` 为文件长度，`wal_pending_bytes` 为待回写页面字节数。`database_limit_mib`、`wal_threshold_mib` 为本机可选设置，0 表示未配置。禁止在 POST 请求修改这些字段。指标不进入遥测或公开接口。
 
 [ADR-0056](adr/0056-private-settings-and-client.md) 仅在私网设置接口接受不超过 4 KiB 的 JSON。
 登录响应 `viewer: true` 表示私网只读会话，可查看已授权的监控范围，不得审批、查看注册材料或访问管理员设置。
@@ -297,6 +303,22 @@ Embedded 在同进程内按同一采样时刻计算事件的单调偏移，保�
 或时间待核查。`findings` 与历史 `finding` 使用固定规则版本 `lite-1`，提供 `source`、
 `target`、`start`、`end`、可选 `until` 及 `evidence`、`missing`、`confidence`、`action`。
 R15 只接受有效期内的过期标记。R02 只计有连续证据的直连转中继事件。接口不触发探测。
+
+私网面板按 [ADR-0093](adr/0093-private-diagnostic-evidence.md) 仅在 Full 的诊断页向
+`GET /api/web/v1/collectors/{agent}/snapshot` 加单个 `X-Observer-Diagnostics: 1`。
+与概览互斥，概览优先。主视角、Lite、Embedded、公网、忙或缺少新鲜快照时不依赖扩展。
+`correlations` 可省略。返回时含 `version=links-1`、`at`（与响应的 `server_time` 一致）、
+`state=observed|check_clock` 和 `findings`。每条结果只含规则、当前源、起止与失效时间、证据、
+置信度、缺失项和固定建议。起止时间是证据边界，不能当成业务故障时长。
+
+- R01 的 `evidence` 每个目标有 `field=active_fallback`、`start`（末次直连）和
+  `first_relay`（首次 DERP）。在同一会话与计数器代内校对选路日志、双边计数差值和连续观测。
+  按首次中继采样排序，以组内最早时间为锚，排除相邻时间接近但首尾超过 30 秒的连锁归并。
+- R10 的 `start` 为对端上报截止时间。证据区间从 `evidence[0].start` 到本机本次采样，
+  包含正向入站增量及 `receive_sequence` 或 `receive_heartbeat`。这是低置信度排查线索，
+  不将控制面在线标志当作数据通路可达。相同时刻重复帧、过期、断档、补传延迟或身份变更均限制关联。
+- R12 由面板按需读取 T46 的两段同方向汇总，在本地做 `compare-1` 对比，不改变 API 和报警设置。
+
 按 T78 处理同一可信身份和统计窗口时，观测选择与增量计算独立。跨来源冲突保留证据，
 重算后整窗替换，不能把重叠区间相加。Lite 入站仍拒绝无法提供依据的路径字节计数。
 
@@ -481,6 +503,12 @@ CLI 与开发包边界见[桌面说明](../desktop/README.md)。
 成功回显按实测路径使用最近秩法计算 P50/P95/P99 毫秒，Full ICMP 的路径始终为未知。不得用未配对的字节差替代业务丢包。
 每组 `jitter_ms` 按观测时间计算相邻有效 RTT 的平均绝对差，少于两次回应为 `null`，相邻值相等可实测为零。旧响应可无此字段。
 
+[ADR-0095](adr/0095-probe-window.md) 补充私网拓扑可选的 `quality.interval_probes`。在当前方向的
+`(traffic.start, traffic.end]` 内取本批次完成的已上报探测，仅给出 `method`（Full 的 `icmp` 或 Embedded 的 `disco`）、
+`first`、`last`（UTC 完成时间）、`received`、`timed_out`。后两项之和为正数，分别不超过一小时内同方向同方法的回应、超时计数。
+须同时通过来源、会话、启动、连续序列、时钟和计数代际检查。窗口不完整、小时查询截断、没有合格记录或目标是接收端时不返回。
+计数不参与流量扣减或选路归因。仅为读取时投影，不上传本机体检记录，不改变上报协议和旧客户端。
+
 ## Observer 版本与中继名称
 
 按 [ADR-0080](adr/0080-observer-versions.md) 和 [ADR-0081](adr/0081-observed-relays.md) 扩展 D04、T11、T30、T37、T40、T67 对应的 v1 私网传输。
@@ -491,6 +519,21 @@ CLI 与开发包边界见[桌面说明](../desktop/README.md)。
 - Full 本机只读请求附带 `X-Observer-Relays: 1`。私网写入端从当前有效批次的成功响应中收到这个能力头后，后续快照可带 `node.core.peers[peer].relay_name`，选路事件可带 `path.previous_relay` 和 `path.current_relay`。同机 Full 直接启用。私网只读命令查询方向和历史时显式请求同一能力，旧读端仍取原格式。
 - 命令行的链路列表在已核实的当前中继后显示 `via` 和短名。历史查询按 UTC 时间单列带有中继名的选路事件，切换前后各取该时刻的名称。没有名称的事件仍计入总数。
 - DERP 只取成功写入所在连接的节点短名，可加区域代码组成 `区域/节点`。设备中继只取已核实中继设备的短名。短名最多 63 个 ASCII 字母、数字或内部连字符，区域代码最多 16 个字符。禁止端点、完整域名、凭据与节点公钥。当前名称须与活跃且新鲜的同向 Full 观测一致。历史事件各自保留当时的名称，证据不全则省略。流量和心跳按类别聚合，不归给当前中继。
+
+## 采集器上报详情
+
+[ADR-0110](adr/0110-private-collector-health.md) 对应 T35、T40、T64、T66、T67、T77 和 T78。持续采集的私网批次在有效的当前版本头之外可带单值 `X-Observer-Queue-Health`。格式为 `1/<pending>/<discarded>/<sample_failures>`，共 7 至 34 字节。三个数均为十进制 uint32，零只写 `0`，不允许符号、前导零、附加分段或多个值。缺失、非法或无法表示时整组缺省，不影响合法批次的接收。注册、单次上报、前一进程批次的重放和公网备用不带此头。
+
+- `pending` 取出队首时排在它之后的批次数，不包括本次发送。它是读取时的队列深度。
+- `discarded` 统计本次进程对此目标已提交的过期、字节限额和页限额淘汰及单批超限。正常 ACK 和回滚不计。已在途的批次仍可能得到确认。
+- `sample_failures` 累计未得到有效样本的实际采集尝试。错过周期、内部缓存清理、进程取消和上传重试不计入。三个值均不能用于推断网络丢包。
+
+服务端将规范值随获选快照保存到现有 JSON 容器的可选字段 `observer_queue_v1`。不改批次、幂等摘要、凭据或数据库版本。重复、隔离、过期会话与乱序批次遵循原有快照选择，后续获选快照缺少信息时不沿用。私网管理员的 `roster.sources[].delivery` 随已有回执提供 `received_at`，可选 `cache`、`queue` 三项计数和只在为真时提供的 `clock_warning`、`event_gap`。采样时间仍用同一行的 `sampled_at`。时间警告不接受客户端自行声明。无样本时省略详情。不向拓扑、普通节点接口、查看账号和公网只读端投影此字段。
+
+按 [ADR-0111](adr/0111-private-clock-receipts.md) 增加两组独立的可选证据。
+
+- `delivery.delivery_delay_ms` 是服务端接收本快照的时间减去快照采样时间，以毫秒表示，可能为负。该值不校正历史，也不能代替业务 RTT。
+- `delivery.clock` 只对同一快照提供。时间均为 UTC。`measured_at` 为上一轮 t3，`evaluated_at` 为读数计算时间，`until` 为 t3 后 90 秒的排他截止时间。`clock_offset_ms` 为服务端时间减采集端时间。`clock_uncertainty_ms` 为半个往返时间加 1 毫秒余量和 100 ppm 老化参考。显示时从计算时刻继续老化。偏差绝对值超过 30 秒或不确定度超过 5 秒时提示核对时钟并降低相关诊断置信度。无可信交换、重启或失效后省略数值，不能用缺省值当作零或回填事件。
 
 ## Full 被动连接质量
 

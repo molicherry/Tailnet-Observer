@@ -69,7 +69,7 @@ func parsePath(args []string) (action, error) {
 type transportPanel struct {
 	Stamp   string
 	Members []string
-	Paths   []fullpath.Path
+	Paths   []fullpath.View
 }
 
 // Bind the prompt to this profile and the exact device/address mapping.
@@ -193,6 +193,9 @@ func readPaths(ctx context.Context, lc *local.Client, st *ipnstate.Status) *tran
 }
 
 func pathMetrics(q fullpath.Quality) string {
+	if q.Sent == 0 {
+		return "往返 —  超时率 —  抖动 —  回包 —"
+	}
 	value := func(n *float64, suffix string) string {
 		if n == nil {
 			return "—"
@@ -202,7 +205,7 @@ func pathMetrics(q fullpath.Quality) string {
 		}
 		return fmt.Sprintf("%.1f%s", *n, suffix)
 	}
-	return fmt.Sprintf("往返 %s  丢包 %s  抖动 %s  回包 %d/%d", value(q.RTT, " ms"), value(q.Loss, "%"), value(q.Jitter, " ms"), q.Replies, q.Sent)
+	return fmt.Sprintf("往返 %s  超时率 %s  抖动 %s  回包 %d/%d", value(q.RTT, " ms"), value(q.Loss, "%"), value(q.Jitter, " ms"), q.Replies, q.Sent)
 }
 
 func showPaths(out io.Writer, panel *transportPanel, devices []device) error {
@@ -224,9 +227,22 @@ func showPaths(out io.Writer, panel *transportPanel, devices []device) error {
 			via = names[p.Relay] + " " + p.Relay
 		}
 		fmt.Fprintf(&b, "%s %s · %s · %s  (%s)  中继发 / 收 %d / %d 包\n", names[p.Peer], p.Peer, p.Mode, via, p.Reason, p.Sent, p.Received)
+		h := p.Hints
+		if h != nil && h.Wait > 0 {
+			fmt.Fprintf(&b, "  本轮采样时剩余约 %d 秒\n", h.Wait)
+		}
 		fmt.Fprintln(&b, "  直连", pathMetrics(p.Direct))
-		for _, r := range p.Relays {
+		if h != nil {
+			fmt.Fprintln(&b, "    "+h.Direct)
+		}
+		for i, r := range p.Relays {
 			fmt.Fprintln(&b, "  候选", names[r.ID], r.ID, r.State, pathMetrics(r.Quality))
+			if h != nil && i < len(h.Relays) {
+				fmt.Fprintln(&b, "    "+h.Relays[i])
+			}
+		}
+		if h != nil {
+			fmt.Fprintln(&b, "  近 10 轮选路探测，分数越低越好。超时率不代表业务丢包率。")
 		}
 	}
 	_, err := io.WriteString(out, b.String())

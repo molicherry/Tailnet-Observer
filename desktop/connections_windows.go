@@ -60,6 +60,7 @@ func (v *ConnectionView) markMeasurement(s controlState, current *linkBaseline, 
 }
 
 type ConnectionRow struct {
+	IPv6        *IPv6Evidence         `json:"ipv6,omitempty"`
 	Slot        string                `json:"slot"`
 	Measurement int                   `json:"measurement,omitempty"` // 1 or 2 in this snapshot only
 	Name        string                `json:"name"`
@@ -161,10 +162,11 @@ func (peer observedLink) activePath(verified map[string]protocol.CorePeer) proto
 }
 
 type linkSample struct {
-	at      time.Time
-	network Network
-	links   []observedLink
-	frame   full.Frame
+	at          time.Time
+	network     Network
+	links       []observedLink
+	frame       full.Frame
+	environment *full.CachedNetwork
 }
 type linkBaseline struct {
 	quality map[string]full.Reading
@@ -223,7 +225,8 @@ func statusLinks(st *ipnstate.Status, n Network, at time.Time) *linkSample {
 // evidence usable. A failed identity check invalidates the complete view.
 func (lc localCore) completeLinks(ctx context.Context, s *controlState) bool {
 	read, cancel := context.WithTimeout(ctx, 1200*time.Millisecond)
-	frame, ok := lc.linkFrame(read, string(s.node))
+	frame, environment, err := full.ReadLocalOverview(read, lc.DoLocalRequest, string(s.node), "windows")
+	ok := err == nil
 	if ok && len(s.pathPeers) > 0 && !s.prefs.shields {
 		if paths, err := lc.readPaths(read, string(s.node)); err == nil {
 			s.transport = &paths
@@ -237,14 +240,10 @@ func (lc localCore) completeLinks(ctx context.Context, s *controlState) bool {
 	}
 	if ok {
 		s.links.frame = frame
+		s.links.environment = environment
 		s.links.at = time.Now()
 	}
 	return true
-}
-
-func (lc localCore) linkFrame(ctx context.Context, node string) (full.Frame, bool) {
-	frame, err := full.ReadLocalFrame(ctx, lc.DoLocalRequest, node, "windows")
-	return frame, err == nil
 }
 
 // Do not round large integers through JavaScript, infer rates from totals,
@@ -410,7 +409,7 @@ func (h *linkHistory) collect(s controlState, prev *linkBaseline, publish bool) 
 		}
 		rows = rows[:limit]
 	}
-	h.observe(next, o.frame, rows)
+	h.observe(next, s, rows)
 	h.tray = nil
 	if !publish {
 		if v.Measured {

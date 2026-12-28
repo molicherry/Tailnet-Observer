@@ -9,4 +9,8 @@ import (
 
 const windowsFullBuild = false
 
+func desktopSurvey(context.Context) error { return errProfile }
+
+func desktopPacket(context.Context) error { return errProfile }
+
 func desktopFull(context.Context) error { return errors.New("desktop collection unavailable") }

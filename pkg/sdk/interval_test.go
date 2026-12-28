@@ -29,6 +29,23 @@ func TestClientVersionRequiresPrivateChannel(t *testing.T) {
 	}
 }
 
+func TestQueueHealthRequiresPrivateVersion(t *testing.T) {
+	for _, channel := range []TransportChannel{ChannelVerifiedTailnet, ChannelAuthorizedPublicFallback, ""} {
+		client := &VerifiedHTTPClient{HTTPClient: &http.Client{}, BaseURL: &url.URL{Scheme: "https", Host: "server.example.test"}, Channel: channel}
+		token := protocol.NewSecretString(rand.Text())
+		up, err := NewHTTPUploader(HTTPUploaderConfig{Client: client, Credentials: protocol.CredentialInput{Token: token}})
+		token.Clear()
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _, err = up.SendBatchWithFeedback(t.Context(), protocol.TelemetryBatch{}, &protocol.QueueHealth{}, nil)
+		up.Scrub()
+		if !errors.Is(err, ErrInvalidDialPolicy) {
+			t.Fatal("queue report without private version", channel)
+		}
+	}
+}
+
 func TestSamplingHeaderRequiresPrivateChannel(t *testing.T) {
 	for _, channel := range []TransportChannel{ChannelVerifiedTailnet, ChannelAuthorizedPublicFallback, ""} {
 		for _, seconds := range []int{-1, 0, 1, 10, 15, 30, 60} {

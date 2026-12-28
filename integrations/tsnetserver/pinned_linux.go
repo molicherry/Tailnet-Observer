@@ -8,6 +8,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/molicherry/Tailnet-Observer/integrations/tsnetserver/internal/relayprobe"
 	"github.com/molicherry/Tailnet-Observer/pkg/sdk"
 	"golang.org/x/sys/unix"
 )
@@ -42,8 +43,17 @@ func checkLiveInterface(src netip.Addr) error {
 }
 
 func openPinned(ctx context.Context, src netip.Addr, dst netip.AddrPort) (net.Conn, error) {
+	if dst.Port() != fieldPort {
+		return nil, errPinnedRoute
+	}
+	return openPrivateTCP(ctx, src, dst)
+}
+
+// Both call sites pin their own fixed port. This helper never accepts a
+// hostname, alternate interface, proxy or route outside the kernel tunnel.
+func openPrivateTCP(ctx context.Context, src netip.Addr, dst netip.AddrPort) (net.Conn, error) {
 	index, err := linuxInterface(src)
-	if err != nil || !validFieldIP(dst.Addr()) || src == dst.Addr() || dst.Addr().BitLen() != src.BitLen() || dst.Port() != fieldPort {
+	if err != nil || !validFieldIP(dst.Addr()) || src == dst.Addr() || dst.Addr().BitLen() != src.BitLen() || (dst.Port() != fieldPort && (dst.Port() != relayprobe.Port || !dst.Addr().Is4())) {
 		return nil, errPinnedRoute
 	}
 	family := fieldNetwork(src)
@@ -60,6 +70,10 @@ func openPinned(ctx context.Context, src netip.Addr, dst netip.AddrPort) (net.Co
 				}
 				name, err := unix.GetsockoptString(int(fd), unix.SOL_SOCKET, unix.SO_BINDTODEVICE)
 				bound = err == nil && name == linuxDevice
+				if bound && dst.Port() == relayprobe.Port {
+					actual, e := unix.GetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_BINDTOIFINDEX)
+					bound = e == nil && actual == index
+				}
 			})
 			if err != nil || !bound {
 				return errPinnedRoute

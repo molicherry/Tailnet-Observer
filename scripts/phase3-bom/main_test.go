@@ -27,6 +27,13 @@ func TestCommandDiagnostics(t *testing.T) {
 	}{
 		{[]string{"-help"}, 0},
 		{[]string{"-apk", src, "-out", dest}, 1},
+		{[]string{"-android-full", src, "-out", dest}, 1},
+		{[]string{"-android-full", src, "-in", src, "-out", dest}, 2},
+		{[]string{"-android-full", src, "-apk", src, "-out", dest}, 2},
+		{[]string{"-android-full", src, "-android-full", src, "-check", dest}, 2},
+		{[]string{"-android-full", src, "-member", fullAPKCore, "-out", dest}, 2},
+		{[]string{"-android-full", src, "-web-root", dir, "-out", dest}, 2},
+		{[]string{"-android-full", src, "-desktop-lock", dir, "-out", dest}, 2},
 		{[]string{"-apk=", "-out", dest}, 2},
 		{[]string{"-apk", src, "-in", src, "-out", dest}, 2},
 		{[]string{"-apk", src, "-apk", src, "-out", dest}, 2},
@@ -243,7 +250,7 @@ func TestKitInputs(t *testing.T) {
 		t.Fatal("cancellation ignored")
 	}
 	out := filepath.Join(t.TempDir(), "out.json")
-	if err := run(t.Context(), k, "bin/tailscale", out, "", frontendEvidence{}); !errors.Is(err, errInfo) {
+	if err := run(t.Context(), k, "bin/tailscale", out, "", buildEvidence{}); !errors.Is(err, errInfo) {
 		t.Fatal("non-Go input accepted")
 	}
 	if _, err := os.Stat(out); !os.IsNotExist(err) {

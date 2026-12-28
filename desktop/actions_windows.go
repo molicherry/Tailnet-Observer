@@ -50,26 +50,29 @@ func settings(p *ipn.Prefs) preferenceState {
 }
 
 type controlState struct {
-	pathPeers []pathMember
-	transport *fullpath.Snapshot
-	service   windowsfull.Installation
-	profile   ipn.ProfileID
-	node      tailcfg.StableNodeID
-	keyEntry  bool
-	loginPage [32]byte // only to reject a stale local gesture
-	localName string   // display only, never an identity or authorization check
-	state     string
-	prefs     preferenceState
-	exits     []exitChoice
-	peers     []exitChoice // native menus only
-	devices   []deviceLine
-	user      ipn.WindowsUserID
-	owner     tailcfg.UserID
-	links     *linkSample
-	sharing   int
+	surveyNetwork string // native only, from the verified system tunnel
+	pathPeers     []pathMember
+	transport     *fullpath.Snapshot
+	service       windowsfull.Installation
+	profile       ipn.ProfileID
+	node          tailcfg.StableNodeID
+	keyEntry      bool
+	loginPage     [32]byte // only to reject a stale local gesture
+	localName     string   // display only, never an identity or authorization check
+	state         string
+	prefs         preferenceState
+	exits         []exitChoice
+	peers         []exitChoice // native menus only
+	devices       []deviceLine
+	user          ipn.WindowsUserID
+	owner         tailcfg.UserID
+	links         *linkSample
+	sharing       int
 }
 
 type observation struct {
+	survey       map[string]pathMember
+	packet       map[string]pathMember
 	path         *pathSelection
 	startup      startupChoice
 	monitor      *monitorChild
@@ -88,6 +91,8 @@ type observation struct {
 // Prompts are implemented by native Windows code. Never accept prompt text,
 // a URL, a node identifier or arbitrary preferences from a WebView.
 type localActions struct {
+	survey  surveyWorker
+	packet  packetWorker
 	tools   *localTools
 	read    func(context.Context) (controlState, controlAPI, error)
 	confirm func(context.Context, string) (bool, error)
@@ -268,6 +273,9 @@ func (d *Desktop) preview(ctx context.Context, network Network) *ControlView {
 // authority to control the service: the native prompt and SCM/IPC checks
 // are mandatory even when a caller knows the current revision.
 func (d *Desktop) Control(action, revision string) string {
+	if action == "packet-cancel" || action == "survey-cancel" {
+		return d.cancelMeasurement(strings.TrimSuffix(action, "-cancel"), revision)
+	}
 	// A directory is a page. Stale clients must never open an old modal
 	// or consume a live control revision while trying to navigate to it.
 	if action == "devices" {
@@ -302,6 +310,12 @@ func (d *Desktop) Control(action, revision string) string {
 		action == "monitor-startup-on" || action == "monitor-startup-off" ||
 		action == "monitor-probe" || action == "monitor-pair" || action == "monitor-passive" {
 		return d.controlMonitor(ctx, selection, action)
+	}
+	if strings.HasPrefix(action, "survey:") {
+		return d.controlSurvey(ctx, selection, action)
+	}
+	if strings.HasPrefix(action, "packet:") {
+		return d.controlPacket(ctx, selection, action)
 	}
 	if strings.HasPrefix(action, "path:") {
 		return d.controlPath(ctx, selection, action)

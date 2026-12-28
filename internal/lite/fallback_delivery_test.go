@@ -110,8 +110,13 @@ func exerciseDeliverySwitch(t *testing.T, embedded bool) {
 			http.Error(w, "synthetic transient", 503)
 			return
 		}
+		// Offer a valid exchange on both paths. Only a private ACK may
+		// produce a hint for the next private upload.
+		now := time.Now().UTC()
+		w.Header().Set(protocol.ServerVersionHeader, "25d")
 		if err := json.NewEncoder(w).Encode(protocol.BatchAck{SchemaVersion: b.SchemaVersion,
-			BatchID: b.BatchID, IdempotencyKey: b.IdempotencyKey, AckedThroughSeq: b.IdempotencyKey.Sequence}); err != nil {
+			ClockExchange: &protocol.ClockExchangeWire{T1: b.SentAt, T2: now, T3: now},
+			BatchID:       b.BatchID, IdempotencyKey: b.IdempotencyKey, AckedThroughSeq: b.IdempotencyKey.Sequence}); err != nil {
 			t.Error("ACK write failed")
 		}
 	}
@@ -122,11 +127,20 @@ func exerciseDeliverySwitch(t *testing.T, embedded bool) {
 			w.WriteHeader(401)
 			return
 		}
+		if r.URL.Path != "/api/v1/telemetry/batch" && len(r.Header.Values(protocol.QueueHealthHeader)) != 0 {
+			t.Error("private non-batch request exposed queue counters")
+		}
+		if len(r.Header.Values(protocol.ClockReceiptHeader)) != 0 {
+			t.Error("unexpected prior exchange on registration, fallback grant, first send or recovery")
+		}
 		switch r.URL.Path {
 		case "/api/v1/agents/register":
 			registrations.Add(1)
 			w.WriteHeader(204)
 		case "/api/v1/telemetry/batch":
+			if r.Header.Get(protocol.QueueHealthHeader) != "1/2/5/7" {
+				t.Error("private live telemetry lost structured queue counters")
+			}
 			ack(w, r, false)
 		case "/api/v1/telemetry/fallback":
 			var body map[string]string
@@ -144,6 +158,12 @@ func exerciseDeliverySwitch(t *testing.T, embedded bool) {
 	}))
 	defer private.Close()
 	edge := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if len(r.Header.Values(protocol.QueueHealthHeader)) != 0 {
+			t.Error("public fallback exposed queue evidence")
+		}
+		if len(r.Header.Values(protocol.ClockReceiptHeader)) != 0 {
+			t.Error("public fallback exposed a private clock receipt")
+		}
 		if r.TLS == nil || r.TLS.ServerName != grant.Host || r.Host != grant.Host ||
 			r.Header.Get("Authorization") != "Bearer "+grant.Token || len(r.Cookies()) != 0 {
 			t.Error("wrong HTTPS authority or credential")
@@ -209,8 +229,13 @@ func exerciseDeliverySwitch(t *testing.T, embedded bool) {
 	cfg.Notify = func(string) { t.Error("unexpected gap") }
 	cfg.Policy.TailnetDialer = loopDial(private.Listener.Addr().String())
 	id, first := queueSample()
+	health := &protocol.QueueHealth{Pending: 2, Discarded: 5, SampleFailures: 7}
+	sender.queue = health
 	if r := sender.deliver(ctx, &cfg, first, send); r.err != nil || !sender.matches(&cfg) || grants.Load() != 1 {
 		t.Fatalf("private delivery did not establish authorization (registration=%d grants=%d matched=%t error=%v)", registrations.Load(), grants.Load(), sender.matches(&cfg), r.err)
+	}
+	if sender.previous == nil {
+		t.Fatal("no clock receipt after private authorization")
 	}
 	checkReceived(first)
 	confirm(id)
@@ -219,6 +244,9 @@ func exerciseDeliverySwitch(t *testing.T, embedded bool) {
 	id, next := queueSample()
 	for i := 1; i <= 2; i++ {
 		result := sender.deliver(ctx, &cfg, next, send)
+		if sender.previous != nil {
+			t.Fatal("old exchange survived an unsuccessful attempt")
+		}
 		if !errors.Is(result.err, sdk.ErrTailnetUnreachable) || result.notice != "" || uploads.Load() != 0 {
 			t.Fatal("switched before threshold or lost transport classification", i)
 		}
@@ -248,7 +276,11 @@ func exerciseDeliverySwitch(t *testing.T, embedded bool) {
 			}
 		}
 	}
+	sender.queue = health
 	result := sender.deliver(ctx, &cfg, next, send)
+	if sender.queue != nil {
+		t.Fatal("queue evidence persisted after a send attempt")
+	}
 	var delayed *sdk.UploadError
 	if !errors.As(result.err, &delayed) || delayed.StatusCode != 503 || delayed.RetryAfter != 9*time.Second ||
 		!strings.Contains(result.notice, "fallback selected") || strings.Contains(result.notice, grant.Token) {
@@ -261,14 +293,21 @@ func exerciseDeliverySwitch(t *testing.T, embedded bool) {
 	if r := sender.deliver(ctx, &cfg, next, send); r.err != nil || r.notice != "" || down.calls.Load() != 4 || uploads.Load() != 2 {
 		t.Fatal("public retry must try private first")
 	}
+	if sender.previous != nil {
+		t.Fatal("public ACK created a private clock receipt")
+	}
 	checkReceived(next)
 	confirm(id)
 	cfg.Policy.TailnetDialer = loopDial(private.Listener.Addr().String())
 	id, last := queueSample()
+	sender.queue = health
 	recovered := sender.deliver(ctx, &cfg, last, send)
 	if recovered.err != nil || !strings.Contains(recovered.notice, "recovered") || registrations.Load() != 2 ||
 		grants.Load() != 2 || uploads.Load() != 2 || sender.controller.ActiveChannel() != sdk.ChannelVerifiedTailnet {
 		t.Fatal("did not restore the private route")
+	}
+	if sender.previous == nil {
+		t.Fatal("private clock receipts did not resume")
 	}
 	checkReceived(last)
 	confirm(id)

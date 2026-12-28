@@ -26,24 +26,39 @@ func (s *Store) Ingest(ctx context.Context, b *protocol.TelemetryBatch) (protoco
 // the existing live-snapshot update. Retrying a batch with a different client
 // cannot change its digest, replace the current version or refresh a receipt.
 func (s *Store) IngestWithClientVersion(ctx context.Context, b *protocol.TelemetryBatch, version string) (protocol.BatchAck, error) {
+	ack, _, err := s.IngestWithClientHealth(ctx, b, version, nil)
+	return ack, err
+}
+
+// IngestWithClientHealth attaches per-attempt private evidence only to the
+// winning snapshot. The bool indicates it was published on this attempt.
+// A heartbeat with zero events has DuplicateCount == 0 even on a replay.
+func (s *Store) IngestWithClientHealth(ctx context.Context, b *protocol.TelemetryBatch, version string, health *protocol.QueueHealth) (protocol.BatchAck, bool, error) {
+	var queue string
+	if health != nil {
+		if version == "" {
+			return protocol.BatchAck{}, false, ErrInvalid
+		}
+		queue = health.HeaderValue()
+	}
 	if version != "" && !protocol.ValidObserverVersion(version) {
-		return protocol.BatchAck{}, ErrInvalid
+		return protocol.BatchAck{}, false, ErrInvalid
 	}
 	received := time.Now().UTC()
 	if err := ctx.Err(); err != nil {
-		return protocol.BatchAck{}, err
+		return protocol.BatchAck{}, false, err
 	}
 	digest, err := checkBatch(b)
 	if err != nil {
-		return protocol.BatchAck{}, err
+		return protocol.BatchAck{}, false, err
 	}
 	frame, err := prepareFrame(b, received)
 	if err != nil {
-		return protocol.BatchAck{}, err
+		return protocol.BatchAck{}, false, err
 	}
 	full := ingest.CoreCollector(b.IdempotencyKey.AgentID)
 	if full && frame == nil {
-		return protocol.BatchAck{}, ErrInvalid
+		return protocol.BatchAck{}, false, ErrInvalid
 	}
 	key := b.IdempotencyKey
 	ack := protocol.BatchAck{
@@ -52,7 +67,9 @@ func (s *Store) IngestWithClientVersion(ctx context.Context, b *protocol.Telemet
 		IdempotencyKey:  key,
 		AckedThroughSeq: key.Sequence,
 	}
+	var published bool
 	err = transact(ctx, s.db, func(tx *sql.Tx) error {
+		published = false
 		if err := verifyBinding(ctx, tx, key.AgentID, key.InstanceID, b.Node.Binding); err != nil {
 			return err
 		}
@@ -68,6 +85,9 @@ func (s *Store) IngestWithClientVersion(ctx context.Context, b *protocol.Telemet
 		case protocol.IdempotencyOutcomeDuplicate:
 			ack.DuplicateCount = len(b.Events)
 			return nil
+		}
+		if sample := s.disk.sample.Load(); sample != nil && sample.Paused {
+			return ErrWALPressure
 		}
 		stmt := `INSERT INTO batches(agent_id,session_id,sequence,digest,sent_at,received_ns) VALUES(?,?,?,?,?,?)`
 		args := []any{key.AgentID, key.SessionID, key.Sequence, digest, b.SentAt.UTC().Format(time.RFC3339Nano), received.UnixNano()}
@@ -141,28 +161,30 @@ func (s *Store) IngestWithClientVersion(ctx context.Context, b *protocol.Telemet
 			// time from live state. Receipts never depend on the client clock.
 			return nil
 		}
-		return publishSnapshot(ctx, tx, b, observed, received, version)
+		published, err = publishSnapshot(ctx, tx, b, observed, received, version, queue)
+		return err
 	})
 	if err != nil {
-		return protocol.BatchAck{}, err
+		s.recordIngestError(err)
+		return protocol.BatchAck{}, false, err
 	}
 	sent := time.Now().UTC()
 	ack.ServerTime = &sent
 	if b.ClockExchange != nil && !b.ClockExchange.T1.IsZero() {
 		ack.ClockExchange = &protocol.ClockExchangeWire{T1: b.ClockExchange.T1, T2: received, T3: sent}
 	}
-	return ack, nil
+	return ack, published, nil
 }
 
 // Within a session, neither sequence nor observation time may regress.
 // A new session needs a newer observation; a retired one is history only.
-func publishSnapshot(ctx context.Context, tx *sql.Tx, b *protocol.TelemetryBatch, observed, received time.Time, version string) error {
-	raw, err := json.Marshal(storedSnapshot{NodeSnapshot: &b.Node, ClientVersion: version})
+func publishSnapshot(ctx context.Context, tx *sql.Tx, b *protocol.TelemetryBatch, observed, received time.Time, version, queue string) (bool, error) {
+	raw, err := json.Marshal(storedSnapshot{NodeSnapshot: &b.Node, ClientVersion: version, Queue: queue})
 	if err != nil {
-		return fmt.Errorf("encode snapshot: %w", err)
+		return false, fmt.Errorf("encode snapshot: %w", err)
 	}
 	k := b.IdempotencyKey
-	_, err = tx.ExecContext(ctx, `
+	result, err := tx.ExecContext(ctx, `
 		UPDATE agents SET snapshot=@snapshot, session_id=@session, last_sequence=@seq,
 			observed_ns=@observed, received_ns=@received
 		WHERE agent_id=@agent AND (
@@ -175,9 +197,13 @@ func publishSnapshot(ctx context.Context, tx *sql.Tx, b *protocol.TelemetryBatch
 		sql.Named("snapshot", raw), sql.Named("session", k.SessionID), sql.Named("seq", k.Sequence),
 		sql.Named("observed", observed.UnixNano()), sql.Named("received", received.UnixNano()), sql.Named("agent", k.AgentID))
 	if err != nil {
-		return fmt.Errorf("update snapshot: %w", err)
+		return false, fmt.Errorf("update snapshot: %w", err)
 	}
-	return nil
+	n, err := result.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("read snapshot publication: %w", err)
+	}
+	return n == 1, nil
 }
 
 func checkBatch(b *protocol.TelemetryBatch) (string, error) {

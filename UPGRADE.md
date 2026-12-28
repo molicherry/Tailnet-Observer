@@ -1,0 +1,46 @@
+[English](UPGRADE.md) | [简体中文](docs/zh-CN/UPGRADE.md)
+
+# Upgrade and recovery
+
+Check the [compatibility matrix](COMPATIBILITY.md) for the target build. This guide describes the development workflow. Use an independently verified installer and release manifest for the exact platform and channel. A working preview, a matching file name or a checksum from the same download does not establish release approval.
+
+> **Hold new Windows Full 25c installations.** [Field tests](test/phase4/FULL-PATH-FIELD.md) confirmed two specific switching scenarios. Later checks found [dependency advisories](docs/adr/0106-security-builder-pins.md) and [early failback when different criteria shared a counter](docs/adr/0112-path-failback.md). Leave automatic selection off until the replacement is signed and tested on the target platform. A local 25d preview cannot upgrade a working VPN.
+
+## Before changing anything
+
+1. Record the current Observer version, installation type, receiver identity, accepted collectors and latest sample times. Keep identifiers and credentials private.
+2. Resolve unfinished migrations, recovery operations and relay trials with their original tools. Save the old binaries, manifests, service definitions, complete private state and a tested recovery copy. Preserve ownership and permissions.
+3. If the network core can change, arrange a restorable snapshot, a console independent of this VPN and time for an interruption. Finish transfers and save remote sessions. Keep another route to the machine until the checks below pass.
+
+## Update the receiver first
+
+Stay in the existing receiver mode. Preserve the complete state directory, including the mode selection and both identities if present. Check free space and stop writes for a consistent backup. Never copy only a running SQLite database or discard its WAL.
+
+| Deployment | Update | Recovery |
+| --- | --- | --- |
+| [Native Server](docs/SYSTEMD.md) | Keep the verified service account and configuration. Replace the intended package and matching service files. Restart, check the identity and open the original history. | Stop the new instance. Pair the old binary with a compatible complete backup. The optional `history-backup` covers history alone. `restore-copy` creates a separate verified copy. |
+| [Compose](deploy/docker/README.en.md) | Keep the project name, compose files, image digests and persistent volumes. Update the shared core and Server together and recreate services sharing that network namespace. | Use the previous digests with their own state. Never remove the volumes or run two copies with the same identity. |
+| [Private DERP](docs/PRIVATE-DERP.md) | Check for a pending trial. Update one site at a time through its separately authorized Manager. Retain its own recovery state. | Verify rollback and a working path at the site before changing another. A Server backup does not recover Manager. |
+
+Do not initialize a paired instance again. A [receiver identity change](docs/SERVER-MODES.md) needs explicit rebinding. Keep accounts, queued samples, approvals and history with their original target. Check the first private acknowledgement and the next reporting interval after applying a binding.
+
+## Pick the client path
+
+| Current installation | Action |
+| --- | --- |
+| Lite with stock Tailscale | Stop only the collector before updating it. Keep its approved profile, state directory and user. Start it once. |
+| Clean Windows x64 | Use the full setup wizard and sign in after installation. The separate development MSI is for clean systems only. |
+| Windows with stock Tailscale | Use the wizard’s migration checks. An identity-preserving trial requires a compatible same-machine state. A fresh login may create a different node. Never replace an EXE by hand. |
+| Windows with Full | Reopen the signed installer under the usual account. Use maintenance for the detected clean, migrated or independent installation. Preserve the stock software and recovery records wherever the verified migration still depends on them. |
+| Linux with stock Tailscale | Follow the [systemd migration guide](deploy/full/MIGRATION.md). The current trial signs in again. If the node ID must stay unchanged, keep the stock client. |
+| Standalone Android Full | Use the same package name and signing identity with an increased version code. Check the correct existing account and VPN permission. Do not uninstall or clear data to simulate an upgrade. |
+
+**Windows core trials.** The [wizard](deploy/full/WINDOWS-MIGRATION.md) requests a normal desktop exit. A desktop-only update keeps the VPN running. A core switch can interrupt remote access. During the 15-minute trial, verify node identity, expected addresses, DNS, routes and a real application from the original access path before selecting **Keep new version**. An unconfirmed timeout or reboot triggers rollback. If the desktop update fails after core confirmation, repeat desktop maintenance with the same installer. Do not delete earlier rollback folders or uninstall the stock client manually.
+
+## Verify before continuing
+
+- Log in to the same dashboard, open an older interval and confirm that approved collectors produce two successive fresh reports. Check per-peer traffic using known activity. A missing measurement is not zero.
+- Check direct connectivity before enabling optional [private relay selection](docs/PRIVATE-PATH.md) on a consenting pair. A delay or loss percentage from route probes describes the probes only.
+- If any check fails, stop the rollout. Inspect the original transaction from the independent console and verify which version is actually running. Restore only compatible state. For an Android rollback, rebuild known-compatible code with the same key and a higher version code.
+
+See [release verification](docs/RELEASING.md), [data compatibility](docs/VERSIONING.md) and [PRD](PRD.md) T30, T40, T56, T57, T60, T72 and T80.

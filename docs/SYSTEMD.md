@@ -15,7 +15,7 @@ Linux 以独立账号运行单个 Server，Windows Lite 绑定当前用户和现
 
 ## 构建和传输
 
-在仓库根目录用 PowerShell 7.3+、Go 1.27.4、Node.js 24 和 npm 执行。默认组合为 Linux amd64 与
+在仓库根目录用 PowerShell 7.3+、Go 1.27.5、Node.js 24 和 npm 执行。默认组合为 Linux amd64 与
 Windows amd64。Linux ARM64 需在构建和校验命令上均追加 `-LinuxArch arm64`。
 
 ```powershell
@@ -134,6 +134,38 @@ systemctl show observer-server.service -p User -p Group -p MainPID -p NRestarts 
 服务异常退出后等待 30 秒再试，15 分钟内最多允许 6 次启动。达到上限后，先检查服务账号、
 配置、目录权限、独立身份、证书及网络，排除原因后再执行 `systemctl reset-failed observer-server.service`
 和 `systemctl start observer-server.service`。
+
+## 监控库空间和写入保护
+
+在私网管理员的「设置 → 监控库空间」查看本次读数。根据 [ADR-0101](adr/0101-server-storage-pressure.md)，接收端约每 10 秒在独立连接尝试一次被动回写。打开设置页或点击「刷新读数」只读最近一次采样。页面超过 30 秒没有新读数会标明过期。只覆盖当前模式的 `private.sqlite`。监控数据按逻辑库大小减可复用页计算，包含 SQLite 内部开销。主文件和写入日志各自的长度不能用于推算整个磁盘的可用空间。
+
+可在服务单元的 `[Service]` 中按需设置环境变量，重启接收端时生效。以下为示例，默认两项都不设置。
+
+```ini
+[Service]
+Environment=OBSERVER_SERVER_DB_MIB=6144
+Environment=OBSERVER_SERVER_WAL_MIB=128
+```
+
+- 第一项限制监控库逻辑页数，接受 64 至 1048576 MiB。小于现有库时拒绝打开，先核实备份与可用空间，再调整上限。
+- 第二项按待回写页量暂停新上报，接受 8 至 4096 MiB。它还约束 WAL 正常复用时的保留长度。采样间隔内的写入、单次大事务或维护操作仍可能超出阈值。长读期间先检查持续打开的查询和备份，解除后再查看待回写量。不得手动删除 WAL。
+- 两项都只接受不带单位、符号和前导零的十进制整数。要撤销限制应移除对应变量。升级时为账号、身份、日志、备份及临时文件另留空间。
+- 写满时先核对数据库上限和文件系统。失败批次不发成功回执，客户端可按原策略重试，长时间未恢复仍可能超过离线队列上限。确认采集器的最后上报时间和缺口，不能以此判断 VPN 离线。已提交的批次仍可去重。
+
+## 监控历史在线快照
+
+开发版，依据 [ADR-0102](adr/0102-history-snapshot.md)。在 Linux 本机使用专用服务账号。先核对剩余空间，确保当前模式已完成首次采集登记，没有尚待重启的身份切换。以下命令中的 `DIR` 为服务启动所用的状态根目录，`ID` 为创建命令返回的本机编号。
+
+```sh
+observer-server history-backup DIR create
+observer-server history-backup DIR verify ID
+observer-server history-backup DIR restore-copy ID
+```
+
+- 创建时直接读 SQLite 一致快照，按页复制，包含该时刻已经提交的 WAL。每次命令最多运行约 5 分钟，期间请勿切换接收模式。备份可能增加待回写量，请检查写入保护。
+- 独立模式输出到 `DIR/history-backups/ID/`，复用宿主机输出到 `DIR/host/history-backups/ID/`。只有命令成功并通过 `verify` 的目录可用于恢复。将其中的 `private.sqlite` 与 `manifest.json` 一起按敏感数据保护，目录 0700、文件 0600。不要把临时目录、旁路日志或单独的主库文件当成备份。
+- `restore-copy` 在同一模式的 `history-restores/ID/` 生成隔离副本并复核，不替换现网。已有同名副本时停止。模式、版本、绑定、清单、权限或摘要不符时保留原件。核对后由管理员决定是否停服恢复，切勿在服务运行时替换文件。不要将恢复副本当作长期备份。此命令不会自动定期运行、删除旧备份或更换身份。
+- 这里只包含监控历史。账号、授权、站点计量、配置、VPN 身份与 Manager 状态仍须按各自的权限和停服流程另行备份。参见[本地演练](../test/phase5/RECEIVER-STORAGE.md)。
 
 ## 更新、停止和恢复
 

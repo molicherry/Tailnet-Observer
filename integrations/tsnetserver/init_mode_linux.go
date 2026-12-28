@@ -97,7 +97,7 @@ func planInit(root string, requested serverMode, detect func() (serverMode, erro
 }
 
 func checkInitFiles(dir string) error {
-	for _, name := range []string{"config.json", "private.sqlite", "collectors.sqlite", "web.sqlite", "origin-web.sqlite"} {
+	for _, name := range []string{"config.json", "private.sqlite", "collectors.sqlite", "web.sqlite", "origin-web.sqlite", "relay-usage.sqlite"} {
 		for _, ext := range []string{"", "-shm", "-wal", "-journal"} {
 			if _, e := os.Lstat(filepath.Join(dir, name+ext)); !os.IsNotExist(e) {
 				return errWriteProfile

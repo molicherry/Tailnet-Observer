@@ -59,7 +59,7 @@
 
 - 构建前统一更新 [Observer 版本](../internal/buildversion/version.go)。私有迭代使用短编号，例如 `24e`。发行时应与项目标签完全一致。桌面、采集器和接收端均从这里取值。上游核心号、安装清单格式、协议配置标识各自保留。
 - 先更新服务端，旧采集器可继续上报，列表显示「未上报」。再成套更新 Full 核心、采集器和桌面。仅更新桌面无法获得实际转发服务器的证据。Linux 还须同步更新套件内和系统安装的采集服务单元，重新加载后按原配置重启采集器。
-- Windows 含新核心的包必须按 [ADR-0076](adr/0076-windows-full-core-refresh.md) 与 [ADR-0077](adr/0077-windows-managed-refresh.md) 独立签发，核对新旧清单与回退目录。24d 桌面组件识别和新补丁顺序检查只覆盖文件识别。当前维护入口仍固定于上一批核心清单，尚不能将新核心用于现有安装的原地升级。
+- Windows 含新核心的包必须按 [ADR-0076](adr/0076-windows-full-core-refresh.md) 与 [ADR-0077](adr/0077-windows-managed-refresh.md) 独立签发，核对新旧清单与回退目录。[ADR-0090](adr/0090-windows-full-successive-updates.md) 和 [ADR-0107](adr/0107-windows-release-history.md) 区分已确认的旧核心、桌面和待签发目标。25d 本机候选可以核对旧版升级链，尚未独立签发及完成实机升级。发版前同步[兼容矩阵](zh-CN/COMPATIBILITY.md)与[升级说明](zh-CN/UPGRADE.md)。
 - 版本从有效私网回执和最新快照取得。新版 Full 在协商成功后的新采样中才发送名称。旧记录不回填。监控库仍为 v5。回退前核对队列中是否已有携带扩展字段的批次，保留新程序、队列和数据库的配套备份，禁止改写已入队内容。
 
 ### 2.1 组件版本协同与协议窗口（`PROTOCOL.md`, `T30`）

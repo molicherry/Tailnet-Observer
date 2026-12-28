@@ -9,6 +9,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/molicherry/Tailnet-Observer/integrations/tsnetserver/internal/relayprobe"
 	"github.com/molicherry/Tailnet-Observer/pkg/sdk"
 	"golang.org/x/sys/windows"
 	"tailscale.com/tsconst"
@@ -76,6 +77,13 @@ func pinnedSocketOption(src netip.Addr, index uint32) (level, value int) {
 		return windows.IPPROTO_IP, int(bits.ReverseBytes32(index))
 	}
 	return windows.IPPROTO_IPV6, int(index)
+}
+
+func openPrivateTCP(ctx context.Context, src netip.Addr, dst netip.AddrPort) (net.Conn, error) {
+	if dst.Port() != relayprobe.Port || !relayprobe.CandidateIP(src) || !relayprobe.CandidateIP(dst.Addr()) || src == dst.Addr() {
+		return nil, errPinnedRoute
+	}
+	return openPinned(ctx, src, dst)
 }
 
 func openPinned(ctx context.Context, src netip.Addr, dst netip.AddrPort) (net.Conn, error) {

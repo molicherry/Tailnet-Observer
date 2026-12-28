@@ -3,13 +3,16 @@
 package web_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -118,8 +121,9 @@ func runBrowser(t *testing.T, suite string) {
 	origin := "http://observer.test:" + port
 	ns := protocol.NamespaceBinding{ServerURL: origin, ServerNodeID: "srv-observer", LocalNodeID: "node-win", InstanceID: "lite-desktop",
 		TailnetID: "lab", Channel: protocol.TransportModeSchemeATailnetHTTP}
+	writerKey := rand.Text()
 	cfg := server.PrivateConfig{Namespace: ns, AgentID: "agent-test", ReaderNodeID: ns.LocalNodeID,
-		AgentDigest: sha256.Sum256([]byte(rand.Text())), ReaderDigest: sha256.Sum256([]byte(rand.Text())),
+		AgentDigest: sha256.Sum256([]byte(writerKey)), ReaderDigest: sha256.Sum256([]byte(rand.Text())),
 		WhoIs: func(_ context.Context, remote string) (string, error) {
 			addr, _, err := net.SplitHostPort(remote)
 			if err != nil || addr != ip {
@@ -127,7 +131,11 @@ func runBrowser(t *testing.T, suite string) {
 			}
 			return ns.LocalNodeID, nil
 		}}
-	db, err := storage.Open(setupCtx, filepath.Join(dir, "private.sqlite"))
+	var limits storage.DiskLimits
+	if preferences {
+		limits = storage.DiskLimits{DatabaseMiB: 256, WALMiB: 16}
+	}
+	db, err := storage.OpenWithLimits(setupCtx, filepath.Join(dir, "private.sqlite"), limits)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,6 +144,15 @@ func runBrowser(t *testing.T, suite string) {
 			t.Error(err)
 		}
 	}()
+	if preferences {
+		worker, stop := context.WithCancel(t.Context())
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			db.MaintainHistory(worker, func() { t.Error("history maintenance failed") })
+		}()
+		defer func() { stop(); <-done }()
+	}
 	accounts, err := storage.OpenWebAuth(setupCtx, filepath.Join(dir, "web.sqlite"), server.WebScope(cfg))
 	if err != nil {
 		t.Fatal(err)
@@ -165,7 +182,17 @@ func runBrowser(t *testing.T, suite string) {
 		cfg.LocalFull = inst
 	}
 	if localFull {
-		cfg.DERP = browserRelays()
+		meter, err := storage.OpenRelayUsage(setupCtx, filepath.Join(dir, "relay-usage.sqlite"), server.WebScope(cfg))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() {
+			if err := meter.Close(); err != nil {
+				t.Error(err)
+			}
+		}()
+		cfg.RelayUsage = meter
+		cfg.DERP = browserRelays(t, setupCtx, meter)
 	}
 	cfg.ServerIP = "100.64.0.2"
 	digest := sha256.Sum256([]byte(rand.Text()))
@@ -197,7 +224,7 @@ func runBrowser(t *testing.T, suite string) {
 	}
 	start := time.Now().UTC().Truncate(time.Second).Add(-24 * time.Hour)
 	if !localFull {
-		seedBrowser(t, setupCtx, db, cfg, start, 0)
+		seedBrowser(t, setupCtx, db, cfg, start, 0, nil)
 	}
 	finishSetup()
 
@@ -225,6 +252,10 @@ func runBrowser(t *testing.T, suite string) {
 	go func() { done <- cmd.Wait() }()
 	poll := time.NewTicker(100 * time.Millisecond)
 	defer poll.Stop()
+	var exchange *browserExchange
+	if preferences {
+		exchange = &browserExchange{handler: ts.Config.Handler, remote: ts.Listener.Addr().String(), key: writerKey}
+	}
 	approved := false
 	reported := false
 	fullRequested, fullReported := false, false
@@ -270,7 +301,7 @@ func runBrowser(t *testing.T, suite string) {
 				return
 			}
 			if preferences {
-				if err != nil || !approved || inst.requests.Load() != 0 {
+				if err != nil || !approved || !resumed || inst.requests.Load() != 0 {
 					t.Fatalf("settings browser check incomplete: %v", err)
 				}
 				if v, err := accounts.ReportSeconds(ctx); err != nil || v != 10 {
@@ -303,6 +334,14 @@ func runBrowser(t *testing.T, suite string) {
 			}
 			return
 		case <-poll.C:
+			if approved && preferences && !resumed {
+				if _, err := os.Stat(fingerprint + ".exchange"); err == nil {
+					seedBrowser(t, ctx, db, cfg, start, 2, exchange)
+					resumed = true
+				} else if !errors.Is(err, os.ErrNotExist) {
+					t.Fatal(err)
+				}
+			}
 			if embeddedReported && !resumed {
 				if _, err := os.Stat(fingerprint + ".resume"); err == nil {
 					if err := access.Check(ctx, embeddedID, embeddedNS.InstanceID, embeddedNS.LocalNodeID, embeddedDigest); !errors.Is(err, storage.ErrCollectorDenied) {
@@ -312,7 +351,7 @@ func runBrowser(t *testing.T, suite string) {
 						t.Fatal("Embedded revocation invalidated Full")
 					}
 					resumeFull()
-					seedBrowser(t, ctx, db, cfg, start, 2)
+					seedBrowser(t, ctx, db, cfg, start, 2, nil)
 					resumed = true
 				} else if !errors.Is(err, os.ErrNotExist) {
 					t.Fatal(err)
@@ -373,7 +412,7 @@ func runBrowser(t *testing.T, suite string) {
 				t.Fatal("invalid setup fingerprint")
 			}
 			if !localFull {
-				seedBrowser(t, ctx, db, cfg, start, 1)
+				seedBrowser(t, ctx, db, cfg, start, 1, exchange)
 			}
 			if err := accounts.AuthorizeBrowser(ctx, strings.ToLower(string(raw)), time.Now()); err != nil {
 				t.Fatal(err)
@@ -470,7 +509,11 @@ func seedCore(t *testing.T, db *storage.Store, id string, ns protocol.NamespaceB
 		if ingest.EmbeddedCollector(id) && i == 2 {
 			seedProbeHistory(t, b, peer)
 		}
-		if _, err := db.IngestWithClientVersion(t.Context(), b, version); err != nil {
+		var health *protocol.QueueHealth
+		if version != "" {
+			health = &protocol.QueueHealth{Pending: 3, Discarded: 0, SampleFailures: 7}
+		}
+		if _, _, err := db.IngestWithClientHealth(t.Context(), b, version, health); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -514,9 +557,52 @@ func seedProbeHistory(t *testing.T, b *protocol.TelemetryBatch, peer string) {
 	}
 }
 
-func seedBrowser(t *testing.T, ctx context.Context, db *storage.Store, cfg server.PrivateConfig, start time.Time, liveSequence int) {
+// The preferences suite submits two real private batches to the same
+// dashboard handler as the browser. Only the synthetic sender's clock is
+// offset. The test never injects an estimated offset into the response.
+type browserExchange struct {
+	handler     http.Handler
+	remote, key string
+	receipt     *protocol.ClockReceipt
+}
+
+func senderTime() time.Time { return time.Now().UTC().Add(-2 * time.Second) }
+
+func (x *browserExchange) send(t *testing.T, ctx context.Context, ns protocol.NamespaceBinding, batch *protocol.TelemetryBatch, q protocol.QueueHealth) {
+	t.Helper()
+	batch.SentAt = senderTime()
+	batch.ClockExchange = &protocol.ClockExchangeWire{T1: batch.SentAt}
+	data, err := protocol.EncodeBatchJSON(batch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, ns.ServerURL+"/api/v1/telemetry/batch", bytes.NewReader(data))
+	req.RemoteAddr = x.remote
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+x.key)
+	req.Header.Set(protocol.ClientVersionHeader, "25d")
+	req.Header.Set(protocol.QueueHealthHeader, q.HeaderValue())
+	if x.receipt != nil {
+		req.Header.Set(protocol.ClockReceiptHeader, x.receipt.HeaderValue())
+	}
+	w := httptest.NewRecorder()
+	x.handler.ServeHTTP(w, req)
+	t4 := senderTime()
+	var ack protocol.BatchAck
+	if w.Code != http.StatusOK || w.Header().Get(protocol.ServerVersionHeader) == "" || json.Unmarshal(w.Body.Bytes(), &ack) != nil ||
+		ack.IdempotencyKey != batch.IdempotencyKey || ack.BatchID != batch.BatchID || ack.ClockExchange == nil ||
+		!ack.ClockExchange.T1.Equal(batch.SentAt) || ack.QuarantinedCount != 0 || ack.ConflictCount != 0 {
+		t.Fatalf("missing private browser exchange, status %d", w.Code)
+	}
+	x.receipt = &protocol.ClockReceipt{Sequence: batch.IdempotencyKey.Sequence, T1: batch.SentAt, T4: t4}
+}
+
+func seedBrowser(t *testing.T, ctx context.Context, db *storage.Store, cfg server.PrivateConfig, start time.Time, liveSequence int, exchange *browserExchange) {
 	t.Helper()
 	now := time.Now().UTC()
+	if exchange != nil {
+		now = senderTime()
+	}
 	ns := cfg.Namespace
 	binding := protocol.TailnetBinding{NodeID: ns.LocalNodeID, TailnetID: ns.TailnetID,
 		ControlURL: "https://controlplane.tailscale.com", TailnetIPv4: "100.64.0.1"}
@@ -577,6 +663,17 @@ func seedBrowser(t *testing.T, ctx context.Context, db *storage.Store, cfg serve
 		d.CapturedAt, d.MonotonicOffsetNS, d.SnapshotID = at, at.Sub(start).Nanoseconds(), batch.BatchID
 		if !ingest.ValidBatchForChannel(batch, ns.Channel) {
 			t.Fatal("invalid browser history fixture")
+		}
+		if cfg.HostServer && liveSequence > 0 {
+			health := &protocol.QueueHealth{Pending: 4294967295, Discarded: 1, SampleFailures: 0}
+			if exchange != nil {
+				exchange.send(t, ctx, ns, batch, *health)
+				return
+			}
+			if _, _, err := db.IngestWithClientHealth(ctx, batch, "25d", health); err != nil {
+				t.Fatal(err)
+			}
+			return
 		}
 		if _, err := db.Ingest(ctx, batch); err != nil {
 			t.Fatal(err)

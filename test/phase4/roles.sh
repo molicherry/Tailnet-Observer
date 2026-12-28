@@ -33,6 +33,13 @@ plan=$(operator status | jq -ce '.data.plans | select(length==1) | .[0] |
   select(.node=="primary" and .action=="preflight" and .phase=="awaiting_approval")')
 id=$(printf '%s' "$plan" | jq -er '.id')
 digest=$(printf '%s' "$plan" | jq -er '.digest')
+# A draft must be resolved before snapshotting, even in a disconnected lab.
+if operator control-backup create >/dev/null 2>&1; then
+  echo "Manager accepted an unresolved request for backup" >&2
+  exit 1
+else
+  test "$?" -eq 1
+fi
 operator approve "$id" "$digest" | jq -e --arg id "$id" '
   .audit[1].id==$id and .audit[1].actor=="operator" and .audit[1].phase=="approved"' >/dev/null
 # There is no daemon here. A successful health claim would be incorrect.
@@ -42,7 +49,34 @@ for i in $(seq 1 25); do
     .data.nodes[0].state=="unverified" and (.data.nodes[0]|has("endpoint")|not) and
     .data.plans[0].id==$id and .data.plans[0].phase=="failed" and
     ([.audit[].actor] == ["server","operator","runner"])' >/dev/null; then
+    saved=$(operator control-backup create)
+    snapshot=$(printf '%s' "$saved" | jq -er 'select(.operation=="create" and .plans==1 and .entries==3 and .nodes==1) |
+      .id | select(test("^[a-f0-9]{64}$"))')
+    operator control-backup verify "$snapshot" | jq -e --arg key "$snapshot" '
+      .operation=="verify" and .id==$key and .format=="observer-manager-history-v1"' >/dev/null
+    for who in 10002:10002 10005:10005 10006:10006; do
+      if docker exec --user "$who" "$cid" /lab/observer-derp-manager control-backup verify "$snapshot" >/dev/null 2>&1; then
+        echo "A non-Manager role accessed protected Manager history" >&2
+        exit 1
+      else
+        test "$?" -eq 1
+      fi
+    done
+    operator control-backup restore-copy "$snapshot" | jq -e --arg key "$snapshot" '
+      .operation=="restore-copy" and .id==$key' >/dev/null
+    if operator control-backup restore-copy "$snapshot" >/dev/null 2>&1; then
+      echo "The recovery copy was overwritten" >&2
+      exit 1
+    else
+      test "$?" -eq 1
+    fi
+    docker exec --user 10004:10004 "$cid" cat "/var/lib/observer-manager/control-$snapshot.restore" |
+      jq -e --arg id "$id" '.data.nodes[0].state=="unavailable" and .data.plans[0].id==$id and
+        .data.plans[0].phase=="failed" and (.audit|length)==3' >/dev/null
+    docker exec --user 10004:10004 "$cid" cat /var/lib/observer-manager/control.json |
+      jq -e --arg id "$id" '.data.nodes[0].state=="unverified" and .data.plans[0].id==$id' >/dev/null
     echo "Isolated relay denied forwarding, separated roles and reported failed preflight."
+    echo "Manager history required a final decision, private ownership and an unused recovery path."
     exit 0
   fi
   sleep 1

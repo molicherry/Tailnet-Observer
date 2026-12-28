@@ -59,7 +59,7 @@ test -r "$images"
 
 ### 本地构建
 
-准备 Git、Go **1.27.4**、Node.js **24**、npm 和 Docker Buildx。首次构建需要访问 npm、Go 模块源、基础镜像和 Debian 软件源。选用干净的工作区，确保 `build/image-input` 和 `build/local-images.env` 尚不存在。
+准备 Git、Go **1.27.5**、Node.js **24**、npm 和 Docker Buildx。首次构建需要访问 npm、Go 模块源、基础镜像和 Debian 软件源。选用干净的工作区，确保 `build/image-input` 和 `build/local-images.env` 尚不存在。
 
 ```sh
 npm --prefix web ci --ignore-scripts --no-audit
@@ -96,7 +96,7 @@ images=./build/local-images.env
 
 ### 准备 Windows 读取端
 
-已有同一构建的可信 `observer-lite.exe` 可直接使用。否则在同一份源码的 Linux 终端交叉编译。需要 Go 1.27.4、GNU `sha256sum` 和未占用的输出路径。
+已有同一构建的可信 `observer-lite.exe` 可直接使用。否则在同一份源码的 Linux 终端交叉编译。需要 Go 1.27.5、GNU `sha256sum` 和未占用的输出路径。
 
 ```sh
 (
@@ -324,6 +324,10 @@ observer_compose ps
 | 看见设备却没有收发计数 | Lite 不提供流量计数。检查 Full 是否已授权并收到连续样本，以及「按用途查看流量」的混合链路筛选 |
 | 中继未就绪 | 核对 `core` 已上线、`derp` 可以核实本机身份、`manager` 和 `runner` 正在运行。使用独立模式时另查中继登记。接收端可继续监控 |
 
+### 监控库空间（开发版）
+
+私网管理员可在「设置 → 监控库空间」查看监控库、写入日志和待回写量。在 Compose 的 `server.environment` 中可分别设置 `OBSERVER_SERVER_DB_MIB` 和 `OBSERVER_SERVER_WAL_MIB`，重建接收端容器后生效。默认不设置。范围、长读和写满时的处理见[空间保护](../../docs/SYSTEMD.md#监控库空间和写入保护)。请另留账号库、备份和临时文件空间。
+
 ## 更新与回退
 
 | 卷 | 保存的内容 | 所属账号 |
@@ -354,6 +358,8 @@ observer_compose ps
 - Git 标签不触发开发镜像发布。正式候选需核实签名、许可证、对应源码、物料清单和实机测试。Manager 的本机审批入口随 DERP 镜像交付。详见[完整发布矩阵](../../docs/RELEASING.md#docker-怎么计数)。
 
 ### GitHub CI 中的实际镜像验收
+
+镜像清单按架构核对八个程序。Runner 当前只链接主模块与 Go 标准库。CI 和 GHCR 在受信任的源码根目录用 `phase3-bom -runner-rebuild "$arch"` 离线核对依赖并重建 Runner，要求程序字节完全一致。复核清单时会再次重建，普通模式仍拒绝空模块表。这些开发清单不替代签名及许可核对。见 [ADR-0109](../../docs/adr/0109-runner-build-inventory.md)。
 
 [Linux 任务](../../.github/workflows/ci.yml)使用双架构 Buildx 构建器、GNU tar 和 Compose v2，在隔离运行器上使用[本地构建](#本地构建)第一步生成的目录。下面的示例命名空间无法拉取，仅演示如何导出并回读 [OCI 目录](https://docs.docker.com/build/exporters/oci-docker/)。
 

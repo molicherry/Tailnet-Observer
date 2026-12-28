@@ -72,6 +72,19 @@ func TestAndroidPrivatePathWithoutReporting(t *testing.T) {
 		t.Fatal("unresolved ID or exposed public material")
 	}
 }
+func TestAndroidPathDecisionLocalOnly(t *testing.T) {
+	c, f, _ := pathApp(t)
+	loss := 100.0
+	f.policy.Paths = []fullpath.Path{{Mode: "auto", Peer: "srv", Reason: "sampling", Updated: time.Now().Unix(),
+		Progress: &fullpath.Progress{}, Direct: fullpath.Quality{Sent: 1, Loss: &loss}, Relays: []fullpath.Candidate{{ID: "offline", State: "connecting"}}}}
+	v := c.Refresh()
+	b, err := json.Marshal(v)
+	if err != nil || len(v.Paths) != 1 || v.Paths[0].Hints == nil || v.Paths[0].Hints.Direct != "1 次超时 · 采样 1/6 轮" ||
+		len(f.writes) != 0 || c.monitor != nil || bytes.Contains(b, []byte(`"progress":`)) || bytes.Contains(b, []byte(`"srv"`)) {
+		t.Fatal("invalid local explanation or implicit change")
+	}
+}
+
 func TestAndroidPrivatePathRejectsStaleOrUnsafeChoice(t *testing.T) {
 	c, f, v := pathApp(t)
 	refs := c.pathMembers(f.s, true)

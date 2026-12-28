@@ -30,6 +30,7 @@ func TestPrivatePassiveSnapshot(t *testing.T) {
 		Quality: map[string]full.Reading{id: {Received: 99, Missing: 1, Path: protocol.PathTypeDirectIPv6, Pongs: 2, RTTUS: []uint32{23000, 26000}}}}
 	lc := localClient(nil)
 	state, _ := fixture()
+	net := &full.CachedNetwork{At: time.Now().UTC(), UDP4: "reply", Regions4: 2, UDP6: "no-reply", Mapping: "varies", UPnP: "unseen", PMP: "detected", PCP: "unknown"}
 	hits := 0
 	lc.Transport = localOnly{fakeTransport(func(req *http.Request) (*http.Response, error) {
 		hits++
@@ -38,10 +39,13 @@ func TestPrivatePassiveSnapshot(t *testing.T) {
 		case "GET /localapi/v0/status":
 			body = state
 		case "GET /localapi/v0/observer/full":
-			if req.Header.Get(full.PassiveHeader) != "1" || req.Header.Get(protocol.RelaysHeader) != "1" {
+			if req.Header.Get(full.PassiveHeader) != "1" || req.Header.Get(protocol.RelaysHeader) != "1" || req.Header.Get(full.NetworkHeader) != full.NetworkFormat {
 				t.Fatal("missing local opt-in")
 			}
-			body = f
+			body = struct {
+				full.Frame
+				Network *full.CachedNetwork `json:",omitempty"`
+			}{f, net}
 		default:
 			t.Fatal("unexpected network operation")
 		}
@@ -56,6 +60,17 @@ func TestPrivatePassiveSnapshot(t *testing.T) {
 		v, _, err := snapshotWithLinks(t.Context(), lc, initial, st, nil)
 		if err != nil || len(v.Devices) != 1 {
 			t.Fatal("snapshot", err)
+		}
+		if net == nil || !net.ValidAt(time.Now()) {
+			if v.Environment != "" {
+				t.Fatal("invented network details")
+			}
+		} else {
+			for _, expected := range []string{"IPv4 收到回应（2 个区域）", "IPv6 本次未见回应", "随目标变化", "UPnP 本次未发现", "NAT-PMP 发现", "PCP 未知"} {
+				if !strings.Contains(v.Environment, expected) {
+					t.Fatalf("missing %s", expected)
+				}
+			}
 		}
 		raw, e := json.Marshal(v)
 		if e != nil {
@@ -81,6 +96,14 @@ func TestPrivatePassiveSnapshot(t *testing.T) {
 	if a := read(); a == nil || a.Slot == first.Slot {
 		t.Fatal("old generation reused")
 	}
+	net.At = time.Now().UTC().Add(-15 * time.Minute)
+	if read() == nil {
+		t.Fatal("stale network result affected passive evidence")
+	}
+	net = nil
+	if read() == nil {
+		t.Fatal("legacy core lost traffic data")
+	}
 	f.Quality = nil
 	if read() != nil {
 		t.Fatal("legacy daemon invented quality")
@@ -93,6 +116,7 @@ func TestPrivatePassiveSnapshot(t *testing.T) {
 	if v, _, e := snapshotWithLinks(t.Context(), lc, initial, st, nil); e != nil || len(v.Devices) != 1 || v.Devices[0].Route != "DERP 中继 · lab/2a" {
 		t.Fatal("current path must be independent of a heartbeat sample")
 	}
+	net = &full.CachedNetwork{At: time.Now().UTC(), UDP4: "unknown", UDP6: "unknown", Mapping: "unknown", UPnP: "unknown", PMP: "unknown", PCP: "unknown"}
 	state.Self.ID = "another"
 	if _, _, err := snapshotWithLinks(t.Context(), lc, initial, st, nil); err == nil {
 		t.Fatal("profile changed during the local read")

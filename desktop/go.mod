@@ -1,19 +1,20 @@
 module github.com/molicherry/Tailnet-Observer/desktop
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/molicherry/Tailnet-Observer v0.0.0
 	github.com/tailscale/go-winio v0.0.0-20231025203758-c4f33415bf55
-	github.com/wailsapp/go-webview2 v1.0.19
-	github.com/wailsapp/wails/v2 v2.10.2
-	golang.org/x/net v0.62.0
+	github.com/wailsapp/go-webview2 v1.0.22
+	github.com/wailsapp/wails/v2 v2.13.0
+	golang.org/x/net v0.64.0
 	golang.org/x/sys v0.50.0
 	tailscale.com v1.106.6
 )
 
 require (
 	filippo.io/edwards25519 v1.2.0 // indirect
+	git.sr.ht/~jackmordaunt/go-toast/v2 v2.0.3 // indirect
 	github.com/akutz/memconn v0.1.0 // indirect
 	github.com/bep/debounce v1.2.1 // indirect
 	github.com/coder/websocket v1.8.15 // indirect
@@ -53,7 +54,7 @@ require (
 	github.com/x448/float16 v0.8.4 // indirect
 	go4.org/mem v0.0.0-20240501181205-ae6ca9944745 // indirect
 	go4.org/netipx v0.0.0-20260823151212-3075585bcbeb // indirect
-	golang.org/x/crypto v0.59.0 // indirect
+	golang.org/x/crypto v0.60.0 // indirect
 	golang.org/x/exp v0.0.0-20260908205506-85c1c2202aba // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/text v0.44.0 // indirect

@@ -2,9 +2,10 @@
 import { ui } from './locale'
 import { computed } from 'vue'
 import { ArrowUpRight, ClipboardList, KeyRound, ScanLine, Waypoints } from '@lucide/vue'
-import { timeText, type View } from './model'
+import { timeText, type Snapshot, type View } from './model'
+import LinkFindings from './LinkFindings.vue'
 
-const props = defineProps<{ view: View }>()
+const props = defineProps<{ view: View; snapshot: Snapshot; full: boolean }>()
 const nodes = computed(() => new Map(props.view.nodes.map(node => [node.id, node])))
 const state = computed(() => {
   const v = props.view
@@ -19,9 +20,11 @@ const state = computed(() => {
 
 <template>
   <div class="diagnosis">
+    <div class="findings">
+    <LinkFindings v-if="full" :snapshot="snapshot" :view="view"/>
     <section class="panel">
       <div class="panel-head">
-        <h2><ClipboardList/>{{ ui('当前发现') }} <span v-if="view.diagnosis?.state === 'observed' && view.fresh">{{ view.findings.length }}</span></h2>
+        <h2><ClipboardList/>{{ full ? ui('密钥检查') : ui('当前发现') }} <span v-if="view.diagnosis?.state === 'observed' && view.fresh">{{ view.findings.length }}</span></h2>
         <span class="caption">{{ view.diagnosis?.version }}</span>
       </div>
       <p class="exam-source">{{ view.collectorName }} {{ ui('· 采样于') }} {{ timeText(view.c?.sampled_at, true) }}</p>
@@ -42,6 +45,7 @@ const state = computed(() => {
       </div>
       <p v-else class="exam-empty">{{ state }}</p>
     </section>
+    </div>
     <aside>
       <section class="panel">
         <h2><Waypoints/>{{ ui('排查链路切换') }}</h2>
@@ -51,7 +55,7 @@ const state = computed(() => {
       <section class="panel">
         <h2><ScanLine/>{{ ui('观测范围') }}</h2>
         <p>{{ view.mode }} {{ ui('被动读取本机状态。采集器失联、对端离线与密钥过期分别判断。') }}</p>
-        <p>{{ ui('当前缺少主动可达性、往返延迟、UDP、MTU 和跨机时钟偏差证据。') }}</p>
+        <p>{{ ui('本页不会发起探测。查看链路详情可以核对已有的时延、质量和路径样本。') }}</p>
       </section>
     </aside>
   </div>
@@ -64,7 +68,7 @@ const state = computed(() => {
 .diagnosis h2 > svg { color: var(--green); width: 19px; height: 19px }
 .diagnosis h2 span { font-size: 13px; color: #805018; background: #fff3dc; border-radius: 8px; padding: 1px 8px }
 .diagnosis { display: grid; grid-template-columns: minmax(0, 1.9fr) minmax(255px, 1fr); align-items: start; gap: var(--gap); overflow-wrap: anywhere }
-aside { display: grid; gap: var(--gap) }
+aside, .findings { display: grid; gap: var(--gap); min-width: 0; grid-template-columns: minmax(0, 1fr) }
 aside p, .exam-source, details p { color: var(--muted); font-size: 13px }
 aside p { margin-top: 12px }
 aside a { margin-top: 15px }

@@ -63,6 +63,7 @@ const title = computed(() => relayPage.value ? ui('私有中继') : page.value =
 const signedIn = computed(() => session.value?.state === 'authenticated')
 const now = ref(Date.now())
 const localClock = ref(Date.now())
+const fullDiagnosis = computed(() => !readOnly.value && page.value === 'diagnostics' && /^fc-[a-f0-9]{32}$/.test(selected.value))
 const view = computed(() => snapshot.value && project(snapshot.value, now.value))
 const sources = computed(() => snapshot.value?.roster?.sources ?? [])
 const activeSource = computed(() => sources.value.find(s => selected.value ? s.agent_id === selected.value : s.primary))
@@ -80,12 +81,14 @@ function routeChanged() {
   const wasEvents = eventsPage.value
   const wasRelay = relayPage.value
   const wasHome = home.value
+  const wasDiagnosing = fullDiagnosis.value
   hash.value = window.location.hash
   const selector = networkNode.value ? undefined : networkRoute.value?.[1]
   const next = selector === 'primary' ? '' : selector || selected.value
   // A private response can contain both the local view and the independent
   // all-writer graph. Switch projections without another network read.
-  if (signedIn.value && (previous !== networkPage.value || wasRelay !== relayPage.value || wasEvents !== eventsPage.value || next !== selected.value)) changeSource(next)
+  if (signedIn.value && (previous !== networkPage.value || wasRelay !== relayPage.value || wasEvents !== eventsPage.value ||
+    (fullDiagnosis.value && !wasDiagnosing) || next !== selected.value)) changeSource(next)
   else if (signedIn.value && home.value && !wasHome && !snapshot.value?.overview && !loading.value) void refresh()
   if (home.value) sourceNotice.value = ''
   window.scrollTo(0, 0)
@@ -287,8 +290,9 @@ async function refresh() {
       // The server projects every authorized writer independently of the
       // local snapshot selector. Keep both from exactly one response.
       const agent = selected.value
-      const withOverview = !readOnly.value && (home.value || !snapshot.value || page.value === 'collectors')
-      const data = await request<Snapshot>(sourceRoute(agent, 'snapshot'), undefined, undefined, read.signal, withOverview)
+      const withOverview = !readOnly.value && !fullDiagnosis.value && (home.value || !snapshot.value || page.value === 'collectors')
+      const data = await request<Snapshot>(sourceRoute(agent, 'snapshot'), undefined, undefined, read.signal,
+        withOverview ? 'overview' : fullDiagnosis.value ? 'diagnostics' : undefined)
       if (epoch !== active) return
       // The user can return home while a single-source poll is in flight.
       // Don't replace a good network projection with that partial result.
@@ -454,7 +458,7 @@ onUnmounted(() => {
         <Collectors v-if="admin && page === 'collectors'" :view="view" :busy="deciding || !!fetchError" :message="decisionMessage"
           :selected="activeSource?.agent_id" @choose="switchSource" @decide="decide"/>
         <Overview v-if="page === 'source' || readOnly && page === 'overview'" :view="view" :error="!!fetchError"/>
-        <Diagnostics v-if="page === 'diagnostics'" :view="view"/>
+        <Diagnostics v-if="page === 'diagnostics'" :view="view" :full="fullDiagnosis" :snapshot="snapshot!"/>
         <KeepAlive><Nodes v-if="page === 'nodes'" :view="view"/></KeepAlive>
         <KeepAlive><Links v-if="linkView && page !== 'detail'" :view="view" :matrix="section === 'matrix'"/></KeepAlive>
         <NodeDetail v-if="page === 'detail'" :view="view" :id="current" :agent="selected" :refreshed="snapshot!.server_time" @unauthorized="sessionRejected" @reverse="switchSource"/>

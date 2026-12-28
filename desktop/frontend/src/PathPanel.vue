@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import { ArrowRight, Check, ChevronDown, Route, Settings2 } from '@lucide/vue'
-import { metric, modes, reasons, states, type Panel, type PathAction, type Mode } from './paths'
+import { metric, modes, pathHints, reasons, states, type Panel, type PathAction, type Mode } from './paths'
 
 const props = defineProps<{ panel: Panel; busy: boolean; feedback?: string }>()
 const emit = defineEmits<{ apply: [action: PathAction] }>()
@@ -33,11 +33,16 @@ const info: Record<Mode, string> = {
 }
 const ordered: Mode[] = ['off', 'auto', 'manual', 'assist']
 const selected = computed(() => props.panel.devices.find(d => d.key === target.value))
+const hints = computed(() => saved.value && pathHints(saved.value))
+const sampledAt = computed(() => {
+  const d = new Date((saved.value?.updated ?? 0) * 1000)
+  return [d.getHours(), d.getMinutes(), d.getSeconds()].map(t => String(t).padStart(2, '0')).join(':')
+})
 const readings = computed(() => {
   const p = saved.value
   return p ? [
-    { id: '', name: '直连', state: p.direct.sent ? '已探测' : '未测到', quality: p.direct },
-    ...p.relays.map(r => ({ id: r.id, name: names.value.get(r.id), state: p.relay === r.id ? '已选中' : states[r.state], quality: r.quality })),
+    { id: '', name: '直连', state: p.direct.sent ? '已探测' : '未测到', quality: p.direct, note: hints.value?.direct },
+    ...p.relays.map((r, i) => ({ id: r.id, name: names.value.get(r.id), state: p.relay === r.id ? '已选中' : states[r.state], quality: r.quality, note: hints.value?.relays[i] })),
   ] : []
 })
 function reset() {
@@ -99,18 +104,37 @@ defineExpose({ edit })
           <span v-if="saved" class="status">{{ modes[saved.mode] }} · {{ saved.relay ? '经 ' + names.get(saved.relay) : '默认路径' }}</span>
         </div>
         <div v-if="saved" class="live">
+          <div class="decision">
+            <strong>{{ saved.relays.every(r => r.state === 'waiting_peer') ? '等待对端允许相同的内网中继' : reasons[saved.reason] }}</strong>
+            <small v-if="hints?.wait">采样时剩余约 {{ hints.wait }} 秒</small>
+            <small class="sampled-at">{{ sampledAt }} 采样</small>
+          </div>
           <div class="readings">
-            <div class="path-metrics axis"><span>最近 10 轮</span><span>往返</span><span>丢包</span><span>抖动</span><span>回包</span></div>
-            <div class="path-metrics" v-for="r in readings" :key="r.id" :class="{ selected: r.id && r.id === saved.relay }">
+            <div class="path-metrics axis"><span>最近 10 轮</span><span>往返</span><span>超时率</span><span>抖动</span><span>回包</span></div>
+            <div class="path-metrics" v-for="(r, i) in readings" :key="r.id" :class="{ selected: r.id && r.id === saved.relay }">
               <span class="label"><strong>{{ r.name }}</strong><small>{{ r.state }}</small></span>
               <span>{{ metric(r.quality.rtt_ms) }}</span><span>{{ metric(r.quality.loss_pct, '%') }}</span>
               <span>{{ metric(r.quality.jitter_ms) }}</span><span>{{ r.quality.sent ? r.quality.replies + '/' + r.quality.sent : '—' }}</span>
+              <div v-if="r.note" class="path-note" :class="{ voting: hints?.need && i === hints.target }">
+                <span v-for="part in r.note.split(' · ')" :key="part" class="reading-part"
+                      :class="{ limit: part.includes('超 '), qualified: part === '达到候选门槛' }">
+                  <span v-if="hints?.need && i === hints.target && part.startsWith('连续确认')" class="votes" aria-hidden="true">
+                    <i v-for="n in hints.need" :key="n" :class="{ filled: n <= hints.votes }"></i>
+                  </span>{{ part }}
+                </span>
+              </div>
             </div>
           </div>
           <div class="details">
-            <span>{{ saved.relays.every(r => r.state === 'waiting_peer') ? '等待对端允许相同的内网中继' : reasons[saved.reason] }}</span>
+            <span>{{ hints ? '分数越低越好。' : '' }}探测超时不等于业务丢包。</span>
             <span>中继数据包 · 发 {{ saved.sent.toLocaleString() }} / 收 {{ saved.received.toLocaleString() }}</span>
           </div>
+          <details v-if="hints" class="explain">
+            <summary>看懂本轮判断</summary>
+            <p>直连和中继各看最近 10 轮。发出至少 6 轮且有相邻回包，才按往返毫秒数 + 2 × 抖动毫秒数 + 4 × 超时百分点计分。直连超时过多时，即使没有分数也可能切换。</p>
+            <p>直连要持续劣化才会考虑改走中继。中继要有近期回应，往返不高于 180 ms、抖动不高于 30 ms、超时率不高于 5%。可比时要连续 3 轮同时领先至少 20 分和 20%。</p>
+            <p>确认进度来自核心采样。直连地址或候选发生变化时会重新判断。默认路径仍可能经过普通中继。</p>
+          </details>
         </div>
         <div class="modes" role="group" aria-label="选路方式">
           <button v-for="m in ordered" :key="m" :aria-pressed="mode === m" :disabled="busy" @click="choose(m)">{{ modes[m] }}</button>
@@ -155,6 +179,19 @@ defineExpose({ edit })
 .target { font-weight:600 }
 select { border:1px solid #c9dcdb; background:var(--paper); color:inherit; padding:7px 9px; font:inherit; border-radius:7px; max-width:100%; width: min(215px,80%) }
 .live { margin:14px 0 }
+.decision { display:flex; gap:5px 9px; align-items:baseline; flex-wrap:wrap; margin:0 0 8px }
+.sampled-at { margin-left:auto; font-variant-numeric:tabular-nums }
+.path-note { grid-column:1/-1; display:flex; flex-wrap:wrap; gap:4px 10px; text-align:left; font-weight:400; font-size:12px; color:var(--muted); line-height:1.6; overflow-wrap:anywhere }
+.reading-part { display:inline-flex; align-items:center; gap:4px; flex-wrap:wrap; font-variant-numeric:tabular-nums }
+.reading-part.limit { color:#97520e }
+.reading-part.qualified { color:var(--teal) }
+.voting .reading-part:last-child { color:var(--teal); font-weight:600 }
+.votes { display:inline-flex; gap:3px }
+.votes i { display:block; width:13px; height:5px; border-radius:3px; background:#cadcdb }
+.votes i.filled { background:var(--teal) }
+.explain { font-size:12px; color:var(--muted); line-height:1.6 }
+.explain summary { cursor:pointer; color:var(--teal); width:fit-content }
+.explain p { margin:6px 0 }
 .readings { background:#f6f9fa; border-radius:9px; padding:6px 10px; font-size:12px }
 .path-metrics { display:grid; grid-template-columns:minmax(100px,1.7fr) repeat(3,minmax(72px,1fr)) 54px; gap:6px; align-items:center; text-align:right; padding:6px 0 }
 .path-metrics+.path-metrics { border-top:1px solid #e1eaed }
@@ -178,7 +215,7 @@ p.path-feedback { margin:0; padding:8px 14px; font-size:12px }
 @container (max-width:500px) {
   .modes { grid-template-columns:1fr 1fr }
   .path-metrics { grid-template-columns:repeat(4,1fr); font-size:11px; text-align:center; gap:3px }
-  .path-metrics span:first-child { grid-column:1/-1 }
+  .path-metrics > span:first-child { grid-column:1/-1 }
   .path-metrics.axis span:first-child { display:none }
   .sheet { padding:12px }
 }

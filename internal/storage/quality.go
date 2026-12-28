@@ -24,9 +24,10 @@ func (s *Store) RecentQuality(ctx context.Context, ns protocol.NamespaceBinding,
 	if err != nil {
 		return nil, fmt.Errorf("begin quality read: %w", err)
 	}
-	out, err := recentTraffic(ctx, tx, ns.Key(), agent, at)
+	window := probeWindow{ns: ns, agent: agent}
+	out, err := recentTraffic(ctx, tx, ns.Key(), agent, at, &window)
 	if err == nil {
-		samples, limited, readErr := loadProbes(ctx, tx, ns.Key(), agent, "", now.Add(-time.Hour), now)
+		samples, limited, readErr := loadProbeSamples(ctx, tx, ns.Key(), agent, "", now.Add(-time.Hour), now, window.observe)
 		err = readErr
 		groups := make(map[string][]ingest.ProbeFields)
 		for _, p := range samples {
@@ -37,6 +38,7 @@ func (s *Store) RecentQuality(ctx context.Context, ns protocol.NamespaceBinding,
 		for peer, probes := range groups {
 			q := out[peer]
 			q.Probes = history.SummarizeProbes(probes, limited)
+			q.IntervalProbes = window.results(peer, q)
 			out[peer] = q
 		}
 	}
@@ -49,7 +51,7 @@ func (s *Store) RecentQuality(ctx context.Context, ns protocol.NamespaceBinding,
 	return out, ctx.Err()
 }
 
-func recentTraffic(ctx context.Context, tx *sql.Tx, ns, agent string, at time.Time) (map[string]history.Quality, error) {
+func recentTraffic(ctx context.Context, tx *sql.Tx, ns, agent string, at time.Time, window *probeWindow) (map[string]history.Quality, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT f.captured_ns,b.received_ns,f.monotonic_ns,f.session_id,f.sequence,
  f.boot_id,f.gap_before,f.state_digest IS NULL,f.event_count,coalesce(f.core_source,''),f.event_gap,f.core_counters,f.passive
  FROM link_frames f JOIN batches b USING(agent_id,session_id,sequence)
@@ -102,6 +104,7 @@ func recentTraffic(ctx context.Context, tx *sql.Tx, ns, agent string, at time.Ti
 	if count != 2 {
 		return out, nil
 	}
+	window.start, window.end = samples[0], samples[1]
 	for peer, newer := range raw[1] {
 		older, ok := raw[0][peer]
 		if !ok {

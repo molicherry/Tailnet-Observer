@@ -10,6 +10,8 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+
+	"github.com/molicherry/Tailnet-Observer/internal/release"
 )
 
 // DesktopFiles is the complete, flat inventory that can be installed beside
@@ -210,6 +212,23 @@ func Desktop24d() map[string]string {
 	return files
 }
 
+// Desktop25c identifies all ten members in the verified single-file setup,
+// including the UI's own build record rather than the daemon's BUILD.txt.
+func Desktop25c() map[string]string {
+	return map[string]string{
+		desktopName:             "8b69fe42bee7b6cafb87da7a8f1187e08b6da18befbe9d6bb62b1ce01408e9a3",
+		monitorName:             "5b13324e432fada6c6dc366e9e488533a2ccb39a59ecb149a0d560cdd1fabe31",
+		"Desktop-Notices.txt":   "d3f8f7285819d2dd0a406e3537ab9be6c2b5c3eb9f4ed139b95d9dcb19de4b1d",
+		"Go-LICENSE.txt":        "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad",
+		"Tailscale-LICENSE.txt": "a7ca6186a7963a0a60740f6047760eecd7a0234e8c38bd7e1e0bbcb324bda45b",
+		"Tailscale-Notices.md":  "507dafb4b3d9785803896f2c4d785b99448258c2cddce2c5a25123f5b9848189",
+		"Tailscale-PATENTS.txt": "debc5ca73d082a6c7de743fecdba6f75deafdf9200acfbddeb8ca32d66e6e128",
+		"Tailscale-Windows.md":  "6498be82d4908e06a462b1a9483ef8e8b64ba9a1f0ccfa3d2f74645f82de5055",
+		"Wails-LICENSE.txt":     "cede95c28e6e9d67d1c1e49e8ba3c20250c7d4080c3faca1579b6732327ae40d",
+		"BUILD.txt":             "a79905ff9fd1d725dff5d1eea3241b604d541fe5c50d0cce71d2b0e51c0da418",
+	}
+}
+
 func desktopRelease(files map[string]string) (string, error) {
 	switch {
 	case maps.Equal(files, Desktop21h()):
@@ -240,6 +259,8 @@ func desktopRelease(files map[string]string) (string, error) {
 		return "24c", nil
 	case maps.Equal(files, Desktop24d()):
 		return "24d", nil
+	case maps.Equal(files, Desktop25c()):
+		return "25c", nil
 	default:
 		return "", errTrial
 	}
@@ -301,7 +322,10 @@ func (l *TrialLock) pinDesktopFiles(ctx context.Context, dir string, embedded fs
 
 // PinCleanDesktopHost accepts only the service and driver recorded in the
 // verified clean MSI's bill of materials. Never accept a migration daemon here.
-func (l *TrialLock) PinCleanDesktopHost(ctx context.Context, dir string, core, driver [32]byte) error {
+func (l *TrialLock) PinCleanDesktopHost(ctx context.Context, dir string, core, driver [32]byte, toolchain string) error {
+	if toolchain != release.WindowsGo && toolchain != release.WindowsLegacyGo {
+		return errTrial
+	}
 	names := []string{"tailscaled.exe", "wintun.dll"}
 	if l == nil || ctx.Err() != nil || l.pin(ctx, dir, names) != nil {
 		return errTrial
@@ -313,7 +337,7 @@ func (l *TrialLock) PinCleanDesktopHost(ctx context.Context, dir string, core, d
 		}
 	}
 	info, err := buildinfo.ReadFile(filepath.Join(dir, names[0]))
-	if err != nil || info.GoVersion != "go1.27.4" ||
+	if err != nil || info.GoVersion != toolchain ||
 		!kitBuild(info, "tailscale.com/cmd/tailscaled", "ts_omit_logtail,observer_full") ||
 		CheckPackageDriver(ctx, dir) != nil {
 		return errTrial

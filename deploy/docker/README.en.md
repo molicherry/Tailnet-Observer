@@ -59,7 +59,7 @@ test -r "$images"
 
 ### Build locally
 
-Use Git, Go **1.27.4**, Node.js **24**, npm and Docker Buildx. The first build needs access to Go modules, npm, base images and Debian packages. Start in a clean checkout where `build/image-input` and `build/local-images.env` do not yet exist.
+Use Git, Go **1.27.5**, Node.js **24**, npm and Docker Buildx. The first build needs access to Go modules, npm, base images and Debian packages. Start in a clean checkout where `build/image-input` and `build/local-images.env` do not yet exist.
 
 ```sh
 npm --prefix web ci --ignore-scripts --no-audit
@@ -96,7 +96,7 @@ images=./build/local-images.env
 
 ### Prepare the Windows reader
 
-Use a trusted `observer-lite.exe` from the same build, or cross-compile it from the matching checkout on Linux. This needs Go 1.27.4, GNU `sha256sum` and an unused output path.
+Use a trusted `observer-lite.exe` from the same build, or cross-compile it from the matching checkout on Linux. This needs Go 1.27.5, GNU `sha256sum` and an unused output path.
 
 ```sh
 (
@@ -324,6 +324,10 @@ observer_compose ps
 | Devices appear without byte or packet counts | Lite has no traffic counters. Check Full authorization, consecutive reports and the mixed-link filter under **Traffic by purpose** |
 | Relay is unavailable | Check that `core` is online, `derp` can verify its identity, and `manager` and `runner` are running. In independent mode, also check the relay enrollment. Server can continue monitoring. |
 
+### Monitoring storage (development)
+
+A private administrator can open **Settings → Monitoring storage** to check the database, WAL files and pending pages. Optional Compose variables on the `server` service take effect when you recreate the receiver container. Set `OBSERVER_SERVER_DB_MIB` to a logical database limit of 64 to 1048576 MiB or `OBSERVER_SERVER_WAL_MIB` to a pending-page threshold of 8 to 4096 MiB. Use positive decimal integers without leading zeros. Both are unset by default. The receiver refuses a limit smaller than the existing database. The WAL threshold pauses new batches until checkpoints catch up. The log file can grow beyond the threshold. Check long-running reads before intervening and leave the WAL in place. Reserve separate space for credentials, backups and temporary files.
+
 ## Upgrade and roll back
 
 | Volume | Contents | Owner |
@@ -354,6 +358,8 @@ Maintainer notes follow [PRD](../../PRD.md) section 11.3, D02, D04, D06, D10, T2
 - Git tags do not trigger development images. Release candidates also require signatures, licenses, corresponding sources, bills of materials and on-device tests. The DERP image includes the Manager CLI. See the [release matrix](../../docs/RELEASING.md#docker-怎么计数).
 
 ### CI image verification
+
+Each architecture has eight program inventories. The Runner currently links only the main module and the Go standard library. From a trusted checkout, CI and GHCR use `phase3-bom -runner-rebuild "$arch"` to check its dependency graph offline and reproduce the binary byte for byte. Verification repeats the build. The generic mode still rejects empty module tables. These development inventories cover only part of the release checks. Review licensing and signatures separately. See [ADR-0109](../../docs/adr/0109-runner-build-inventory.md).
 
 The [Linux workflow](../../.github/workflows/ci.yml) uses a dual-platform Buildx builder, GNU tar and Compose v2 on an isolated runner. Start with the context prepared by the first step under [Build locally](#build-locally). The example namespace below is intentionally unresolvable. These commands export and read back [OCI layouts](https://docs.docker.com/build/exporters/oci-docker/).
 

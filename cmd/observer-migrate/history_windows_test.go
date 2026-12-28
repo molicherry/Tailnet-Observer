@@ -15,10 +15,18 @@ import (
 )
 
 func TestSuccessiveRetainedUpdate(t *testing.T) {
+	for _, source := range []struct{ name, id string }{
+		{"quality", windowsfull.ManagedQualityFull},
+		{"path", windowsfull.ManagedPathFull},
+	} {
+		t.Run(source.name, func(t *testing.T) { testRetainedHistory(t, source.id) })
+	}
+}
+func testRetainedHistory(t *testing.T, source string) {
 	for _, finish := range []string{"update-confirm", "update-rollback", "step-interrupted", "bad-history"} {
 		t.Run(finish, func(t *testing.T) {
 			l := newRefreshLab(t)
-			l.set[0].Manifest = windowsfull.ManagedQualityFull
+			l.set[0].Manifest = source
 			l.set[1].Manifest, l.e.target = windowsupdate.Full, windowsupdate.Full
 			old, next := l.set[0], l.set[1]
 			if finish == "bad-history" {
@@ -59,11 +67,15 @@ func TestSuccessiveRetainedUpdate(t *testing.T) {
 }
 
 func TestSuccessiveManagedUpdate(t *testing.T) {
+	t.Run("quality", func(t *testing.T) { testManagedHistory(t, false) })
+	t.Run("path", func(t *testing.T) { testManagedHistory(t, true) })
+}
+func testManagedHistory(t *testing.T, path bool) {
 	for _, kind := range []windowsfull.ManagedKind{windowsfull.ManagedClean, windowsfull.ManagedOwner} {
 		for _, finish := range []string{"confirm", "rollback", "bad-history"} {
 			t.Run(string(kind)+"/"+finish, func(t *testing.T) {
 				ctx := t.Context()
-				m := managedLabForSource(t, kind, false, true)
+				m := labForRelease(t, kind, false, !path, path)
 				if finish == "bad-history" {
 					m.previousErr = errState
 					if _, err := m.engine.prepareManaged(ctx, m.kind, m.id); !errors.Is(err, errState) || len(m.transitions) != 0 || m.moves != 0 {
@@ -92,6 +104,17 @@ func TestSuccessiveManagedUpdate(t *testing.T) {
 	}
 }
 
+func verifySingleCoreReceipt(ctx context.Context, v winVault, old, next refreshImage, saved winRecord) error {
+	receipts, err := v.coreReceipts(ctx)
+	if err != nil {
+		return err
+	}
+	if _, err = receipts.consume(old, next, saved); err != nil || len(receipts) != 0 {
+		return errState
+	}
+	return nil
+}
+
 func TestHistoricalCoreReceiptIsNotAnUpgradeTarget(t *testing.T) {
 	ctx := t.Context()
 	l := newRefreshLab(t)
@@ -105,7 +128,7 @@ func TestHistoricalCoreReceiptIsNotAnUpgradeTarget(t *testing.T) {
 		t.Fatal("previous release allowed as a live destination")
 	}
 	previous := r.record(true, r.Ready)
-	check := func() error { return l.vault.verifyQualityReceipt(ctx, r.Old, r.Next, previous) }
+	check := func() error { return verifySingleCoreReceipt(ctx, l.vault, r.Old, r.Next, previous) }
 	if check() == nil {
 		t.Fatal("accepted missing history")
 	}
@@ -134,13 +157,13 @@ func TestHistoricalCoreReceiptIsNotAnUpgradeTarget(t *testing.T) {
 		case 2:
 			saved.Kit = hash([]byte("different handoff"))
 		}
-		if l.vault.verifyQualityReceipt(ctx, old, next, saved) == nil {
+		if verifySingleCoreReceipt(ctx, l.vault, old, next, saved) == nil {
 			t.Fatal("mismatched transition", i)
 		}
 	}
 	cancelled, stop := context.WithCancel(ctx)
 	stop()
-	if _, err = l.vault.qualityReceipt(cancelled); err == nil {
+	if _, err = l.vault.coreReceipts(cancelled); err == nil {
 		t.Fatal("ignored cancellation")
 	}
 	other := "core-update-" + hash([]byte("other")) + ".committed"
@@ -163,15 +186,16 @@ func TestHistoricalManagedRecordsAreReadOnly(t *testing.T) {
 		t.Run(string(kind), func(t *testing.T) {
 			m := newManagedLab(t, kind, false)
 			r := m.started(t)
-			if r.validGeneration(true) {
+			if r.validGeneration(windowsfull.QualityCommitted) {
 				t.Fatal("current update misidentified as historic")
 			}
 			if r.owned() {
+				r.OwnerGuard = ""
 				r.Next.Manifest = windowsfull.ManagedQualityFull
 			} else {
 				r.Next.Manifest = windowsfull.CleanQuality
 			}
-			if !r.validGeneration(true) || r.validUpdate() {
+			if !r.validGeneration(windowsfull.QualityCommitted) || r.validUpdate() {
 				t.Fatal("historical record opened as a live transaction")
 			}
 			v := newWinVault(t)

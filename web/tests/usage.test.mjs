@@ -34,6 +34,39 @@ test('group rows remain separate, verified and current', () => {
     assert.deepEqual(usageRows({ ...snapshot, sources: [s] }, now), [])
   }
 })
+test('coincident measurements require the same endpoints, coverage and exact byte and packet sums', () => {
+  const interval = { method:'icmp', received:0, timed_out:1, first:iso(-1), last:iso(-1) }
+  const measured = () => {
+    const s = source(true)
+    s.links[0].quality = { traffic: { ...traffic },
+      probes: { ...interval, sent:1, excluded:0, loss_percent:100, paths:[], limited:false },
+      interval_probes: interval }
+    return s
+  }
+  const check = s => usageRows({ ...snapshot, sources:[s] }, now)[0]
+  const unchanged = measured()
+  const count = { method:'icmp', received:0, timed_out:1 }
+  assert.deepEqual(check(unchanged).interval, count)
+  assert.deepEqual(check(unchanged).traffic, traffic)
+  assert.equal(usageRows({ ...snapshot, sources:[unchanged] }, now+30000)[0].interval, undefined)
+  const remote = source(false)
+  remote.links[0].quality = unchanged.links[0].quality
+  assert.deepEqual(usageRows({ ...snapshot, sources:[unchanged,remote] }, now).map(r=>r.interval), [count, undefined])
+  for (const patch of [{ start:iso(-29999) }, {covered_ms:29999}, {tx_bytes:'6'}, {rx_packets:'2'}]) {
+    const s = measured()
+    s.usage[0].traffic = { ...traffic, ...patch }
+    assert.equal(check(s).interval, undefined)
+  }
+  const s = measured()
+  s.usage[0].directions++
+  s.links.push({ ...s.links[0], target:'other', quality:undefined })
+  assert.deepEqual(check(s).interval, count)
+  s.links[1].target = 'peer'
+  assert.equal(check(s).interval, undefined)
+  s.links[1].target = 'other'
+  s.usage[0].measured++
+  assert.equal(check(s).interval, undefined)
+})
 test('no host HTTP usage, invalid payload, or stale report estimate', () => {
   assert.deepEqual(uploadRows(snapshot, now).map(r => r.bytes), ['104'])
   assert.deepEqual(uploadRows(snapshot, now + 300000), [])

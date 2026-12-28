@@ -1,0 +1,328 @@
+diff --git a/ipn/localapi/observer_path.go b/ipn/localapi/observer_path.go
+--- a/ipn/localapi/observer_path.go
++++ b/ipn/localapi/observer_path.go
+@@ -9,8 +9,10 @@ import (
+ 	"encoding/json"
+ 	"io"
+ 	"net/http"
++	"time"
+ 
+ 	"tailscale.com/ipn/ipnlocal"
++	"tailscale.com/net/observerpath"
+ 	"tailscale.com/wgengine/magicsock"
+ )
+ 
+@@ -60,11 +62,27 @@ func (h *Handler) serveObserverPath(w http.ResponseWriter, r *http.Request) {
+ 		return
+ 	}
+ 	w.Header().Set("Content-Type", "application/json")
+-	if err := json.NewEncoder(w).Encode(observerPathResponse{Self: string(nm.SelfNode.StableID()), Paths: c.ObserverPaths(nm.SelfNode.Key())}); err != nil {
++	paths := c.ObserverPaths(nm.SelfNode.Key())
++	filterPathProgress(paths, r, time.Now())
++	if err := json.NewEncoder(w).Encode(observerPathResponse{Self: string(nm.SelfNode.StableID()), Paths: paths}); err != nil {
+ 		return
+ 	}
+ }
+ 
++// Only touch the copied views, never the published data. Older readers
++// reject unknown fields. The new field is never needed to change a choice.
++func filterPathProgress(paths []magicsock.ObserverPathView, r *http.Request, now time.Time) {
++	h := r.Header.Values("X-Observer-Decision")
++	show := r.Method == http.MethodGet && len(h) == 1 && h[0] == "1"
++	for i := range paths {
++		p := &paths[i]
++		age := now.Sub(time.Unix(p.Updated, 0))
++		if !show || p.Mode != "auto" || age < 0 || age >= observerpath.Lease {
++			p.Progress = nil
++		}
++	}
++}
++
+ // This privileged endpoint accepts only the canonical four fields,
+ // including for off. Reject duplicate or case-folded fields as ambiguous.
+ func observerPathRequest(body []byte) (ipnlocal.ObserverPathChange, bool) {
+diff --git a/ipn/localapi/observer_progress_test.go b/ipn/localapi/observer_progress_test.go
+new file mode 100644
+--- /dev/null
++++ b/ipn/localapi/observer_progress_test.go
+@@ -0,0 +1,43 @@
++// SPDX-License-Identifier: MIT
++
++//go:build observer_full
++
++package localapi
++
++import (
++	"encoding/json"
++	"net/http"
++	"strings"
++	"testing"
++	"time"
++
++	"tailscale.com/net/observerpath"
++	"tailscale.com/wgengine/magicsock"
++)
++
++func TestObserverDecisionReadOnly(t *testing.T) {
++	now := time.Unix(123456, 100)
++	base := magicsock.ObserverPathView{Mode: "auto", Updated: now.Unix(), Progress: &observerpath.Progress{Slow: 4}}
++	for _, tc := range []struct {
++		method, mode string
++		age          int64
++		h            []string
++		show         bool
++	}{
++		{"GET", "auto", 0, []string{"1"}, true}, {"GET", "auto", 4, []string{"1"}, true},
++		{"GET", "auto", 0, nil, false}, {"GET", "auto", 0, []string{"1", "1"}, false},
++		{"GET", "auto", 0, []string{"v1"}, false}, {"POST", "auto", 0, []string{"1"}, false},
++		{"GET", "assist", 0, []string{"1"}, false}, {"GET", "manual", 0, []string{"1"}, false},
++		{"GET", "auto", 5, []string{"1"}, false}, {"GET", "auto", -1, []string{"1"}, false},
++	} {
++		v := []magicsock.ObserverPathView{base}
++		v[0].Mode = tc.mode
++		v[0].Updated -= tc.age
++		r := &http.Request{Method: tc.method, Header: http.Header{"X-Observer-Decision": tc.h}}
++		filterPathProgress(v, r, now)
++		b, err := json.Marshal(v)
++		if err != nil || strings.Contains(string(b), `"progress"`) != tc.show || base.Progress.Slow != 4 {
++			t.Fatalf("visibility: %+v", tc)
++		}
++	}
++}
+diff --git a/net/observerpath/policy.go b/net/observerpath/policy.go
+--- a/net/observerpath/policy.go
++++ b/net/observerpath/policy.go
+@@ -155,7 +155,9 @@ type Selector struct {
+ 	windows                   [MaxRelays + 1]window
+ 	last, switched            time.Time
+ 	current, candidate, votes int
+-	reason                    string
++	// For display only. The selector always uses the argument of vote.
++	goal   int
++	reason string
+ }
+ 
+ type Sample struct {
+@@ -168,9 +170,10 @@ type Sample struct {
+ }
+ 
+ type Decision struct {
+-	Active  int
+-	Reason  string
+-	Quality [MaxRelays + 1]Quality
++	Progress *Progress
++	Active   int
++	Reason   string
++	Quality  [MaxRelays + 1]Quality
+ }
+ 
+ func (s *Selector) resetVote() { s.candidate = 0; s.votes = 0 }
+@@ -188,6 +191,7 @@ func (s *Selector) vote(now time.Time, i, need int, why string) {
+ 		s.candidate = i
+ 		s.votes = 0
+ 	}
++	s.goal = need
+ 	s.votes++
+ 	if s.votes >= need {
+ 		s.use(now, i, why)
+@@ -226,6 +230,9 @@ func (s *Selector) Tick(now time.Time, mode string, samples [MaxRelays + 1]Sampl
+ 	if advance {
+ 		s.last = now
+ 		s.choose(now, mode, q, samples)
++		if mode == "auto" {
++			out.Progress = s.progress(now, q)
++		}
+ 	}
+ 	out.Active, out.Reason = s.current, s.reason
+ 	return out
+diff --git a/net/observerpath/progress.go b/net/observerpath/progress.go
+new file mode 100644
+--- /dev/null
++++ b/net/observerpath/progress.go
+@@ -0,0 +1,38 @@
++// SPDX-License-Identifier: MIT
++
++//go:build observer_full
++
++package observerpath
++
++import "time"
++
++// Progress describes one completed comparison. No identifiers or sample
++// lists. Target 0 is native. Bit zero of Eligible corresponds to sample 1.
++type Progress struct {
++	Target   int   `json:"target"`
++	Votes    int   `json:"votes"`
++	Need     int   `json:"need"`
++	Wait     int   `json:"wait"`
++	Slow     int   `json:"slow"`
++	Jumps    int   `json:"jumps"`
++	Eligible uint8 `json:"eligible"`
++}
++
++func (s *Selector) progress(now time.Time, q [MaxRelays + 1]stats) *Progress {
++	p := &Progress{Slow: q[0].slow, Jumps: q[0].jumps}
++	for i := 1; i < len(q); i++ {
++		if q[i].eligible() {
++			p.Eligible |= 1 << (i - 1)
++		}
++	}
++	switch s.reason {
++	case "checking_relay", "checking_direct":
++		p.Target, p.Votes, p.Need = s.candidate, s.votes, s.goal
++	case "holding", "cooldown":
++		remaining := hold - now.Sub(s.switched)
++		if remaining > 0 && remaining <= hold {
++			p.Wait = int((remaining + time.Second - 1) / time.Second)
++		}
++	}
++	return p
++}
+diff --git a/net/observerpath/progress_test.go b/net/observerpath/progress_test.go
+new file mode 100644
+--- /dev/null
++++ b/net/observerpath/progress_test.go
+@@ -0,0 +1,89 @@
++// SPDX-License-Identifier: MIT
++
++//go:build observer_full
++
++package observerpath
++
++import (
++	"testing"
++	"time"
++)
++
++func TestObserverProgressTracksDecision(t *testing.T) {
++	var c clock
++	var d Decision
++	slow := probes(171, 23, 220, 180)
++	for i := 1; i <= 7; i++ {
++		d = c.tick("auto", slow)
++		p := d.Progress
++		if p == nil || p.Slow != i || p.Jumps != 0 || p.Wait != 0 {
++			t.Fatalf("window %d: %+v", i, p)
++		}
++		if i < 6 {
++			if p.Eligible != 0 || p.Votes != 0 || p.Need != 0 || p.Target != 0 {
++				t.Fatal("premature comparison")
++			}
++		} else if p.Eligible != 5 || p.Votes != i-5 || p.Need != 3 || p.Target != 1 || d.Reason != "checking_relay" {
++			t.Fatalf("votes: %+v", p)
++		}
++		if got := c.Tick(c.at, "auto", probes(5, 0)); got.Progress != nil || got.Active != 0 || got.Reason != d.Reason {
++			t.Fatal("reading advanced a vote")
++		}
++	}
++	before := *d.Progress
++	d = c.tick("auto", slow)
++	if d.Active != 1 || d.Progress.Votes != 0 || d.Progress.Need != 0 || d.Progress.Target != 0 || before.Votes != 2 {
++		t.Fatal("selection left a pending vote")
++	}
++	healthy := probes(12, 23, 240, 180)
++	for i := 1; i <= 9; i++ {
++		d = c.tick("auto", healthy)
++		if d.Reason != "holding" || d.Progress.Wait != 20-2*i || d.Progress.Votes != 0 {
++			t.Fatalf("hold %d: %+v", i, d.Progress)
++		}
++	}
++	for i := 1; i <= 3; i++ {
++		d = c.tick("auto", healthy)
++		if d.Reason != "checking_direct" || d.Progress.Wait != 0 || d.Progress.Votes != i || d.Progress.Need != 4 || d.Progress.Target != 0 {
++			t.Fatalf("recovery %d: %+v", i, d.Progress)
++		}
++	}
++	d = c.tick("auto", healthy)
++	if d.Active != 0 || d.Progress.Votes != 0 || d.Progress.Need != 0 || d.Reason != "direct_recovered" {
++		t.Fatal("native recovery")
++	}
++	d = c.tick("auto", healthy)
++	if d.Reason != "cooldown" || d.Progress.Wait != 18 {
++		t.Fatal("cooldown")
++	}
++}
++
++func TestObserverProgressResetsAndModes(t *testing.T) {
++	var c clock
++	for i := 0; i < 6; i++ {
++		d := c.tick("auto", probes(100+(i%2)*100, 10, 22))
++		if d.Progress.Jumps != i || d.Progress.Slow != (i+1)/2 {
++			t.Fatal("sample counts")
++		}
++	}
++	v := probes(150, -1, 30)
++	d := c.tick("auto", v)
++	if d.Progress.Target != 2 || d.Progress.Votes != 1 || d.Progress.Eligible != 2 {
++		t.Fatalf("changed site %+v", d.Progress)
++	}
++	v[0].Changed = true
++	d = c.tick("auto", v)
++	if d.Progress.Votes != 0 || d.Progress.Need != 0 || d.Progress.Jumps != 0 || d.Progress.Slow != 1 || d.Reason != "sampling" {
++		t.Fatal("endpoint inherited evidence")
++	}
++	c.at = c.at.Add(time.Minute)
++	d = c.tick("auto", probes(0, 22, 31))
++	if *d.Progress != (Progress{}) {
++		t.Fatal("expired evidence")
++	}
++	for _, m := range []string{"assist", "manual", "off"} {
++		if c.tick(m, v).Progress != nil {
++			t.Fatal("comparison outside auto")
++		}
++	}
++}
+diff --git a/wgengine/magicsock/observer_paths.go b/wgengine/magicsock/observer_paths.go
+--- a/wgengine/magicsock/observer_paths.go
++++ b/wgengine/magicsock/observer_paths.go
+@@ -44,15 +44,16 @@ type ObserverCandidate struct {
+ 	Quality observerpath.Quality `json:"quality"`
+ }
+ type ObserverPathView struct {
+-	Peer     string               `json:"peer"`
+-	Mode     string               `json:"mode"`
+-	Relay    string               `json:"relay,omitempty"`
+-	Reason   string               `json:"reason"`
+-	Direct   observerpath.Quality `json:"direct"`
+-	Relays   []ObserverCandidate  `json:"relays"`
+-	Updated  int64                `json:"updated"`
+-	Sent     uint64               `json:"sent"`
+-	Received uint64               `json:"received"`
++	Progress *observerpath.Progress `json:"progress,omitempty"`
++	Peer     string                 `json:"peer"`
++	Mode     string                 `json:"mode"`
++	Relay    string                 `json:"relay,omitempty"`
++	Reason   string                 `json:"reason"`
++	Direct   observerpath.Quality   `json:"direct"`
++	Relays   []ObserverCandidate    `json:"relays"`
++	Updated  int64                  `json:"updated"`
++	Sent     uint64                 `json:"sent"`
++	Received uint64                 `json:"received"`
+ }
+ 
+ type observerPathBook struct {
+@@ -221,6 +222,7 @@ func (c *Conn) ObserverPaths(self key.NodePublic) []ObserverPathView {
+ 			if !link.usable() || link.lane.relay.ID != v.Relay {
+ 				v.Relay = ""
+ 				v.Reason = "relay_unavailable"
++				v.Progress = nil
+ 			}
+ 		}
+ 		out = append(out, v)
+@@ -322,6 +324,7 @@ func (p *observerPolicy) run() {
+ 				if d.Active > 0 {
+ 					d.Active = 0
+ 					d.Reason = "relay_unavailable"
++					d.Progress = nil
+ 				}
+ 			}
+ 			if p.ctx.Err() != nil {
+@@ -374,5 +377,8 @@ func (p *observerPolicy) publish(d observerpath.Decision) {
+ 		}
+ 		v.Relays = append(v.Relays, ObserverCandidate{ID: l.relay.ID, State: state, Quality: d.Quality[i+1]})
+ 	}
++	if d.Active == 0 || v.Relay != "" {
++		v.Progress = d.Progress
++	}
+ 	p.view.Store(&v)
+ }

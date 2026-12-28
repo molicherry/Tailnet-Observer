@@ -13,7 +13,9 @@ const filter = ref<Purpose | 'all'>('all')
 const kinds = ['all', 'business', 'monitoring', 'mixed'] as const
 const titles = computed(() => ({ all: ui('全部'), business: ui('业务链路'), monitoring: ui('监控专用'), mixed: ui('混合链路') }))
 const rows = computed(() => usageRows(props.snapshot, props.now))
-const visible = computed(() => rows.value.filter(r => filter.value === 'all' || r.purpose === filter.value))
+// Keep capable writers above Lite without reordering on every sample.
+const visible = computed(() => rows.value.filter(r => filter.value === 'all' || r.purpose === filter.value)
+  .sort((a, b) => Number(modeName(a.source) === 'Lite') - Number(modeName(b.source) === 'Lite')))
 const uploads = computed(() => uploadRows(props.snapshot, props.now))
 </script>
 
@@ -29,10 +31,12 @@ const uploads = computed(() => uploadRows(props.snapshot, props.now))
     <div class="usage-list">
       <a v-for="r in visible" :key="r.source.agent_id + r.purpose" class="usage-line"
         :href="'#topology/node/' + encodeURIComponent(r.source.node_id)">
-        <span class="source"><b class="truncate">{{ r.source.machine_name || r.source.node_id }}</b><small>{{ modeName(r.source) }}</small></span>
+        <span class="usage-source"><b class="truncate">{{ r.source.machine_name || r.source.node_id }}</b><small>{{ modeName(r.source) }}</small></span>
         <span class="label" :class="r.purpose">{{ titles[r.purpose] }}</span>
         <span class="hint">{{ ui('覆盖') }} {{ r.measured ?? '—' }} / {{ r.directions }}</span>
-        <LinkMetrics v-if="r.traffic" :data="{ traffic: r.traffic }"/>
+        <span v-if="r.traffic" class="usage-metrics">
+          <LinkMetrics :data="{ traffic: r.traffic }" :group-activity="r.interval"/>
+        </span>
         <span v-else class="hint">{{ modeName(r.source) === 'Lite' ? ui('Lite 无流量计数') : ui('暂无连续区间') }}</span>
         <ArrowRight class="arrow"/>
       </a>
@@ -40,6 +44,7 @@ const uploads = computed(() => uploadRows(props.snapshot, props.now))
     </div>
     <div class="usage-note">
       <span>{{ ui('混合链路同时涉及宿主机和接收端，无法拆分的字节单列。业务链路可能包含主动测量。') }}</span>
+      <p v-if="visible.some(r => r.interval)">{{ ui('同一时段仅统计完成并上报的探测。未标记不代表没有探测，探测次数不折算成字节。') }}</p>
       <details>
         <summary><CloudUpload/>{{ ui('私网上报量') }} · {{ ui('最近 5 分钟内') }}</summary>
         <p>{{ ui('仅统计本次启动后成功接收的请求体，按接收时大小计，含成功重传。无网络传输的本机采集不计入，不从链路流量扣减。') }}</p>
@@ -56,15 +61,19 @@ const uploads = computed(() => uploadRows(props.snapshot, props.now))
 
 <style scoped>
 .traffic-usage { padding:0 var(--pad); overflow:hidden }
+.traffic-usage h2 { display:flex; align-items:center; gap:8px }
+.traffic-usage h2 svg { color:var(--green); width:18px; height:18px }
 .traffic-usage .panel-head { padding:18px 0 8px; flex-wrap:wrap; gap:12px }
-.usage-tabs, .source, summary { display:flex; align-items:center; gap:6px; min-width:0 }
+.usage-tabs, .usage-source, summary { display:flex; align-items:center; gap:6px; min-width:0 }
 .usage-tabs { flex-wrap:wrap; gap:4px }
 .usage-tabs button { color:var(--muted); padding:6px 10px; border:1px solid transparent; border-radius:8px; font-size:13px }
 .usage-tabs button[aria-pressed=true] { color:var(--green); border-color:var(--green); font-weight:600 }
 .usage-list { margin-top:12px; max-height:310px; overflow:auto }
 .usage-line, .usage-upload { display:grid; grid-template-columns:minmax(100px,1fr) minmax(88px,.54fr) minmax(92px,.6fr) minmax(0,2fr) 18px; align-items:center; gap:12px; padding:14px 0; border-top:1px solid var(--line); color:var(--ink); font-size:13px }
-.usage-line:hover .source, .arrow, summary { color:var(--green) }
-.source small, .usage-note, .usage-upload { color:var(--muted); font-size:12px }
+.usage-metrics { min-width:0 }
+.usage-line:hover .usage-source, .arrow, summary { color:var(--green) }
+.usage-source small, .usage-note, .usage-upload { color:var(--muted); font-size:12px }
+.usage-source small { background:var(--surface-alt, transparent); border:1px solid var(--line); font-size:11px; border-radius:5px; padding:1px 5px; flex-shrink:0 }
 .label { border-left:3px solid var(--green); padding-left:9px; font-weight:600 }
 .label.mixed { border-color:#d6972d }
 .label.monitoring { border-color:#6695d0 }
@@ -75,9 +84,15 @@ summary svg,.arrow { width:16px; height:16px }
 .usage-upload { grid-template-columns:minmax(0,1fr) auto auto auto; padding:8px 0; margin-top:8px }
 @media (max-width:1000px) {
   .usage-line, .usage-upload { grid-template-columns:minmax(0,1fr) auto; gap:9px }
-  .usage-line > :nth-child(4) { grid-column:1 / -1 }
+  .usage-line > :nth-child(3) { grid-column:2; grid-row:2; font-size:12px }
+  .usage-line > :nth-child(4) { grid-column:1; grid-row:2 }
+  .usage-line > :nth-child(2), .usage-line > :nth-child(3) { justify-self:end }
   .usage-upload > :nth-child(2) { grid-column:1 / -1; grid-row:2 }
   .arrow {display:none}
   .usage-tabs button {padding:5px 6px}
+}
+@media (max-width:480px) {
+  .usage-line > :nth-child(3) { grid-column:1; justify-self:start }
+  .usage-line > :nth-child(4) { grid-column:1 / -1; grid-row:3 }
 }
 </style>

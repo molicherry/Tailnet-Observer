@@ -114,7 +114,9 @@ func TestManagedCommitRequiresLiveProof(t *testing.T) {
 				case "missing-guard":
 					m.offline = true
 				case "registration":
-					m.engine.registration = func(context.Context, windowsfull.ManagedKind, refreshImage, bool) error { return errRegistration }
+					m.engine.registration = func(context.Context, windowsfull.ManagedKind, refreshImage, bool, string) (string, error) {
+						return "", errRegistration
+					}
 				case "archive":
 					m.set[priorImage] = refreshImage{}
 				case "failed-readback":

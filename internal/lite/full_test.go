@@ -137,6 +137,89 @@ func TestFullOutboxBoundSDKAndAcknowledgement(t *testing.T) {
 	}
 }
 
+// The Full sender clears fallback state on every success. A valid receipt
+// should still complete exactly one exchange, even across uploader recreation.
+func TestFullContinuousClockReceipt(t *testing.T) {
+	cfg, _ := coreFixture(t, true)
+	defer cfg.Token.Clear()
+	q := testOutbox(t, cfg)
+	s := newSampler()
+	s.start = s.start.Add(-time.Minute)
+	sender := newDelivery(s.session)
+	defer sender.scrub()
+
+	var registrations, attempts atomic.Int32
+	headers := make(chan []string, 5)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/register") {
+			if len(r.Header.Values(protocol.ClockReceiptHeader)) != 0 {
+				t.Error("registration exposed a private clock receipt")
+			}
+			registrations.Add(1)
+			w.WriteHeader(204)
+			return
+		}
+		gz, err := gzip.NewReader(r.Body)
+		if err != nil {
+			t.Error("missing private batch")
+			w.WriteHeader(400)
+			return
+		}
+		got, err := protocol.DecodeBatchJSON(gz)
+		if gz.Close() != nil || err != nil || got.ClockExchange == nil || !got.SentAt.Equal(got.ClockExchange.T1) {
+			t.Error("invalid clock request")
+			w.WriteHeader(400)
+			return
+		}
+		headers <- r.Header.Values(protocol.ClockReceiptHeader)
+		i := attempts.Add(1)
+		if i != 2 {
+			w.Header().Set(protocol.ServerVersionHeader, "25d")
+		}
+		now := time.Now().UTC()
+		ack := protocol.BatchAck{SchemaVersion: got.SchemaVersion, BatchID: got.BatchID, IdempotencyKey: got.IdempotencyKey,
+			AckedThroughSeq: got.IdempotencyKey.Sequence, AcceptedCount: len(got.Events),
+			ClockExchange: &protocol.ClockExchangeWire{T1: got.SentAt, T2: now, T3: now}}
+		if err := json.NewEncoder(w).Encode(ack); err != nil {
+			t.Error(err)
+		}
+	}))
+	defer srv.Close()
+	cfg.Policy.TailnetDialer = loopDial(srv.Listener.Addr().String())
+	trackTestDials(t, &cfg)
+
+	var previous uint64
+	for i := 1; i <= 5; i++ {
+		run := s
+		if i == 4 {
+			// Simulate replay of a durable batch captured by another process.
+			run = newSampler()
+			run.start = run.start.Add(-time.Minute)
+		}
+		b, _, err := run.capture(t.Context(), q, &cfg)
+		if err != nil || b == nil {
+			t.Fatal("capture", i, err)
+		}
+		result := sender.deliver(t.Context(), &cfg, *b, uploadSnapshot)
+		if result.err != nil || !result.private || int(attempts.Load()) != i || int(registrations.Load()) != i {
+			t.Fatalf("private round %d: error=%T private=%t uploads=%d registrations=%d", i,
+				result.err, result.private, attempts.Load(), registrations.Load())
+		}
+		values := <-headers
+		if i == 2 {
+			if got := protocol.ReportedClockReceipt(values); got == nil || got.Sequence != previous || got.T4.Before(got.T1) {
+				t.Fatal("second private batch lost its predecessor")
+			}
+		} else if len(values) != 0 {
+			t.Fatal("unexpected clock receipt after restart, old server or replay", i)
+		}
+		if (sender.previous != nil) != (i != 2 && i != 4) {
+			t.Fatal("unexpected saved receipt", i)
+		}
+		previous = b.IdempotencyKey.Sequence
+	}
+}
+
 func TestSameCoreLiteAndDaemonRestart(t *testing.T) {
 	for _, fullMode := range []bool{false, true} {
 		cfg, frame := coreFixture(t, fullMode)

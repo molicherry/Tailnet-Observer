@@ -838,7 +838,8 @@ public final class MainActivity extends Activity {
             case "verifying":return "正在核验接收端";
             case "pending":return "等待管理员批准";
             case "approved":return "已批准，等待首次回执";
-            case "reporting":return "已收到上报回执";
+            case "reporting":return ReceiptGap.stale(report.optLong("LastAck"),System.currentTimeMillis())
+                    ? "上次回执已超过 90 秒或时钟异常，请核对" : "已收到上报回执";
             case "delayed":return "上报延迟，正在等待恢复";
             case "denied":return "申请已拒绝、过期或撤销";
             case "rejected":return "接收端拒绝上报，采集已停止";
@@ -848,6 +849,22 @@ public final class MainActivity extends Activity {
             default:return "未开启";
         }
     }
+    private void receiptEvidence(LinearLayout card) {
+        JSONObject gap = view.optJSONObject("ReceiptGap");
+        if (gap == null) return;
+        long age = android.os.SystemClock.elapsedRealtime() - gap.optLong("AsOf");
+        if (age < 0 || age >= ReceiptGap.KEEP_MS) return;
+        long start = gap.optLong("From"), end = gap.optLong("To");
+        DateFormat stamp = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.MEDIUM);
+        ui.line(card,"回执间隔较长，可能与手机休眠有关",14,ui.text,true,16);
+        ui.line(card,"R09 v1 · 低置信度 · 本机采集器 → 当前接收端",12,ui.hint,false,4);
+        ui.line(card,stamp.format(new Date(start))+" 至 "+stamp.format(new Date(end))+
+                "，相邻采样相隔 "+((end-start)/1000)+" 秒。系统时钟显示约 "+(gap.optLong("Sleep")/1000)+
+                " 秒处于深度睡眠。",13,ui.text,false,7);
+        String after = gap.optBoolean("LaterReceipt") ? "随后收到回执，可能来自补传。" : "尚未观察到后续回执。";
+        ui.line(card,after+"接收端故障或网络变化也可能影响上报，不能由此判断 VPN 中断。请对照服务端历史和手机后台限制。",12,ui.hint,false,6);
+    }
+
     private void monitor() {
         title("监控采集","可选开启，关闭后仍可使用 VPN。");
         JSONObject report=view.optJSONObject("Report");
@@ -872,6 +889,7 @@ public final class MainActivity extends Activity {
         value(card,"服务端版本",server.isEmpty() ? "未取得" : server,12);
         value(card,"最近批次回执",clock(report.optLong("LastAck")),12);
         ui.line(card,"回执只代表对应批次已送达。",12,ui.hint,false,9);
+        receiptEvidence(card);
         String status=report.optString("State","off");
         boolean denied="denied".equals(status);
         boolean started=!"off".equals(status);

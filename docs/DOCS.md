@@ -19,7 +19,7 @@
 
 | 文档类别 | 根目录（英文主入口） | 中文对应位置（`docs/zh-CN/`） | 互链与同步要求 |
 |---|---|---|---|
-| **公开项目关键文档** | `README.md`、`CONTRIBUTING.md`、`SECURITY.md`、`CHANGELOG.md` | `docs/zh-CN/README.md`、`docs/zh-CN/CONTRIBUTING.md`、`docs/zh-CN/SECURITY.md`、`docs/zh-CN/CHANGELOG.md` | **必须双向互链**（文首语言切换栏 `[English](...) \| [简体中文](...)`）并在同一 PR 同步更新 |
+| **公开项目关键文档** | `README.md`、`CONTRIBUTING.md`、`SECURITY.md`、`CHANGELOG.md`、`COMPATIBILITY.md`、`UPGRADE.md` | `docs/zh-CN/` 中的六个同名文件 | **必须双向互链**（文首语言切换栏 `[English](...) \| [简体中文](...)`）并在同一 PR 同步更新 |
 | **权威需求与 AI 约束** | `PRD.md`、`AGENTS.md`（中文权威，不拆分多份） | — | 直接在根目录维护唯一版本 |
 | **工程设计规范** | `docs/*.md`、`docs/adr/*.md`（中文与 PRD 术语完全一致） | — | 引用 `PRD.md` 稳定编号，不混用矛盾术语 |
 

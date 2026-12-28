@@ -37,9 +37,9 @@ func awaitLogin(ctx context.Context, read func(context.Context) (*ipnstate.Statu
 	defer tick.Stop()
 	live := first
 	page := ""
-	for live.Err() == nil {
+	for enrollmentActive(live) {
 		s, err := read(live)
-		if err != nil || s == nil || live.Err() != nil {
+		if err != nil || s == nil || !enrollmentActive(live) {
 			return errNotMember
 		}
 		if s.BackendState == "Running" {
@@ -54,7 +54,7 @@ func awaitLogin(ctx context.Context, read func(context.Context) (*ipnstate.Statu
 				return errNotMember
 			}
 			if page == "" {
-				if show(s.AuthURL) != nil {
+				if !enrollmentActive(live) || show(s.AuthURL) != nil || !enrollmentActive(live) {
 					return errNotMember
 				}
 				page = s.AuthURL

@@ -7,12 +7,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/molicherry/Tailnet-Observer/internal/windowsupdate"
 	"os"
 	"path/filepath"
 
 	"github.com/molicherry/Tailnet-Observer/internal/release"
 	"github.com/molicherry/Tailnet-Observer/internal/windowsfull"
+	"github.com/molicherry/Tailnet-Observer/internal/windowsupdate"
 )
 
 // Kept in its own protected directory. A clean installation has no stock
@@ -25,15 +25,37 @@ type managedRecord struct {
 	ID, Layout, Process     string
 	Identity                identity
 	Before, Stopped, Format string
+	// Absent from earlier receipts. Bind the verified active recovery
+	// image to this trial, without depending on older media at rollback.
+	OwnerGuard string `json:",omitempty"`
 }
 
 func (r managedRecord) owned() bool { return r.Kind == windowsfull.ManagedOwner }
 
 func (r managedRecord) validUpdate() bool {
-	return r.validGeneration(false)
+	return r.validGeneration(windowsfull.MaintenanceCommitted)
 }
 
-func (r managedRecord) validGeneration(previous bool) bool {
+func (r managedRecord) validGeneration(record string) bool {
+	var full, clean string
+	switch record {
+	case windowsfull.MaintenanceCommitted:
+		full, clean = windowsupdate.Full, windowsupdate.Clean
+	case windowsfull.PathCommitted:
+		full, clean = windowsfull.ManagedPathFull, windowsfull.CleanPath
+	case windowsfull.QualityCommitted:
+		full, clean = windowsfull.ManagedQualityFull, windowsfull.CleanQuality
+	default:
+		return false
+	}
+	current := record == windowsfull.MaintenanceCommitted
+	if current && r.owned() {
+		if !digest.MatchString(r.OwnerGuard) {
+			return false
+		}
+	} else if r.OwnerGuard != "" {
+		return false
+	}
 	i := r.Identity
 	if !runID.MatchString(r.ID) || !runID.MatchString(r.Process) || !digest.MatchString(r.Layout) ||
 		!digest.MatchString(i.Node) || !digest.MatchString(i.Network) || !digest.MatchString(i.Addresses) || !digest.MatchString(i.Device) ||
@@ -43,15 +65,15 @@ func (r managedRecord) validGeneration(previous bool) bool {
 	}
 	if r.owned() {
 		saved := r.Source.Trial.Original.Identity
-		pair := r.coreRefresh.valid(windowsupdate.Full)
-		if previous {
-			pair = release.PreQualitySource(r.Old.Manifest) && r.coreRefresh.validPair(windowsfull.ManagedQualityFull)
+		pair := r.coreRefresh.valid(full)
+		if !current {
+			pair = release.EarlierFull(r.Old.Manifest, full) && r.coreRefresh.validPair(full)
 		}
 		return pair && i.Node == saved.Node && i.Network == saved.Network && i.Device == saved.Device
 	}
-	pair := windowsfull.CleanSource(r.Old.Manifest) && r.Next.Manifest == windowsupdate.Clean
-	if previous {
-		pair = (r.Old.Manifest == windowsfull.CleanFirst || r.Old.Manifest == windowsfull.CleanDesktop) && r.Next.Manifest == windowsfull.CleanQuality
+	pair := !windowsfull.CleanSource(clean) && windowsfull.CleanSource(r.Old.Manifest) && r.Next.Manifest == clean
+	if !current {
+		pair = windowsfull.EarlierClean(r.Old.Manifest, clean) && r.Next.Manifest == clean
 	}
 	return r.Kind == windowsfull.ManagedClean && r.Source == (winRecord{}) && r.Old.valid() && r.Next.valid() &&
 		pair && r.Old.Daemon != r.Next.Daemon &&
@@ -70,8 +92,16 @@ func (v winVault) readManaged(name string) (managedRecord, bool, error) {
 }
 
 func (v winVault) readManagedGeneration(name string, previous bool) (managedRecord, bool, error) {
-	if previous != (name == windowsfull.QualityCommitted) {
-		return managedRecord{}, false, errInvalid
+	record := name
+	if previous {
+		if name != windowsfull.QualityCommitted && name != windowsfull.PathCommitted {
+			return managedRecord{}, false, errInvalid
+		}
+	} else {
+		if name != managedJournal && name != windowsfull.MaintenanceCommitted {
+			return managedRecord{}, false, errInvalid
+		}
+		record = windowsfull.MaintenanceCommitted
 	}
 	sealed, err := v.read(name, 32768)
 	defer clear(sealed)
@@ -84,7 +114,7 @@ func (v winVault) readManagedGeneration(name string, previous bool) (managedReco
 	data, err := protectWin(sealed, managedJournal, false)
 	defer clear(data)
 	var r managedRecord
-	if err != nil || len(data) > 16384 || json.Unmarshal(data, &r) != nil || !r.validGeneration(previous) {
+	if err != nil || len(data) > 16384 || json.Unmarshal(data, &r) != nil || !r.validGeneration(record) {
 		return managedRecord{}, false, errInvalid
 	}
 	encoded, e := json.Marshal(r)

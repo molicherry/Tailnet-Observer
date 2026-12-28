@@ -18,6 +18,28 @@ const probes = { method: 'icmp', first, last, sent: 2, received: 1, timed_out: 1
   excluded: 0, loss_percent: 50, paths: [latency], limited: false }
 const traffic = { start: first, end: last, covered_ms: 30000, tx_bytes: '4096', rx_bytes: '0', tx_packets: '4', rx_packets: '0' }
 
+test('live probe completions are a method-bound subset of the same interval, down to 1 ns', () => {
+  const v = { method: 'icmp', first: last, last, received: 1, timed_out: 0 }
+  const quality = { traffic, probes, interval_probes: v }
+  const check = (patch, p = probes, monitor = false) =>
+    confirmedQuality({ ...quality, interval_probes: { ...v, ...patch }, probes: p }, 'Full', last, monitor)
+  assert.deepEqual(check({}), quality)
+  const left = first.replace('Z', '.000000001Z')
+  assert.equal(check({first: left, last: left}).interval_probes.first, left)
+  for (const patch of [
+    {first, last:first}, {first: last.replace('Z','.000000001Z')}, {first:left}, {first:'invalid'},
+    {method:'disco'}, {received:-1}, {received:null}, {timed_out:1}, {received:0}, {received:0.5},
+  ]) assert.deepEqual(check(patch), { traffic, probes })
+  assert.equal(check({}, {...probes, limited:true}).interval_probes, undefined)
+  assert.equal(check({}, probes, true).interval_probes, undefined)
+  assert.equal(confirmedQuality({ ...quality, traffic:undefined }, 'Full', last).interval_probes, undefined)
+  assert.equal(confirmedQuality({ ...quality, probes:undefined }, 'Full', last).interval_probes, undefined)
+  const disco = { ...v, first:left, method:'disco', timed_out:1 }
+  const data = {traffic, probes:{...probes, method:'disco'}, interval_probes:disco}
+  assert.deepEqual(confirmedQuality(data, 'Embedded', last), data)
+  assert.equal(confirmedQuality({...data, probes:{...data.probes, first:last}}, 'Embedded', last).interval_probes, undefined)
+})
+
 test('only verified Full intervals can expose inbound gaps and same-path heartbeat statistics', () => {
   const path = { path: 'direct_ipv6', count: 2, p50_ms: 11, p95_ms: 18, p99_ms: 18, jitter_ms: 7 }
   const passive = { intervals: 1, positions: 500, missing: 2, loss_percent: 0.4, paths: [path], limited: false }

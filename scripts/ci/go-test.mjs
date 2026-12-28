@@ -2,12 +2,63 @@
 // pass event for each named test as well as a pass for its package.
 import { strict as assert } from 'node:assert'
 import { spawnSync } from 'node:child_process'
+import { stripVTControlCharacters } from 'node:util'
 
 export const suites = {
+  relay: ['PrivateRelayOverLocalTailnet', 'LocalEnrollmentOverPrivateControl',
+    'LocalEnrollmentOverPrivateControl/browser', 'LocalEnrollmentOverPrivateControl/fresh',
+    'LocalEnrollmentOverPrivateControl/approval'],
+  selector: ['ObserverPreferredRoutes', 'ObserverRejectUnstableRelay', 'ObserverDiscontinuityAndMinimumVotes',
+    'ObserverRecoveryAndLease', 'ObserverManualAndAssist', 'ObserverAssistWithdrawalAndExpiry',
+    'ObserverLossAndJitter', 'ObserverRelayReplacement', 'ObserverProgressTracksDecision',
+    'ObserverProgressResetsAndModes', 'ObserverFailbackDoesNotMixReasons',
+    'ObserverFailbackStartsFreshOnRecovery', 'ObserverFailbackAlternatingAndUnavailable'],
+  localapi: ['ObserverFullProjection', 'ObserverNetworkNoExternalEndpointOrImpliedUDP',
+    'ObserverPathLocalPermissions', 'ObserverDecisionReadOnly', 'ObserverRelayProjection'],
+  transport: ['ObserverJournalTracksOnlyObservedSelections', 'ObserverJournalConcurrentReaders',
+    'ObserverChallengeMustBeCurrentAndMutual', 'ObserverSameClockTickReply', 'ObserverDirectOrigin',
+    'ObserverBatchOwnershipAndCongestion', 'ObserverRevokedSiteCannotRendezvous',
+    'ObserverIdentityRotationDiscardsPendingAndActiveGrants', 'ObserverConcurrentRevokeAndNesting',
+    'ObserverExistingHeartbeatOnly', 'ObserverAcceptedAttribution', 'ObserverRelayIdentityAndGeneration',
+    'ObserverRelayFirstWriteIsBoundToOnePacket', 'ObserverRelayConcurrentSwitch',
+    'ObserverPerPeerTrafficAttribution', 'ObserverInboundIndependentOfHasNetLog', 'ObserverDERPOnlyPeerActivePath',
+    'ObserverPathChangeEvents', 'ObserverBoundedQueueNonBlockingUnderConcurrency'],
+  path: ['ObserverPathManual', 'ObserverPathMultipleSites', 'ObserverPathSilentSite',
+    'ObserverPathNoUsableImprovement', 'ObserverPathNoUsableImprovement/slower_site',
+    'ObserverPathNoUsableImprovement/over_budget', 'ObserverPathAutomatic',
+    'ObserverPathAutomatic/latency', 'ObserverPathAutomatic/loss', 'ObserverPathAutomatic/jitter'],
+  runner: ['RunnerRecovery', 'TaskWhitelistAndTarget', 'CycleControlAndDeliveryFailures', 'CycleRollbackBeforeDelivery',
+    'RunnerRejectsInvalidNameBeforeIO', 'ReopenPrivateTrial', 'RollbackRetryAfterWriteRefusal',
+    'TrialInvalidReportAndCancellation', 'TrialReceiptsDetached', 'JournalReceiptConsistency',
+    'TrialRollbackWriteFailure', ...['start', 'stop'].flatMap(action =>
+      ['conflict', 'unverified', 'login', 'unavailable', 'earlier-clock', 'revision', 'expired']
+        .map(cause => 'TrialRollbackWriteFailure/' + action + '/' + cause))],
+  manager: ['HistoryLocalNoClobberAndManagerReopen', 'HistoryLocalRejectsUnsafeFiles',
+    'HistoryLocalRejectsLinkAndCancellationAtPublish', 'HistoryNeverAdvancesTheManagerClock',
+    'HistoryTrialMayOnlyBeArchivedAfterReconciliation',
+    'HistoryTrialMayOnlyBeArchivedAfterReconciliation/rollback',
+    'HistoryTrialMayOnlyBeArchivedAfterReconciliation/confirm', 'ManagerNeedsCurrentRelayCheck',
+    ...['rolled_back', 'completed', 'failed', 'missing'].map(mode => 'ManagerNeedsCurrentRelayCheck/' + mode),
+    'RelayCheckMustFollowApproval', 'StaleRelayCannotAuthorize',
+    ...['draft', 'approve', 'deliver', 'apply', 'healthcheck'].map(mode => 'StaleRelayCannotAuthorize/' + mode)],
   dashboard: ['Browser', 'BrowserPreferences', 'BrowserLocalFull', 'BrowserHostCollector'],
   sqlite: ['SQLiteWALConcurrentWriteAndLongRead', 'SQLiteWALOnlineBackupVACUUMInto',
     'SQLiteWALBatchedRetentionVacuumCheckpoint', 'SQLiteDiskBudgetGuard'],
+  capacity: ['ReceiverStorageLoad', 'OnlineHistoryIncludesWALAndRestoresReceipts',
+    'OnlineHistoryFixedReadWhileWriterCommits', 'OnlineHistoryRejectsWrongProfileAndDamagedFiles',
+    'DiskHealthFileSizeAndWALBacklog', 'DiskFullDoesNotAcknowledgeAndCanRetry',
+    'DiskWriterLimitsSurviveConnectionChange', 'DiskConcurrentSnapshotAndIngest',
+    'FrameExpiryBoundedAfterAbnormalIDJump', 'RelayExpiryBoundedIncludingCascade', 'RelayExpiryAtomicPreservesQuotas',
+    'RelayUsageNeedsCurrentCheck', 'RelayUsageNeedsCurrentCheck/expired',
+    'RelayUsageNeedsCurrentCheck/missing', 'RelayUsageNeedsCurrentCheck/ahead'],
   offline: ['FullOfflineBlockedTransportAndEviction', 'FullOfflineLoad', 'FullOfflineRecovery'],
+  android: ['StandaloneReadback', 'StandaloneReadback/omit-lib/arm64-v8a/libobserver.so',
+    'StandaloneReadback/duplicate-lib/arm64-v8a/libobserver.so', 'StandaloneReadback/mutate-lib/arm64-v8a/libobserver.so',
+    'StandaloneReadback/add-lib/x86/libobserver.so', 'StandaloneReadback/add-classes2.dex',
+    'StandaloneReadback/mutate-classes.dex', 'StandaloneReadback/mutate-AndroidManifest.xml',
+    'StandaloneReadback/mutate-resources.arsc', 'StandaloneReadback/mutate-res/drawable/observer.xml',
+    'StandaloneReadback/omit-assets/licenses.txt', 'StandaloneReadback/mutate-assets/licenses.txt',
+    'StandaloneReadback/tail-classes.dex', 'StandaloneReadback/tail-res/drawable/vpn.xml'],
   envelope: ['ReadbackEnvelope'],
   msi: ['MSINativeSearch', 'MSINativeMaintenance', 'MSINativePlatform', 'OwnerNativeConditions', 'OwnerDatabaseReadback'],
   setup: ['SetupDialogResource', 'DiagnosticResource', 'MaintenanceViews', 'CloseOnlyVerifiedWindowPair',
@@ -16,7 +67,8 @@ export const suites = {
     'NoImplicitServiceOwnership', 'IndependentDiagnosticsDoNotOfferOriginalRecovery', 'OwnershipTransactionOutcomes',
     'OwnershipEvidence', 'OwnershipBackupEvidence', 'OwnerPayloadAndDiagnostics'],
   recovery: ['WindowsMigrationInterrupt', 'WindowsMigrationFailureBoundaries', 'WinHandoffInterruptedProcess', 'WinTrialCLI'],
-  telemetry: ['PassiveSmoke', 'RecoveryPipeline'],
+  telemetry: ['PassiveSmoke', 'PassiveSmoke/agent-full', 'PassiveSmoke/agent-embedded',
+    'PassiveSmoke/agent-lite', 'RecoveryPipeline', 'FullFeedbackBudget'],
   rebind: ['ReceiverPairedWindows', 'ReceiverMoveGuards', 'ReceiverRebindAndRollback', 'ReceiverHostRoster'],
   windows: ['ReadFullCore', 'FullHistoryFilter', 'WindowsFullCLI', 'DesktopFullCannotRunDirectly',
     'DesktopMonitorOnlyPairedFull', 'DesktopMonitorPipeLifecycle', 'DesktopEchoStatusHasPriority',
@@ -31,6 +83,57 @@ export const suites = {
     'DirectoryNavigationDoesNotConsumeActions', 'DirectoryConcurrentRefreshAndHide', 'DirectoryCloseWhileVisible',
     'DirectoryActivityMatchesVerifiedConnection', 'DeviceDirectoryNative',
     'DesktopPairedEchoConsent', 'DesktopPairedEchoFrameSeparation'],
+}
+
+// A failed worker may not have reached the receiver at all. Report only
+// fixed stage names from the lab's numeric counters, never raw Go output.
+export function passiveStage({ Action, Package, Test, Output }) {
+  if (Action !== 'output' || Package !== 'github.com/molicherry/Tailnet-Observer/test/phase3' ||
+      typeof Test !== 'string' || !suites.telemetry.includes(Test.slice(4)) || !Test.startsWith('TestPassiveSmoke/') ||
+      typeof Output !== 'string' || Output.length > 320) return
+  const match = /^[ \t]*passive_test\.go:\d+: writer=0 connects=(\d+) errors=(\d+) (?:os|wsa)_timeout=(\d+) deadlines=(\d+) slow_connects=\d+ worst_ms=\d+ challenges=\d+ registrations=(\d+) uploads=(\d+)\r?\n?$/.exec(Output)
+  if (!match) return
+  const [attempts, errors, timeouts, deadlines, registrations, uploads] = match.slice(1).map(Number)
+  if (![attempts, errors, timeouts, deadlines, registrations, uploads].every(Number.isSafeInteger) ||
+      errors > attempts || timeouts > errors || deadlines > errors) return
+  if (timeouts) return 'loopback system timeout'
+  if (deadlines) return 'loopback deadline'
+  if (errors) return 'loopback dial error'
+  if (!attempts) return 'no dial recorded'
+  if (!registrations) return 'registration not observed'
+  if (!uploads) return 'upload not observed'
+  return 'upload reached handler'
+}
+
+// Extract the first recognized failure from the isolated .test origin. Do
+// not copy URLs, screenshots, locator descriptions or arbitrary test names.
+function dashboardStage({ Action, Package, Output }) {
+  if (Action !== 'output' || Package !== 'github.com/molicherry/Tailnet-Observer/web' ||
+      typeof Output !== 'string' || Output.length > 512) return
+  const line = stripVTControlCharacters(Output).trim()
+  const navigation = /^Error: page\.goto: net::ERR_CONNECTION_(TIMED_OUT|REFUSED) at http:\/\/observer\.test:\d{1,5}\/(?:#collectors)?$/.exec(line)
+  if (navigation) return navigation[1] === 'TIMED_OUT' ? 'browser navigation timeout' : 'browser connection refused'
+  if (/^Error: expect\(locator\)\.[a-zA-Z]+\([^()]*\) failed$/.test(line)) return 'browser assertion failed'
+  if (/^browser_test\.go:\d+: browser execution did not finish: context deadline exceeded$/.test(line)) return 'browser process deadline'
+  if (/^Test timeout of \d+ms exceeded\.$/.test(line)) return 'browser test deadline'
+}
+
+export function failureSummary(suite, stdout) {
+  const known = new Set(suites[suite].map(n => 'Test' + n))
+  const failed = new Set()
+  const stages = new Map()
+  for (const line of stdout.split(/\r?\n/)) {
+    let event
+    try { event = JSON.parse(line) } catch { continue }
+    const name = event?.Test
+    if (!known.has(name)) continue
+    if (event.Action === 'fail') failed.add(name)
+    if (stages.has(name)) continue
+    const stage = suite === 'telemetry' ? passiveStage(event) : suite === 'dashboard' ? dashboardStage(event) : undefined
+    if (stage) stages.set(name, stage)
+  }
+  const notes = [...failed].filter(n => stages.has(n)).map(n => n + ' ' + stages.get(n))
+  return [[...failed].join(', '), notes]
 }
 
 export function verifyTests(suite, output) {
@@ -68,13 +171,9 @@ if (import.meta.main) {
     console.log(suite, n, 'required tests passed')
   } catch (error) {
     // Do not copy raw JSON events or possibly sensitive test output into logs.
-    const failed = (result.stdout ?? '').split(/\r?\n/).flatMap(line => {
-      try {
-        const { Action, Test } = JSON.parse(line)
-        return Action === 'fail' && /^Test\w+$/.test(Test) ? [Test] : []
-      } catch { return [] }
-    })
-    console.error(suite, 'failed, exit', result.status, failed.join(', '))
+    const [failed, notes] = failureSummary(suite, result.stdout ?? '')
+    console.error(suite, 'failed, exit', result.status, failed)
+    for (const note of notes) console.error(note)
     console.error(error instanceof SyntaxError ? 'Invalid go test event stream' : error.message)
     process.exitCode = 1
   }

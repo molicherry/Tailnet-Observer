@@ -30,6 +30,14 @@ func newManagedLab(t *testing.T, kind windowsfull.ManagedKind, first bool) *mana
 
 func managedLabForSource(t *testing.T, kind windowsfull.ManagedKind, first, quality bool) *managedLab {
 	t.Helper()
+	return labForRelease(t, kind, first, quality, false)
+}
+
+func labForRelease(t *testing.T, kind windowsfull.ManagedKind, first, quality, path bool) *managedLab {
+	t.Helper()
+	if first && (quality || path) || quality && path {
+		t.Fatal("ambiguous source")
+	}
 	var l *refreshLab
 	if kind == windowsfull.ManagedClean {
 		h := syntheticWindows(t, true)
@@ -42,6 +50,8 @@ func managedLabForSource(t *testing.T, kind windowsfull.ManagedKind, first, qual
 			source = windowsfull.CleanFirst
 		} else if quality {
 			source = windowsfull.CleanQuality
+		} else if path {
+			source = windowsfull.CleanPath
 		}
 		l.set[0] = refreshImage{source, hash([]byte("prior MSI")), hash([]byte("prior executable"))}
 		l.set[1] = refreshImage{windowsupdate.Clean, hash([]byte("new MSI")), hash([]byte("new executable"))}
@@ -50,17 +60,23 @@ func managedLabForSource(t *testing.T, kind windowsfull.ManagedKind, first, qual
 		l = newRefreshLab(t)
 		if quality {
 			l.set[liveImage].Manifest = windowsfull.ManagedQualityFull
+		} else if path {
+			l.set[liveImage].Manifest = windowsfull.ManagedPathFull
 		}
 		l.set[1].Manifest = windowsupdate.Full
 		l.e.target = l.set[1].Manifest
 	}
 	e := managedEngine{refreshEngine: l.e, private: newWinVault(t), guard: l.guard}
 	old := l.set[0]
-	e.registration = func(ctx context.Context, k windowsfull.ManagedKind, i refreshImage, gap bool) error {
-		if k != kind || i != old || gap != (l.set[liveImage] == (refreshImage{})) {
-			return errRegistration
+	e.registration = func(ctx context.Context, k windowsfull.ManagedKind, i refreshImage, gap bool, expected string) (string, error) {
+		var stamp string
+		if k == windowsfull.ManagedOwner {
+			stamp = hash([]byte("original recovery guard"))
 		}
-		return ctx.Err()
+		if k != kind || i != old || gap != (l.set[liveImage] == (refreshImage{})) || (expected != "" && expected != stamp) {
+			return "", errRegistration
+		}
+		return stamp, ctx.Err()
 	}
 	return &managedLab{l, e, kind, hash([]byte(t.Name()))[:32], old, l.set[1]}
 }
@@ -220,7 +236,9 @@ func TestManagedDenials(t *testing.T) {
 				case "layout":
 					m.u.automatic = false
 				case "registration":
-					m.engine.registration = func(context.Context, windowsfull.ManagedKind, refreshImage, bool) error { return errRegistration }
+					m.engine.registration = func(context.Context, windowsfull.ManagedKind, refreshImage, bool, string) (string, error) {
+						return "", errRegistration
+					}
 				case "logged-out":
 					m.pending = true
 				case "unattended":

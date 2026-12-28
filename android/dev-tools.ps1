@@ -1,5 +1,5 @@
 #requires -Version 7.2
-# Local preview packages only. Every build has a disposable development signer.
+# Development and build review only. No release credentials.
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
@@ -70,4 +70,30 @@ function Complete-DevelopmentApk($Tools,[string]$Dir,[string]$Name,[int]$MinSdk)
     & $Tools.Align -c -P 16 4 $apk
     Assert-AndroidStep 'final alignment'
     Get-FileHash -LiteralPath $apk -Algorithm SHA256
+}
+
+# Compare the actual APK members with the files that were compiled and
+# scanned. Never extract a path supplied by a ZIP entry.
+function Assert-AndroidFullPayload([string]$Apk, [string]$Work) {
+    $files = [ordered]@{
+        'lib/arm64-v8a/libobserver.so' = 'libobserver.so'
+        'classes.dex'                  = 'dex/classes.dex'
+        'assets/licenses.txt'          = 'assets/licenses.txt'
+    }
+    $zip = [IO.Compression.ZipFile]::OpenRead($Apk)
+    try {
+        foreach ($key in $files.Keys) {
+            $file = Get-Item -LiteralPath (Join-Path $Work $files[$key])
+            $entries = @($zip.Entries | Where-Object { $_.FullName -ceq $key })
+            if ($entries.Count -ne 1 -or $file.Length -eq 0 -or $entries[0].Length -ne $file.Length) {
+                throw "Unexpected Android Full member: $key"
+            }
+            $expected = (Get-FileHash -Algorithm SHA256 -LiteralPath $file.FullName).Hash
+            $inputFile = $entries[0].Open()
+            try {
+                $actual = (Get-FileHash -Algorithm SHA256 -InputStream $inputFile).Hash
+                if ($expected -cne $actual) { throw "Android Full member differs from build: $key" }
+            } finally { $inputFile.Dispose() }
+        }
+    } finally { $zip.Dispose() }
 }

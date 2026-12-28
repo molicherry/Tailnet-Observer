@@ -16,16 +16,21 @@ import (
 // These are the sorted 15-file inventories from the independently verified
 // development x64 MSIs. The identical ProductVersion is not an identity.
 const (
-	CleanFirst           = "2590df48021a05ffad397e0f1cc7c19f048a7e3f97f5e995924ef845d5c131fa"
-	CleanDesktop         = "6663f28dbc8671ce35fdc1a048dc9a6696c9136e30d271adfc4fa70ef1fbcde9"
-	CleanQuality         = "a9dd0c9ad381fb1a9c7b538f4cbee4a18daf85a47d5f8735a254e19d43421987"
-	CleanQualityMSI      = "247f35703a4b49dd75ed27683d4d8b19f997654668893851202be0db811a8849"
-	ManagedQualityFull   = release.ManagedQualityFull
-	MaintenanceService   = "TailnetObserverMaintenance"
-	MaintenancePending   = "managed-update.pending"
-	QualityCommitted     = "quality-update.committed"
-	MaintenanceCommitted = "path-update.committed"
-	MaintenanceMark      = release.MaintenanceMark
+	CleanFirst              = "2590df48021a05ffad397e0f1cc7c19f048a7e3f97f5e995924ef845d5c131fa"
+	CleanDesktop            = "6663f28dbc8671ce35fdc1a048dc9a6696c9136e30d271adfc4fa70ef1fbcde9"
+	CleanQuality            = "a9dd0c9ad381fb1a9c7b538f4cbee4a18daf85a47d5f8735a254e19d43421987"
+	CleanQualityMSI         = "247f35703a4b49dd75ed27683d4d8b19f997654668893851202be0db811a8849"
+	CleanPath               = "b6f53e8a519ea20cf68ec1e346bb75d9e7d7e911f5374138d7a6ce920014a5a8"
+	CleanPathMSI            = "d73722d110fbac03dc9e631601de938dddd206aae9c43550985e8262d2acaaba"
+	ManagedPathFull         = release.ManagedPathFull
+	PathMaintenanceManifest = "31c892cc5802472169268c05eb68e44020b3f2242fbe83958e4c0306c4d3190e"
+	ManagedQualityFull      = release.ManagedQualityFull
+	MaintenanceService      = "TailnetObserverMaintenance"
+	MaintenancePending      = "managed-update.pending"
+	QualityCommitted        = "quality-update.committed"
+	PathCommitted           = "path-update.committed"
+	MaintenanceCommitted    = "25d-update.committed"
+	MaintenanceMark         = release.MaintenanceMark
 )
 
 func (p TrialPaths) QualityMaintenance() TrialPaths {
@@ -35,17 +40,37 @@ func (p TrialPaths) QualityMaintenance() TrialPaths {
 func (p TrialPaths) QualityMaintenanceVault() string {
 	return filepath.Join(filepath.Dir(p.Private), "Tailnet Observer Maintenance")
 }
-func (p TrialPaths) Maintenance() TrialPaths {
+func (p TrialPaths) PathMaintenance() TrialPaths {
 	p.Recovery = filepath.Join(filepath.Dir(p.FullDir), "Tailnet Observer Maintenance 25c", "observer-migrate.exe")
 	return p
 }
-func (p TrialPaths) MaintenanceVault() string {
+func (p TrialPaths) PathMaintenanceVault() string {
 	return filepath.Join(filepath.Dir(p.Private), "Tailnet Observer Maintenance 25c")
+}
+
+func (p TrialPaths) Maintenance() TrialPaths {
+	p.Recovery = filepath.Join(filepath.Dir(p.FullDir), "Tailnet Observer Maintenance 25d", "observer-migrate.exe")
+	return p
+}
+func (p TrialPaths) MaintenanceVault() string {
+	return filepath.Join(filepath.Dir(p.Private), "Tailnet Observer Maintenance 25d")
 }
 
 func CleanFiles() []string { return slices.Clone(trialPayload) }
 
-func CleanSource(id string) bool { return id == CleanFirst || id == CleanDesktop || id == CleanQuality }
+func CleanSource(id string) bool {
+	return id == CleanPath || EarlierClean(id, CleanPath)
+}
+
+func EarlierClean(source, target string) bool {
+	switch target {
+	case CleanQuality:
+		return source == CleanFirst || source == CleanDesktop
+	case CleanPath:
+		return source == CleanQuality || EarlierClean(source, CleanQuality)
+	}
+	return false
+}
 
 // CleanInventory covers every file, including notices and BUILD.txt, with
 // exact file names. It does not establish trust on its own.
@@ -96,8 +121,19 @@ func (l *TrialLock) VerifyClean(ctx context.Context, p TrialPaths, target string
 	if err != nil || (!CleanSource(id) && (id == "" || id != target)) {
 		return "", "", "", errTrial
 	}
+	// The inventory above includes BUILD.txt, held with the same no-write
+	// pins as the daemon. Old clients may only match the legacy toolchain.
+	digest, e := desktopDigest(ctx, os.DirFS(p.FullDir), "BUILD.txt")
+	if e != nil {
+		return "", "", "", errTrial
+	}
+	record, e := release.BuildRecord(ctx, p.FullDir, digest)
+	toolchain := release.WindowsBuildToolchain(record, release.WindowsDevelopment)
+	if e != nil || toolchain == "" || (CleanSource(id) && toolchain != release.WindowsLegacyGo) {
+		return "", "", "", errTrial
+	}
 	info, e := buildinfo.ReadFile(p.Core(true))
-	if e != nil || info.GoVersion != "go1.27.4" || !kitBuild(info, "tailscale.com/cmd/tailscaled", "ts_omit_logtail,observer_full") || CheckPackageDriver(ctx, p.FullDir) != nil || ctx.Err() != nil {
+	if e != nil || info.GoVersion != toolchain || !kitBuild(info, "tailscale.com/cmd/tailscaled", "ts_omit_logtail,observer_full") || CheckPackageDriver(ctx, p.FullDir) != nil || ctx.Err() != nil {
 		return "", "", "", errTrial
 	}
 	return id, kit, daemon, nil

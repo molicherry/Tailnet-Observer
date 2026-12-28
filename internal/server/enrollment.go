@@ -20,6 +20,7 @@ import (
 )
 
 type privateWriter struct {
+	clocks        *collectorClocks
 	periods       *samplePeriods
 	reports       *reportMeter
 	reportSeconds func(context.Context) (int, error)

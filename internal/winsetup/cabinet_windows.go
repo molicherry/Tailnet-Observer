@@ -138,7 +138,7 @@ func (k Keys) cleanUpdateImage(ctx context.Context, signed, stage, target string
 	var pins windowsfull.TrialLock
 	defer func() { err = errors.Join(err, pins.Close()) }()
 	if !k.Valid() || k.Installer == "" || pins.VerifyInstaller(ctx, signed, public(k.Installer)) != nil ||
-		windowsfull.ManifestDigest(ctx, signed) != pathMSI {
+		windowsfull.ManifestDigest(ctx, signed) != targetMSI {
 		return errPair
 	}
 	unpack, err := extractClean(ctx, signed, stage)

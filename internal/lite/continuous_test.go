@@ -181,10 +181,25 @@ func testRestartAfterLostACK(t *testing.T, cfg ContinuousConfig, withPresence bo
 	}
 	var uploads, registrations atomic.Int32
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		health := r.Header.Values(protocol.QueueHealthHeader)
 		if r.URL.Path == "/api/v1/agents/register" {
+			if len(health) != 0 {
+				t.Error("queue details on registration")
+			}
 			registrations.Add(1)
 		}
-		if r.URL.Path == "/api/v1/telemetry/batch" && uploads.Add(1) == 1 {
+		first := false
+		if r.URL.Path == "/api/v1/telemetry/batch" {
+			attempt := uploads.Add(1)
+			first = attempt == 1
+			if attempt == 2 && len(health) != 0 {
+				t.Error("prior session replay reported a new process queue")
+			}
+			if attempt != 2 && (len(health) != 1 || health[0] != "1/0/0/0") {
+				t.Error("live empty queue did not report explicit zeroes", attempt)
+			}
+		}
+		if first {
 			// Simulate a network failure after the SQLite commit.
 			rec := httptest.NewRecorder()
 			h.ServeHTTP(rec, r)
@@ -240,6 +255,9 @@ func testRestartAfterLostACK(t *testing.T, cfg ContinuousConfig, withPresence bo
 		nodes, err := db.Nodes(t.Context(), "tn")
 		if err != nil || len(nodes) != 1 || nodes[0].ReceivedAt == nil || nodes[0].Snapshot == nil || nodes[0].Snapshot.LatestDiagnostic == nil {
 			t.Fatalf("missing server receipt after round %d (dials=%d failed=%d timeouts=%d errno=%d registrations=%d uploads=%d nodes=%d read_failed=%t)", round, dials.attempts.Load(), dials.failed.Load(), dials.timeout.Load(), dials.lastErrno.Load(), registrations.Load(), uploads.Load(), len(nodes), err != nil)
+		}
+		if h := nodes[0].Queue; h == nil || *h != (protocol.QueueHealth{}) {
+			t.Fatal("missing committed zero counts")
 		}
 		if withPresence {
 			snapshot := nodes[0].Snapshot
@@ -310,6 +328,22 @@ type testDialStats struct {
 	lastErrno                 atomic.Uint32
 }
 
+// A missing grant or ACK can precede the first HTTP request. Preserve the
+// original dialer's error and call count. Never print the request URL or
+// infer a timeout solely from net.Error on Windows.
+func trackTestDials(t *testing.T, cfg *ContinuousConfig) *testDialStats {
+	t.Helper()
+	d := &testDialStats{dialer: cfg.Policy.TailnetDialer}
+	cfg.Policy.TailnetDialer = d
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Logf("dials=%d failed_dials=%d net_timeouts=%d last_errno=%d",
+				d.attempts.Load(), d.failed.Load(), d.timeout.Load(), d.lastErrno.Load())
+		}
+	})
+	return d
+}
+
 func (d *testDialStats) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
 	d.attempts.Add(1)
 	conn, err := d.dialer.DialContext(ctx, network, addr)
@@ -325,6 +359,19 @@ func (d *testDialStats) DialContext(ctx context.Context, network, addr string) (
 		}
 	}
 	return conn, err
+}
+
+func TestTrackDialsPreservesSystemFailure(t *testing.T) {
+	want := &net.OpError{Op: "dial", Net: "tcp", Err: &os.SyscallError{Syscall: "connect", Err: syscall.Errno(10060)}}
+	refused := &unreachableTestDialer{cause: want}
+	var cfg ContinuousConfig
+	cfg.Policy.TailnetDialer = refused
+	d := trackTestDials(t, &cfg)
+	conn, err := cfg.Policy.TailnetDialer.DialContext(t.Context(), "tcp", "100.64.0.1:8080")
+	if conn != nil || err != want || refused.calls.Load() != 1 || d.attempts.Load() != 1 ||
+		d.failed.Load() != 1 || d.lastErrno.Load() != 10060 {
+		t.Fatal("test dialer changed the exchange or lost the system error")
+	}
 }
 
 func TestContinuousUnreachableBeforeRegistration(t *testing.T) {

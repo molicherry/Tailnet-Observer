@@ -61,11 +61,29 @@ const (
 	RevisionFullManifest     = "9f2f95d0f07867cc29df4d99e91f943c594bbade14e065199e4c0a1a6765ed1e"
 	RevisionRecoveryManifest = "77ab13cdc1c176f2f7d69f3e9b418b40538a9c092cb705a671c4c8747c4a78c6"
 	ManagedQualityFull       = "912d3c2004eda3da1ae00efda5bc817887d3f403d832c6aef8dd17e2d379b701"
+	ManagedPathFull          = "dee56fdcc167998e701aad59122f1726d8003b8a3bbfefba5feb31fe67196a62"
+	ManagedPathRecovery      = "1108024144e2cd1e56f9d418f7a9300542fe621a5e84ce5ed3f244058338b626"
 	MaintenanceMark          = "Managed Full update v1."
 )
 
 func RefreshSource(full string) bool {
+	return full == ManagedPathFull || PrePathSource(full)
+}
+
+func PrePathSource(full string) bool {
 	return full == ManagedQualityFull || PreQualitySource(full)
+}
+
+// EarlierFull restricts a historical transition to its original source set.
+// Adding a newer source must not make an older record valid in reverse.
+func EarlierFull(source, target string) bool {
+	switch target {
+	case ManagedQualityFull:
+		return PreQualitySource(source)
+	case ManagedPathFull:
+		return PrePathSource(source)
+	}
+	return false
 }
 
 func PreQualitySource(full string) bool {
@@ -134,15 +152,28 @@ func BuildRecord(ctx context.Context, dir string, want [sha256.Size]byte) (data 
 	return b.Bytes(), nil
 }
 
+// WindowsGo and the ordered patch list change together. The original
+// upstream installer has its own independent provenance check.
+const (
+	WindowsGo       = "go1.27.5"
+	WindowsLegacyGo = "go1.27.4"
+)
+
 // Signed development targets from previous baselines share a version label.
 func CurrentWindowsBuild(record []byte, version string) bool {
+	return WindowsBuildToolchain(record, version) != ""
+}
+
+// WindowsBuildToolchain binds a verified build record to the exact compiler
+// expected in the daemon. An incomplete or mixed generation returns "".
+func WindowsBuildToolchain(record []byte, version string) string {
 	if version != WindowsPreserve && version != WindowsMigration && version != WindowsDevelopment || len(record) > 4<<20 {
-		return false
+		return ""
 	}
 	// Don't match isolated strings elsewhere in the Go build information.
 	header, _, ok := bytes.Cut(record, []byte("\n\n"))
 	if !ok || len(header) > 4096 {
-		return false
+		return ""
 	}
 	lines := strings.Split(string(header), "\n")
 	patches := []string{"0001-magicsock-observer-hooks.patch", "0002-linux-full-localapi.patch", "0003-windows-isolated-migration.patch"}
@@ -152,34 +183,49 @@ func CurrentWindowsBuild(record []byte, version string) bool {
 	patches = append(patches, "0005-windows-full-revision.patch")
 	// Recognize only complete ordered generations, including the
 	// previously signed generations needed for upgrades and rollback.
-	switch len(lines) - 7 - len(patches) {
+	toolchain := WindowsLegacyGo
+	extra := len(lines) - 7 - len(patches)
+	switch extra {
+	case 0:
 	case 2:
 		patches = append(patches, "0006-passive-quality.patch", "wireguard-go/0001-passive-receive.patch")
-	case 3, 4:
-		patches = append(patches, "0006-passive-quality.patch", "0007-observed-relays.patch", "wireguard-go/0001-passive-receive.patch")
-		if len(lines) == 8+len(patches) {
-			patches = append(patches, "0013-full-private-path.patch")
+	case 3, 4, 5, 6, 8:
+		// The new compiler, dependency fixes and consecutive-rule
+		// failback ship as one generation. There was no 7-patch release.
+		ordered := []string{
+			"0006-passive-quality.patch", "0007-observed-relays.patch", "wireguard-go/0001-passive-receive.patch",
+			"0013-full-private-path.patch", "0014-cached-network.patch", "0015-path-progress.patch",
+			"0016-security-deps.patch", "0017-path-failback.patch",
 		}
+		patches = append(patches, ordered[:extra]...)
+		if extra == len(ordered) {
+			toolchain = WindowsGo
+		}
+	default:
+		return ""
 	}
 	if len(lines) != 7+len(patches) || lines[0] != "Tailnet Observer Windows Full amd64 "+version ||
 		!strings.HasPrefix(lines[1], "Private development build. Unsigned. ") ||
-		lines[2] != "Toolchain go1.27.4" || lines[3] != "Upstream tailscale.com@v"+WindowsCoreBase ||
+		lines[2] != "Toolchain "+toolchain || lines[3] != "Upstream tailscale.com@v"+WindowsCoreBase ||
 		lines[4] != "Revision "+WindowsRevision || lines[5] != "Module "+WindowsModuleSum ||
 		lines[6] != "Core and CLI "+WindowsCoreLong+" ("+WindowsCoreShort+")" {
-		return false
+		return ""
 	}
 	for index, name := range patches {
 		digest, tail, ok := strings.Cut(strings.TrimPrefix(lines[index+7], "Patch "), "  ")
 		if !ok || !strings.HasPrefix(lines[index+7], "Patch ") || tail != name || !patchDigest.MatchString(digest) {
-			return false
+			return ""
 		}
 	}
 	for _, prefix := range []string{"Toolchain ", "Upstream ", "Revision ", "Module ", "Core and CLI "} {
 		if bytes.Count(record, []byte("\n"+prefix)) != 1 {
-			return false
+			return ""
 		}
 	}
-	return bytes.Count(record, []byte("\nPatch ")) == len(patches)
+	if bytes.Count(record, []byte("\nPatch ")) != len(patches) {
+		return ""
+	}
+	return toolchain
 }
 
 var patchDigest = regexp.MustCompile(`^[0-9a-f]{64}$`)

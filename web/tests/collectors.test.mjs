@@ -1,12 +1,41 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { joinCommand } from '../src/collectors.ts'
-import { filterNodes, project, sourceState } from '../src/model.ts'
+import { caches, deliveryEvidence, filterNodes, project, sourceState } from '../src/model.ts'
 import { sourceRoute } from '../src/api.ts'
 
 const now = Date.UTC(2026, 11, 1)
 const at = ms => new Date(now + ms).toISOString()
 const target = { server_ip: '100.64.0.3', server_url: 'http://100.64.0.3:8080', server_node_id: 'server', tailnet_id: 'network' }
+
+test('collector queue evidence has a distinct receipt time and no invented live backlog', () => {
+  const s = { registered: true, sampled_at: at(-3600000), reporting_until: at(90000), fresh_until: at(-3550000) }
+  assert.equal(deliveryEvidence(s, now), undefined)
+  const reported = { received_at: at(0), cache: 'degraded_dropped', clock_warning: true, event_gap: true }
+  const queue = { pending: 0, discarded: 4294967295, sample_failures: 3 }
+  const source = { ...s, delivery: { ...reported, queue } }
+  const d = deliveryEvidence(source, now)
+  assert.deepEqual(d.queue, queue)
+  assert.deepEqual([d.sample, d.received, d.delayed, d.stale], [at(-3600000), at(0), true, false])
+  assert.ok(d.clockWarning && d.eventGap)
+  assert.equal(d.cache, '可能有缺口')
+  assert.equal(caches.degraded_dropped, d.cache)
+  const old = deliveryEvidence(source, now + 90000)
+  assert.ok(old.stale && !old.delayed)
+  assert.equal(old.received, d.received)
+  for (const invalid of [null, undefined, 'not-a-time', 123, {}]) {
+    assert.equal(deliveryEvidence({ ...s, delivery: { received_at: invalid, queue } }, now), undefined)
+  }
+  assert.equal(deliveryEvidence({ ...source, registered: false }, now), undefined)
+  const unknown = deliveryEvidence({ ...source, sampled_at: null, delivery: { ...reported, cache: '__proto__', event_gap: 'false' } }, now)
+  assert.deepEqual([unknown.sample, unknown.cache, unknown.eventGap, unknown.queue], [null, '未上报', false, undefined])
+  for (const key of Object.keys(queue)) {
+    for (const n of [null, undefined, '0', NaN, true, -1, 1.1, 4294967296]) {
+      const malformed = { ...reported, queue: { ...queue, [key]: n } }
+      assert.equal(deliveryEvidence({ ...s, delivery: malformed }, now).queue, undefined)
+    }
+  }
+})
 
 test('receiver changes export one explicit step at a time for the original account', () => {
   for (const win of [false, true]) for (const full of [false, true]) {
@@ -34,6 +63,48 @@ test('export contains only canonical non-secret routing parameters', () => {
     { server_url: 'https://other@private.example.test:8080' }, { server_url: 'https://domain.test:8080?a=b' },
   ]) assert.equal(joinCommand({ ...target, ...change }, true), '')
   assert.equal(joinCommand(undefined, false), '')
+})
+
+test('collector time separates late samples from clock skew and ages only the remaining interval', () => {
+  const source = { registered: true, sampled_at: at(-7200000), reporting_until: at(90000), fresh_until: at(-7140000) }
+  const clock = { measured_at: at(-30000), evaluated_at: at(0), until: at(60000),
+    clock_offset_ms: -2500, clock_uncertainty_ms: 14 }
+  const delivery = { received_at: at(0), delivery_delay_ms: 7200000, clock }
+  const s = { ...source, delivery }
+  const d = deliveryEvidence(s, now)
+  assert.equal(d.delayMS, 7200000)
+  assert.ok(d.delayed && !d.clockWarning)
+  assert.deepEqual(d.clock, { measuredAt: at(-30000), offset: -2500, uncertainty: 14 })
+  assert.equal(deliveryEvidence(s, now + 50000).clock.uncertainty, 19)
+  assert.equal(deliveryEvidence(s, now + 60000).clock, undefined)
+  const old = deliveryEvidence(s, now + 90000)
+  assert.ok(old.stale && old.delayMS === 7200000 && !old.clock)
+  assert.equal(deliveryEvidence({ ...s, reporting_until: at(-1) }, now).clock, undefined)
+  const subms = { ...s, sampled_at: at(1), delivery: { ...delivery, delivery_delay_ms: -0.06 } }
+  assert.equal(deliveryEvidence(subms, now).delayMS, -0.06)
+  for (const ms of [0, -2321, 3124.45]) {
+    const sample = { ...s, sampled_at: at(-ms), delivery: { ...delivery, delivery_delay_ms: ms, clock: { ...clock, clock_offset_ms: 0 } } }
+    assert.equal(deliveryEvidence(sample, now).delayMS, ms)
+    assert.equal(deliveryEvidence(sample, now).clock.offset, 0)
+  }
+  const checkClock = (change, age = 0) => deliveryEvidence({ ...s, delivery: { ...delivery, clock: { ...clock, ...change } } }, now + age)
+  assert.equal(checkClock({ clock_offset_ms: 30000 }).clockWarning, false)
+  assert.equal(checkClock({ clock_offset_ms: -30000.01 }).clockWarning, true)
+  assert.equal(checkClock({ clock_uncertainty_ms: 5000 }).clockWarning, false)
+  assert.equal(checkClock({ clock_uncertainty_ms: 5000 }, 1000).clockWarning, true)
+  for (const values of [{ measured_at: '1970' }, { measured_at: '2026-11-31T23:59:30Z' }, { measured_at: at(1), until: at(90001) },
+    { evaluated_at: at(-1) }, { evaluated_at: at(1) }, { evaluated_at: '' }, { until: at(60001) },
+    { clock_offset_ms: NaN }, { clock_offset_ms: null }, { clock_offset_ms: '2' }, { clock_offset_ms: 1e99 },
+    { clock_uncertainty_ms: -1 }, { clock_uncertainty_ms: 0 }, { clock_uncertainty_ms: 30011 }, { clock_uncertainty_ms: undefined }]) {
+    assert.equal(checkClock(values).clock, undefined)
+  }
+  for (const lag of [null, undefined, '7200000', NaN, 7000000, Infinity]) {
+    const item = deliveryEvidence({ ...s, delivery: { ...delivery, delivery_delay_ms: lag } }, now)
+    assert.equal(item.delayMS, undefined)
+    assert.equal(item.clock.offset, -2500)
+  }
+  const empty = deliveryEvidence({ ...s, sampled_at: null }, now)
+  assert.deepEqual([empty.delayMS, empty.clock], [undefined, undefined])
 })
 
 function fixture() {

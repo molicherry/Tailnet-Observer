@@ -48,14 +48,14 @@ func (d cleanDisk) pin(ctx context.Context, expected refreshImage) (func() error
 
 // Read the *configured* earlier service. An abandoned v2/v3 staging
 // directory alone is never an authority for the owner of the old record.
-func (h nativeWindows) originalGuard(ctx context.Context, old refreshImage) (err error) {
+func (h nativeWindows) originalGuard(ctx context.Context, old refreshImage, expected string) (stamp string, err error) {
 	p := h.paths.RecoverySlot(false)
 	err = withService(ctx, windowsfull.RecoveryService, 0, func(s *mgr.Service) error {
 		c, e := s.Config()
 		if e != nil {
 			return errWinGuard
 		}
-		for _, choice := range []windowsfull.TrialPaths{p, p.RecoverySlot(true), p.QualitySlot(), p.RefreshSlot()} {
+		for _, choice := range []windowsfull.TrialPaths{p, p.RecoverySlot(true), p.QualitySlot(), p.PathSlot()} {
 			if strings.EqualFold(c.BinaryPathName, windowsfull.RecoveryCommand(choice.Recovery)) {
 				p = choice
 				return nil
@@ -64,50 +64,62 @@ func (h nativeWindows) originalGuard(ctx context.Context, old refreshImage) (err
 		return errWinGuard
 	})
 	if err != nil {
-		return errWinGuard
+		return "", errWinGuard
 	}
 	h.paths = p
 	var pins windowsfull.TrialLock
 	defer func() { err = errors.Join(err, pins.Close()) }()
-	if pins.VerifyBaseRecovery(ctx, p, old.Manifest, h.key) != nil {
-		return errKit
+	if expected == "" {
+		if pins.VerifyBaseRecovery(ctx, p, old.Manifest, h.key) != nil {
+			return "", errKit
+		}
+		if h.vault.access.directory(ctx, filepath.Dir(p.RecoverySlot(false).Recovery), false) != nil {
+			return "", errPrivate
+		}
+	} else if !digest.MatchString(expected) || pins.PinRecordedGuard(ctx, p, h.key) != nil {
+		return "", errKit
 	}
-	if p.UsesRefreshRecovery() {
-		// The new guard is only valid for a retained update. The older
-		// managed source must belong to the original service generation.
-		return errKit
-	}
-	for _, path := range []string{filepath.Dir(p.RecoverySlot(false).Recovery), filepath.Dir(p.Recovery), p.Private} {
+	for _, path := range []string{filepath.Dir(p.Recovery), p.Private} {
 		if h.vault.access.directory(ctx, path, false) != nil {
-			return errPrivate
+			return "", errPrivate
 		}
 	}
-	if _, e := h.guardInstance(ctx); e != nil {
-		return errWinGuard
+	id := windowsfull.ManifestDigest(ctx, filepath.Dir(p.Recovery))
+	if !digest.MatchString(id) {
+		return "", errKit
 	}
-	return ctx.Err()
+	stamp = hash([]byte("owner-guard-v1\x00" + p.Recovery + "\x00" + id))
+	if expected != "" && stamp != expected {
+		return "", errWinGuard
+	}
+	if _, e := h.guardInstance(ctx); e != nil {
+		return "", errWinGuard
+	}
+	return stamp, ctx.Err()
 }
-
-func (h nativeWindows) managedRegistration(ctx context.Context, k windowsfull.ManagedKind, old refreshImage, gap bool) error {
+func (h nativeWindows) managedRegistration(ctx context.Context, k windowsfull.ManagedKind, old refreshImage, gap bool, expected string) (string, error) {
 	p := h.paths
 	if !windowsfull.ManagedRegistration(ctx, p, k, gap) || windowsfull.TrialLocation(ctx, filepath.Join(filepath.Dir(p.FullDir), release.WindowsOwnerStage), true) != "missing" {
-		return errRegistration
+		return "", errRegistration
 	}
 	if k == windowsfull.ManagedClean {
-		for _, d := range []string{filepath.Dir(p.RecoverySlot(false).Recovery), filepath.Dir(p.RecoverySlot(true).Recovery), filepath.Dir(p.QualitySlot().Recovery), filepath.Dir(p.RefreshSlot().Recovery), p.Private} {
+		for _, d := range []string{filepath.Dir(p.RecoverySlot(false).Recovery), filepath.Dir(p.RecoverySlot(true).Recovery), filepath.Dir(p.QualitySlot().Recovery), filepath.Dir(p.PathSlot().Recovery), filepath.Dir(p.RefreshSlot().Recovery), p.Private} {
 			if windowsfull.TrialLocation(ctx, d, true) != "missing" {
-				return errRegistration
+				return "", errRegistration
 			}
 		}
 		if !windowsfull.GuardAbsent(windowsfull.RecoveryService) {
-			return errWinGuard
+			return "", errWinGuard
 		}
-		return ctx.Err()
+		if expected != "" {
+			return "", errRegistration
+		}
+		return "", ctx.Err()
 	}
 	if k != windowsfull.ManagedOwner || windowsfull.TrialLocation(ctx, filepath.Join(p.Private, refreshJournal), false) != "missing" {
-		return errRegistration
+		return "", errRegistration
 	}
-	return h.originalGuard(ctx, old)
+	return h.originalGuard(ctx, old, expected)
 }
 
 func (h nativeWindows) managerWatchdog() nativeWindows {

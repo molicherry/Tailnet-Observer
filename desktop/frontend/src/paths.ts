@@ -18,7 +18,12 @@ export const states = { connecting: '正在连接', waiting_peer: '等待对端�
 
 export interface Device { key: string; name: string; online: boolean; slot?: string }
 export interface Quality { sent: number; replies: number; loss_pct?: number; rtt_ms?: number; jitter_ms?: number }
+export interface Hints {
+  direct: string; relays: string[]
+  wait: number; target: number; votes: number; need: number
+}
 export interface Path {
+  hints?: Hints
   peer: string; mode: Exclude<Mode, 'off'>; relay?: string; reason: string; direct: Quality; updated: number
   sent: number; received: number
   relays: { id: string; state: keyof typeof states; quality: Quality }[]
@@ -26,6 +31,30 @@ export interface Path {
 export interface Panel { devices: Device[]; paths: Path[] }
 
 const count = (n: number) => Number.isSafeInteger(n) && n >= 0
+// Native labels come from the shared formatter. Never render raw responses
+// from the core or derive a switch countdown from UI refreshes.
+function safeNote(note: string) {
+  if (typeof note !== 'string' || !note || note.length > 96) return false
+  return note.split(' · ').every(part =>
+    /^(?:本窗口未发出探测|无有效回包|缺少相邻回包|达到候选门槛|待确认链路可用|往返超 180 ms|抖动超 30 ms|超时率超 5%|(?:10|[1-9]) 次(?:超时|高延迟|大幅波动)|采样 [1-5]\/6 轮|连续确认 [1-3]\/[34] 轮|(?:不足 0\.1|[0-9]{1,4}\.[0-9]) 分)$/.test(part))
+}
+export function pathHints(p: Path): Hints | undefined {
+  const h = p.hints
+  if (!h || p.mode !== 'auto' || !safeNote(h.direct) || !Array.isArray(h.relays) ||
+      h.relays.length !== p.relays.length || !h.relays.every(safeNote) ||
+      ![h.need, h.target, h.votes, h.wait].every(count) || h.target > h.relays.length || h.wait > 20) return
+  const lines = [h.direct, ...h.relays]
+  const pending = p.reason === 'checking_relay' || p.reason === 'checking_direct'
+  const waiting = p.reason === 'holding' || p.reason === 'cooldown'
+  if (pending) {
+    if (!h.votes || h.votes >= h.need || h.wait || ![3, 4].includes(h.need) ||
+        (p.reason === 'checking_direct' ? h.target !== 0 || !p.relay :
+          !h.target || h.need !== 3 || p.relays[h.target - 1].id === p.relay)) return
+  } else if (h.votes || h.need || h.target || waiting !== (h.wait > 0)) return
+  const caption = `连续确认 ${h.votes}/${h.need} 轮`
+  if (lines.some((line, i) => pending && i === h.target ? !line.endsWith(caption) : line.includes('连续确认'))) return
+  return h
+}
 function quality(q: Quality) {
   if (!q || !count(q.sent) || q.sent > 10 || !count(q.replies) || q.replies > q.sent) return false
   if (!q.sent ? q.loss_pct !== undefined : typeof q.loss_pct !== 'number' || !Number.isFinite(q.loss_pct) ||

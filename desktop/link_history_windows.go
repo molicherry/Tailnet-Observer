@@ -42,6 +42,7 @@ type linkHistory struct {
 }
 
 type peerHistory struct {
+	family                      *familyTrace
 	generation, cursor, dropped uint64
 	choice                      protocol.PathType
 	fromStart, directInJournal  bool
@@ -59,7 +60,8 @@ type linkPoint struct {
 	relay, fromRelay string
 }
 
-func (h *linkHistory) observe(b *linkBaseline, f full.Frame, rows []observedLink) {
+func (h *linkHistory) observe(b *linkBaseline, state controlState, rows []observedLink) {
+	f := state.links.frame
 	now := b.at.UTC()
 	if !sameOwner(h.owner, b.owner) || h.source != b.source || now.Before(h.at) || now.Sub(h.at) > linkWindow {
 		*h = linkHistory{}
@@ -73,7 +75,9 @@ func (h *linkHistory) observe(b *linkBaseline, f full.Frame, rows []observedLink
 			p = &peerHistory{generation: gen}
 		}
 		if gen != 0 {
-			p.replay(id, f, now)
+			change := p.replay(id, f, now)
+			p.family = traceFamily(p.family, state, id, *row, change, now)
+			row.IPv6 = p.family.evidence()
 		}
 		p.sample(now, h.at, row)
 		next[id] = p
@@ -89,7 +93,8 @@ func directPath(t protocol.PathType) bool {
 // order before taking the newest three details. A missing prefix cannot prove
 // a first connection. A prior direct observation is positive evidence even if
 // we did not see the start of this peer generation.
-func (p *peerHistory) replay(id string, f full.Frame, now time.Time) {
+func (p *peerHistory) replay(id string, f full.Frame, now time.Time) selectionInterval {
+	delta := selectionInterval{gap: p.dropped != f.Dropped}
 	p.selections = slices.DeleteFunc(p.selections, func(e LinkChange) bool { return now.Sub(e.At) > linkWindow })
 	reliable := p.dropped == f.Dropped
 	if !reliable {
@@ -100,14 +105,18 @@ func (p *peerHistory) replay(id string, f full.Frame, now time.Time) {
 			continue
 		}
 		if e.Sequence != p.cursor+1 {
+			delta.gap = true
 			p.fromStart = false
 		}
 		p.cursor = e.Sequence
 		if e.Peer != id {
 			continue
 		}
+		delta.count++
+		delta.event = e
 		at := e.At.UTC()
 		if at.After(now) || at.Before(p.lastChoice) || (now.Sub(at) > linkWindow) != (time.Duration(e.AgeNS) > linkWindow) {
+			delta.gap = true
 			p.fromStart = false
 			continue
 		}
@@ -139,12 +148,14 @@ func (p *peerHistory) replay(id string, f full.Frame, now time.Time) {
 		}
 	}
 	if p.cursor != f.Cursor {
+		delta.gap = true
 		p.fromStart = false
 	}
 	p.cursor, p.dropped = f.Cursor, f.Dropped
 	if len(p.selections) > ingest.MaxCoreChanges {
 		p.selections = slices.Delete(p.selections, 0, len(p.selections)-ingest.MaxCoreChanges)
 	}
+	return delta
 }
 
 func (p *peerHistory) sample(now, prior time.Time, r *ConnectionRow) {

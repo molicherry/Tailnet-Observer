@@ -12,6 +12,8 @@
   <a href="deploy/docker/README.en.md"><strong>Deploy with Docker</strong></a> ·
   <a href="docs/SYSTEMD.md">Linux installation</a> ·
   <a href="desktop/README.md">Windows client</a> ·
+  <a href="COMPATIBILITY.md">Compatibility</a> ·
+  <a href="UPGRADE.md">Upgrade</a> ·
   <a href="CHANGELOG.md">Changelog</a> ·
   <a href="CONTRIBUTING.md">Contribute</a> ·
   <a href="LICENSE">MIT License</a>
@@ -56,7 +58,11 @@ The dashboard is embedded in Server. The default listener uses HTTP on TCP `8080
 
 - **Topology and presence** — Search by machine name, IP or stable ID. Online status, key expiry, collector freshness and link activity have separate indicators.
 - **Path history** — Compare direct IPv4, direct IPv6, Peer Relay and DERP by direction. A missing return observation stays unknown. Conflicting sources remain visible.
-- **Traffic and quality** — See interval bytes and packets for application, monitoring and mixed links. With an updated Full core, the client and private dashboard estimate inbound tunnel loss from sequence gaps and show RTT and jitter from existing path heartbeats. Passive collection sends no extra probes. [Optional probes](docs/PROTOCOL.md#full-被动连接质量) report their own timeouts separately. Application loss remains unknown.
+- **Traffic and quality** — See interval bytes and packets for application, monitoring and mixed links. With an updated Full core, the client and private dashboard estimate inbound tunnel loss from sequence gaps and show RTT and jitter from existing path heartbeats. Passive collection sends no extra probes. [Optional probes](docs/PROTOCOL.md#full-被动连接质量) report their own timeouts separately. The private dashboard shows [probe replies and timeouts in the same traffic interval](docs/PRIVATE-RUNTIME.md#用途统计) alongside the hourly rate. These measurements do not determine application loss.
+- **Link diagnostics** — A Full collector can flag several direct links moving to DERP together, or incoming packets observed after a peer stopped reporting. Open the [evidence view](docs/PRIVATE-RUNTIME.md#按业务链路排查t8t10t37t46t77) to check timestamps and compare quality across a chosen change. These checks send no probes.
+- **Local network evidence (development)** — See the [latest UDP replies and mapping observations](docs/PRIVATE-RUNTIME.md#本机底层网络) in Windows Full diagnostics or Linux Full `tailnet-observer status`. The page reads an existing check, issues no new probes and sends no router details to the server.
+- **Private relay comparison (development)** — Run a [one-time check from two Full clients](docs/PRIVATE-DERP.md#compare-private-relays-from-two-full-clients) on Windows or Linux. Select the same sites at both ends and compare records in your browser. The check never changes your routing policy.
+- **On-demand packet check (development)** — In Windows Full, open **Diagnostics and version → Peer check** with an approved collector running. On Linux Full, run `sudo /opt/observer-full/bin/tailnet-observer diagnose --confirm PEER_IPV4`. [Compare two small replies with a larger one](docs/PRIVATE-RUNTIME.md#本机单次体检) and optionally check system DNS for that device. Results stay local. These checks cannot establish physical MTU or application loss.
 - **Private relay health** — See active sessions, received and forwarded traffic, refused connections and the age of the last report. Server can propose an action. An operator approves it locally on Manager.
 
 <details>
@@ -84,7 +90,7 @@ Each collector sees only the peers available to it. Two observers can describe t
 
 ## Development
 
-Use Go `1.26.1+` for the root module. The private runtime and image build pin Go `1.27.4` and use Node.js 24 with npm. Run these checks from the repository root. The race detector requires a supported C toolchain.
+The root module requires Go `1.26.1+`. To match CI, use `1.26.12`. The private runtime and image build pin Go `1.27.5` and use Node.js 24 with npm. Run these checks from the repository root. The race detector requires a supported C toolchain.
 
 ```sh
 go vet ./...

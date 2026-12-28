@@ -77,7 +77,26 @@ export interface Link extends Presence, Direction {
   reverse?: Reverse
 }
 
+interface ReceiptEstimate {
+  measured_at: string
+  evaluated_at: string
+  until: string
+  clock_offset_ms: number
+  clock_uncertainty_ms: number
+}
+
+interface Delivery {
+  received_at: string
+  delivery_delay_ms?: number
+  clock?: ReceiptEstimate
+  cache?: Cache
+  clock_warning?: boolean
+  event_gap?: boolean
+  queue?: { pending: number; discarded: number; sample_failures: number }
+}
+
 export interface Source {
+  delivery?: Delivery
   client_version?: string
   sample_seconds?: number
   mode?: Mode
@@ -91,6 +110,52 @@ export interface Source {
   sampled_at: string | null
   fresh_until: string | null
   reporting_until: string | null
+}
+
+// The server projects these UTC instants for this receipt only. Advance
+// uncertainty from the projection time, never age the same interval twice.
+function receiptTime(value: unknown): number {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d\d:\d\d:\d\d(\.\d{1,9})?Z$/.test(value)) return NaN
+  const t = Date.parse(value)
+  return Number.isFinite(t) && new Date(t).toISOString().slice(0, 19) === value.slice(0, 19) ? t : NaN
+}
+
+function recentClock(d: Delivery, now: number) {
+  const c = d.clock
+  if (!c || !Number.isFinite(now)) return
+  const measured = receiptTime(c.measured_at), evaluated = receiptTime(c.evaluated_at)
+  const received = receiptTime(d.received_at), until = receiptTime(c.until)
+  const offset = c.clock_offset_ms, uncertainty = c.clock_uncertainty_ms
+  if (!(measured <= received && received <= evaluated && evaluated <= now && now < until &&
+        until - measured === 90000 && Number.isFinite(offset) && Math.abs(offset) <= 9.23e12 &&
+        Number.isFinite(uncertainty) && uncertainty >= 1 && uncertainty <= 30010)) return
+  return { measuredAt: c.measured_at, offset, uncertainty: uncertainty + (now - evaluated) * 0.0001 }
+}
+
+// The cache flag belongs to collection time. The optional counters belong
+// to the send attempt associated with this receipt, never a live queue poll.
+export function deliveryEvidence(s: Source, now: number) {
+  const d = s.delivery
+  const stamp = (value: string | null) => typeof value === 'string' && Number.isFinite(Date.parse(value))
+  if (!s.registered || !d || !stamp(d.received_at)) return
+  const q = d.queue
+  const queue = q && [q.pending, q.discarded, q.sample_failures].every(n =>
+    Number.isSafeInteger(n) && n >= 0 && n <= 0xffffffff) ? q : undefined
+  const stale = !current(s.reporting_until, now)
+  const sample = stamp(s.sampled_at) ? s.sampled_at : null
+  const cache = d.cache === 'empty' || d.cache === 'buffering' || d.cache === 'degraded_dropped' ? d.cache : ''
+  const lag = d.delivery_delay_ms
+  // The transport may have sub-millisecond precision. Preserve real zero
+  // and negative samples. Do not infer missing lag from the clock estimate.
+  const delayMS = sample && typeof lag === 'number' && Number.isFinite(lag) &&
+    Math.abs(receiptTime(d.received_at) - receiptTime(sample) - lag) <= 1 ? lag : undefined
+  const clock = !stale && sample ? recentClock(d, now) : undefined
+  return {
+    clock, delayMS, queue, stale, received: d.received_at, sample, cache: caches[cache],
+    delayed: !stale && !!sample && !current(s.fresh_until, now),
+    clockWarning: d.clock_warning === true || !!clock && (Math.abs(clock.offset) > 30000 || clock.uncertainty > 5000),
+    eventGap: d.event_gap === true,
+  }
 }
 
 export function samplingPeriod(source: Source | Collector) {
@@ -153,6 +218,7 @@ export interface Diagnosis {
 export interface Snapshot {
   overview?: import('./network').NetworkSnapshot
   diagnostics?: Diagnosis
+  correlations?: import('./correlation').Correlations
   server_time: string
   collector: Collector | null
   links: Link[]
@@ -211,7 +277,7 @@ export function pathTitle(path: PathKind, name?: string) {
 }
 
 export const activities = { get active() { return ui('活跃') }, get idle() { return ui('空闲') }, get unknown() { return ui('未知') } }
-export const caches = { get empty() { return ui('空') }, get buffering() { return ui('缓冲中') }, get degraded_dropped() { return ui('有数据丢弃') }, get ''() { return ui('未上报') } }
+export const caches = { get empty() { return ui('空') }, get buffering() { return ui('缓冲中') }, get degraded_dropped() { return ui('可能有缺口') }, get ''() { return ui('未上报') } }
 
 export function timeText(iso?: string | null, full = false): string {
   if (!iso) return ui('未观测')
@@ -332,7 +398,7 @@ export function project(snapshot: Snapshot, now: number) {
   else if (!c.sampled_at) warnings.push(ui('缺少有效采样时间，暂时无法判断当前链路。'))
   else if (stale) warnings.push(ui('快照已过期，已停止统计当前路径。节点列表保留上次可见的设备。'))
   if (reporting === 'unavailable') warnings.push(ui('90 秒未收到有效上报。采集器失联，VPN 状态未知。'))
-  if (c?.cache === 'degraded_dropped') warnings.push(ui('采样时缓存曾丢弃数据，可能存在观测缺口。'))
+  if (c?.cache === 'degraded_dropped') warnings.push(ui('采样或缓存可能存在缺口。请单独查看链路丢包指标。'))
   if (c?.cache === 'buffering') warnings.push(ui('采样时有待补传数据，请留意接收时间。'))
   const diagnosis = snapshot.diagnostics?.version === 'lite-1' ? snapshot.diagnostics : undefined
   const evidence = new Map(nodes.filter(n => n.keyExpired).map(n => [n.id, n]))

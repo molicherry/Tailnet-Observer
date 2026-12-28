@@ -7,6 +7,7 @@ import { day, hour, duration, label, metrics, series, validReport, type HistoryR
 import { modeName, timeText, type Link } from './model'
 import HistoryTrend from './HistoryTrend.vue'
 import CoreTraffic from './CoreTraffic.vue'
+import RelayComparison from './RelayComparison.vue'
 import ProbeHistory from './ProbeHistory.vue'
 
 const props = defineProps<{ source: string; agent: string; sourceName: string; targetName: string; link: Link; refreshed: string }>()
@@ -165,6 +166,9 @@ onUnmounted(() => {
           <dd v-else>{{ duration(report.totals_ms[s.key]) }}</dd>
         </div>
       </dl>
+      <RelayComparison v-if="link.core && !link.observer_server && link.traffic_purpose === 'business' && agent"
+        :source="source" :target="link.target" :agent="agent" :now="Date.parse(report.end) > Date.parse(refreshed) ? report.end : refreshed" :retry="retryIn"
+        @limited="updateRetry" @unauthorized="emit('unauthorized')"/>
       <CoreTraffic v-if="report.traffic" :key="report.start" :mode="mode" :traffic="report.traffic" :monitor="link.observer_server || link.traffic_purpose === 'mixed'"/>
       <ProbeHistory v-if="link.core && !link.observer_server && !report.aggregated" :full="mode === 'Full'" :stats="report.probe_stats"
         :start="report.start" :end="report.end" :samples="report.probes ?? []" :limited="report.probes_limited"/>

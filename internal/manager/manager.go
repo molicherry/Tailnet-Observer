@@ -51,8 +51,8 @@ func Open(path string) (*Manager, error) {
 	return m, nil
 }
 func (s *State) record(p d.Plan, actor string) {
-	if len(s.Audit) >= 96 {
-		s.Audit = slices.Clone(s.Audit[len(s.Audit)-95:])
+	if len(s.Audit) >= maxAudit {
+		s.Audit = slices.Clone(s.Audit[len(s.Audit)-(maxAudit-1):])
 	}
 	s.Audit = append(s.Audit, Entry{s.Data.Now, actor, p.Node, p.Action, p.ID, p.Digest, p.Phase})
 }
@@ -76,10 +76,27 @@ func (s *State) active(name string) *d.Plan {
 }
 func (s *State) validTarget(p d.Draft, checkAction bool) bool {
 	n := s.node(p.Node)
-	return n != nil && s.Data.Now >= n.Seen && s.Data.Now-n.Seen < int64(d.Fresh/time.Second) && n.Revision == p.Revision && (!checkAction || n.Allows(p.Action))
+	return n != nil && n.Current(s.Data.Now) && n.Revision == p.Revision && (!checkAction || n.Allows(p.Action))
 }
+
+// An overview is also returned to callers outside the transaction. A
+// report contains a pointer, so cloning the outer slice alone is not enough.
+func (s State) clone() State {
+	s.Data.Nodes = slices.Clone(s.Data.Nodes)
+	for i, n := range s.Data.Nodes {
+		if n.Counters != nil {
+			c := *n.Counters
+			s.Data.Nodes[i].Counters = &c
+		}
+	}
+	s.Data.Plans = slices.Clone(s.Data.Plans)
+	s.Audit = slices.Clone(s.Audit)
+	return s
+}
+
 func (s *State) next(now int64) State {
-	cp := State{Data: d.Overview{Nodes: slices.Clone(s.Data.Nodes), Plans: slices.Clone(s.Data.Plans), Now: now}, Audit: slices.Clone(s.Audit)}
+	cp := s.clone()
+	cp.Data.Now = now
 	for i := range cp.Data.Plans {
 		p := &cp.Data.Plans[i]
 		switch {
@@ -118,7 +135,7 @@ func (m *Manager) transaction(ctx context.Context, fn func(*State) error) (State
 	if err := m.save(ctx, next); err != nil {
 		return State{}, err
 	}
-	m.state = next
+	m.state = next.clone()
 	return next, nil
 }
 
@@ -240,6 +257,12 @@ func (m *Manager) Poll(ctx context.Context, identity string, in d.Poll) (*d.Plan
 			}
 			return nil
 		}
+		// Store the transport heartbeat, but don't use delayed observations
+		// to authorize, settle, or unlock a trial. Revision changes and
+		// expiry above remain effective even with a bad service clock.
+		if !n.Current(s.Data.Now) || n.Checked < p.Approved {
+			return nil
+		}
 		if in.Last == nil || !in.Last.Matches(*p) || p.Approved == 0 {
 			// An approved trial may never have been delivered. Release the
 			// node only after a post-deadline observation of the original
@@ -257,7 +280,7 @@ func (m *Manager) Poll(ctx context.Context, identity string, in d.Poll) (*d.Plan
 			}
 		case "completed":
 			if p.Phase == "approved" && !d.Changes(p.Action) ||
-				(p.Phase == "confirming" || p.Phase == "reconciling") && changed(*p, in.Report) && n.Checked >= p.Approved {
+				(p.Phase == "confirming" || p.Phase == "reconciling") && changed(*p, in.Report) {
 				s.change(p, "runner", "completed")
 			}
 		case "rolled_back":
@@ -274,7 +297,8 @@ func (m *Manager) Poll(ctx context.Context, identity string, in d.Poll) (*d.Plan
 	if err != nil {
 		return nil, err
 	}
-	if p := s.active(identity); p != nil && p.Live(s.Data.Now) && p.Revision == in.Report.Revision {
+	if p := s.active(identity); p != nil && p.Live(s.Data.Now) && p.Revision == in.Report.Revision &&
+		s.node(identity).Current(s.Data.Now) && in.Report.Checked >= p.Approved {
 		copy := *p
 		return &copy, nil
 	}

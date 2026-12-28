@@ -22,7 +22,7 @@ var (
 type managedEngine struct {
 	refreshEngine
 	private      winVault
-	registration func(context.Context, windowsfull.ManagedKind, refreshImage, bool) error
+	registration func(context.Context, windowsfull.ManagedKind, refreshImage, bool, string) (string, error)
 	guard        func(context.Context) error
 }
 
@@ -61,8 +61,12 @@ func (e managedEngine) baseline(ctx context.Context, kind windowsfull.ManagedKin
 	if !old.valid() || !(kind == windowsfull.ManagedOwner && release.RefreshSource(old.Manifest) || kind == windowsfull.ManagedClean && windowsfull.CleanSource(old.Manifest)) {
 		return r, errKit
 	}
-	if err = e.registration(ctx, kind, old, false); err != nil {
+	r.OwnerGuard, err = e.registration(ctx, kind, old, false, "")
+	if err != nil {
 		return r, err
+	}
+	if (kind == windowsfull.ManagedOwner && !digest.MatchString(r.OwnerGuard)) || (kind == windowsfull.ManagedClean && r.OwnerGuard != "") {
+		return r, errRegistration
 	}
 	unpin, err := e.disk.pin(ctx, old)
 	if err != nil {
@@ -136,6 +140,22 @@ func (e managedEngine) prepareManaged(ctx context.Context, kind windowsfull.Mana
 	return r, ctx.Err()
 }
 
+// Only preflight may depend on an older archive. The protected journal
+// fixes the selected slot and signed guard before any service is stopped.
+func (e managedEngine) checkRegistration(ctx context.Context, r managedRecord, gap bool) error {
+	if r.owned() && !digest.MatchString(r.OwnerGuard) {
+		return errRegistration
+	}
+	have, err := e.registration(ctx, r.Kind, r.Old, gap, r.OwnerGuard)
+	if err != nil {
+		return err
+	}
+	if have != r.OwnerGuard {
+		return errRegistration
+	}
+	return ctx.Err()
+}
+
 func (e managedEngine) authenticate(ctx context.Context, r managedRecord) (refreshSet, error) {
 	if !r.validUpdate() {
 		return refreshSet{}, errInvalid
@@ -145,7 +165,7 @@ func (e managedEngine) authenticate(ctx context.Context, r managedRecord) (refre
 	if err != nil || !gap && set != (refreshSet{r.Old, r.Next, {}}) && set != (refreshSet{r.Next, {}, r.Old}) {
 		return refreshSet{}, errKit
 	}
-	if err = e.registration(ctx, r.Kind, r.Old, gap); err != nil {
+	if err = e.checkRegistration(ctx, r, gap); err != nil {
 		return refreshSet{}, err
 	}
 	if r.owned() {
@@ -254,7 +274,7 @@ func (e managedEngine) applyManaged(ctx context.Context, r *managedRecord, next 
 		return "", errKit
 	}
 	defer func() { err = errors.Join(err, release()) }()
-	if err = e.registration(ctx, r.Kind, r.Old, false); err != nil {
+	if err = e.checkRegistration(ctx, *r, false); err != nil {
 		return "", err
 	}
 	if r.owned() {

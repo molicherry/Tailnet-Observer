@@ -23,6 +23,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/molicherry/Tailnet-Observer/internal/buildversion"
+	"github.com/molicherry/Tailnet-Observer/internal/history"
 	"github.com/molicherry/Tailnet-Observer/internal/ingest"
 	"github.com/molicherry/Tailnet-Observer/internal/server"
 	"github.com/molicherry/Tailnet-Observer/internal/storage"
@@ -140,9 +142,15 @@ func startWorker(ctx context.Context, exe string, p *participant) (stats, error)
 }
 
 func TestPassiveSmoke(t *testing.T) {
-	for _, mode := range []protocol.AgentMode{protocol.AgentModeFull, protocol.AgentModeEmbedded} {
+	for _, mode := range []protocol.AgentMode{protocol.AgentModeFull, protocol.AgentModeEmbedded, protocol.AgentModeLite} {
 		t.Run(string(mode), func(t *testing.T) { exercise(t, mode, true) })
 	}
+}
+
+// Keep this separate so Full and Embedded comparisons retain the same
+// process lifetime as previous measurements. Run without -race for RSS.
+func TestLitePassiveBudget(t *testing.T) {
+	exercise(t, protocol.AgentModeLite, false)
 }
 
 func TestPassiveBudget(t *testing.T) {
@@ -193,6 +201,60 @@ func newReceiver(t *testing.T, ctx context.Context, n int) (*storage.Store, serv
 		t.Fatal("private test handler", err)
 	}
 	return db, cfg, h
+}
+
+// Check the single-frame smoke run too. For a single snapshot, a valid
+// current path must not turn into an inferred duration or traffic total.
+func checkLiteRoster(t *testing.T, rows []storage.Node, children []*participant) {
+	t.Helper()
+	for i, child := range children {
+		matched := 0
+		for _, row := range rows {
+			if row.AgentID != child.in.Agent || row.NodeID != node(i) {
+				continue
+			}
+			matched++
+			if row.Snapshot == nil {
+				t.Fatalf("Lite writer %d has no snapshot", i)
+			}
+			// ValidSnapshot is the *bare* sample validator. The continuous
+			// writer adds batch-only capture metadata before publication.
+			sample := *row.Snapshot
+			d := sample.LatestDiagnostic
+			if d == nil || !ingest.ValidID(d.SnapshotID) || !ingest.ValidID(d.BootID) || d.NodeID != row.NodeID ||
+				d.CapturedAt.IsZero() || d.MonotonicOffsetNS < 0 || d.TransportMode != child.in.Namespace.Channel ||
+				d.Reporting != sample.Reporting || d.Lifecycle != sample.Lifecycle || d.Capabilities != sample.Capabilities ||
+				d.OfflineCacheStatus != protocol.OfflineCacheEmpty || d.ClockOffsetKnown || d.ClockOffsetMs != nil || d.TimeQualityWarning || d.Findings != nil {
+				t.Fatalf("Lite writer %d missing or invalid capture metadata", i)
+			}
+			sample.LatestDiagnostic = nil
+			valid := ingest.ValidSnapshot(sample)
+			current := row.ClientVersion == buildversion.Current
+			empty := row.Queue != nil && *row.Queue == (protocol.QueueHealth{})
+			if !valid || !current || !empty || len(row.Snapshot.Peers) != nodes-1 {
+				t.Fatalf("Lite writer %d valid=%t current=%t has_queue=%t empty=%t peers=%d", i, valid, current, row.Queue != nil, empty, len(row.Snapshot.Peers))
+			}
+			var direct, unknown, idle int
+			for _, peer := range row.Snapshot.Peers {
+				switch {
+				case peer.Activity == protocol.ActivityActive && peer.PathType == protocol.PathTypeDirectIPv4 && peer.Observed:
+					direct++
+				case peer.Activity == protocol.ActivityActive && peer.PathType == protocol.PathTypeUnknown && !peer.Observed:
+					unknown++
+				case peer.Activity == protocol.ActivityIdle && peer.PathType == protocol.PathTypeUnknown && !peer.Observed:
+					idle++
+				default:
+					t.Fatalf("unexpected Lite activity or selected path for writer %d", i)
+				}
+			}
+			if direct != active/2 || unknown != active-direct || idle != nodes-1-active {
+				t.Fatalf("Lite writer %d direct=%d unknown=%d idle=%d", i, direct, unknown, idle)
+			}
+		}
+		if matched != 1 {
+			t.Fatalf("got %d roster matches for Lite writer %d", matched, i)
+		}
+	}
 }
 
 func exercise(t *testing.T, mode protocol.AgentMode, smoke bool) {
@@ -248,7 +310,7 @@ func exercise(t *testing.T, mode protocol.AgentMode, smoke bool) {
 			statsByWorker[got.index] = got.s
 		}
 	}
-	var deltas, cpu, traffic []float64
+	var deltas, cpu, traffic, resident []float64
 	var lastInitial, firstSecond int64
 	var challenges, registrations int64
 	for i, p := range children {
@@ -275,6 +337,7 @@ func exercise(t *testing.T, mode protocol.AgentMode, smoke bool) {
 			delta := (float64(s.Mean) - float64(s.Idle)) / mib
 			rate := float64(s.Tx+s.Rx) * float64(24*time.Hour/time.Millisecond) / float64(s.WindowMS) / mib
 			deltas = append(deltas, delta)
+			resident = append(resident, float64(s.Mean)/mib)
 			cpu = append(cpu, s.CPU-s.IdleCPU)
 			traffic = append(traffic, rate)
 			t.Logf("client=%02d idle_MiB=%.3f on_min=%.3f on_avg=%.3f on_max=%.3f delta=%.3f idle_pct=%.4f on_pct=%.4f tx_B=%d rx_B=%d span_ms=%d", i, float64(s.Idle)/mib, float64(s.Min)/mib, float64(s.Mean)/mib, float64(s.Max)/mib, delta, s.IdleCPU, s.CPU, s.Tx, s.Rx, s.WindowMS)
@@ -283,6 +346,26 @@ func exercise(t *testing.T, mode protocol.AgentMode, smoke bool) {
 			hist, err := db.LinkHistory(ctx, p.in.Namespace, p.in.Agent, node(i+j), time.Now().UTC())
 			if err != nil || hist.Samples != frames {
 				t.Fatalf("missing client %d direction %d history: %v", i, j, err)
+			}
+			if mode == protocol.AgentModeLite {
+				if hist.Traffic != nil || hist.ProbeStats != nil || len(hist.Probes) != 0 {
+					t.Fatalf("worker %d direction %d invented core counters or probes", i, j)
+				}
+				if smoke {
+					if hist.Totals[history.Gap] != history.Window.Milliseconds() {
+						t.Fatal("one Lite sample cannot establish a duration")
+					}
+				} else {
+					want := history.Direct4
+					if j > active/2 {
+						want = history.ActiveUnknown
+					}
+					span := hist.Totals[want]
+					if span <= 0 || span+hist.Totals[history.Gap] != history.Window.Milliseconds() || hist.ChangeCount != 0 || hist.Limited || hist.Excluded != 0 {
+						t.Fatalf("worker %d direction %d inconsistent Lite history for %s", i, j, want)
+					}
+				}
+				continue
 			}
 			if smoke {
 				continue
@@ -301,6 +384,13 @@ func exercise(t *testing.T, mode protocol.AgentMode, smoke bool) {
 			}
 		}
 	}
+	if mode == protocol.AgentModeLite {
+		rows, err := db.Nodes(ctx, cfg.Namespace.TailnetID)
+		if err != nil || len(rows) != n {
+			t.Fatalf("Lite roster has %d of %d writers, read error=%T", len(rows), n, err)
+		}
+		checkLiteRoster(t, rows, children)
+	}
 	if smoke {
 		return
 	}
@@ -317,6 +407,9 @@ func exercise(t *testing.T, mode protocol.AgentMode, smoke bool) {
 		t.Logf("%s min=%.4f mean=%.4f max=%.4f", label, values[0], sum/float64(len(values)), values[len(values)-1])
 	}
 	summarize("extra_MiB", deltas)
+	if mode == protocol.AgentModeLite {
+		summarize("resident_MiB", resident)
+	}
 	summarize("extra_core_percent", cpu)
 	summarize("HTTP_projected_MiB_day", traffic)
 	t.Logf("writers=%d samples=%d directions=%d overlap=yes server_RSS_mean_MiB=%.3f server_RSS_sample_max_MiB=%.3f readings=%d", n, n*frames, n*active, float64(serverSum)/float64(serverCount)/mib, float64(memMax)/mib, serverCount)

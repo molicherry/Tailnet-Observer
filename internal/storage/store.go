@@ -41,11 +41,15 @@ var (
 )
 
 // Store owns the SQLite database of one Observer Server (PRD D09).
-type Store struct{ db, reader *sql.DB }
+type Store struct {
+	db, reader *sql.DB
+	disk       diskMonitor
+}
 
 // Node describes one registered collector. Both pointers are nil until the
 // first usable snapshot. An absent collector is not evidence of a VPN outage.
 type Node struct {
+	Queue         *protocol.QueueHealth  `json:"-"`
 	ClientVersion string                 `json:"-"`
 	AgentID       string                 `json:"agent_id"`
 	SessionID     string                 `json:"-"`
@@ -56,18 +60,30 @@ type Node struct {
 }
 
 // Keep the v5 JSON shape readable by older servers. Only the private
-// administrator's roster may expose this extra field, never raw node APIs.
+// administrator's roster may expose the extra fields, never raw node APIs.
 type storedSnapshot struct {
 	*protocol.NodeSnapshot
 	ClientVersion string `json:"observer_client_version,omitempty"`
+	Queue         string `json:"observer_queue_v1,omitempty"`
 }
 
 // Open creates or reopens a disk-backed Server database. The parent directory
 // must be application-private. Never interpret a configured path as a DSN.
 func Open(ctx context.Context, path string) (*Store, error) {
-	db, err := openSQLite(ctx, path)
+	return OpenWithLimits(ctx, path, DiskLimits{})
+}
+
+// OpenWithLimits adds optional local monitoring-store limits before migrations.
+func OpenWithLimits(ctx context.Context, path string, limits DiskLimits) (*Store, error) {
+	if !limits.Valid() {
+		return nil, ErrInvalid
+	}
+	db, err := openSQLiteMode(ctx, path, false, limits)
 	if err != nil {
 		return nil, err
+	}
+	if err := limits.verify(ctx, db); err != nil {
+		return nil, errors.Join(err, db.Close())
 	}
 	if err := initialize(ctx, db, path); err != nil {
 		return nil, errors.Join(fmt.Errorf("initialize server database: %w", err), db.Close())
@@ -76,18 +92,22 @@ func Open(ctx context.Context, path string) (*Store, error) {
 	if err != nil {
 		return nil, errors.Join(fmt.Errorf("open history reader: %w", err), db.Close())
 	}
-	return &Store{db: db, reader: reader}, nil
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return nil, errors.Join(err, db.Close(), reader.Close())
+	}
+	return &Store{db: db, reader: reader, disk: diskMonitor{path: abs, limits: limits}}, nil
 }
 
 func openSQLite(ctx context.Context, path string) (*sql.DB, error) {
-	return openSQLiteMode(ctx, path, false)
+	return openSQLiteMode(ctx, path, false, DiskLimits{})
 }
 
 func openExistingSQLite(ctx context.Context, path string) (*sql.DB, error) {
-	return openSQLiteMode(ctx, path, true)
+	return openSQLiteMode(ctx, path, true, DiskLimits{})
 }
 
-func openSQLiteMode(ctx context.Context, path string, existing bool) (*sql.DB, error) {
+func openSQLiteMode(ctx context.Context, path string, existing bool, limits DiskLimits) (*sql.DB, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -118,6 +138,11 @@ func openSQLiteMode(ctx context.Context, path string, existing bool) (*sql.DB, e
 	if existing {
 		uri.RawQuery += "&mode=rw"
 	}
+	options, err := limits.writerOptions(ctx, uri.String())
+	if err != nil {
+		return nil, err
+	}
+	uri.RawQuery += options
 	db, err := sql.Open("sqlite", uri.String())
 	if err != nil {
 		return nil, fmt.Errorf("open server database: %w", err)
@@ -412,6 +437,7 @@ func (s *Store) visitNodes(ctx context.Context, tailnetID string, agents []strin
 			n.Snapshot = saved.NodeSnapshot
 			if n.Snapshot != nil && protocol.ValidObserverVersion(saved.ClientVersion) {
 				n.ClientVersion = saved.ClientVersion
+				n.Queue = protocol.ReportedQueueHealth([]string{saved.Queue})
 			}
 			if selected != "" && n.AgentID != selected && n.NodeID != node && n.Snapshot != nil {
 				peers := n.Snapshot.Peers

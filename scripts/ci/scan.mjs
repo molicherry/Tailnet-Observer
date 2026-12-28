@@ -9,15 +9,23 @@ import { programs } from './image-index.mjs'
 export const targets = {
   'private-dashboard': ['build/dashboard/observer-server'],
   'linux-full': [
-    ...['tailscale', 'tailscaled', 'observer-agent-full', 'observer-migrate'].map(name => 'build/full-check/bin/' + name),
+    ...['tailscale', 'tailscaled', 'observer-agent-full', 'observer-migrate', 'tailnet-observer']
+      .map(name => 'build/full-check/bin/' + name),
+    ...['amd64', 'arm64'].flatMap(arch => ['observer-server', 'observer-lite.exe']
+      .map(name => 'build/runtime-check-' + arch + '/' + name)),
     ...['amd64', 'arm64'].flatMap(arch => programs
       .map(name => 'build/image-input/' + arch + '/' + name)),
   ],
   embedded: ['windows-amd64.exe', 'linux-amd64', 'linux-arm64']
     .map(arch => 'build/embedded-ci/mihomo-observer-' + arch),
-  'windows-full': ['x64', 'arm64'].flatMap(arch =>
-    ['tailscaled', 'tailscale', 'observer-agent-full', 'observer-doctor', 'Observer-Desktop']
-      .map(name => 'build/win-full-' + arch + '/' + name + '.exe')),
+  'windows-full': [
+    ...['x64', 'arm64'].flatMap(arch =>
+      ['tailscaled', 'tailscale', 'observer-agent-full', 'observer-doctor', 'Observer-Desktop']
+        .map(name => 'build/win-full-' + arch + '/' + name + '.exe')),
+    'build/win-preview-x64/Observer-Preview-x64.exe',
+    'build/recovery-review.exe',
+    'build/android-full-ci/work/libobserver.so',
+  ],
   'supply-chain': [], // The root module and both npm dependency trees.
 }
 

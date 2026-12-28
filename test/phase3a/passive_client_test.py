@@ -27,6 +27,16 @@ class PassiveTests(unittest.TestCase):
         text = self.client["path_text"](report, {"R": "demo-site"})
         for word in ["内网 DERP · demo-site", "RTT —", "100.0%", "<0.1 ms", "1.5 ms", "6/6", "↑ 8 包"]:
             self.assertIn(word, text)
+        self.assertNotIn("剩余约", text)
+        report["hints"] = {"wait": 16, "direct": "4 次超时 · 采样 4/6 轮", "relays": ["达到候选门槛 · 3.0 分"]}
+        detail = self.client["path_text"](report, {"R": "demo-site"})
+        for word in ["超时率", "剩余约 16 秒", "4 次超时 · 采样 4/6 轮", "达到候选门槛", "不代表业务丢包率"]:
+            self.assertIn(word, detail)
+        report["direct"] = {"sent": 0, "replies": 0}
+        del report["hints"]
+        idle = self.client["path_text"](report, {"R": "demo-site"})
+        self.assertIn("回包 —", idle)
+        self.assertNotIn("0/0", idle)
         peers = [{"IP": x, "State": "online" if x != "gone" else "offline"} for x in ("A", "B", "R", "gone", "foreign")]
         panel = {"Members": ["A", "B", "R", "gone"], "Paths": [report]}
         self.assertEqual(self.client["path_choices"](panel, peers, "A"), [peers[2]])

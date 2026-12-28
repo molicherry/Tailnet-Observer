@@ -191,9 +191,9 @@
 
 | 向导显示的来源 | 检查内容 | 更新与恢复 |
 |---|---|---|
-| 保留原版的迁移安装 | 迁移已确认，仍有原版、两份备份、签名配对和交接记录 | 按 [ADR-0076](../../docs/adr/0076-windows-full-core-refresh.md) 准备 v4 恢复程序，核实恢复服务切换和心跳 |
+| 保留原版的迁移安装 | 迁移已确认，仍有原版、两份备份、签名配对和交接记录 | 按 [ADR-0076](../../docs/adr/0076-windows-full-core-refresh.md) 准备本次发行指定的恢复程序，核实恢复服务切换和心跳 |
 | 独立安装 · 已从原版迁移 | 已完成独立接管，机器级登记、旧 Full、原恢复服务、交接记录和备份一致 | 使用已签的保留身份程序，停服核实后重新绑定核心摘要。无需找回或重装原版 |
-| 全新安装 · 独立运行 | 有对应的机器级 MSI 登记，整套 15 个文件匹配已验证的三种旧清单之一 | 从同包已签 MSI 只读提取新版程序，重新校验清单与驱动。无需旧迁移记录 |
+| 全新安装 · 独立运行 | 有对应的机器级 MSI 登记，整套 15 个文件匹配该版向导支持的旧清单之一 | 从同包已签 MSI 只读提取新版程序，重新校验清单与驱动。无需旧迁移记录 |
 
 后两条路径由含独立维护组件的安装包提供，见 [ADR-0077](../../docs/adr/0077-windows-managed-refresh.md)。
 保留原有产品登记、服务配置和当前状态。更新不执行卸载或 MSI 修复。无法识别来源、混装、
@@ -225,6 +225,21 @@
 本次更新不会自动为现有业务指定中继。只在两端都更新并明确允许后，为所选对端启用手动或自动选路。
 详见 [ADR-0089](../../docs/adr/0089-full-private-path.md)。
 
+#### 连续两次更新后的开发验证
+
+[ADR-0107](../../docs/adr/0107-windows-release-history.md) 说明 25d 候选如何保留和核对前两次更新。
+25d 尚未签发。不要把本地编译目录当作安装包。已安装 25c 的设备应保留现有备份与恢复服务。
+计划首次安装或升级的设备应先核对[构建基线](../../docs/adr/0106-security-builder-pins.md)和签发记录。
+
+向导根据已核验的核心识别安装来源。即使桌面、核心或 MSI 显示相同的产品版本，也要逐一核对来源和清单。
+先从当前版本往前验证 `.prior-path`，再核对 `.prior-quality`。直接安装或跨版本升级只验证实际存在的链路。
+每一步都要能由文件和受保护的确认记录共同证明。已有待处理事务、归档或确认记录缺失、前后身份不一致时，先保留现场。
+不要为继续升级而手动改名、重建或删除这些记录。
+
+本次候选另用 `.incoming-25d` 和 `.prior-25d`。保留原版时使用 `Tailnet Observer Recovery v5`。
+全新安装和已经转为独立安装的设备使用 `Tailnet Observer Maintenance 25d`。
+本轮回退使用切换前验证过的直接前一版，不依赖更早的归档。恢复操作仍受原有确认时限约束。
+
 #### 查看原地更新诊断
 
 点「诊断日志」查看当前检查及本次操作，再按提示「重新检查」。不要发送状态文件、密钥、账号或登录链接。
@@ -246,7 +261,7 @@
 后两种安装在切换前启动临时的 `TailnetObserverMaintenance` 并核验心跳，提交或回退后自动撤销。
 完成检查不代表已更新，客户使用同一个安装向导继续操作。
 
-仅保留原版路径可在独立控制台使用本次签名的 `Tailnet Observer Recovery v4` 目录下的
+仅保留原版路径可在独立控制台使用当前试用对应的已验签恢复目录（25c 为 `Tailnet Observer Recovery v4`）下的
 `observer-migrate.exe windows` 依次执行 `update-check`、`update-start --recovery-console`，
 业务核实后执行 `update-confirm --business-verified`，放弃使用 `update-rollback --recovery-console`。
 另两条路径的独立委托只接受本次更新标识。遇到未完成更新，优先使用同包的「恢复旧版」入口。
@@ -330,7 +345,7 @@ MON15–MON25 见开发版的 [ADR-0079](../../docs/adr/0079-windows-desktop-wak
 
 ### 构建和核对安装入口
 
-使用 Go 1.27.4、原生 Windows x64 与 `windres.exe`。从仓库根目录执行，输出位于 `build` 下的新目录。
+使用 Go 1.27.5、原生 Windows x64 与 `windres.exe`。从仓库根目录执行，输出位于 `build` 下的新目录。
 
 ```powershell
 go run -mod=readonly ./scripts/build-windows-setup -preview -out preview01
@@ -409,7 +424,7 @@ Get-FileHash -LiteralPath build/customer01/Observer-Setup-x64.exe -Algorithm SHA
 Server Core、域控制器、其他版本及无法确认的系统不能进入迁移。受支持的平台仍须分别核验驱动、
 权限、恢复服务和正式签名。隔离测试只使用模拟服务，保留原版 Tailscale 与远程桌面。
 
-1. 构建机使用 Windows x64、PowerShell 7.3 或更高版本、Go 1.26.1 和根模块依赖。
+1. 构建机使用 Windows x64、PowerShell 7.3 或更高版本、Go 1.26.12 和根模块依赖。
    仓库根目录执行下列命令。输出目录名和归档名均须未占用。省略 `-IncludeInventory` 可只生成隔离测试。
 
    ```powershell
@@ -440,7 +455,7 @@ Server Core、域控制器、其他版本及无法确认的系统不能进入迁
 ## 单独构建迁移候选
 
 本节供维护者在隔离构建机使用。按[桌面开发说明](../../desktop/README.md)准备前端和固定驱动归档。
-用 Go 1.27.4 在 Windows x64 执行，示例只生成不可切换的无签名开发文件。
+用 Go 1.27.5 在 Windows x64 执行，示例只生成不可切换的无签名开发文件。
 
 ```powershell
 go run -mod=readonly ./scripts/build-windows-full -out trial01 -desktop -migration-wintun build/wintun-0.14.1.zip
@@ -622,6 +637,7 @@ go run -mod=readonly ./scripts/build-windows-full -out same01 -desktop -migratio
 - Full 清单必须为 `v0.0.0-dev.preserve`，核心带 `observer_preserve`，记录中含 `0004-windows-preserve-identity.patch`。
   Recovery 目标仍为 `v0.0.0-dev.recovery`，须支持两版事务。禁止把重登候选改名或改清单后使用。
 - 现场包另需经批准的公钥。构建时传 `-migration-pub PUBLIC_PEM`，在前述两次 PowerShell 清单核对中均加 `-PreserveIdentity`。
+  取得尚未签发的完整组件对后，运行 `./scripts/test-windows-migration-record.ps1 -UnsignedPair ./build/same01` 检查两种模式的记录。检查器独立核对每个程序的名称、入口、编译器、平台、架构和构建标签，并在内存中测试拒绝混合记录。它不执行包内程序，也不代替发行签名核验。
   使用[定向回归](../../docs/TESTING.md#同机保留身份的隔离验证)核对构建、签名和读写兼容。
 - 发布机必须另行获准，专用目录为 `/var/lib/tailnet-observer-signing/windows-preserve`。
   使用该目录独立的 `authority`，禁止复用重登授权。清单记录子目录为 `preserve-<Full 摘要前 12 位>-<Recovery 摘要前 12 位>`。

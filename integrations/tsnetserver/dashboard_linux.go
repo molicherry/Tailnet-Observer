@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"os"
 	"strings"
@@ -25,7 +26,15 @@ func webStore(ctx context.Context, root string, cfg *listenerConfig, existing bo
 	return storage.OpenWebAuth(ctx, dbPath, server.WebScope(cfg.grant))
 }
 
-func serviceHandler(ctx context.Context, root string, cfg *listenerConfig, db *storage.Store) (http.Handler, *storage.WebAuth, error) {
+func openRelayMeter(ctx context.Context, root, scope string) (*storage.RelayUsage, error) {
+	path, err := serviceDatabasePath(root, "relay-usage.sqlite", false)
+	if err != nil {
+		return nil, err
+	}
+	return storage.OpenRelayUsage(ctx, path, scope)
+}
+
+func serviceHandler(ctx context.Context, root string, cfg *listenerConfig, db *storage.Store) (http.Handler, *dashboardResources, error) {
 	assets, err := web.Assets()
 	if err != nil {
 		return nil, nil, errors.New("cannot load embedded dashboard")
@@ -35,16 +44,25 @@ func serviceHandler(ctx context.Context, root string, cfg *listenerConfig, db *s
 		return nil, nil, errors.New("cannot open private web account store")
 	}
 	private := cfg.grant
+	resources := &dashboardResources{accounts: accounts}
 	// This capability must never enter an origin, collector or other profile.
 	if root == "/var/lib/observer-server" || root == "/var/lib/observer-server/host" {
 		private.LocalFull = linuxFullInstaller{}
 		private.DERP = server.LocalDERP
+		meter, openErr := openRelayMeter(ctx, root, server.WebScope(private))
+		if openErr != nil {
+			log.Print("private relay usage store unavailable")
+		} else {
+			private.RelayUsage = meter
+			resources.usage = meter
+			resources.source = private.DERP
+		}
 	}
 	h, err := server.NewPrivateDashboard(db, private, accounts, assets)
 	if err != nil {
-		return nil, nil, errors.Join(err, accounts.Close())
+		return nil, nil, errors.Join(err, resources.Close())
 	}
-	return h, accounts, nil
+	return h, resources, nil
 }
 
 // No terminal secret. Only the original browser has the one-time credential.

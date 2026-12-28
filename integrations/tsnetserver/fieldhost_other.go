@@ -9,6 +9,10 @@ import (
 )
 
 func activeAdminDir(root string, _ bool) (string, error) { return root, nil }
+func historyBackupCommand(context.Context, string, []string) error {
+	return errors.New("history-backup requires Linux")
+}
+
 func serverModeCommand(context.Context, string, []string) error {
 	return errors.New("server-mode requires Linux")
 }

@@ -41,6 +41,9 @@ func (r coreRefresh) valid(target string) bool {
 // live transition. A former target is never eligible as a new destination.
 func (r coreRefresh) validPair(target string) bool {
 	t := r.Source.Trial
+	if release.RefreshSource(target) && !release.EarlierFull(r.Old.Manifest, target) {
+		return false
+	}
 	return r.Source.valid() && t.preserves() && t.Phase == committed && t.Original.Enabled &&
 		r.Old.valid() && r.Next.valid() && release.RefreshSource(r.Old.Manifest) &&
 		r.Next.Manifest == target &&

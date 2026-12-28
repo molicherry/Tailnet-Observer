@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/molicherry/Tailnet-Observer/internal/ingest"
+	"github.com/molicherry/Tailnet-Observer/internal/linkcheck"
 	"github.com/molicherry/Tailnet-Observer/internal/lite"
 	"github.com/molicherry/Tailnet-Observer/pkg/protocol"
 	"tailscale.com/client/local"
@@ -17,6 +18,16 @@ import (
 )
 
 const echoWait = 1800 * time.Millisecond
+
+var errInnerSize = errors.New("IPv4 packet too big")
+
+func sendPinnedEcho(ctx context.Context, p echoPair) (time.Duration, error) {
+	return sendSizeEcho(ctx, p, linkcheck.Small, false)
+}
+
+func allowedSize(size int, df bool) bool {
+	return size == linkcheck.Small || size == linkcheck.Large && df
+}
 
 type echoPair struct{ src, dst netip.Addr }
 
@@ -62,12 +73,16 @@ func echoAddresses(st *ipnstate.Status, c liteCredential, proof, focus string, n
 }
 
 func verifyEchoPair(ctx context.Context, lc *local.Client, c liteCredential, proof, focus string) (echoPair, error) {
+	return verifyEchoTarget(ctx, lc, c, proof, focus, nil)
+}
+
+func verifyEchoTarget(ctx context.Context, lc *local.Client, c liteCredential, proof, focus string, accept func(*ipnstate.Status) bool) (echoPair, error) {
 	n, err := boundInstalledNode(ctx, lc, c.LocalIP.Is6(), proof)
 	if err != nil || !c.matches(n) {
 		return echoPair{}, errIdentity
 	}
 	st, err := lc.Status(ctx)
-	if err != nil {
+	if err != nil || accept != nil && !accept(st) {
 		return echoPair{}, errIdentity
 	}
 	pair, err := echoAddresses(st, c, proof, focus, time.Now())

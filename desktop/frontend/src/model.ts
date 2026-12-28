@@ -8,6 +8,9 @@ export interface Report {
   controls?: Controls
   connections?: import('./links').Connections
   transport?: import('./paths').Panel
+  packet?: import('./packet').Panel
+  survey?: import('./survey').SurveyPanel
+  environment?: import('./environment').CachedNetwork
   monitor?: { state: string; registration: string; receipt?: string; serverVersion?: string; samples?: import('./links').EchoSample[]; secondSamples?: import('./links').EchoSample[]; paired?: boolean; canPair?: boolean; action?: MonitorAction; revision?: string; configure?: boolean; compare?: boolean; retrying?: boolean; canProbe?: boolean; probing?: boolean; canPassive?: boolean; probeExcluded?: boolean; startup?: string }
   platform: {
     windows_build: number
@@ -32,7 +35,7 @@ declare global {
     runtime?: { EventsOn?(name: string, callback: (value: unknown) => void): () => void }
     go?: { main?: { Desktop?: {
       Inspect(): Promise<Report>
-      Control(action: LocalAction | MonitorAction | import('./paths').PathAction, revision: string): Promise<string>
+      Control(action: LocalAction | MonitorAction | import('./paths').PathAction | import('./packet').CheckAction | 'packet-cancel' | import('./survey').SurveyAction | 'survey-cancel', revision: string): Promise<string>
       Directory?(revision: string, left: number, top: number, width: number, height: number,
         viewportWidth: number, viewportHeight: number): Promise<string>
     } } }
@@ -291,6 +294,17 @@ export function monitorView(data?: Report) {
 }
 
 const responses: Record<string, string> = {
+  'survey-complete': '本次中继测量已完成，可在本机查看结果。',
+  'survey-partial': '部分站点未能完成验证，请查看各站结果。',
+  'survey-expired': '测量时间已到。已预留的额度不会返还。',
+  'survey-unavailable': '未能核实测量条件。请确认双方在线、本站运行私有中继并且 Full 已更新。监控接收端不能作为目标。',
+  'survey-disabled': '本机已禁用主动测量，或本次授权已撤回。',
+  'survey-budget': '站点正在冷却，或本机的并发、小时额度不足。请稍后再试。',
+  'packet-complete': '体检已完成，请查看本机测量结果。',
+  'packet-expired': '检查时间已到，未得到完整结果。已预留的额度不会返还。',
+  'packet-unavailable': '未能核实体检条件。请核对当前采集配置、对端身份和 Full 版本。监控接收端不能作为测试目标。',
+  'packet-disabled': '本机已禁用主动测量，或本次授权已撤回。',
+  'packet-budget': '测量正在冷却，或并发、小时额度不足。请稍后再试。',
   'probe-picker': '无法打开测量设备列表。请回到客户端前台并重试，原采集保持不变。',
   'probe-skipped': '未选择设备，继续被动采集。',
   'probe-review': '未能确认测量目标，仍在被动采集。请在本机重新选择。',

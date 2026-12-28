@@ -35,6 +35,7 @@ interface Subtotal {
   packets?: Traffic
 }
 export interface Row {
+  ipv6?: import('./underlay').IPv6Evidence
   relayName?: string
   slot: string
   measurement?: 1 | 2

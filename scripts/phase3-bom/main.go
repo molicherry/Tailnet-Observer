@@ -44,8 +44,8 @@ func command(ctx context.Context, args []string, diag io.Writer) int {
 	// The default flag diagnostics echo arguments and the executable path.
 	fs := flag.NewFlagSet("phase3-bom", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	var source, apk, member, dest, check string
-	var evidence frontendEvidence
+	var source, apk, androidFull, member, dest, check string
+	var evidence buildEvidence
 	setOnce := func(dst *string) func(string) error {
 		return func(value string) error {
 			if value == "" || *dst != "" {
@@ -56,15 +56,17 @@ func command(ctx context.Context, args []string, diag io.Writer) int {
 		}
 	}
 	fs.Func("in", "Go binary, Full Linux ZIP or Android development AAR/APK", setOnce(&source))
-	fs.Func("apk", "Android ARM64 package including its Go core (instead of -in)", setOnce(&apk))
+	fs.Func("apk", "embedded Android ARM64 package including its Go core", setOnce(&apk))
+	fs.Func("android-full", "standalone Android Full ARM64 development APK", setOnce(&androidFull))
 	fs.Func("member", "one supported Linux program or Android ARM64 core entry", setOnce(&member))
+	fs.Func("runner-rebuild", "offline Linux Runner reproduction from this trusted checkout (amd64 or arm64)", setOnce(&evidence.runnerArch))
 	fs.Func("desktop-lock", "match desktop notices to package-lock.json", setOnce(&evidence.desktopLock))
 	fs.Func("web-root", "match the Linux server to the dashboard's dist and package-lock.json", setOnce(&evidence.webRoot))
 	fs.Func("out", "new CycloneDX JSON file", setOnce(&dest))
 	fs.Func("check", "verify an existing inventory against this program", setOnce(&check))
 	err := fs.Parse(args)
-	single := source != "" && apk == "" && evidence.supports(source, member)
-	wholeAPK := apk != "" && source == "" && member == "" && evidence == (frontendEvidence{})
+	single := source != "" && apk == "" && androidFull == "" && evidence.supports(source, member)
+	wholeAPK := (apk != "") != (androidFull != "") && source == "" && member == "" && evidence == (buildEvidence{})
 	if err != nil || !(single || wholeAPK) || (dest == "") == (check == "") || fs.NArg() != 0 {
 		fmt.Fprintln(diag, "Usage of phase3-bom")
 		fs.SetOutput(diag)
@@ -74,7 +76,9 @@ func command(ctx context.Context, args []string, diag io.Writer) int {
 		}
 		return 2
 	}
-	if apk != "" {
+	if androidFull != "" {
+		err = runAndroidFull(ctx, androidFull, dest, check)
+	} else if apk != "" {
 		err = runAPK(ctx, apk, dest, check)
 	} else {
 		err = run(ctx, source, member, dest, check, evidence)
@@ -86,12 +90,15 @@ func command(ctx context.Context, args []string, diag io.Writer) int {
 	return 0
 }
 
-type frontendEvidence struct {
-	desktopLock, webRoot string
+type buildEvidence struct {
+	desktopLock, webRoot, runnerArch string
 }
 
-func (e frontendEvidence) supports(source, member string) bool {
+func (e buildEvidence) supports(source, member string) bool {
 	switch {
+	case e.runnerArch != "":
+		return e.webRoot == "" && e.desktopLock == "" && member == "" && filepath.Base(source) == runnerName &&
+			(e.runnerArch == "amd64" || e.runnerArch == "arm64")
 	case e.desktopLock != "":
 		return e.webRoot == "" && member == "" && filepath.Base(source) == desktopName
 	case e.webRoot != "":
@@ -101,7 +108,7 @@ func (e frontendEvidence) supports(source, member string) bool {
 	}
 }
 
-func run(ctx context.Context, source, member, dest, check string, evidence frontendEvidence) error {
+func run(ctx context.Context, source, member, dest, check string, evidence buildEvidence) error {
 	if !evidence.supports(source, member) {
 		return errInput
 	}
@@ -117,7 +124,12 @@ func run(ctx context.Context, source, member, dest, check string, evidence front
 	if member != "" {
 		name = filepath.Base(member)
 	}
-	doc, err := goInventory(name, sha256.Sum256(data), info)
+	var doc *bom.Document
+	if evidence.runnerArch != "" {
+		doc, err = runnerInventory(ctx, evidence.runnerArch, data, info)
+	} else {
+		doc, err = goInventory(name, sha256.Sum256(data), info)
+	}
 	if err != nil {
 		return err
 	}
@@ -173,7 +185,7 @@ func program(ctx context.Context, source, member string) ([]byte, error) {
 		return data, err
 	}
 	switch member {
-	case "bin/tailscale", "bin/tailscaled", "bin/observer-agent-full", "bin/observer-migrate", aarCore, apkCore:
+	case "bin/tailscale", "bin/tailscaled", "bin/observer-agent-full", "bin/observer-migrate", "bin/tailnet-observer", aarCore, apkCore:
 	default:
 		return nil, errInput
 	}
@@ -338,12 +350,16 @@ func goInventory(name string, digest [32]byte, info *debug.BuildInfo) (*bom.Docu
 	var mobile map[string]bool
 	if values["GOOS"] == "android" {
 		var err error
-		mobile, err = androidModules(name, info, values)
+		if name == "libobserver.so" {
+			mobile, err = androidFullModules(info, values)
+		} else {
+			mobile, err = androidModules(name, info, values)
+		}
 		if err != nil {
 			return nil, err
 		}
 		kind = "library"
-	} else if name == filepath.Base(aarCore) || name == filepath.Base(apkCore) ||
+	} else if name == "libobserver.so" || name == filepath.Base(aarCore) || name == filepath.Base(apkCore) ||
 		(values["GOOS"] != "linux" && values["GOOS"] != "windows") ||
 		(values["GOARCH"] != "amd64" && values["GOARCH"] != "arm64") || values["CGO_ENABLED"] != "0" {
 		return nil, errInfo

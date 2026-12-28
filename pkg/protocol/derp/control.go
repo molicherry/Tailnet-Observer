@@ -171,6 +171,16 @@ type Node struct {
 	Report
 	Seen int64 `json:"seen"`
 }
+
+// Current distinguishes a recent runner heartbeat from a recent service
+// check. Bound clock skew at receipt so a future check cannot become usable
+// merely by waiting. Preserve the stricter confirmation window separately.
+func (n Node) Current(now int64) bool {
+	const life = int64(Fresh / time.Second)
+	return n.Seen > 0 && n.Checked > 0 && now >= n.Seen && now-n.Seen < life &&
+		n.Checked-n.Seen <= 5 && now-n.Checked < life
+}
+
 type Overview struct {
 	Nodes []Node `json:"nodes"`
 	Plans []Plan `json:"plans"`

@@ -222,7 +222,7 @@ func TestDashboardLayout(t *testing.T) {
 	if _, err := dashboardFiles(root); !errors.Is(err, errDashboard) {
 		t.Fatal("two entry scripts, no CSS")
 	}
-	for _, e := range []frontendEvidence{{webRoot: base}, {webRoot: base, desktopLock: "lock"}} {
+	for _, e := range []buildEvidence{{webRoot: base}, {webRoot: base, desktopLock: "lock"}} {
 		if e.supports(desktopName, "") || e.supports(serverName, "bin/tailscale") || e.supports(serverName, "") != (e.desktopLock == "") {
 			t.Fatal("frontend flags")
 		}

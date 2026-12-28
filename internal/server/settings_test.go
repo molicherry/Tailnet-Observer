@@ -57,6 +57,10 @@ func TestPrivateSettingsAndAccountRoles(t *testing.T) {
 	if json.Unmarshal(result.Body.Bytes(), &view) != nil || view.ReceiverMode != "standalone" || len(view.Readers) != 1 || view.Readers[0] != "staff" || view.Seconds != 30 || view.Sessions != 1 || strings.Contains(result.Body.String(), secret) {
 		t.Fatal("unexpected settings")
 	}
+	if view.Storage.ReadAt <= 0 || view.Storage.MeasuredAt != 0 || strings.Contains(result.Body.String(), ".sqlite") {
+		t.Fatal("settings must not issue storage queries")
+	}
+	f.request(t, admin, route, []byte(`{"previous_seconds":30,"report_seconds":10,"storage":{"wal_threshold_mib":10}}`), 400)
 	f.request(t, admin, route, []byte(`{"previous_seconds":30,"report_seconds":10,"receiver_mode":"host"}`), 400)
 	reader := signInAs(t, f, "staff", secret, false)
 	if reader.session.ReadOnly || !reader.session.Viewer || admin.session.Viewer {

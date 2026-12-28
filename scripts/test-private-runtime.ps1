@@ -68,7 +68,7 @@ foreach ($name in 'observer-server','observer-lite.exe') {
     $platform = if ($name -eq 'observer-server') { 'linux' } else { 'windows' }
     $arch = if ($name -eq 'observer-server') { $LinuxArch.ToLowerInvariant() } else { 'amd64' }
     $info = @(go version -m (Join-Path $dest $name))
-    if ($LASTEXITCODE -ne 0 -or $info[0] -cnotmatch ': go1\.27\.4$' -or
+    if ($LASTEXITCODE -ne 0 -or $info.Count -lt 2 -or !$info[0].EndsWith(': go1.27.5', [StringComparison]::Ordinal) -or
         $info -cnotcontains "`tpath`tgithub.com/molicherry/Tailnet-Observer/integrations/tsnetserver") {
         throw "Unexpected Go binary: $name"
     }

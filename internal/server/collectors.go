@@ -12,9 +12,23 @@ import (
 	"github.com/molicherry/Tailnet-Observer/pkg/protocol"
 )
 
+// collectorDelivery is admin-only evidence for the displayed snapshot.
+// It is deliberately absent from the topology and reader projections.
+type collectorDelivery struct {
+	Clock           *receiptEstimate            `json:"clock,omitempty"`
+	DeliveryDelayMS *float64                    `json:"delivery_delay_ms,omitempty"`
+	ReceivedAt      time.Time                   `json:"received_at"`
+	Cache           protocol.OfflineCacheStatus `json:"cache,omitempty"`
+	Queue           *protocol.QueueHealth       `json:"queue,omitempty"`
+	ClockWarning    bool                        `json:"clock_warning,omitempty"`
+	EventGap        bool                        `json:"event_gap,omitempty"`
+}
+
 // CollectorSummary describes one approved identity, including the time
 // before registration and the interval before its first valid sample.
 type CollectorSummary struct {
+	Delivery       *collectorDelivery `json:"delivery,omitempty"`
+	clockWarning   bool
 	ClientVersion  string             `json:"client_version,omitempty"`
 	SampleSeconds  int                `json:"sample_seconds,omitempty"`
 	Mode           protocol.AgentMode `json:"mode,omitempty"`
@@ -83,7 +97,7 @@ func sources(ctx context.Context, cfg PrivateConfig, now time.Time) ([]PrivateCo
 		// These copies are read selectors only, never listener credentials.
 		ns := cfg.Namespace
 		ns.LocalNodeID, ns.InstanceID = g.NodeID, g.InstanceID
-		active = append(active, PrivateConfig{AgentID: g.AgentID, Namespace: ns, periods: cfg.periods, HostServer: cfg.HostServer})
+		active = append(active, PrivateConfig{AgentID: g.AgentID, Namespace: ns, periods: cfg.periods, clocks: cfg.clocks, HostServer: cfg.HostServer})
 	}
 	return active, pending, nil
 }
@@ -114,6 +128,7 @@ func summarizeCollector(c PrivateConfig, primary string, source *dashboardCollec
 	}
 	if source != nil {
 		s.Registered = true
+		s.clockWarning = source.clockWarning
 		s.SampleSeconds = source.SampleSeconds
 		s.MachineName = source.MachineName
 		if s.MachineName == "" {
@@ -187,6 +202,13 @@ func sourceSnapshotWithRelays(ctx context.Context, db *storage.Store, cfg Privat
 		summary := summarizeCollector(c, cfg.AgentID, v.Collector)
 		if admin && v.Collector != nil {
 			summary.ClientVersion = v.Collector.clientVersion
+			if d := v.Collector; d.ReceivedAt != nil {
+				summary.Delivery = &collectorDelivery{ReceivedAt: *d.ReceivedAt, Cache: d.Cache, Queue: d.queue, Clock: d.clock, ClockWarning: d.clockWarning, EventGap: d.eventGap}
+				if d.SampledAt != nil {
+					delay := float64(d.ReceivedAt.Sub(*d.SampledAt)) / float64(time.Millisecond)
+					summary.Delivery.DeliveryDelayMS = &delay
+				}
+			}
 		}
 		roster.Sources = append(roster.Sources, summary)
 		if !relays {

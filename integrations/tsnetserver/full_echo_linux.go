@@ -7,14 +7,16 @@ import (
 	"errors"
 	"time"
 
+	"github.com/molicherry/Tailnet-Observer/integrations/tsnetserver/internal/relayprobe"
+
 	"github.com/molicherry/Tailnet-Observer/internal/lite"
 	"golang.org/x/sys/unix"
 )
 
 // Use a kernel datagram ping socket, never a raw socket or an external
 // program. When ping_group_range excludes this UID, report unavailable.
-func sendPinnedEcho(ctx context.Context, p echoPair) (rtt time.Duration, err error) {
-	if !p.src.Is4() || !p.dst.Is4() || !validFieldIP(p.dst) || p.src == p.dst {
+func sendSizeEcho(ctx context.Context, p echoPair, size int, df bool) (rtt time.Duration, err error) {
+	if !allowedSize(size, df) || !relayprobe.Allowed() || !p.src.Is4() || !p.dst.Is4() || !validFieldIP(p.dst) || p.src == p.dst {
 		return 0, errPinnedRoute
 	}
 	index, err := linuxInterface(p.src)
@@ -38,16 +40,32 @@ func sendPinnedEcho(ctx context.Context, p echoPair) (rtt time.Duration, err err
 	if err != nil || name != linuxDevice {
 		return 0, errPinnedRoute
 	}
+	if df {
+		if unix.SetsockoptInt(fd, unix.IPPROTO_IP, unix.IP_MTU_DISCOVER, unix.IP_PMTUDISC_DO) != nil {
+			return 0, errPinnedRoute
+		}
+		if flag, e := unix.GetsockoptInt(fd, unix.IPPROTO_IP, unix.IP_MTU_DISCOVER); e != nil || flag != unix.IP_PMTUDISC_DO {
+			return 0, errPinnedRoute
+		}
+	}
 	// The kernel assigns the ping identifier and computes the checksum.
-	var request [24]byte
+	request := make([]byte, size-20)
 	request[0], request[7] = 8, 1
 	rand.Read(request[8:])
 	dest := p.dst.As4()
 	start := time.Now()
-	if ctx.Err() != nil || unix.Sendto(fd, request[:], 0, &unix.SockaddrInet4{Addr: dest}) != nil {
+	if ctx.Err() != nil || !relayprobe.Allowed() {
 		return 0, errPinnedRoute
 	}
-	var reply [128]byte
+	if e := unix.Sendto(fd, request, 0, &unix.SockaddrInet4{Addr: dest}); e != nil {
+		if df && errors.Is(e, unix.EMSGSIZE) {
+			if after, check := linuxInterface(p.src); check == nil && after == index {
+				return 0, errInnerSize
+			}
+		}
+		return 0, errPinnedRoute
+	}
+	reply := make([]byte, len(request)+1) // detect oversized datagrams, too
 	poll := []unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}
 	for ctx.Err() == nil {
 		left := echoWait - time.Since(start)

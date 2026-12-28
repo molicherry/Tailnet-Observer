@@ -38,7 +38,7 @@ try {
     $env:GOFLAGS = ''
     $env:GOTOOLCHAIN = 'local'
     $env:GOEXPERIMENT = ''
-    if ((go env GOVERSION) -ne 'go1.26.1') { throw 'Use the root Go 1.26.1 toolchain.' }
+    if ((go env GOVERSION) -ne 'go1.26.12') { throw 'Use the root Go 1.26.12 toolchain.' }
     New-Item -ItemType Directory -Path $dest | Out-Null
     $exe = Join-Path $dest 'observer-migration-lab.exe'
     go test -c -mod=readonly -buildvcs=false -trimpath '-tags=integration,migrationlab' -o $exe ./cmd/observer-migrate

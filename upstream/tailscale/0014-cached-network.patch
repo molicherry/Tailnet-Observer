@@ -1,0 +1,158 @@
+diff --git a/ipn/localapi/observer_full.go b/ipn/localapi/observer_full.go
+--- a/ipn/localapi/observer_full.go
++++ b/ipn/localapi/observer_full.go
+@@ -41,6 +41,7 @@
+ }
+ 
+ type observerFullSnapshot struct {
++	Network         *observerNetwork           `json:",omitempty"`
+ 	Quality         map[string]observerReading `json:",omitempty"`
+ 	Revision        string
+ 	Self            string
+@@ -142,6 +143,9 @@
+ 		return
+ 	}
+ 	result.Source, result.Cursor, result.Dropped = source, cursor, dropped
++	if values := r.Header.Values("X-Observer-Network"); len(values) == 1 && values[0] == "cached-1" {
++		result.Network = projectObserverNetwork(conn.GetLastNetcheckReport(r.Context()), time.Now())
++	}
+ 	if r.Header.Get("X-Observer-Relays") != "1" {
+ 		result.omitRelays()
+ 	}
+diff --git a/ipn/localapi/observer_network.go b/ipn/localapi/observer_network.go
+new file mode 100644
+--- /dev/null
++++ b/ipn/localapi/observer_network.go
+@@ -0,0 +1,66 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++//go:build observer_full
++
++package localapi
++
++import (
++	"time"
++
++	"tailscale.com/net/netcheck"
++	"tailscale.com/types/opt"
++)
++
++// No endpoints, ports, region IDs, geographic hints, interface names, or
++// invented NAT types. This is a historical daemon-level observation.
++type observerNetwork struct {
++	At       time.Time `json:"at"`
++	UDP4     string    `json:"udp4"`
++	UDP6     string    `json:"udp6"`
++	Regions4 int       `json:"regions4"`
++	Regions6 int       `json:"regions6"`
++	Mapping  string    `json:"mapping"`
++	UPnP     string    `json:"upnp"`
++	PMP      string    `json:"pmp"`
++	PCP      string    `json:"pcp"`
++}
++
++func projectObserverNetwork(r *netcheck.Report, now time.Time) *observerNetwork {
++	if r == nil || r.Now.IsZero() || r.Now.After(now) || now.Sub(r.Now) >= 15*time.Minute {
++		return nil
++	}
++	// IPv4 and IPv6 can also be set by HTTPS or ICMP fallback. Only the
++	// family-specific STUN latency sets identify a UDP round trip.
++	n4, n6 := len(r.RegionV4Latency), len(r.RegionV6Latency)
++	if n4 > 65535 || n6 > 65535 || r.UDP != (n4+n6 > 0) {
++		return nil
++	}
++	family := func(regions int, attempted bool) string {
++		if regions > 0 {
++			return "reply"
++		}
++		if attempted {
++			return "no-reply"
++		}
++		return "unknown"
++	}
++	observed := func(v opt.Bool) string {
++		on, ok := v.Get()
++		if !ok {
++			return "unknown"
++		}
++		if on {
++			return "detected"
++		}
++		return "unseen"
++	}
++	mapping := "unknown"
++	if varies, ok := r.MappingVariesByDestIP.Get(); ok && n4 > 0 {
++		mapping = "unchanged"
++		if varies {
++			mapping = "varies"
++		}
++	}
++	return &observerNetwork{At: r.Now.UTC(), UDP4: family(n4, r.IPv4CanSend), UDP6: family(n6, r.IPv6CanSend),
++		Regions4: n4, Regions6: n6, Mapping: mapping, UPnP: observed(r.UPnP), PMP: observed(r.PMP), PCP: observed(r.PCP)}
++}
+diff --git a/ipn/localapi/observer_network_test.go b/ipn/localapi/observer_network_test.go
+new file mode 100644
+--- /dev/null
++++ b/ipn/localapi/observer_network_test.go
+@@ -0,0 +1,61 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++//go:build observer_full
++
++package localapi
++
++import (
++	"encoding/json"
++	"net/netip"
++	"strings"
++	"testing"
++	"time"
++
++	"tailscale.com/net/netcheck"
++)
++
++func TestObserverNetworkNoExternalEndpointOrImpliedUDP(t *testing.T) {
++	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
++	r := &netcheck.Report{Now: now, IPv4: true, IPv6: true, ICMPv4: true, OSHasIPv6: true,
++		GlobalV4: netip.MustParseAddrPort("192.0.2.10:54321"), GlobalV6: netip.MustParseAddrPort("[2001:db8::123]:54321"),
++		RegionLatency: netcheck.RegionLatency{19230: time.Second}, PreferredDERP: 19230}
++	if v := projectObserverNetwork(r, now); v == nil || v.UDP4 != "unknown" || v.UDP6 != "unknown" || v.Mapping != "unknown" || v.UPnP != "unknown" {
++		t.Fatal("non-STUN evidence used as STUN", v)
++	}
++	r.IPv6CanSend = true
++	r.UDP = true
++	r.RegionV4Latency = netcheck.RegionLatency{19230: time.Millisecond, 19231: time.Millisecond}
++	r.MappingVariesByDestIP.Set(true)
++	r.UPnP.Set(false)
++	r.PCP.Set(true)
++	v := projectObserverNetwork(r, now.Add(15*time.Minute-time.Nanosecond))
++	if v == nil || v.Mapping != "varies" || v.UDP4 != "reply" || v.Regions4 != 2 || v.UDP6 != "no-reply" || v.Regions6 != 0 || v.UPnP != "unseen" || v.PMP != "unknown" || v.PCP != "detected" || !v.At.Equal(now) {
++		t.Fatal("bad projection", v)
++	}
++	raw, err := json.Marshal(v)
++	if err != nil {
++		t.Fatal(err)
++	}
++	for _, value := range []string{"192.0.", "2001:", "54321", "19230", "19231", "Preferred", "Global", "Latency"} {
++		if strings.Contains(string(raw), value) {
++			t.Fatal("private fields included")
++		}
++	}
++	r.RegionV6Latency = netcheck.RegionLatency{19230: time.Millisecond}
++	r.MappingVariesByDestIP.Set(false)
++	if v = projectObserverNetwork(r, now); v.UDP6 != "reply" || v.Mapping != "unchanged" {
++		t.Fatal("dual stack", v)
++	}
++	r.RegionV4Latency = nil
++	if v = projectObserverNetwork(r, now); v.Mapping != "unknown" || v.UDP4 != "unknown" {
++		t.Fatal("IPv6-only mapping", v)
++	}
++	if projectObserverNetwork(nil, now) != nil || projectObserverNetwork(r, now.Add(-1)) != nil ||
++		projectObserverNetwork(r, now.Add(15*time.Minute)) != nil {
++		t.Fatal("stale or regressed")
++	}
++	r.UDP = false
++	if projectObserverNetwork(r, now) != nil {
++		t.Fatal("inconsistent UDP state")
++	}
++}

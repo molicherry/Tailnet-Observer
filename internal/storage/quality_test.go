@@ -113,6 +113,9 @@ func TestFullQualityAgreesAcrossLiveAndHistory(t *testing.T) {
 	if q.Traffic == nil || q.Traffic.TxBytes != 700 || q.Traffic.RxBytes != 42 || q.Traffic.TxPackets != 3 || q.Traffic.RxPackets != 1 {
 		t.Fatalf("unexpected last delta %+v", q.Traffic)
 	}
+	if q.IntervalProbes != nil {
+		t.Fatal("hour-old probes attributed to a later traffic window")
+	}
 	stats := q.Probes
 	if stats == nil || stats.Method != "icmp" || stats.Sent != 4 || stats.Received != 3 || stats.TimedOut != 1 || stats.Excluded != 2 || stats.LossPercent == nil || *stats.LossPercent != 25 || len(stats.Paths) != 1 {
 		t.Fatalf("unexpected totals %+v", stats)

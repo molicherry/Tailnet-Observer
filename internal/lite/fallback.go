@@ -29,6 +29,8 @@ var errBackupDelivery = errors.New("public upload unavailable, private delivery 
 // One delivery loop owns this state. Only a private, acknowledged batch can
 // trigger authorization. A restored outbox never inherits public eligibility.
 type deliveryState struct {
+	previous                    *sdk.PrivateReceipt
+	queue                       *protocol.QueueHealth
 	sampleSeconds               int
 	session, scope, host, agent string
 	token                       protocol.SecretString
@@ -172,19 +174,26 @@ type batchSubmitter func(context.Context, *sdk.VerifiedHTTPClient, protocol.Secr
 func (s *deliveryState) deliver(ctx context.Context, c *ContinuousConfig, b protocol.TelemetryBatch, send batchSubmitter) deliveryResult {
 	// A single-use hint. Do not retain it across outbox replays or attach it
 	// to the independently authorized public fallback.
-	period := s.sampleSeconds
-	s.sampleSeconds = 0
+	period, queue, previous := s.sampleSeconds, s.queue, s.previous
+	s.sampleSeconds, s.queue, s.previous = 0, nil, nil
 	if s.controller != nil && (!s.matches(c) || !s.now().Before(s.expires)) {
 		s.scrub()
 	}
 	var version string
 	if s.session != "" && b.IdempotencyKey.SessionID == s.session {
 		version = buildversion.Current
+	} else {
+		// Never attribute a previous runtime's capture to the live process.
+		queue = nil
 	}
-	ack, err := reportInterval(ctx, c.Policy, c.Token, b, period, version)
+	hints := reportHints{version: version, seconds: period, queue: queue, previous: previous, continuous: true}
+	ack, err := reportInterval(ctx, c.Policy, c.Token, b, &hints)
 	var serverVersion string
 	if err == nil && version != "" && ack.QuarantinedCount == 0 {
 		serverVersion = ack.ServerVersion
+		// The optional fallback logic scrubs grant state even after a private
+		// success. Retain only the SDK's new, target-bound receipt afterwards.
+		defer func() { s.previous = hints.next }()
 	}
 	var seconds int
 	if err == nil && b.IdempotencyKey.SessionID == s.session && !ingest.EmbeddedCollector(c.AgentID) {

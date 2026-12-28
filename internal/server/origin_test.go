@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -181,12 +182,19 @@ func TestPublicDashboardAccountSessionAndReadOnly(t *testing.T) {
 	for _, p := range []string{registerPath, ingestPath, fallbackPath, approvePath, revokePath, webPrefix + "setup", webPrefix + "collectors/deny"} {
 		originCall(t, h, e, p, []byte("{}"), 404, useSession)
 	}
-	result := originCall(t, h, e, webPrefix+"snapshot", nil, 200, useSession)
+	result := originCall(t, h, e, webPrefix+"snapshot", nil, 200, useSession, func(r *http.Request) { r.Header.Set("X-Observer-Diagnostics", "1") })
+	if strings.Contains(result.Body.String(), "correlations") {
+		t.Fatal("private evidence available to the public viewer")
+	}
 	originCall(t, h, e, webPrefix+"topology", nil, 404, useSession)
 	originCall(t, h, e, webPrefix+"events", nil, 404, useSession)
 	originCall(t, h, e, webPrefix+"local-full", nil, 404, useSession)
 	originCall(t, h, e, webPrefix+"derp", nil, 404, useSession)
 	originCall(t, h, e, webPrefix+"derp", []byte("{}"), 404, useSession)
+	originCall(t, h, e, webPrefix+"derp-usage", nil, 404, useSession)
+	originCall(t, h, e, webPrefix+"derp-usage", []byte("{}"), 404, useSession)
+	cut := strconv.FormatInt(time.Now().Add(-2*time.Hour).Truncate(time.Minute).Unix(), 10)
+	originCall(t, h, e, webPrefix+"collectors/fc-"+strings.Repeat("a", 32)+"/links/a.b/history/compare/"+cut+"/1", nil, 404, useSession)
 	originCall(t, h, e, webPrefix+"local-full", []byte("{}"), 404, useSession)
 	for _, s := range []string{"server_url", "server_ip", "pending", "tailnet_id", pwd} {
 		if strings.Contains(result.Body.String(), s) {
@@ -241,15 +249,27 @@ func TestFallbackPrivateGrantAndRevocation(t *testing.T) {
 	originCall(t, h, e, ingestPath, data, 401, auth(f.reader))
 	originCall(t, h, e, ingestPath, data, 404, auth(token), func(r *http.Request) { r.AddCookie(browser.cookie) })
 	originCall(t, h, e, ingestPath, make([]byte, protocol.MaxCompressedBatchBytes+1), 413, auth(token))
-	originCall(t, h, e, ingestPath, data, 200, auth(token))
+	originCall(t, h, e, ingestPath, data, 200, auth(token), func(r *http.Request) {
+		r.Header.Set(protocol.ClientVersionHeader, "25d")
+		r.Header.Set(protocol.QueueHealthHeader, "1/1/2/3")
+	})
 	nodes, err := f.db.Nodes(t.Context(), f.cfg.Namespace.TailnetID)
 	if err != nil || len(nodes) != 1 || nodes[0].ReceivedAt == nil {
 		t.Fatal("initial commit")
 	}
-	f.request(t, browser, ingestPath, data, 200, primary)
+	if nodes[0].Queue != nil || nodes[0].ClientVersion != "" {
+		t.Fatal("fallback headers populated private health metadata")
+	}
+	f.request(t, browser, ingestPath, data, 200, primary, func(r *http.Request) {
+		r.Header.Set(protocol.ClientVersionHeader, "25d")
+		r.Header.Set(protocol.QueueHealthHeader, "1/4/5/6")
+	})
 	next, err := f.db.Nodes(t.Context(), f.cfg.Namespace.TailnetID)
 	if err != nil || len(next) != 1 || next[0].ReceivedAt == nil || !nodes[0].ReceivedAt.Equal(*next[0].ReceivedAt) {
 		t.Fatal("cross-channel duplicate")
+	}
+	if next[0].Queue != nil || next[0].ClientVersion != "" {
+		t.Fatal("private retry retroactively amended public evidence")
 	}
 	newer := issue(primary)
 	originCall(t, h, e, ingestPath, data, 401, auth(token))

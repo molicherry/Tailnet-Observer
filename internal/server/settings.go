@@ -14,12 +14,19 @@ import (
 	"github.com/molicherry/Tailnet-Observer/internal/storage"
 )
 
+// storageReading is a point-in-time copy. Settings never cause a database checkpoint.
+type storageReading struct {
+	storage.DiskHealth
+	ReadAt int64 `json:"read_at"`
+}
+
 type settingsView struct {
-	HostCollection bool     `json:"host_collection,omitempty"`
-	ReceiverMode   string   `json:"receiver_mode"`
-	Seconds        int      `json:"report_seconds"`
-	Readers        []string `json:"readers"`
-	Sessions       int      `json:"sessions"`
+	Storage        storageReading `json:"storage"`
+	HostCollection bool           `json:"host_collection,omitempty"`
+	ReceiverMode   string         `json:"receiver_mode"`
+	Seconds        int            `json:"report_seconds"`
+	Readers        []string       `json:"readers"`
+	Sessions       int            `json:"sessions"`
 }
 
 func (ss *webSessions) count(username string, now time.Time) int {
@@ -52,6 +59,10 @@ func (a *dashboardAPI) settings(w http.ResponseWriter, r *http.Request, now time
 	}
 	if a.public || s.viewer || r.Method == http.MethodPost && !csrfOK(r, s) {
 		http.Error(w, "admin required", http.StatusForbidden)
+		return
+	}
+	if r.URL.Path == webPrefix+"derp-usage" {
+		a.setRelayBudget(w, r, s)
 		return
 	}
 	if r.URL.Path == webPrefix+"derp" {
@@ -101,7 +112,8 @@ func (a *dashboardAPI) settings(w http.ResponseWriter, r *http.Request, now time
 		http.Error(w, "login required", http.StatusUnauthorized)
 		return
 	}
-	respond(w, settingsView{ReceiverMode: a.cfg.receiverMode(), HostCollection: a.cfg.localEnabled(), Seconds: n, Readers: names, Sessions: a.sessions.count(s.username, a.now())})
+	health := a.db.DiskHealth()
+	respond(w, settingsView{Storage: storageReading{DiskHealth: health, ReadAt: a.now().Unix()}, ReceiverMode: a.cfg.receiverMode(), HostCollection: a.cfg.localEnabled(), Seconds: n, Readers: names, Sessions: a.sessions.count(s.username, a.now())})
 }
 
 func readSettings(w http.ResponseWriter, r *http.Request, dest any) bool {

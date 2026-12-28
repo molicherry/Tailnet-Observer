@@ -63,8 +63,7 @@ func TestLocalFallbackRequiresExactBoundApproval(t *testing.T) {
 			c, _ := continuousFixture(t)
 			c.FallbackHost = "upload.example.test"
 			issued := grantServer(t, &c, tc.change)
-			dials := &testDialStats{dialer: c.Policy.TailnetDialer}
-			c.Policy.TailnetDialer = dials
+			dials := trackTestDials(t, &c)
 			token, err := requestGrant(t.Context(), &c)
 			if !errors.Is(err, errGrant) || token.IsSet() {
 				t.Error("invalid grant not rejected")
@@ -96,6 +95,7 @@ func TestFallbackLifecycleOnlyCurrentSamples(t *testing.T) {
 	old := samples.batch(q, node, now.Add(-time.Second))
 	ctx := t.Context()
 	issued := grantServer(t, &cfg, nil)
+	trackTestDials(t, &cfg)
 	approved := func() {
 		t.Helper()
 		result := s.onPrivate(ctx, &cfg)

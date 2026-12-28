@@ -70,15 +70,13 @@ func recordBuild(ctx context.Context, src, out, arch string, desktop bool, progr
 		"Tailscale-Notices.md":  filepath.Join(src, "licenses", "tailscale.md"),
 	}
 	if desktop {
-		var dir bytes.Buffer
-		if err := pinned.Run(ctx, "desktop", nil, nil, &dir, "go", "list", "-mod=readonly", "-m", "-f", "{{.Dir}}", "github.com/wailsapp/wails/v2"); err != nil {
+		terms, err := pinned.DesktopLicenses(ctx, "desktop", filepath.Join(out, "Observer-Desktop.exe"), arch)
+		if err != nil {
 			return err
 		}
-		module := strings.TrimSpace(dir.String())
-		if !filepath.IsAbs(module) {
-			return errors.New("invalid Wails source")
+		if err := os.WriteFile(filepath.Join(out, "Wails-LICENSE.txt"), terms, 0644); err != nil {
+			return err
 		}
-		notices["Wails-LICENSE.txt"] = filepath.Join(module, "LICENSE")
 		notices["Desktop-Notices.txt"] = filepath.Join("desktop", "frontend", "dist", "licenses.txt")
 	}
 	for dest, path := range notices {

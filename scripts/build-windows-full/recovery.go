@@ -8,7 +8,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"github.com/molicherry/Tailnet-Observer/internal/windowsupdate"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -16,6 +15,7 @@ import (
 	"time"
 
 	"github.com/molicherry/Tailnet-Observer/internal/release"
+	"github.com/molicherry/Tailnet-Observer/internal/windowsupdate"
 	"github.com/molicherry/Tailnet-Observer/scripts/internal/pinned"
 )
 
@@ -65,7 +65,7 @@ func compileRecovery(ctx context.Context, dir, full, key string, env []string, m
 		if err != nil && !os.IsNotExist(err) {
 			return err
 		}
-		if release.CurrentWindowsBuild(record, release.WindowsPreserve) && bytes.Contains(record, []byte("  wireguard-go/0001-passive-receive.patch\n")) {
+		if release.WindowsBuildToolchain(record, release.WindowsPreserve) == release.WindowsGo && bytes.Contains(record, []byte("  wireguard-go/0001-passive-receive.patch\n")) {
 			manifest, err := os.ReadFile(filepath.Join(full, release.Manifest))
 			if err != nil {
 				return err

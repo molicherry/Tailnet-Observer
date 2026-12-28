@@ -73,6 +73,7 @@ type Candidate struct {
 	Quality Quality `json:"quality"`
 }
 type Path struct {
+	Progress *Progress   `json:"progress,omitempty"`
 	Peer     string      `json:"peer"`
 	Mode     string      `json:"mode"`
 	Relay    string      `json:"relay,omitempty"`
@@ -92,10 +93,10 @@ func (q Quality) valid() bool {
 	if q.Sent < 0 || q.Sent > 10 || q.Replies < 0 || q.Replies > q.Sent || (q.Loss == nil) != (q.Sent == 0) || (q.RTT == nil) != (q.Replies == 0) {
 		return false
 	}
-	if q.Loss != nil && math.Abs(*q.Loss-100*float64(q.Sent-q.Replies)/float64(q.Sent)) > 0.00001 {
+	if q.Loss != nil && (math.IsNaN(*q.Loss) || math.Abs(*q.Loss-100*float64(q.Sent-q.Replies)/float64(q.Sent)) > 0.00001) {
 		return false
 	}
-	if q.RTT != nil && (*q.RTT <= 0 || *q.RTT > 1500) {
+	if q.RTT != nil && !(*q.RTT > 0 && *q.RTT <= 1500) {
 		return false
 	}
 	return q.Jitter == nil || q.Replies >= 2 && *q.Jitter >= 0 && *q.Jitter <= 1500
@@ -124,6 +125,9 @@ func (s Snapshot) valid(self string, now time.Time) bool {
 	for _, p := range s.Paths {
 		if seen[p.Peer] || p.Mode == "off" || !p.config(self).Valid() || !knownReason(p.Reason) || !p.Direct.valid() ||
 			p.Sent > 1<<53-1 || p.Received > 1<<53-1 || p.Updated < now.Unix()-8 || p.Updated > now.Unix()+2 {
+			return false
+		}
+		if p.Progress != nil && !p.Progress.valid(p) {
 			return false
 		}
 		seen[p.Peer] = true
@@ -180,8 +184,8 @@ func (s Snapshot) SameChoice(other Snapshot, peer string) bool {
 
 // Refs substitutes client-owned per-session handles or verified local display
 // addresses for stable node IDs. It never leaks unresolved IDs to a webview.
-func (s Snapshot) Refs(refs map[string]string) ([]Path, bool) {
-	out := make([]Path, 0, len(s.Paths))
+func (s Snapshot) Refs(refs map[string]string) ([]View, bool) {
+	out := make([]View, 0, len(s.Paths))
 	for _, p := range s.Paths {
 		p.Peer = refs[p.Peer]
 		if p.Peer == "" {
@@ -200,7 +204,9 @@ func (s Snapshot) Refs(refs map[string]string) ([]Path, bool) {
 				return nil, false
 			}
 		}
-		out = append(out, p)
+		hints := p.hints()
+		p.Progress = nil
+		out = append(out, View{Path: p, Hints: hints})
 	}
 	return out, true
 }
@@ -247,6 +253,8 @@ func exchange(parent context.Context, do Request, self string, c *Change) (Snaps
 	if c != nil {
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("X-Observer-Path", "1")
+	} else {
+		req.Header.Set("X-Observer-Decision", "1")
 	}
 	res, err := do(req)
 	if err != nil || res == nil || res.Body == nil {
@@ -263,6 +271,12 @@ func exchange(parent context.Context, do Request, self string, c *Change) (Snaps
 	d.DisallowUnknownFields()
 	if d.Decode(&out) != nil || d.Decode(new(any)) != io.EOF || !out.valid(self, time.Now()) || c != nil && !out.Matches(*c) {
 		return Snapshot{}, ErrUnavailable
+	}
+	for i := range out.Paths {
+		p := &out.Paths[i]
+		if p.Progress != nil && (c != nil || !p.fresh(time.Now())) {
+			p.Progress = nil
+		}
 	}
 	return out, nil
 }

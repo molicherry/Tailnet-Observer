@@ -13,9 +13,20 @@ import (
 // Quality is evidence for exactly one observed direction. Never add the reverse
 // direction's counters or use a receive/transmit difference to infer loss.
 type Quality struct {
-	Passive *PassiveStats    `json:"passive,omitempty"`
-	Traffic *IntervalTraffic `json:"traffic,omitempty"`
-	Probes  *ProbeStats      `json:"probes,omitempty"`
+	Passive        *PassiveStats    `json:"passive,omitempty"`
+	Traffic        *IntervalTraffic `json:"traffic,omitempty"`
+	Probes         *ProbeStats      `json:"probes,omitempty"`
+	IntervalProbes *IntervalProbes  `json:"interval_probes,omitempty"`
+}
+
+// IntervalProbes counts recorded completions in (Traffic.Start, Traffic.End].
+// It is not a byte estimate. No field is emitted for an unknown interval.
+type IntervalProbes struct {
+	Method   string    `json:"method"`
+	First    time.Time `json:"first"`
+	Last     time.Time `json:"last"`
+	Received int       `json:"received"`
+	TimedOut int       `json:"timed_out"`
 }
 
 type IntervalTraffic struct {

@@ -129,6 +129,78 @@ test('npm audit requires a complete report, a consistent total and an appropriat
   assert.throws(() => npmFindings({ status: 0, stdout: 'invalid' }))
 })
 
+test('production and readback use the same Go pin across the Full and receiver kits', () => {
+  const version = source('scripts/internal/pinned/official.go').match(/\bOfficialGo\s+=\s+"(go\d+\.\d+\.\d+)"/)?.[1]
+  assert.ok(version, 'missing pinned Go release')
+  for (const path of ['desktop/go.mod', 'integrations/tsnetserver/go.mod']) {
+    assert.equal(source(path).match(/^go (\d+\.\d+\.\d+)$/m)?.[1], version.slice(2), path)
+  }
+  const checks = [
+    ['scripts/build-private-runtime.ps1', `$version -ne '${version}'`],
+    ['scripts/test-private-runtime.ps1', `.EndsWith(': ${version}', [StringComparison]::Ordinal)`],
+    ['android/build-full.ps1', `(go env GOVERSION) -ne '${version}'`],
+    ['scripts/check-windows-migration.ps1', `$ordered.Count) { '${version}' }`],
+  ]
+  for (const [path, check] of checks) assert.ok(source(path).includes(check), path)
+})
+
+test('Linux kit inventories and dependency scans cover the programs in each archive', () => {
+  const job = source('.github/workflows/ci.yml').split('\n  linux-full:\n')[1].split(/\n  [\w-]+:\n/)[0]
+  const binaries = [...source('scripts/build-linux-full/kit_test.go')
+    .matchAll(/"bin\/([^"]+)":\s+0755,/g)].map(([, name]) => name).sort()
+  assert.deepEqual(binaries, ['observer-agent-full', 'observer-migrate', 'tailnet-observer', 'tailscale', 'tailscaled'])
+  const loops = [...job.matchAll(/^\s+for binary in ([\w. -]+); do$/gm)]
+    .map(([, value]) => value.split(' ').sort())
+  const runtime = ['observer-lite.exe', 'observer-server']
+  assert.deepEqual(loops, [binaries, runtime])
+  assert.match(job, /-member "bin\/\$binary" -check/)
+  assert.match(job, /file="build\/runtime-check-\$arch\/\$binary"/)
+  assert.match(job, /if \[\[ "\$binary" == observer-server \]\]; then flags=\(-web-root web\)/)
+  assert.match(job, /phase3-bom -in "\$file" "\$\{flags\[@\]\}" -check "\$report"/)
+  const packaged = targets['linux-full'].filter(file => !file.startsWith('build/image-input/'))
+  assert.deepEqual(packaged.sort(), [
+    ...binaries.map(name => 'build/full-check/bin/' + name),
+    ...['amd64', 'arm64'].flatMap(arch => runtime.map(name => 'build/runtime-check-' + arch + '/' + name)),
+  ].sort())
+})
+
+test('Windows review covers both architectures, preview and unprovisioned recovery', () => {
+  const job = source('.github/workflows/ci.yml').split('\n  windows-full:\n')[1].split(/\n  [\w-]+:\n/)[0]
+  const binaries = ['tailscaled', 'tailscale', 'observer-agent-full', 'observer-doctor', 'Observer-Desktop']
+  assert.deepEqual([...targets['windows-full']].sort(), [
+    ...['x64', 'arm64'].flatMap(arch => binaries.map(name => 'build/win-full-' + arch + '/' + name + '.exe')),
+    'build/win-preview-x64/Observer-Preview-x64.exe',
+    'build/recovery-review.exe',
+    'build/android-full-ci/work/libobserver.so',
+  ].sort())
+  const build = job.split('node scripts/ci/scan.mjs windows-full')[0]
+  assert.ok(build.includes('build-windows-setup -preview -out win-preview-x64'))
+  const recovery = build.split('\n').find(line => line.includes('-o build/recovery-review.exe'))
+  assert.ok(recovery && recovery.includes('ts_omit_logtail,observer_migration') && recovery.endsWith('./cmd/observer-migrate'))
+  assert.doesNotMatch(recovery, /-ldflags|trialPublicKey|qualityManifest|recoveryRole/)
+})
+
+test('the Windows job checks a keyless standalone Android build and scans its packaged JNI library', () => {
+  const job = source('.github/workflows/ci.yml').split('\n  windows-full:\n')[1].split(/\n  [\w-]+:\n/)[0]
+  const step = job.split('Build and check standalone Android Full ARM64 without a signer\n')[1].split('\n      - name:')[0]
+  assert.ok(step.includes('JAVA_HOME_17_X64') && step.includes("'ndk;28.2.13676358'"))
+  assert.match(step, /'n' \| & \$manager .* --install 'ndk;28\.2\.13676358'/)
+  assert.doesNotMatch(step, /--licenses|(?:^|\s)yes\s|LocalDevelopmentSigner|\badb\b|upload-artifact|\bsecrets\./m)
+  assert.match(step, /\.\/android\/test-full-review\.ps1\n/)
+  assert.match(step, /build-full\.ps1 .* -Out android-full-ci -ReviewUnsigned\n/)
+  assert.ok(step.includes('Observer-Full-android-arm64-review-unsigned.apk'))
+  assert.match(step, /go-test\.mjs android .*androidfullapk.*TestStandaloneReadback.*-android-apk \$apk -apk-sha256 \$digest/)
+  assert.ok(job.indexOf(step) > 0 && job.indexOf(step) < job.indexOf('node scripts/ci/scan.mjs windows-full'))
+  assert.ok(targets['windows-full'].includes('build/android-full-ci/work/libobserver.so'))
+  const script = source('android/build-full.ps1')
+  const review = script.split("if ($ReviewUnsigned) {\n    $name = ")[1].split('} elseif ($LocalDevelopmentSigner)')[0]
+  assert.ok(script.includes('if ($ReviewUnsigned -and $LocalDevelopmentSigner) { throw'))
+  assert.match(review, /Align -c -P 16 4 \$candidate/)
+  assert.doesNotMatch(review, /Complete-|local-full-signing|keytool|apksigner/i)
+  assert.ok(script.includes('Assert-AndroidFullPayload $apk $work'))
+  assert.match(script, /-android-full \$apk -check \$report/)
+})
+
 test('main protection gets the same named check on every PR update and push', () => {
   const ci = source('.github/workflows/ci.yml')
   const triggers = ci.split('\non:\n')[1].split('\npermissions:\n')[0]

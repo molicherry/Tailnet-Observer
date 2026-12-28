@@ -190,6 +190,7 @@ func (s *sampler) sample(ctx context.Context, q *outbox, cfg *ContinuousConfig) 
 		return err
 	}
 	if !valid {
+		q.sampleFailures.Add(1)
 		cfg.Notify("Lite sampling gap: local status or identity unavailable")
 	} else if gap {
 		cfg.Notify("Lite sampling gap: missed, expired or evicted snapshots")
@@ -329,7 +330,7 @@ func scheduled(parent context.Context, cfg ContinuousConfig, ticks <-chan time.T
 			}
 		case <-ready:
 			ready = nil
-			id, b, err := q.first(ctx, time.Now())
+			id, b, health, err := q.firstForReport(ctx, time.Now())
 			if err != nil {
 				return err
 			}
@@ -338,6 +339,7 @@ func scheduled(parent context.Context, cfg ContinuousConfig, ticks <-chan time.T
 			}
 			pendingID = id
 			pendingBatch = b.BatchID
+			sender.queue = health
 			if reset != nil && !ingest.EmbeddedCollector(cfg.AgentID) && s.liveSample(pendingBatch, time.Now(), interval) {
 				sender.sampleSeconds = int(interval / time.Second)
 			}

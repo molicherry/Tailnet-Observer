@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { pathPanel, metric } from '../src/paths.ts'
+import { pathPanel, pathHints, metric } from '../src/paths.ts'
 
 const peer = 'a'.repeat(32), relay = 'b'.repeat(32)
 const at = '2026-01-01T00:00:00Z'
@@ -38,4 +38,35 @@ test('private path view requires verified links, fresh complete samples and a ma
   assert.equal(metric(undefined), '—')
   assert.equal(metric(0, '%'), '0%')
   assert.equal(metric(.02), '<0.1 ms')
+})
+
+test('decision notes require one current target and bounded auto-only confirmation', () => {
+  const p = structuredClone(report.transport.paths[0])
+  assert.equal(pathHints(p), undefined)
+  delete p.relay
+  p.reason = 'checking_relay'
+  p.hints = { direct: '8 次超时 · 无有效回包', relays: ['达到候选门槛 · 14.4 分 · 连续确认 2/3 轮'],
+    wait: 0, target: 1, votes: 2, need: 3 }
+  assert.equal(pathHints(p), p.hints)
+  for (const mutate of [
+    t => { t.mode = 'manual' }, t => { t.hints.votes = 3 }, t => { t.hints.target = 0 },
+    t => { t.hints.target = 2 }, t => { t.hints.wait = 18 },
+    t => { t.hints.direct = 'unknown diagnostic' }, t => { t.hints.direct = '100.64.0.7' },
+    t => { t.hints.relays = [] }, t => { t.hints.relays = [null] },
+    t => { t.hints.relays = ['达到候选门槛 · 连续确认 1/3 轮'] },
+  ]) {
+    const copy = structuredClone(p)
+    mutate(copy)
+    assert.equal(pathHints(copy), undefined, mutate.toString())
+  }
+  p.reason = 'checking_direct'
+  p.relay = relay
+  p.hints = { direct: '25.2 分 · 连续确认 3/4 轮', relays: ['达到候选门槛 · 98.0 分'],
+    wait: 0, target: 0, votes: 3, need: 4 }
+  assert.equal(pathHints(p), p.hints)
+  p.reason = 'holding'
+  p.hints = { direct: '25.2 分', relays: ['达到候选门槛 · 98.0 分'], wait: 14, target: 0, votes: 0, need: 0 }
+  assert.equal(pathHints(p), p.hints)
+  p.hints.wait = 21
+  assert.equal(pathHints(p), undefined)
 })

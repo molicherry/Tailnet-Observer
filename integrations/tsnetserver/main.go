@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -49,6 +50,11 @@ func run(ctx context.Context, args []string) (err error) {
 	}
 	if len(args) >= 2 {
 		switch args[0] {
+		case "history-backup":
+			if err := checkEnvironment(); err != nil {
+				return err
+			}
+			return historyBackupCommand(ctx, args[1], args[2:])
 		case "server-mode":
 			if err := checkEnvironment(); err != nil {
 				return err
@@ -72,6 +78,8 @@ func run(ctx context.Context, args []string) (err error) {
 			return joinLite(ctx, args[1], args[2:])
 		case "lite-rebind", "full-rebind":
 			return receiverCommand(ctx, args[1], args[2:], args[0] == "full-rebind")
+		case "full-survey":
+			return localRelaySurvey(ctx, args)
 		case "full-join", "full-run", "full-check", "full-inspect":
 			return fullCommand(ctx, args)
 		case "collector-list", "collector-target", "collector-approve", "collector-deny", "collector-revoke", "embedded-issue", "embedded-bootstrap", "embedded-cancel":
@@ -203,7 +211,7 @@ func run(ctx context.Context, args []string) (err error) {
 	}
 	withOrigins := len(args) == 3 && args[2] == "--origins"
 	if len(args) == 0 || args[0] != "serve" || len(args) != 2 && !withOrigins {
-		return errors.New("usage: server-init ABSOLUTE_DIR [--mode auto|host|standalone [--auth-key]] [--https DOMAIN [--ipv6]] | server-mode ABSOLUTE_DIR status|check|switch|cancel | lite-init ABSOLUTE_DIR [--https DOMAIN [--ipv6]] | lite-auto ABSOLUTE_DIR PLUGIN_DIR SERVER_ID NAME SHA256 | " +
+		return errors.New("usage: server-init ABSOLUTE_DIR [--mode auto|host|standalone [--auth-key]] [--https DOMAIN [--ipv6]] | server-mode ABSOLUTE_DIR status|check|switch|cancel | history-backup ABSOLUTE_DIR create|verify|restore-copy | lite-init ABSOLUTE_DIR [--https DOMAIN [--ipv6]] | lite-auto ABSOLUTE_DIR PLUGIN_DIR SERVER_ID NAME SHA256 | " +
 			"serve ABSOLUTE_DIR [--origins] | origin-web-init ABSOLUTE_DIR HOST USERNAME | lite-run ABSOLUTE_DIR [--public-fallback HOST | --match-core] | lite-status or lite-check or lite-web ABSOLUTE_DIR | lite-join ABSOLUTE_DIR SERVER_IP SERVER_NODE_ID TAILNET_ID [--https DOMAIN] | " +
 			"Linux full-join ABSOLUTE_DIR SERVER_IP SERVER_NODE_ID TAILNET_ID [--https DOMAIN] | full-run ABSOLUTE_DIR [--probe-peer STABLE_NODE_ID] | full-check ABSOLUTE_DIR | full-inspect NODE_ID TAILNET_ID | " +
 			"lite-rebind or full-rebind ABSOLUTE_DIR status|stage|pair|apply|cancel|rollback | doctor ABSOLUTE_DIR [--browser-dns] | lite-diagnostics ABSOLUTE_DIR [--source AGENT_ID] | " +
@@ -224,9 +232,39 @@ func runServerProfile(ctx context.Context, root string, cfg *listenerConfig, wit
 
 type endpointOpener func(context.Context, string, *listenerConfig) (privateEndpoint, error)
 
+// Local service configuration only. Never treat an environment value as SQL.
+func serverDiskLimits(lookup func(string) (string, bool)) (storage.DiskLimits, error) {
+	var b storage.DiskLimits
+	for _, key := range []struct {
+		name  string
+		value *int64
+	}{
+		{"OBSERVER_SERVER_DB_MIB", &b.DatabaseMiB},
+		{"OBSERVER_SERVER_WAL_MIB", &b.WALMiB},
+	} {
+		raw, ok := lookup(key.name)
+		if !ok {
+			continue
+		}
+		n, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || n <= 0 || strconv.FormatInt(n, 10) != raw {
+			return storage.DiskLimits{}, errors.New("invalid server database limits")
+		}
+		*key.value = n
+	}
+	if !b.Valid() {
+		return storage.DiskLimits{}, errors.New("server database limits out of range")
+	}
+	return b, nil
+}
+
 func serveProfile(ctx context.Context, root string, cfg *listenerConfig, withOrigins bool, ready func() error, open endpointOpener) (err error) {
 	if withOrigins && cfg.host != nil {
 		return errHostOrigins
+	}
+	limits, err := serverDiskLimits(os.LookupEnv)
+	if err != nil {
+		return err
 	}
 	endpoint, err := open(ctx, root, cfg)
 	if err != nil {
@@ -240,7 +278,7 @@ func serveProfile(ctx context.Context, root string, cfg *listenerConfig, withOri
 			err = errors.Join(err, ln.Close())
 		}
 	}()
-	db, err := storage.Open(ctx, filepath.Join(root, "private.sqlite"))
+	db, err := storage.OpenWithLimits(ctx, filepath.Join(root, "private.sqlite"), limits)
 	if err != nil {
 		return errors.New("cannot open private database")
 	}
@@ -268,14 +306,14 @@ func serveProfile(ctx context.Context, root string, cfg *listenerConfig, withOri
 		// It remains inactive until a validated telemetry listener has bound.
 		cfg.grant.Fallback = server.NewFallbackAccess(db, cfg.grant)
 	}
-	handler, accounts, err := serviceHandler(ctx, root, cfg, db)
+	handler, dashboard, err := serviceHandler(ctx, root, cfg, db)
 	if err != nil {
 		return err
 	}
-	if accounts != nil {
+	if dashboard != nil {
 		defer func() {
-			if accounts.Close() != nil {
-				err = errors.Join(err, errors.New("web account close failed"))
+			if dashboard.Close() != nil {
+				err = errors.Join(err, errors.New("dashboard close failed"))
 			}
 		}()
 	}
@@ -312,11 +350,21 @@ func serveProfile(ctx context.Context, root string, cfg *listenerConfig, withOri
 	if err := ready(); err != nil {
 		return err
 	}
-	if cfg.grant.HostCollector != nil && accounts != nil {
+	if dashboard != nil && dashboard.usage != nil {
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			server.RunHostCollector(worker, cfg.grant, db, accounts)
+			server.MonitorRelayUsage(worker, dashboard.source, dashboard.usage, func() {
+				log.Print("private relay usage sample unavailable")
+			})
+		}()
+		defer func() { stopWorker(); <-done }()
+	}
+	if cfg.grant.HostCollector != nil && dashboard != nil {
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			server.RunHostCollector(worker, cfg.grant, db, dashboard.accounts)
 		}()
 		defer func() { stopWorker(); <-done }()
 	}

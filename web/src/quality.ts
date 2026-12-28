@@ -1,6 +1,6 @@
 import type { PathKind } from './model'
 import type { Probe } from './history'
-import { latencyStats } from '../../ui/measurement.ts'
+import { latencyStats, utcNanos } from '../../ui/measurement.ts'
 import { validPassive, type PassiveQuality } from '../../ui/passive.ts'
 
 export interface ProbeStats {
@@ -15,6 +15,8 @@ export interface ProbeStats {
   paths: { path: PathKind; count: number; p50_ms: number; p95_ms: number; p99_ms: number; jitter_ms?: number | null }[]
   limited: boolean
 }
+export type ProbeCount = Pick<ProbeStats, 'method' | 'received' | 'timed_out'>
+export type IntervalProbes = ProbeCount & Pick<ProbeStats, 'first' | 'last'>
 export interface Quality {
   passive?: PassiveQuality
   traffic?: {
@@ -22,6 +24,7 @@ export interface Quality {
     tx_bytes: string; rx_bytes: string; tx_packets: string; rx_packets: string
   }
   probes?: ProbeStats
+  interval_probes?: IntervalProbes
 }
 
 export function validStats(s: ProbeStats, method: Probe['method'], samples?: Probe[]) {
@@ -54,6 +57,21 @@ export function validStats(s: ProbeStats, method: Probe['method'], samples?: Pro
   return count === s.received
 }
 
+// Match actual completed attempts, never project an hourly loss percentage
+// onto an individual measurement period. Go timestamps can differ by 1 ns.
+function inPeriod(v: IntervalProbes | undefined, p: ProbeStats, t: NonNullable<Quality['traffic']>) {
+  if (!v || p.limited || v.method !== p.method ||
+    !Number.isSafeInteger(v.received) || v.received < 0 || v.received > p.received ||
+    !Number.isSafeInteger(v.timed_out) || v.timed_out < 0 || v.timed_out > p.timed_out) return
+  const count = v.received + v.timed_out
+  if (count < 1 || count > (v.method === 'icmp' ? 1 : 36)) return
+  const [start, end, first, last, lower, upper] = [t.start, t.end, v.first, v.last, p.first, p.last].map(utcNanos)
+  if (start === undefined || end === undefined || first === undefined || last === undefined ||
+    lower === undefined || upper === undefined || lower > first || upper < last || start >= first ||
+    first > last || last > end || (count === 1 && first !== last)) return
+  return { method: v.method, received: v.received, timed_out: v.timed_out, first: v.first, last: v.last }
+}
+
 export function confirmedQuality(q: Quality | undefined, mode: string, at?: string | null, monitor?: boolean): Quality | undefined {
   if (!q || !at || (mode !== 'Full' && mode !== 'Embedded')) return
   const t = q.traffic
@@ -61,11 +79,12 @@ export function confirmedQuality(q: Quality | undefined, mode: string, at?: stri
   const integer = (x: string) => typeof x === 'string' && /^(0|[1-9]\d{0,19})$/.test(x) && BigInt(x) < 1n << 64n
   const traffic = t && t.end === at && [t.tx_bytes, t.rx_bytes, t.tx_packets, t.rx_packets].every(integer) &&
     Number.isInteger(t.covered_ms) && t.covered_ms > 0 && t.covered_ms < 60000 &&
-    Math.abs(Date.parse(t.end) - Date.parse(t.start) - t.covered_ms) <= 1001 ? t : undefined
+    Date.parse(t.start) < Date.parse(t.end) && Math.abs(Date.parse(t.end) - Date.parse(t.start) - t.covered_ms) <= 1001 ? t : undefined
   const probes = p && !monitor && validStats(p, mode === 'Full' ? 'icmp' : 'disco') &&
     Date.parse(p.first) >= Date.parse(at) - 3600_000 && Date.parse(p.last) <= Date.parse(at) ? p : undefined
   const passive = mode === 'Full' && traffic && q.passive && validPassive(q.passive) ? q.passive : undefined
-  return traffic || probes ? { traffic, probes, ...(passive ? { passive } : {}) } : undefined
+  const interval = traffic && probes && inPeriod(q.interval_probes, probes, traffic)
+  return traffic || probes ? { traffic, probes, ...(passive ? { passive } : {}), ...(interval ? { interval_probes: interval } : {}) } : undefined
 }
 
 export function lossText(s?: ProbeStats) {

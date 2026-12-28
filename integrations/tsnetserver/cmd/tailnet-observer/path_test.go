@@ -46,6 +46,20 @@ func TestPathCommand(t *testing.T) {
 	}
 }
 
+func TestPathExplanationOutput(t *testing.T) {
+	s := fullpath.Snapshot{Self: "here", Paths: []fullpath.Path{{
+		Mode: "auto", Peer: "there", Reason: "cooldown", Updated: time.Now().Unix(),
+		Progress: &fullpath.Progress{Wait: 14}, Relays: []fullpath.Candidate{{ID: "site", State: "waiting_peer"}},
+	}}}
+	v, ok := s.Refs(map[string]string{"there": exampleIP, "site": demoRelay})
+	var out bytes.Buffer
+	if !ok || showPaths(&out, &transportPanel{Paths: v}, nil) != nil ||
+		!strings.Contains(out.String(), "本轮采样时剩余约 14 秒") ||
+		strings.Count(out.String(), "本窗口未发出探测") != 2 || strings.Contains(out.String(), "0/0") {
+		t.Fatal("incorrect local decision notes")
+	}
+}
+
 func TestPathTargetChecksAllMappings(t *testing.T) {
 	now := time.Now()
 	st, p, r := pathFixture()

@@ -28,7 +28,7 @@ type PathDevice struct {
 }
 type PathPanel struct {
 	Devices []PathDevice    `json:"devices"`
-	Paths   []fullpath.Path `json:"paths"`
+	Paths   []fullpath.View `json:"paths"`
 }
 type pathMember struct {
 	id, name string

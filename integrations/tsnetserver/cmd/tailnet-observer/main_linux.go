@@ -32,6 +32,12 @@ const help = `Tailnet Observer · Linux Full
   tailnet-observer path 对端IPv4 auto|assist 中继IPv4 [第二台IPv4 第三台IPv4]
   tailnet-observer monitor 接收端的网络地址|on|off
   tailnet-observer probe 在线设备的网络IPv4地址|off
+  tailnet-observer diagnose --confirm [--system-dns] 在线业务设备的网络IPv4地址
+体检发送三次设置 DF 的内层回显。选填 --system-dns 会将设备的 MagicDNS 名称交给系统解析器，查询可能到达上游。
+  tailnet-observer survey --confirm [--pair=本轮对照码] 私有中继IPv4 [第二台IPv4]
+指定 --pair 才会打印可复制的匿名化对照记录。对照码由私有中继页面生成，请勿复用。
+专项测量仅限已配置监控的本机。每站点最多三轮，可能维持 NAT 或影响路径。按 Ctrl+C 取消。
+每小时与回显共用 12 次额度，每站点占一次，同一目标间隔至少 5 分钟。
 选路只在本次核心运行有效。两端都需允许同一个内网 DERP。auto 按质量择优，assist 配合另一端。
 回显仅限本次开机内的一个对端，约五分钟一次。停采时清除选择。
 更改操作须使用本机管理员权限。断开、退出和更换出口可能影响远程连接。
@@ -97,7 +103,7 @@ func process(ctx context.Context, a action) error {
 		return e
 	}
 	if a.readonly() {
-		if (a.name == "snapshot" || a.name == "devices") && s.State == "Running" && os.Geteuid() != 0 {
+		if (a.name == "snapshot" || a.name == "devices" || a.name == "status") && s.State == "Running" && os.Geteuid() != 0 {
 			s, st, e = snapshotWithLinks(ctx, lc, s, st, p)
 			if e != nil {
 				return e
@@ -122,6 +128,15 @@ func process(ctx context.Context, a action) error {
 		}
 		fmt.Printf("Tailnet Observer · Linux Full   %s   %s   %s\n", s.State, s.Self.Name, s.Self.IP)
 		fmt.Println("客户端版本", s.ClientVersion)
+		if a.name == "status" && s.State == "Running" {
+			if os.Geteuid() == 0 {
+				fmt.Println("底层网络 · 请以普通用户运行 tailnet-observer status 查看已有检查。")
+			} else if s.Environment != "" {
+				fmt.Println("底层网络 ·", s.Environment)
+			} else {
+				fmt.Println("底层网络 · 未取得近 15 分钟内的核心记录。旧版可能不提供此项。")
+			}
+		}
 		if s.ServerVersion != "" {
 			fmt.Println("服务端版本", s.ServerVersion, "  回执时间", s.ServerReceipt)
 		} else {
@@ -140,10 +155,18 @@ func process(ctx context.Context, a action) error {
 		}
 		return nil
 	}
-	if a.name == "monitor" || a.name == "probe" {
+	oneShot := a.name == "survey" || a.name == "diagnose" || a.name == "diagnose-dns"
+	if a.name == "monitor" || a.name == "probe" || oneShot {
 		_, current, prefs, err := view(ctx, lc, true)
 		if err != nil || !same(st, current) || p == nil || prefs == nil || !prefs.Equals(p) || current.BackendState != "Running" {
 			return errCore
+		}
+		if oneShot {
+			plan, err := surveyPlan(a, st, current, time.Now())
+			if err != nil {
+				return err
+			}
+			return startSurvey(ctx, a, plan)
 		}
 		if a.value != "on" {
 			old, e := selected(st, a.value, false, time.Now())

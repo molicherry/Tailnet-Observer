@@ -41,6 +41,12 @@ type pathLab struct {
 
 func newPathLab(t *testing.T, withUDP bool) *pathLab {
 	t.Helper()
+	return newPathLabWithRelay(t, withUDP, nil)
+}
+
+func newPathLabWithRelay(t *testing.T, withUDP bool, wrap func(net.Listener) net.Listener) *pathLab {
+	t.Helper()
+	started := time.Now()
 	ctrl := labController(t, "", false)
 	// testing cancels t.Context *before* cleanup callbacks run. The test
 	// link must carry both sides' TCP FIN until the stream has closed.
@@ -58,6 +64,7 @@ func newPathLab(t *testing.T, withUDP bool) *pathLab {
 	a, src, as := laboratoryServer(t, ctx, url, "lab-alice")
 	fabric.prepare(2)
 	b, dst, bs := laboratoryServer(t, ctx, url, "lab-bob")
+	t.Logf("three synthetic nodes connected in %s", time.Since(started).Round(time.Millisecond))
 	p := &pathLab{t: t, ctx: ctx, url: url, fabric: fabric, a: as, b: bs, src: src, dst: dst, site: site}
 	p.wait(12*time.Second, "common network", func() bool {
 		for _, pair := range []struct {
@@ -74,6 +81,9 @@ func newPathLab(t *testing.T, withUDP bool) *pathLab {
 	ln, err := receiver.open(ctx, site, DefaultPort)
 	if err != nil {
 		t.Fatal("private relay listener failed")
+	}
+	if wrap != nil {
+		ln = wrap(ln)
 	}
 	p.relay = startPlane(ctx, ln, func(ctx context.Context, remote string) (string, error) { return receiver.member(ctx, site, remote) }, recheck)
 	t.Cleanup(p.closeRelay)
@@ -98,7 +108,7 @@ func newPathLab(t *testing.T, withUDP bool) *pathLab {
 			return
 		}
 		if _, err := io.Copy(c, c); err != nil && ctx.Err() == nil {
-			t.Error("echo connection failed")
+			t.Errorf("echo connection failed (%T)", err)
 		}
 	}()
 	p.stream, err = a.connect(ctx, netip.AddrPortFrom(dst.address, 44444), dst.id)
@@ -116,6 +126,7 @@ func newPathLab(t *testing.T, withUDP bool) *pathLab {
 		}
 	})
 	p.echo()
+	t.Logf("initial TCP echo after %s", time.Since(started).Round(time.Millisecond))
 	return p
 }
 
@@ -216,7 +227,34 @@ func (p *pathLab) request(node *tsnet.Server, mode string, code int, relays ...s
 	if len(v.Paths) > 1 || len(v.Paths) == 1 && v.Paths[0].Peer != peer {
 		p.t.Fatal("path identity mismatch")
 	}
+	if len(v.Paths) == 1 && v.Paths[0].Progress != nil {
+		p.t.Fatal("unnegotiated selection diagnostics")
+	}
 	return v.Paths
+}
+
+// Use the same negotiated read and local projection as a real client.
+// Inspect a fresh snapshot instead of treating UI polls as votes.
+func (p *pathLab) pendingEvidence(reason string, target int) bool {
+	p.t.Helper()
+	c, err := p.a.LocalClient()
+	if err != nil {
+		p.t.Fatal("local API not available")
+	}
+	s, err := fullpath.Read(p.ctx, c.DoLocalRequest, p.src.id)
+	if err != nil || len(s.Paths) != 1 {
+		p.t.Fatal("invalid negotiated path response")
+	}
+	row := s.Paths[0]
+	if row.Reason != reason {
+		return false
+	}
+	v, ok := s.Refs(map[string]string{p.site.id: "site", p.dst.id: "peer"})
+	if !ok || len(v) != 1 || v[0].Hints == nil || v[0].Hints.Votes < 1 || v[0].Hints.Target != target || v[0].Hints.Votes >= v[0].Hints.Need {
+		p.t.Fatal("missing pending decision evidence")
+	}
+	p.t.Logf("%s: %d/%d confirmed at sample time", reason, v[0].Hints.Votes, v[0].Hints.Need)
+	return true
 }
 
 func (p *pathLab) view(node *tsnet.Server) magicsock.ObserverPathView {
@@ -237,6 +275,32 @@ func (p *pathLab) bothRelayed() bool {
 	return p.view(p.a).Relay == p.site.id && p.view(p.b).Relay == p.site.id
 }
 
+// A TTL, an unpaired peer and an unhealthy relay can all prevent a
+// handover. Keep only synthetic state transitions and aggregate counters.
+// Do not print peer identities, socket addresses or packet contents.
+func (p *pathLab) waitManual(timeout time.Duration, what string) {
+	p.t.Helper()
+	start := time.Now()
+	var previous [2]int64
+	p.wait(timeout, what, func() bool {
+		a, b := p.view(p.a), p.view(p.b)
+		at := [2]int64{a.Updated, b.Updated}
+		if at != previous {
+			previous = at
+			counters := p.relay.counters()
+			if counters == nil {
+				p.t.Fatal("missing relay counters")
+			}
+			x, y := a.Relays[0], b.Relays[0]
+			p.t.Logf("manual +%ds: %s/%s %d/%d active=%t; %s/%s %d/%d active=%t; clients=%d frames=%d/%d denied=%d",
+				int(time.Since(start).Seconds()), x.State, a.Reason, x.Quality.Replies, x.Quality.Sent, a.Relay != "",
+				y.State, b.Reason, y.Quality.Replies, y.Quality.Sent, b.Relay != "",
+				counters.Clients, counters.Received, counters.Sent, counters.Denied)
+		}
+		return a.Relay == p.site.id && b.Relay == p.site.id
+	})
+}
+
 func (p *pathLab) verifyFrames() {
 	p.t.Helper()
 	p.verifySite(p.site, p.relay, 1)
@@ -255,6 +319,9 @@ func (p *pathLab) verifySite(site identity, relay *plane, n int) {
 	status, err := fullpath.Read(p.ctx, c.DoLocalRequest, p.src.id)
 	if err != nil || len(status.Paths) != 1 || status.Paths[0].Relay != site.id || status.Paths[0].Peer != p.dst.id {
 		p.t.Fatal("Full client read mismatch")
+	}
+	if (status.Paths[0].Progress != nil) != (a.Mode == "auto") {
+		p.t.Fatal("unexpected active decision evidence")
 	}
 	old := relay.counters()
 	p.echo()
@@ -290,7 +357,7 @@ func TestObserverPathManual(t *testing.T) {
 		t.Fatal("Full client apply mismatch")
 	}
 
-	p.wait(31*time.Second, "mutual private transport", p.bothRelayed)
+	p.waitManual(31*time.Second, "mutual private transport")
 	p.verifyFrames()
 	if kind, label := p.selected(); kind != "derp" || label != "private/lab-relay" {
 		t.Fatalf("private transport missing from Full counters %q %q", kind, label)
@@ -315,7 +382,7 @@ func TestObserverPathManual(t *testing.T) {
 	if len(next) != 1 || next[0].Relay != "" || next[0].Sent != 0 || next[0].Received != 0 {
 		t.Fatal("stale private session resurrected")
 	}
-	p.wait(32*time.Second, "new mutual session", p.bothRelayed)
+	p.waitManual(32*time.Second, "new mutual session")
 	p.verifyFrames()
 	p.closeRelay()
 	p.wait(8*time.Second, "relay failure fallback", func() bool { return p.view(p.a).Relay == "" && p.view(p.b).Relay == "" })
@@ -337,6 +404,7 @@ type testFabric struct {
 	lost      atomic.Uint64
 	nodes     [4]pathListener
 	congested atomic.Bool
+	siteDelay atomic.Int64
 }
 type pathFault struct {
 	kind  string
@@ -351,6 +419,10 @@ func (f *testFabric) directDelay() time.Duration {
 		age := time.Since(fault.start)
 		if age >= 0 {
 			switch fault.kind {
+			case "slower_site":
+				return 65 * time.Millisecond
+			case "over_budget":
+				return 163 * time.Millisecond
 			case "latency":
 				return 125 * time.Millisecond
 			case "jitter":
@@ -442,7 +514,9 @@ func (d *delayedConn) WriteToUDPAddrPort(b []byte, a netip.AddrPort) (int, error
 		return d.fabricSocket.WriteToUDPAddrPort(b, a)
 	}
 	delay := 18 * time.Millisecond
-	if d.owner.backup {
+	if siteDelay := d.owner.fabric.siteDelay.Load(); d.owner.site && siteDelay > 0 {
+		delay = time.Duration(siteDelay)
+	} else if d.owner.backup {
 		delay = 36 * time.Millisecond
 	} else if d.owner.site && d.owner.fabric.congested.Load() {
 		delay = 76 * time.Millisecond
@@ -584,6 +658,95 @@ func TestObserverPathMultipleSites(t *testing.T) {
 	p.echo()
 }
 
+// A slow direct path does not by itself authorize a change. Observe
+// complete, distinct rounds with a real, responsive private site and real
+// application data. A UI poll is not another decision.
+func TestObserverPathNoUsableImprovement(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		siteDelay time.Duration
+		eligible  int
+		reason    string
+	}{
+		{"slower_site", 76 * time.Millisecond, 1, "no_advantage"},
+		{"over_budget", 102 * time.Millisecond, 0, "relay_unavailable"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newPathLab(t, true)
+			p.fabric.siteDelay.Store(int64(tc.siteDelay))
+			p.wait(15*time.Second, "initial direct transfer", func() bool {
+				p.transfer(128)
+				kind, _ := p.selected()
+				return kind == "direct_ipv4"
+			})
+			p.request(p.a, "auto", 200, p.site.id)
+			p.request(p.b, "assist", 200, p.site.id)
+			client, err := p.a.LocalClient()
+			if err != nil {
+				t.Fatal("local API unavailable")
+			}
+			read := func() fullpath.Path {
+				t.Helper()
+				p.transfer(128)
+				s, e := fullpath.Read(p.ctx, client.DoLocalRequest, p.src.id)
+				if e != nil || len(s.Paths) != 1 || len(s.Paths[0].Relays) != 1 {
+					t.Fatal("expected one measured link")
+				}
+				v := s.Paths[0]
+				b := p.view(p.b)
+				if v.Relay != "" || b.Relay != "" || v.Sent != 0 || b.Sent != 0 || v.Received != 0 || b.Received != 0 {
+					t.Fatal("moved traffic onto an unsuitable private site")
+				}
+				return v
+			}
+			p.wait(38*time.Second, "replies on both paths", func() bool {
+				v := read()
+				q := v.Relays[0].Quality
+				return v.Direct.Replies >= 6 && q.Replies >= 6 && v.Relays[0].State == "ready" && q.RTT != nil && v.Progress != nil && v.Progress.Eligible == tc.eligible
+			})
+			p.fabric.fault.Store(&pathFault{tc.name, time.Now()})
+			var previous int64
+			var rounds int
+			var last fullpath.Path
+			p.wait(47*time.Second, "four distinct rejected comparisons", func() bool {
+				v := read()
+				if previous >= v.Updated {
+					return false
+				}
+				previous = v.Updated
+				q := v.Relays[0].Quality
+				if v.Direct.RTT == nil || *v.Direct.RTT < 120 || v.Progress == nil || v.Progress.Slow < 3 ||
+					q.Sent < 6 || q.Sent != q.Replies || q.RTT == nil || q.Jitter == nil || *q.Jitter > 30 || v.Relays[0].State != "ready" {
+					rounds = 0
+					return false
+				}
+				// Distinguish a slower, eligible site from one that would
+				// improve latency but breaches the absolute 180 ms limit.
+				if tc.eligible == 1 && *q.RTT <= *v.Direct.RTT || tc.eligible == 0 && *q.RTT >= 0.8*(*v.Direct.RTT) {
+					rounds = 0
+					return false
+				}
+				if v.Progress.Eligible != tc.eligible || v.Progress.Votes != 0 || v.Reason != tc.reason ||
+					(tc.eligible == 0) != (*q.RTT > 180) {
+					t.Fatalf("unexpected refusal reason %s, eligible mask %d", v.Reason, v.Progress.Eligible)
+				}
+				last = v
+				rounds++
+				return rounds >= 4
+			})
+			t.Logf("%s: direct %.1f ms, relay %.1f ms, %d/%d replies, %d measured rounds", last.Reason, *last.Direct.RTT, *last.Relays[0].Quality.RTT, last.Relays[0].Quality.Replies, last.Relays[0].Quality.Sent, rounds)
+			p.echo()
+			if kind, relay := p.selected(); kind != "direct_ipv4" || relay != "" || p.fabric.failed.Load() {
+				t.Fatal("direct path not verified")
+			}
+			p.fabric.fault.Store(nil)
+			p.request(p.a, "off", 200)
+			p.request(p.b, "off", 200)
+			p.echo()
+		})
+	}
+}
+
 func TestObserverPathAutomatic(t *testing.T) {
 	for _, kind := range []string{"latency", "loss", "jitter"} {
 		t.Run(kind, func(t *testing.T) { testAutomatic(t, kind) })
@@ -622,10 +785,17 @@ func testAutomatic(t *testing.T, fault string) {
 		start = start.Add(time.Second)
 	}
 	p.fabric.fault.Store(&pathFault{fault, start})
+	votedRelay := false
 	p.wait(44*time.Second, "measured failover", func() bool {
 		p.transfer(128)
+		if !votedRelay {
+			votedRelay = p.pendingEvidence("checking_relay", 1)
+		}
 		return p.bothRelayed()
 	})
+	if !votedRelay {
+		t.Fatal("missed pending relay selection")
+	}
 	v := p.view(p.a)
 	r := v.Relays[0].Quality
 	d := v.Direct
@@ -646,9 +816,13 @@ func testAutomatic(t *testing.T, fault string) {
 		t.Fatalf("wrong private projection %q %q", kind, label)
 	}
 	p.fabric.fault.Store(nil)
+	votedDirect := false
 	witness := false
 	p.wait(50*time.Second, "direct recovery", func() bool {
 		p.transfer(128)
+		if !votedDirect {
+			votedDirect = p.pendingEvidence("checking_direct", 0)
+		}
 		current := p.view(p.a)
 		switch current.Reason {
 		case "direct_recovered", "direct_better":
@@ -658,6 +832,9 @@ func testAutomatic(t *testing.T, fault string) {
 		}
 		return current.Relay == "" && p.view(p.b).Relay == "" && witness
 	})
+	if !votedDirect {
+		t.Fatal("missed pending direct recovery")
+	}
 	after := p.view(p.a)
 	p.echo()
 	if kind, label := p.selected(); kind != "direct_ipv4" || label != "" || p.view(p.a).Sent != after.Sent || after.Direct.RTT == nil || *after.Direct.RTT > 90 {
