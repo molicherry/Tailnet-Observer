@@ -3,6 +3,7 @@
 package winmsi
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"unsafe"
@@ -57,14 +58,27 @@ func TestOwnerNativeConditions(t *testing.T) {
 			expect(ownerReady, false)
 			set(key, "sentinel")
 		}
-		for _, key := range []string{"SERVICEIMAGE", "SERVICETYPE", "STOCKOWNER", "Installed"} {
+		for _, key := range []string{"SERVICEIMAGE", "SERVICETYPE", "STOCKOWNER", "STOCKBUNDLE", "Installed"} {
 			set(key, "occupied")
 			expect(ownerReady, false)
 			set(key, "")
 		}
 		expect(guardMatches, false)
-		set("ExpectedGuard2", "sentinel")
-		expect(guardMatches, true)
+		for slot := 1; slot <= guardSlots; slot++ {
+			for _, key := range []string{"ExpectedGuard", "ExpandedGuard"} {
+				name := key + fmt.Sprint(slot)
+				set(name, "other")
+				expect(guardPair(slot), false)
+				set(name, "sentinel")
+				expect(guardPair(slot), true)
+				set("MatchedGuard", "sentinel")
+				expect(guardMatches, true)
+				set("MatchedGuard", "other")
+				expect(guardMatches, false)
+				set("MatchedGuard", "")
+				set(name, "")
+			}
+		}
 		set("Installed", "1")
 		set("SERVICEIMAGE", "unrelated")
 		expect(ownedService, false)

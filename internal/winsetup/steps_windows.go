@@ -30,23 +30,24 @@ const (
 )
 
 type setupSteps struct {
-	origin       updateOrigin
-	notice       desktopNotice
-	deadline     time.Time
-	page         setupStep
-	eligible     route
-	viewing      route
-	chosen       route
-	prepared     bool
-	preview      bool
-	finding      string
-	completed    string
-	migrated     bool
-	installed    bool
-	updating     bool
-	independent  bool
-	canAdopt     bool
-	acknowledged bool
+	origin         updateOrigin
+	notice         desktopNotice
+	deadline       time.Time
+	page           setupStep
+	eligible       route
+	viewing        route
+	chosen         route
+	prepared       bool
+	preview        bool
+	finding        string
+	completed      string
+	migrated       bool
+	installed      bool
+	updating       bool
+	independent    bool
+	residualBundle bool
+	canAdopt       bool
+	acknowledged   bool
 }
 
 func newSetupSteps(r Report, preview bool, unavailable string) setupSteps {
@@ -118,6 +119,7 @@ func completedInstall(restart bool) setupSteps {
 }
 
 func (s *setupSteps) back() {
+	s.acknowledged = false
 	switch s.page {
 	case reviewStep:
 		s.page = methodStep
@@ -146,6 +148,12 @@ func (s *setupSteps) next() (route, bool) {
 		if s.preview || !validMethod(s.chosen) || s.chosen != s.eligible {
 			return "", true
 		}
+		if s.canCombine() {
+			if !s.acknowledged {
+				return "", false
+			}
+			return preserveAndAdopt, true
+		}
 		return s.chosen, true
 	case completeStep:
 		return "", true
@@ -170,9 +178,19 @@ func (s *setupSteps) next() (route, bool) {
 	return "", false
 }
 
+func (s setupSteps) canCombine() bool {
+	return s.page == reviewStep && s.eligible == preserve && s.chosen == preserve &&
+		s.canAdopt && !s.preview && !s.migrated && !s.independent
+}
+
 func (s setupSteps) availableConversion() bool {
 	return s.page == ownershipStep && s.eligible == takeOwnership && s.migrated &&
 		s.canAdopt && !s.independent && !s.preview
+}
+
+func (s setupSteps) canReviewBundle() bool {
+	return s.page == desktopStep && s.eligible == configure && s.migrated &&
+		s.independent && s.residualBundle && !s.preview
 }
 
 func (s setupSteps) canReviewConversion() bool {
@@ -190,11 +208,17 @@ func (s setupSteps) panels() []setupPanel {
 	if s.updatePage() {
 		return s.updatePanels()
 	}
+	if s.canCombine() {
+		return []setupPanel{
+			{"先备份并试用 Full", "请在 15 分钟内核对原节点、远程连接和业务。未确认会自动回退。", "shield"},
+			{"确认业务后自动卸载原版 Tailscale", "由 Observer 接管服务。保留备份，卸载后不能再通过迁移向导恢复原版。", "switch"},
+		}
+	}
 	switch s.page {
 	case welcomeStep:
 		return []setupPanel{
 			{"全新安装", "直接安装独立网络服务、驱动和桌面客户端。无需预装 Tailscale。", "computer"},
-			{"迁移已有设备", "保留当前节点和设置。确认迁移后，可再选择转为独立安装。", "switch"},
+			{"迁移已有设备", "保留原节点和设置。支持的安装来源可在迁移确认后自动移除原版。", "switch"},
 			{"继续或恢复", "找回上次的迁移进度，核对备份和自动回退时间。", "shield"},
 		}
 	case ownershipStep:
@@ -276,6 +300,12 @@ func (s setupSteps) text() pageText {
 				p.heading, p.next = "继续准备迁移", "检查并继续(&M)"
 				p.body = "已准备迁移组件，未发现迁移记录。将检查原版、签名和版本，不会覆盖安装。若需更新空闲恢复组件，会另行征求同意。\r\n\r\n通过检查后仍需单独确认切换。届时 VPN 和远程桌面可能中断。\r\n\r\n切换后请在 15 分钟内核对原节点和业务。未确认会触发回退。"
 			}
+			if s.canCombine() {
+				p.heading, p.next = "迁移到独立的 Windows Full", "迁移并转独立(&M)"
+				p.description = "保留本机节点、地址和配置。切换前仍会单独确认。"
+				p.body = ""
+				p.footer = "VPN 和远程桌面可能中断。若需保留原版和回退入口，请选“仅迁移”。"
+			}
 		case resume:
 			p.heading, p.next = "继续或恢复已有迁移", "查看迁移(&R)"
 			p.body = "将核对原有记录和配套恢复程序。25d 已恢复原版时，可单独确认更新恢复组件，此步不会中断 VPN。\r\n\r\n如果仍在试用，原截止时间保持不变。只有核对身份和业务后才能保留。\r\n\r\nFull 文件缺失或版本不符时，请用原配恢复程序回退。"
@@ -313,6 +343,9 @@ func (s setupSteps) text() pageText {
 		}
 		if s.migrated && !s.independent {
 			p.footer = "请勿手动卸载原版。“转为独立安装”会先检查条件，确认前不会切换服务。"
+		} else if s.canReviewBundle() {
+			p.description = "独立安装 · 已接管服务   /   原版卸载待核对"
+			p.footer = "请点“检查原版登记”核实剩余的安装包。无需重新迁移，请勿手动卸载或删除文件。"
 		}
 	case ownershipStep:
 		p.heading, p.description = "转为独立安装", "保留当前节点身份，交由 Tailnet Observer 管理网络服务"

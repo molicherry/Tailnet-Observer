@@ -20,6 +20,7 @@ type winWizard struct {
 	node        func(context.Context, transaction) (string, error)
 	ask         func(string) (bool, error)
 	restoreOnly bool
+	independent bool
 }
 
 var errWizardRestored = errors.New("identity did not match, verified rollback to the original")
@@ -43,6 +44,10 @@ func (w winWizard) open(ctx context.Context) (transaction, error) {
 		return t, err
 	}
 	if t.ID != "" && (!t.valid() || !t.preserves()) {
+		return t, errState
+	}
+	if w.independent && (w.restoreOnly || t != (transaction{})) {
+		// Never resume, confirm or undo an existing trial in this mode.
 		return t, errState
 	}
 	if w.restoreOnly {
@@ -118,7 +123,11 @@ func (w winWizard) open(ctx context.Context) (transaction, error) {
 			return t, errors.Join(err, errState)
 		}
 	}
-	ok, err := w.ask("确认业务后保留 Windows Full\n\n请实际验证远程桌面登录、所需应用、DNS、路由和无人值守。选择“否”立即恢复原版。未确认时由独立服务处理回退。\n截止时间 " + deadline + "\n\n业务均已验证，保留新版吗？")
+	prompt := "业务均已验证，保留新版吗？"
+	if w.independent {
+		prompt = "确认业务正常，并允许安装程序在复核通过后自动卸载原版 Tailscale、转为独立 Full 吗？\n转换时网络可能再次短暂中断。原版卸载后不能通过迁移向导恢复。"
+	}
+	ok, err := w.ask("确认业务后保留 Windows Full\n\n请实际验证远程桌面登录、所需应用、DNS、路由和无人值守。选择“否”立即恢复原版。未确认时由独立服务处理回退。\n截止时间 " + deadline + "\n\n" + prompt)
 	if err != nil {
 		return t, err
 	}

@@ -272,6 +272,7 @@ func desktopProblem(cause error) error {
 
 func (h desktopHost) maintenance(ctx context.Context, files fs.FS, fresh bool) setupSteps {
 	s := setupSteps{page: desktopStep, eligible: configure, migrated: h.migrated, independent: h.independent}
+	s.residualBundle = h.migrated && h.independent && !bundleAbsent()
 	s.installed = fresh || pinDesktop(ctx, h.directory(), files) == nil
 	if !s.installed {
 		_, e := previousDesktop(ctx, h.directory())
@@ -290,7 +291,7 @@ func (k Keys) setupClient(ctx context.Context, payload fs.FS, h desktopHost, log
 
 // Fresh installs and updates never silently change a machine-wide login
 // preference. Editing the tray is a separate, explicit maintenance action.
-func (k Keys) offerDesktop(ctx context.Context, payload fs.FS, h desktopHost, fresh bool, log func(context.Context) error, trace *attemptTrace) (again bool, err error) {
+func (k Keys) offerDesktop(ctx context.Context, payload fs.FS, h desktopHost, fresh bool, adoption migrationOwnership, log func(context.Context) error, trace *attemptTrace) (again bool, err error) {
 	files, ok := desktopPayload(payload)
 	if !ok {
 		return false, desktopProblem(errDesktop)
@@ -298,6 +299,12 @@ func (k Keys) offerDesktop(ctx context.Context, payload fs.FS, h desktopHost, fr
 	if fresh {
 		if e := k.setupClient(ctx, payload, h, log, trace); e != nil {
 			return false, desktopProblem(e)
+		}
+		if adoption.requested() {
+			h, err = k.afterMigration(ctx, payload, h, adoption)
+			if err != nil {
+				return false, err
+			}
 		}
 	}
 	for ctx.Err() == nil {
@@ -327,6 +334,13 @@ func (k Keys) offerDesktop(ctx context.Context, payload fs.FS, h desktopHost, fr
 				if _, warn := Dialog("未能核对登录启动项。请检查 Windows 启动应用与已有的托盘快捷方式。系统 VPN 不受影响。", windows.MB_ICONWARNING); warn != nil {
 					return false, warn
 				}
+			}
+		case checkBundleShell:
+			if !s.canReviewBundle() {
+				return false, errDesktop
+			}
+			if e := k.offerBundleReview(ctx, payload, h); e != nil {
+				return false, e
 			}
 		case checkOwnership:
 			if !s.canReviewConversion() {

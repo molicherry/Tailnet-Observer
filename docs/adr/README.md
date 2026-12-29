@@ -129,3 +129,4 @@
 - [0116-windows-startup-readiness.md](0116-windows-startup-readiness.md) — 同机迁移时区分 Windows 服务启动、身份核验和回退
 - [0117-restored-windows-guard.md](0117-restored-windows-guard.md) — 仅为已恢复原版的 25d 迁移旁装新版恢复组件
 - [0118-windows-receiver-discovery.md](0118-windows-receiver-discovery.md) — Windows Full 首次启动采集时查找私网接收端
+- [0119-windows-migration-ownership.md](0119-windows-migration-ownership.md) — Windows 确认迁移后自动接管服务与原版卸载

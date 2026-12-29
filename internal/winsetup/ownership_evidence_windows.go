@@ -15,6 +15,7 @@ import (
 	"github.com/molicherry/Tailnet-Observer/internal/windowsfull"
 	"github.com/molicherry/Tailnet-Observer/internal/windowsfull/trialapi"
 	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
 	"golang.org/x/sys/windows/svc/mgr"
 )
 
@@ -73,7 +74,8 @@ func fullSample(parent context.Context, p windowsfull.TrialPaths) (windowsfull.I
 }
 
 func proofFiles(ctx context.Context, p windowsfull.TrialPaths, run recordedRun) bool {
-	if run.phase != "committed" || run.version != release.WindowsCoreBase || !backupName.MatchString(run.id+".handoff") {
+	product, _ := release.WindowsStockProduct(run.version)
+	if run.phase != "committed" || product == "" || !backupName.MatchString(run.id+".handoff") {
 		return false
 	}
 	for _, suffix := range []string{"-before.bin", "-stopped.bin", ".handoff"} {
@@ -98,9 +100,15 @@ func confirmedGuardian(ctx context.Context, p windowsfull.TrialPaths) (guardStat
 }
 
 func (k Keys) ownershipProof(parent context.Context, payload fs.FS, h desktopHost, lock *windowsfull.TrialLock) (out ownershipEvidence, err error) {
+	return k.proveInstallation(parent, payload, h, lock, false)
+}
+
+// A residual EXE can only be revisited on a separately authenticated
+// independent host. It cannot stand in for evidence of a fresh conversion.
+func (k Keys) proveInstallation(parent context.Context, payload fs.FS, h desktopHost, lock *windowsfull.TrialLock, residual bool) (out ownershipEvidence, err error) {
 	ctx, cancel := context.WithTimeout(parent, 50*time.Second)
 	defer cancel()
-	if !h.migrated || h.independent || !k.Valid() || k.Migration == "" || k.Installer == "" || !hasOwnershipMSI(payload) {
+	if !h.migrated || h.independent != residual || !k.Valid() || k.Migration == "" || k.Installer == "" || !hasOwnershipMSI(payload) {
 		return out, errPair
 	}
 	actual, err := k.desktopHost(ctx, payload, lock)
@@ -124,7 +132,15 @@ func (k Keys) ownershipProof(parent context.Context, payload fs.FS, h desktopHos
 	if out.guard, err = confirmedGuardian(ctx, p); err != nil {
 		return out, err
 	}
-	if err = stockRegistered(ctx, p); err != nil {
+	if residual {
+		if out.run.version != release.WindowsStock1047Version || !ownerRegistered(ctx, p) || !p.StockFilesAbsent(ctx, out.run.version) ||
+			!absentReg(uninstallRoot+release.WindowsStock1047Product, registry.WOW64_64KEY) {
+			return out, errProduct
+		}
+		if err = verifyResidualBundle(ctx); err != nil {
+			return out, err
+		}
+	} else if err = stockRegistered(ctx, p, out.run.version); err != nil {
 		return out, err
 	}
 	if err = stockClientIdle(ctx, p); err != nil {

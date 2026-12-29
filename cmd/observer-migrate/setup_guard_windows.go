@@ -14,7 +14,7 @@ import (
 	"golang.org/x/sys/windows/svc/mgr"
 )
 
-func (h nativeWindows) wizard(parent context.Context, restoreOnly bool, out io.Writer) error {
+func (h nativeWindows) wizard(parent context.Context, restoreOnly, independent bool, out io.Writer) error {
 	// A separate wizard lock must never exclude the guard's periodic sweep.
 	for _, dir := range []string{filepath.Dir(h.paths.Recovery), h.vault.dir} {
 		if err := h.vault.access.directory(parent, dir, false); err != nil {
@@ -25,9 +25,28 @@ func (h nativeWindows) wizard(parent context.Context, restoreOnly bool, out io.W
 	if err != nil {
 		return showWizardResult(out, transaction{}, err)
 	}
-	w := winWizard{run: h.run, prepare: h.prepareWizardGuard, node: h.wizardNode, ask: wizardAsk, restoreOnly: restoreOnly}
+	w := winWizard{run: h.run, prepare: h.prepareWizardGuard, node: h.wizardNode, ask: wizardAsk, restoreOnly: restoreOnly, independent: independent}
 	t, err := w.open(parent)
-	return showWizardResult(out, t, errors.Join(err, f.Close()))
+	err = errors.Join(err, f.Close(), parent.Err())
+	if independent && err == nil && t.Phase == committed {
+		return writeOwnershipReceipt(out, t)
+	}
+	return showWizardResult(out, t, err)
+}
+
+func writeOwnershipReceipt(out io.Writer, t transaction) error {
+	if !t.valid() || !t.preserves() || t.Phase != committed {
+		return errState
+	}
+	line := windowsfull.OwnershipReceipt(t.ID, t.Original.Version)
+	if line == "" {
+		return errState
+	}
+	n, err := io.WriteString(out, line)
+	if n != len(line) || err != nil {
+		return errors.Join(errState, err)
+	}
+	return nil
 }
 
 // Only provision a missing recovery service on a fresh signed deployment.

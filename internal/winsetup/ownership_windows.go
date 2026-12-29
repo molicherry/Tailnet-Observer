@@ -91,7 +91,7 @@ func (proof ownershipEvidence) beforeRemoval(ctx context.Context) error {
 	if err := proof.unchangedStore(ctx); err != nil {
 		return err
 	}
-	if err := stockRegistered(ctx, p); err != nil {
+	if err := stockRegistered(ctx, p, proof.run.version); err != nil {
 		return err
 	}
 	if err := stockClientIdle(ctx, p); err != nil {
@@ -109,10 +109,8 @@ func (proof ownershipEvidence) checkGap(ctx context.Context) error {
 	if waitOwnership(ctx, 10*time.Second, noService) != nil {
 		return errOwnership
 	}
-	for _, name := range []string{"tailscaled.exe", "tailscale-ipn.exe", "tailscale.exe", "wintun.dll"} {
-		if windowsfull.TrialLocation(ctx, filepath.Join(filepath.Dir(p.Original), name), false) != "missing" {
-			return errProduct
-		}
+	if !p.StockFilesAbsent(ctx, proof.run.version) {
+		return errProduct
 	}
 	return proof.unchangedStore(ctx)
 }
@@ -134,7 +132,7 @@ func (proof ownershipEvidence) reconcile(ctx context.Context, committing bool) e
 		if !ownerRegistered(ctx, p) {
 			return errProduct
 		}
-	} else if err := stockRegistered(ctx, p); err != nil {
+	} else if err := stockRegistered(ctx, p, proof.run.version); err != nil {
 		return err
 	}
 	return proof.verifyLive(ctx)
@@ -167,6 +165,9 @@ func (k Keys) adoptVerified(parent context.Context, payload fs.FS, proof ownersh
 	}
 	ctx, cancel := context.WithTimeout(parent, 4*time.Minute)
 	defer cancel()
+	if err := checkOwnershipReboot(ctx); err != nil {
+		return noOwnershipChange, err
+	}
 	p := proof.host.paths
 	local, e := windowsfull.LocalTrialPaths()
 	if e != nil || local.RecoverySlot(p.UsesUpdatedRecovery()) != p && local.QualitySlot() != p && local.PathSlot() != p && local.RefreshSlot() != p {
@@ -203,8 +204,9 @@ func (k Keys) adoptVerified(parent context.Context, payload fs.FS, proof ownersh
 		if e1 != nil || e2 != nil || !bytes.Equal(got, want) {
 			return errPackage
 		}
-		t := msiTransaction{path: path}
+		t := msiTransaction{path: path, original: proof.run.version}
 		return withOwnerMarker(ctx, p, func() error {
+			restore := rollbackService{proof: proof}
 			f := ownershipFlow{
 				before: func(c context.Context) error {
 					if !windowsfull.TrialDirectory(c, admin, ownershipStage(p), false) {
@@ -212,12 +214,15 @@ func (k Keys) adoptVerified(parent context.Context, payload fs.FS, proof ownersh
 					}
 					return c.Err()
 				},
-				start: t.start, owned: t.owned, check: proof.beforeRemoval,
+				start: t.start, owned: t.owned, check: restore.capture,
 				remove: t.remove, vacant: proof.checkGap, adopt: t.adopt,
-				verify: proof.verifyLive, end: t.end, close: t.close, reconcile: proof.reconcile,
+				verify: proof.verifyLive, end: t.end, close: t.close, resume: restore.resume, reconcile: proof.reconcile,
 			}
 			var transactionErr error
 			result, transactionErr = f.transfer(ctx, choice)
+			if result == ownershipCommitted && transactionErr == nil {
+				result, transactionErr = proof.finish(ctx, result)
+			}
 			return transactionErr
 		})
 	})
@@ -226,12 +231,24 @@ func (k Keys) adoptVerified(parent context.Context, payload fs.FS, proof ownersh
 
 func ownershipAdvice(err error) string {
 	switch {
+	case errors.Is(err, errOwnerReboot):
+		return "OWN12   Windows 有待重启处理的文件。请保存工作，正常重启后重新检查。不要手动清除系统标记。"
+	case errors.Is(err, errOwnerRebootCheck):
+		return "OWN13   无法核实 Windows 待重启状态。请检查系统权限和更新状态，保留原安装。"
+	case errors.Is(err, errOwnerRestart):
+		return "OWN11   安装已回退，未能确认原有 Full 服务恢复运行。请在独立控制台核对服务、节点和连接，勿重复卸载。"
+	case errors.Is(err, errOwnerReceipt):
+		return "OWN10   未能将本次确认和已提交的迁移记录对应起来。未执行原版卸载。"
 	case errors.Is(err, errOwnerStage):
 		return "OWN01   发现未清理的转换目录，或无法验证目录权限。请核对上次安装结果。"
 	case errors.Is(err, errManaged):
-		return "OWN02   原版可能由捆绑安装器、其他用户或系统策略管理。只能转换直接安装且未修改的官方 1.106.6 x64 MSI。"
+		return "OWN02   请核对原版安装来源和系统策略。无法排除其他用户或管理策略接管，或系统不允许安装回滚。"
 	case errors.Is(err, errProduct):
-		return "OWN03   未能核实官方 1.106.6 x64 MSI 的登记、安装位置或程序签名。其他安装来源暂不支持转换。"
+		return "OWN03   未能核实安装登记、原版文件或签名。支持官方 x64 1.106.6 独立 MSI 和 1.104.7 EXE 捆绑包。"
+	case errors.Is(err, errBundleCheck):
+		return "OWN08   无法核实官方安装包、缓存、签名或安装依赖。请保留现有程序，勿自行删除安装记录。"
+	case errors.Is(err, errBundlePending):
+		return "OWN09   独立 Full 已运行，官方安装包尚未确认卸载完成。请保留备份并通过安装包复查。"
 	case errors.Is(err, errHandoff):
 		return "OWN04   请核对已确认的迁移记录、两份备份、恢复服务和当前身份文件。仅适用于保留身份的迁移。"
 	case errors.Is(err, errIdentity):
@@ -248,6 +265,9 @@ func ownershipAdvice(err error) string {
 func (k Keys) convertInstallation(ctx context.Context, payload fs.FS, h desktopHost) (desktopHost, error) {
 	var proof ownershipEvidence
 	e := showProgress(ctx, "正在检查独立安装条件", "正在检查原版安装来源、恢复材料和本机网络状态。检查期间不会切换 VPN。", func() error {
+		if e := checkOwnershipReboot(ctx); e != nil {
+			return e
+		}
 		var err error
 		proof, err = k.reviewOwnership(ctx, payload, h)
 		return err
@@ -263,10 +283,15 @@ func (k Keys) convertInstallation(ctx context.Context, payload fs.FS, h desktopH
 	if !page.availableConversion() || choice != takeOwnership {
 		return h, errOwnership
 	}
+	return k.completeConversion(ctx, payload, proof)
+}
+
+func (k Keys) completeConversion(ctx context.Context, payload fs.FS, proof ownershipEvidence) (desktopHost, error) {
+	h := proof.host
 	var result ownershipResult
-	err = showProgress(ctx, "正在转为独立安装", "正在交接网络服务。完成后会再次检查节点、分配地址和网络策略。\r\n\r\n请勿手动启动、停止或卸载任何 VPN 程序。", func() error {
+	err := showProgress(ctx, "正在转为独立安装", "正在交接网络服务并卸载原版。完成后会再次检查节点、分配地址和网络策略。\r\n\r\n请勿手动启动、停止或卸载任何 VPN 程序。", func() error {
 		var failure error
-		result, failure = k.adoptVerified(ctx, payload, proof, choice)
+		result, failure = k.adoptVerified(ctx, payload, proof, takeOwnership)
 		return failure
 	})
 	if result == ownershipCommitted && err == nil {
@@ -280,6 +305,8 @@ func (k Keys) convertInstallation(ctx context.Context, payload fs.FS, h desktopH
 	message := "未能确认最终状态。请通过独立控制台检查服务和网络，需要时使用系统快照。请勿再次卸载、转换或重新登录。"
 	if result == ownershipRolledBack {
 		message = "转换未完成。已核实原安装登记和 Full 连接恢复。请检查远程连接与常用业务。"
+	} else if result == ownershipBundlePending {
+		message = "已核实独立服务、身份和连接。请勿手动卸载原版或重新迁移。"
 	} else if result == noOwnershipChange {
 		message = "未执行转换。已保留原有程序和备份。"
 	}

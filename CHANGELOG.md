@@ -9,6 +9,11 @@ Format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Windows Full ownership transfer (25g)
+
+- The installer can [transfer an existing migration](deploy/full/WINDOWS-MIGRATION.md) to an independent installation after confirmation. A new migration can opt in before the trial. The original client is removed only as part of the guarded handoff.
+- Pending Windows file operations block conversion before the VPN is stopped. A successful rollback checks the previous service and restores it if necessary. See the [scope of the Server 2025 test](test/phase3c/OWNERSHIP-25G.md).
+
 ### Per-peer path selection in Full
 
 - Windows, Linux and standalone Android Full add [manual and automatic private relay selection](docs/PRIVATE-PATH.md). Both endpoints opt in locally. Automatic mode compares round-trip delay, missed probes and jitter, then favors direct again after recovery.

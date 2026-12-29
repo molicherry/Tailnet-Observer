@@ -143,6 +143,19 @@ func TestMaintenanceViews(t *testing.T) {
 	shot("method", s)
 	s.page = reviewStep
 	shot("migration", s)
+	s.canAdopt = true
+	shot("migrate-independent", s)
+	if d.handle(hwnd, nextID) || d.steps.acknowledged {
+		t.Fatal("combined migration without consent")
+	}
+	if !d.handle(hwnd, recheckID) || d.selected != preserve {
+		t.Fatal("missing retain-original route")
+	}
+	sendControl.Call(control(hwnd, consentID), 0xf1, 1, 0)
+	if d.handle(hwnd, consentID) || !d.steps.acknowledged ||
+		!d.handle(hwnd, nextID) || d.selected != preserveAndAdopt {
+		t.Fatal("lost explicit combined route")
+	}
 	s = setupSteps{page: desktopStep, eligible: configure, migrated: true, updating: true}
 	shot("update", s)
 	if !d.handle(hwnd, independentID) || d.selected != checkOwnership {
@@ -172,6 +185,11 @@ func TestMaintenanceViews(t *testing.T) {
 	shot("independent", s)
 	if d.handle(hwnd, independentID) || d.handle(hwnd, backID) {
 		t.Fatal("independent cannot invoke old operator")
+	}
+	s.residualBundle = true
+	shot("independent-shell", s)
+	if !d.handle(hwnd, independentID) || d.selected != checkBundleShell || d.handle(hwnd, backID) || d.steps.canReviewConversion() {
+		t.Fatal("residual shell must not reenter migration or ownership transfer")
 	}
 	s = setupSteps{page: ownershipStep, eligible: takeOwnership, migrated: true, canAdopt: true}
 	shot("review", s)

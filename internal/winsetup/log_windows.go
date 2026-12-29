@@ -111,7 +111,12 @@ func (t *attemptTrace) failure(err error, checks diagnosticLog) {
 	t.add(stepFailed)
 	var detail string
 	var notice windowsfull.WizardNotice
+	var removal removalPreflight
 	switch {
+	case errors.As(err, &removal):
+		detail = ownershipAdvice(removal.cause) + " 未切换 VPN。可选“仅迁移”保留原版。"
+	case errors.Is(err, errOwnerReceipt):
+		detail = ownershipAdvice(err)
 	case len(checks.issues) > 0:
 		detail = "原版预检未通过，未执行切换。涉及项目　" + strings.Join(checks.issues, "、") + "。"
 	case errors.Is(err, ErrExplained) && errors.As(err, &notice) && notice.Error() != "":
@@ -341,6 +346,8 @@ func (r *diagnosticLog) recovery(ctx context.Context, k Keys, p windowsfull.Tria
 	}
 	if previous == guard25d {
 		r.good("KIT01", "已核实 25d 的恢复程序签名。")
+	} else if previous == guard25e {
+		r.good("KIT01", "已核实 25e / 25f 安装的恢复程序，原记录继续由原配组件处理。")
 	} else if previous != currentKit {
 		r.good("KIT01", "上一批恢复程序已验签，沿用原有版本限制。")
 	} else if p.UsesUpdatedRecovery() {
@@ -387,6 +394,16 @@ func (k Keys) collect(parent context.Context, payload fs.FS, trace attemptTrace)
 		desktop, eligibleDesktop = host, verifyErr == nil && host.paths == p
 		r.cleanFull = eligibleDesktop && !desktop.migrated
 		r.ownedFull = eligibleDesktop && desktop.migrated && desktop.independent
+		if hasOwnershipMSI(payload) && (eligibleDesktop && desktop.migrated && !desktop.independent || i.choice() == preserve) {
+			if e := checkOwnershipReboot(ctx); errors.Is(e, errOwnerReboot) {
+				r.note("OWN12", "Windows 有待重启处理的文件。转为独立安装前请正常重启。仅迁移和桌面维护可单独检查。")
+			} else if e != nil {
+				r.note("OWN13", "无法核实系统待重启状态。已暂停独立转换，不影响检查其他操作。")
+			}
+		}
+		if r.ownedFull && !bundleAbsent() {
+			r.fail("OWN09", "服务已由 Full 独立管理。原版安装包的登记仍待核实，请在维护页选择“检查原版登记”。", errBundlePending)
+		}
 	}
 	kind, managed := managedRoute(payload)
 	if isAdmin && managed {

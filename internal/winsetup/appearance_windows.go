@@ -55,7 +55,7 @@ func positionControls(hwnd uintptr, s setupSteps) bool {
 	if s.page == desktopStep {
 		body.bottom = 146
 		trayLeft := int32(132)
-		if s.canReviewConversion() {
+		if s.canReviewConversion() || s.canReviewBundle() {
 			trayLeft = 238
 		}
 		recoverLeft := int32(331)

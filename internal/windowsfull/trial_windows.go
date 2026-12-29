@@ -294,23 +294,6 @@ func (p TrialPaths) VerifyOriginal(ctx context.Context) (version, digest string,
 	return verifyOriginalImage(ctx, p.Original)
 }
 
-// VerifiedStockRemoval checks the specific original service and the GUI
-// image invoked by the stock MSI during driver removal. Do not keep those
-// files locked across removal or attempt to run either program here.
-func (p TrialPaths) VerifiedStockRemoval(ctx context.Context) bool {
-	actual, e := LocalTrialPaths()
-	if e != nil || actual.Original != p.Original {
-		return false
-	}
-	v, hash, e := p.VerifyOriginal(ctx)
-	if e != nil || v != release.WindowsCoreBase || hash != release.WindowsStock1066Service {
-		return false
-	}
-	gui := filepath.Join(filepath.Dir(p.Original), "tailscale-ipn.exe")
-	v, hash, e = verifyOriginalImage(ctx, gui)
-	return e == nil && v == release.WindowsCoreBase && hash == release.WindowsStock1066GUI && ctx.Err() == nil
-}
-
 func verifyOriginalImage(ctx context.Context, image string) (version, digest string, err error) {
 	if originalLocation(ctx, image, false) != "present" {
 		return "", "", errTrial

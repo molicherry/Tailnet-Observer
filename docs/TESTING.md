@@ -250,7 +250,7 @@ GitHub CI 在运行器本地构建并回读实际镜像，分别检查 Compose �
 
 ### Windows Full 桌面更新与独立安装
 
-依 [ADR-0065](adr/0065-windows-independent-install.md) 核对 [PRD](../PRD.md) T22、T28、T30、T40、T42、T56、AT11、AT12、AT28。
+依 [ADR-0065](adr/0065-windows-independent-install.md) 与 [ADR-0119](adr/0119-windows-migration-ownership.md) 核对 [PRD](../PRD.md) T22、T28、T30、T40、T42、T56、AT11、AT12、AT28。
 Windows x64 上先编译前端，再按[安装向导说明](../deploy/full/WINDOWS-MIGRATION.md)生成只读预览。
 
 ```powershell
@@ -267,7 +267,10 @@ go -C desktop test -race -count=100 -run '^Test(DriveCloseDuringConnect|DriveAcc
 - Windows CI 的 `setup` 和 `desktop` 组要求这些检查逐项通过。桌面组通过 `clientcontract` 加载托盘测试，只创建测试窗口，不注册真实图标。用真实旧版验证时，另测一次托盘丢失后隐藏窗口、从同一账号再次启动能否唤回原窗口。检查退出后临时 WebView2 目录是否仍有延迟写入。
 - 按 [ADR-0079](adr/0079-windows-desktop-wakeup.md) 在普通 Windows 用户会话中运行 `TestDesktopWake*` 和 `TestDesktopProcess*`。接收端暂停处理时，两个二次启动进程应在恢复处理前退出。并发启动只允许一个主实例，验证通知合并、取消、再次启动和旧锁冲突。用三个同路径测试进程核对 MON15 及数量、等待后只识别原来的存活者、同路径新进程不得继承关闭请求。诊断不发送窗口消息，不记录路径、账号或进程号。会话 0 或提升权限的测试环境须验证拒绝分支，不能替代普通用户会话的对照。
 - 合成安装表、原生条件计算、模拟事务和真实原版的只读登记检查各自记录。签发后应从最终文件复核安装资源、桌面清单和内嵌维护 MSI。维护 MSI 不单独分发。
-- **真实验收**只在授权的可恢复目标上进行。验证空机安装、现有直接 MSI 保留身份迁移、未确认回退、确认后转独立、故障回滚、重启、登录自启、RDP、收发与系统卸载。核对不同服务或账号不会被接管，原版注册及启动项无冲突。只读检查和隔离结果不得代替该项。
+- Windows Installer 空闲时可运行 `go test -count=1 -tags integration,observer_empty_msi ./internal/winsetup -run '^TestOwnershipEmptyTransactionHandles$'`，交替回滚、提交四个空事务，核对事务句柄和所有者事件分别释放。该测试不安装产品。
+- 在合成场景核对「仅迁移」、本次确认、无关旧记录、取消、失去事务所有权和提交回执丢失。只有已收到回滚成功回执且原服务配置相符时才能补启动。核对有冲突进程、服务被改、正在启动和启动失败时不会重复启动。
+- 模拟两项待重启队列缺失、空值、待处理文件、类型或长度异常、访问被拒与上下文取消。只查值的类型和长度。确认 OWN12、OWN13 会阻止新的交接，回退和恢复仍能执行。实机记录重启前后状态，不能清除系统标记来通过检查。
+- **真实验收**只在授权的可恢复目标上进行。分别记录空机安装、原版 1.106.6 直接 MSI 与 1.104.7 EXE 捆绑来源的保留身份迁移、未确认回退、首次确认后自动转独立、已确认迁移的主动转换、故障回滚、重启、登录自启、RDP、收发与系统卸载。核对不同服务或账号不会被接管，原版注册及启动项无冲突。只读检查和隔离结果不得代替该项。
 
 ### 全网概览与桌面外观
 

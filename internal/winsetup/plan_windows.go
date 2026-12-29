@@ -21,17 +21,19 @@ import (
 type route string
 
 const (
-	blocked        route = "blocked"
-	clean          route = "clean"
-	preserve       route = "preserve"
-	resume         route = "resume"
-	recheck        route = "recheck"
-	details        route = "details"
-	configure      route = "configure"
-	desktopOnly    route = "open-client"
-	traySettings   route = "login-tray"
-	checkOwnership route = "review-ownership"
-	takeOwnership  route = "adopt-verified-full"
+	blocked          route = "blocked"
+	clean            route = "clean"
+	preserve         route = "preserve"
+	preserveAndAdopt route = "preserve-then-adopt"
+	resume           route = "resume"
+	recheck          route = "recheck"
+	details          route = "details"
+	configure        route = "configure"
+	desktopOnly      route = "open-client"
+	traySettings     route = "login-tray"
+	checkOwnership   route = "review-ownership"
+	checkBundleShell route = "review-bundle-shell"
+	takeOwnership    route = "adopt-verified-full"
 )
 
 type recoveryEvidence uint8

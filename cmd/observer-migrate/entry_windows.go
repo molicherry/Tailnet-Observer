@@ -60,6 +60,9 @@ func trialCommand(args []string) (command, bool) {
 	if len(args) == 2 && args[0] == "wizard" && args[1] == "--restore-only" {
 		return command{action: "wizard-restore"}, true
 	}
+	if len(args) == 2 && args[0] == "wizard" && args[1] == "--prepare-independent" {
+		return command{action: "wizard-independent"}, true
+	}
 	if len(args) == 2 && args[0] == "plan" && args[1] == "--preserve-identity" ||
 		len(args) == 4 && args[0] == "begin" && args[1] == "--recovery-console" && args[2] == "--baseline-verified" && args[3] == "--preserve-identity" {
 		return command{action: args[0], preserve: true}, true
@@ -161,7 +164,15 @@ func runWindowsTrial(args []string, w io.Writer) error {
 		_, err := fmt.Fprintln(w, "restored-25d verified")
 		return err
 	}
-	wizard := cmd.action == "wizard" || cmd.action == "wizard-restore"
+	wizard := cmd.action == "wizard" || cmd.action == "wizard-restore" || cmd.action == "wizard-independent"
+	if cmd.action == "wizard-independent" {
+		// Only the launcher's private pipe receives the per-run receipt.
+		// This command never removes an installation or skips a prompt.
+		typ, err := windows.GetFileType(windows.Handle(os.Stdout.Fd()))
+		if err != nil || typ != windows.FILE_TYPE_PIPE {
+			return errTrialDenied
+		}
+	}
 	host, err := localTrial(ctx, cmd.action == "guard")
 	if err != nil {
 		if wizard {
@@ -191,7 +202,7 @@ func runWindowsTrial(args []string, w io.Writer) error {
 	}
 	if wizard {
 		// No operation lock or command timeout spans a human decision.
-		return host.wizard(parent, cmd.action == "wizard-restore", w)
+		return host.wizard(parent, cmd.action == "wizard-restore", cmd.action == "wizard-independent", w)
 	}
 	if cmd.action == "guard" {
 		if svc.Run(windowsfull.RecoveryService, winGuard{host}) != nil {

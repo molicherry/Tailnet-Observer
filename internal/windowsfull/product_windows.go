@@ -150,7 +150,8 @@ func ManagedProduct() ManagedKind {
 // ManagedRegistration is read-only. Only recovery of a known two-rename
 // transition may see an absent component at its exact registered key path.
 func ManagedRegistration(ctx context.Context, p TrialPaths, kind ManagedKind, gap bool) bool {
-	if ctx.Err() != nil || kind == "" || ManagedProduct() != kind || Registration(release.WindowsStock1066Product) != ProductMissing {
+	if ctx.Err() != nil || kind == "" || ManagedProduct() != kind || Registration(release.WindowsStock1066Product) != ProductMissing ||
+		Registration(release.WindowsStock1047Product) != ProductMissing {
 		return false
 	}
 	code, name, version, files, id := CleanProduct, TrialName, CleanVersion, trialPayload, CleanComponent

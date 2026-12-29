@@ -9,6 +9,11 @@
 
 ## [Unreleased]
 
+### Windows Full 转为独立安装（25g）
+
+- 已确认迁移的用户可以在维护页[转为独立安装](../../deploy/full/WINDOWS-MIGRATION.md)。新迁移可在试用前选择，确认业务正常后才进入交接。原版由向导在交接时移除。
+- Windows 尚有待重启文件操作时，向导在停止 VPN 前中止转换。事务回退成功后复查原服务，必要时恢复启动。详见 [Server 2025 验证范围](../../test/phase3c/OWNERSHIP-25G.md)。
+
 ### Full 按对端选择路径
 
 - Windows、Linux 与独立 Android Full 新增[手动指定与自动择优](PRIVATE-PATH.md)。两端本机同意后，自动模式按 RTT、探测丢包和抖动判断，直连稳定恢复后优先回切。

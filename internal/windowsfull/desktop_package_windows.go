@@ -248,6 +248,16 @@ func Desktop25e() map[string]string {
 	return files
 }
 
+// Desktop25f verifies the previous discovery-enabled desktop as a set.
+// Its two programs and UI build record must all belong to this release.
+func Desktop25f() map[string]string {
+	files := Desktop25e()
+	files[desktopName] = "d7909f32f4d43672d2ef637a99b84c0ec9b49a3460857654462531cda880d986"
+	files[monitorName] = "d8219dd8d443168ea402dbc55fc0d8b6083b7b84428c05953556f7312da7e21a"
+	files["BUILD.txt"] = "f6d22a9c93c7433b31bea6577ab4d6fae6d6d0104d2e310dadda5d1f95efbef0"
+	return files
+}
+
 func desktopRelease(files map[string]string) (string, error) {
 	switch {
 	case maps.Equal(files, Desktop21h()):
@@ -284,6 +294,8 @@ func desktopRelease(files map[string]string) (string, error) {
 		return "25d", nil
 	case maps.Equal(files, Desktop25e()):
 		return "25e", nil
+	case maps.Equal(files, Desktop25f()):
+		return "25f", nil
 	default:
 		return "", errTrial
 	}

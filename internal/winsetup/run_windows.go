@@ -132,6 +132,7 @@ const (
 	previousKit generation = "Previous"
 	stableKit   generation = "Stable"
 	guard25d    generation = "25d"
+	guard25e    generation = "25e"
 )
 
 func (k Keys) operator(ctx context.Context, lock *windowsfull.TrialLock, p windowsfull.TrialPaths, i inspection, payload fs.FS) (generation, error) {
@@ -145,6 +146,17 @@ func (k Keys) operator(ctx context.Context, lock *windowsfull.TrialLock, p windo
 	if i.evidence == journalPresent && (p == p.RecoverySlot(false) || p.UsesRefreshRecovery()) &&
 		windowsfull.ManifestDigest(ctx, dir) == windowsupdate.RestoredRecovery {
 		return guard25d, k.pin25d(ctx, lock, dir)
+	}
+	// 25e and 25f installed the same signed operator. Keep those
+	// transactions on their original operator, including the v2 slot
+	// activated after an independently verified 25d rollback.
+	if (i.evidence == journalPresent || i.evidence == preparedOnly) &&
+		(p == p.RecoverySlot(p.UsesUpdatedRecovery()) || p.UsesRefreshRecovery()) &&
+		windowsfull.ManifestDigest(ctx, dir) == prior25eRecovery {
+		if lock.VerifyWizard(ctx, dir, public(k.Migration)) != nil || windowsfull.ManifestDigest(ctx, dir) != prior25eRecovery {
+			return guard25e, errPair
+		}
+		return guard25e, nil
 	}
 	if p.UsesUpdatedRecovery() || (i.evidence != preparedOnly && i.evidence != journalPresent) {
 		return currentKit, errPair
@@ -174,7 +186,7 @@ func (k Keys) prior(ctx context.Context, lock *windowsfull.TrialLock, dir string
 	return currentKit, errPair
 }
 
-func (k Keys) wizard(ctx context.Context, p windowsfull.TrialPaths, i inspection, payload fs.FS) (err error) {
+func (k Keys) wizard(ctx context.Context, p windowsfull.TrialPaths, i inspection, payload fs.FS, a *migrationOwnership) (err error) {
 	if i.transferInProgress || i.ownership != productMissing || i.originalUnavailable ||
 		registration(release.WindowsOwnerProduct) != productMissing || windowsfull.TrialLocation(ctx, ownershipStage(p), true) != "missing" {
 		return errOwnership
@@ -200,19 +212,48 @@ func (k Keys) wizard(ctx context.Context, p windowsfull.TrialPaths, i inspection
 		}
 		args = append(args, "--restore-only")
 	}
+	if a.requested() {
+		if len(args) != 2 || previous != currentKit || !a.accepts(i) ||
+			recoveryFiles(ctx, p.Private) != preparedOnly || windowsfull.TrialLocation(ctx, filepath.Join(p.Private, "trial.record"), false) != "missing" {
+			return errOwnerReceipt
+		}
+		args = append(args, "--prepare-independent")
+	}
 	// No operator decisions, credentials or identifiers on the command line.
 	child := exec.CommandContext(ctx, p.Recovery, args...)
 	child.Dir = dir
-	return runMigrationWizard(child)
+	if !a.requested() {
+		return runMigrationWizard(child)
+	}
+	var out statusBuffer
+	defer clear(out.b[:])
+	if err := migrationChild(child, &out); err != nil {
+		return err
+	}
+	check, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
+	run := readRecordedRun(check, p)
+	if out.n == 0 && run.phase != "committed" {
+		// A negative answer or a verified rollback produces no receipt.
+		return ctx.Err()
+	}
+	if check.Err() != nil {
+		return errOwnerReceipt
+	}
+	return a.receive(p, run, out.b[:out.n])
 }
 
 // The child is the pinned operator above. Only its documented failure exit
 // can supply a diagnostic. Any other result keeps the normal exit semantics.
 func runMigrationWizard(child *exec.Cmd) error {
-	child.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 	var out statusBuffer
 	defer clear(out.b[:])
-	child.Stdout = &out
+	return migrationChild(child, &out)
+}
+
+func migrationChild(child *exec.Cmd, out *statusBuffer) error {
+	child.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	child.Stdout = out
 	err := child.Run()
 	var exit *exec.ExitError
 	if errors.As(err, &exit) && exit.ExitCode() == 4 {
@@ -229,6 +270,25 @@ func explainedWizardError(output []byte) error {
 }
 
 func (k Keys) matchFull(ctx context.Context, lock *windowsfull.TrialLock, p windowsfull.TrialPaths, payload fs.FS, kind generation) bool {
+	if kind == guard25e {
+		if windowsfull.ManifestDigest(ctx, filepath.Dir(p.Recovery)) != prior25eRecovery {
+			return false
+		}
+		if p.UsesUpdatedRecovery() {
+			base := filepath.Dir(p.RecoverySlot(false).Recovery)
+			if windowsfull.ManifestDigest(ctx, base) == windowsupdate.RestoredRecovery {
+				if k.pin25d(ctx, lock, base) != nil {
+					return false
+				}
+			} else {
+				old, e := k.prior(ctx, lock, base, payload)
+				return e == nil && k.matchFull(ctx, lock, p.RecoverySlot(false), payload, old)
+			}
+		}
+		_, _, err := lock.VerifyPreservedTrial(ctx, p, public(k.Migration))
+		return err == nil && windowsfull.ManifestDigest(ctx, p.FullDir) == windowsupdate.RestoredFull &&
+			samePart(ctx, payload, "Full", p.FullDir)
+	}
 	if p.UsesUpdatedRecovery() {
 		if kind != currentKit {
 			return false
@@ -363,7 +423,7 @@ func Run(ctx context.Context, payload fs.FS, keys Keys) (err error) {
 	for includesDesktop {
 		if host, checkErr := keys.verifiedHost(ctx, payload); checkErr == nil {
 			initial = host
-			again, e := keys.offerDesktop(ctx, payload, host, false, logNow, &trace)
+			again, e := keys.offerDesktop(ctx, payload, host, false, migrationOwnership{}, logNow, &trace)
 			if !again || e != nil {
 				return e
 			}
@@ -380,15 +440,24 @@ func Run(ctx context.Context, payload fs.FS, keys Keys) (err error) {
 		}
 	}
 	var completed route
+	var adoption migrationOwnership
 	// Returning from the installed desktop page goes straight to the
 	// unselected list. It must never invoke the recovery operator.
 	repeat := initial.migrated
 	show := func(c context.Context, r Report, unavailable string) (route, error) {
 		s := newSetupSteps(r, false, unavailable)
+		s.canAdopt = combineAvailable(c, r, payload, includesDesktop && !initial.migrated && unavailable == "")
 		if repeat {
 			s.page = methodStep
 		}
 		choice, e := showSteps(c, s)
+		if e == nil && choice == preserveAndAdopt {
+			if !s.canAdopt || s.eligible != preserve {
+				return "", errChanged
+			}
+			adoption = migrationOwnership{version: r.Original}
+			choice = preserve
+		}
 		if e == nil && choice == details && (s.eligible == clean || s.eligible == blocked) {
 			// Read-only inspection is available even when no migration
 			// operator can run. Never pass it to the MSI action.
@@ -403,7 +472,13 @@ func Run(ctx context.Context, payload fs.FS, keys Keys) (err error) {
 		},
 		check: func(c context.Context, p windowsfull.TrialPaths, i inspection) error {
 			trace.add(stepChecked)
-			return checks.checkPreserve(c, p, i)
+			if err := checks.checkPreserve(c, p, i); err != nil {
+				return err
+			}
+			if adoption.requested() {
+				return adoption.check(c, p, i)
+			}
+			return nil
 		},
 		info: func(c context.Context, _ windowsfull.TrialPaths, _ inspection) error {
 			return logNow(c)
@@ -436,7 +511,7 @@ func Run(ctx context.Context, payload fs.FS, keys Keys) (err error) {
 				}
 			}
 			trace.add(stepWizard)
-			e := keys.wizard(c, p, i, payload)
+			e := keys.wizard(c, p, i, payload, &adoption)
 			if e == nil && !initial.migrated {
 				completed = preserve
 			}
@@ -445,6 +520,7 @@ func Run(ctx context.Context, payload fs.FS, keys Keys) (err error) {
 	}
 	for ; ; repeat = true {
 		checks = diagnosticLog{}
+		adoption = migrationOwnership{}
 		completed = ""
 		err = f.start(ctx, keys)
 		if ctx.Err() != nil {
@@ -453,8 +529,12 @@ func Run(ctx context.Context, payload fs.FS, keys Keys) (err error) {
 		if err == nil && includesDesktop && completed != "" {
 			host, e := keys.verifiedHost(ctx, payload)
 			if e == nil && host.migrated == (completed == preserve) {
-				_, e = keys.offerDesktop(ctx, payload, host, true, logNow, &trace)
+				_, e = keys.offerDesktop(ctx, payload, host, true, adoption, logNow, &trace)
 				return e
+			}
+			if adoption.run.phase == "committed" {
+				_, warn := Dialog("已收到本次迁移确认，但无法再次核实 Full。未执行卸载。请保留原版与备份并核对连接。", windows.MB_ICONWARNING)
+				return errors.Join(ErrExplained, warn)
 			}
 			// A canceled migration may leave the original running. It is
 			// never an implicit request to install or to register anything.

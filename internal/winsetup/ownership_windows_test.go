@@ -122,17 +122,19 @@ func TestOwnershipTransactionOutcomes(t *testing.T) {
 		{"review-changed", "prepare", "prepare", noOwnershipChange},
 		{"another-installer", "begin", "prepare begin", noOwnershipChange},
 		{"another-session", "recheck", "prepare begin recheck undo close old", ownershipRolledBack},
-		{"driver-reboot", "remove", "prepare begin recheck remove undo close old", ownershipRolledBack},
-		{"shared-service", "vacant", "prepare begin recheck remove vacant undo close old", ownershipRolledBack},
-		{"registration", "adopt", "prepare begin recheck remove vacant adopt undo close old", ownershipRolledBack},
-		{"identity-drift", "verify", "prepare begin recheck remove vacant adopt verify undo close old", ownershipRolledBack},
+		{"driver-reboot", "remove", "prepare begin recheck remove undo close resume old", ownershipRolledBack},
+		{"shared-service", "vacant", "prepare begin recheck remove vacant undo close resume old", ownershipRolledBack},
+		{"registration", "adopt", "prepare begin recheck remove vacant adopt undo close resume old", ownershipRolledBack},
+		{"identity-drift", "verify", "prepare begin recheck remove vacant adopt verify undo close resume old", ownershipRolledBack},
 		{"cancel-before-begin", "cancel-prepare", "prepare", noOwnershipChange},
-		{"cancel-after-removal", "cancel-remove", "prepare begin recheck remove undo close old", ownershipRolledBack},
-		{"cancel-before-commit", "cancel-verify", "prepare begin recheck remove vacant adopt verify undo close old", ownershipRolledBack},
+		{"cancel-after-removal", "cancel-remove", "prepare begin recheck remove undo close resume old", ownershipRolledBack},
+		{"cancel-before-commit", "cancel-verify", "prepare begin recheck remove vacant adopt verify undo close resume old", ownershipRolledBack},
 		{"lost-commit", "commit", complete, ownershipUncertain},
 		{"lost-ownership", "lost", "prepare begin recheck remove close old", ownershipUncertain},
 		{"rollback-failed", "verify undo", "prepare begin recheck remove vacant adopt verify undo close old", ownershipUncertain},
-		{"prior-not-verified", "vacant old", "prepare begin recheck remove vacant undo close old", ownershipUncertain},
+		{"prior-not-verified", "vacant old", "prepare begin recheck remove vacant undo close resume old", ownershipUncertain},
+		{"restart-failed", "verify resume", "prepare begin recheck remove vacant adopt verify undo close resume old", ownershipUncertain},
+		{"rollback-close-failed", "verify close", "prepare begin recheck remove vacant adopt verify undo close old", ownershipUncertain},
 		{"final-not-verified", "new", complete, ownershipUncertain},
 		{"close-failed", "close", complete, ownershipUncertain},
 	} {
@@ -168,6 +170,12 @@ func TestOwnershipTransactionOutcomes(t *testing.T) {
 					return call("undo")
 				},
 				close: func() error { return call("close") },
+				resume: func(c context.Context) error {
+					if _, ok := c.Deadline(); !ok || c.Err() != nil {
+						t.Fatal("recovery must have an independent deadline")
+					}
+					return call("resume")
+				},
 				reconcile: func(c context.Context, newOwner bool) error {
 					if c.Err() != nil {
 						t.Fatal("abandoned reconciliation on cancellation")

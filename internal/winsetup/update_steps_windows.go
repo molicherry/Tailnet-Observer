@@ -66,9 +66,12 @@ func (s setupSteps) updateAllowed() bool {
 	return false
 }
 func (s setupSteps) needsConsent() bool {
-	return s.availableConversion() || s.updateAllowed() && s.page != updateStep
+	return s.canCombine() || s.availableConversion() || s.updateAllowed() && s.page != updateStep
 }
 func (s setupSteps) consentText() string {
+	if s.canCombine() {
+		return "有快照和独立控制台，允许短暂断网并在确认后卸载原版(&A)"
+	}
 	switch s.page {
 	case updateKeepStep:
 		return "我已验证网络和常用业务，确认保留新版(&A)"

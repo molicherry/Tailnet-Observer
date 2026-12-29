@@ -13,10 +13,18 @@ import (
 // an InstallFiles action nor a cabinet, repair path or executable CA.
 // No ownership plan changes the independent clean-install launch gate.
 const (
-	ownerInputs  = supplied + " OR OWNERSTAGE OR RECOVERYIMAGE OR RECOVERYTYPE OR STOCKOWNER"
-	ownerReady   = "NOT Installed AND OWNERSTAGE AND KITROOT AND CLIENTSTATE AND NOT SERVICEIMAGE AND NOT SERVICETYPE AND NOT STOCKOWNER AND RECOVERYIMAGE AND RECOVERYTYPE"
-	guardMatches = "RECOVERYIMAGE ~= ExpectedGuard OR RECOVERYIMAGE ~= ExpectedGuard2 OR RECOVERYIMAGE ~= ExpandedGuard OR RECOVERYIMAGE ~= ExpandedGuard2"
+	ownerInputs  = supplied + " OR OWNERSTAGE OR RECOVERYIMAGE OR RECOVERYTYPE OR STOCKOWNER OR STOCKBUNDLE OR MatchedGuard"
+	ownerReady   = "NOT Installed AND OWNERSTAGE AND KITROOT AND CLIENTSTATE AND NOT SERVICEIMAGE AND NOT SERVICETYPE AND NOT STOCKOWNER AND NOT STOCKBUNDLE AND RECOVERYIMAGE AND RECOVERYTYPE"
+	guardMatches = "RECOVERYIMAGE AND MatchedGuard AND RECOVERYIMAGE ~= MatchedGuard"
+	guardSlots   = 5
 )
+
+// Each of the fixed recovery locations has two possible registry encodings.
+// Test pairs separately to fit the 255-character MSI condition columns.
+// Only type 51 (private property) actions may set the match.
+func guardPair(slot int) string {
+	return fmt.Sprintf("RECOVERYIMAGE ~= ExpectedGuard%d OR RECOVERYIMAGE ~= ExpandedGuard%d", slot, slot)
+}
 
 func ownershipNames() []string {
 	return append(slices.Clone(payload), release.Manifest, release.Signature, release.Sums)
@@ -55,26 +63,28 @@ func ownershipTables(files []file) []table {
 			rows = append(rows,
 				[]string{"GuardImage", "2", `SYSTEM\CurrentControlSet\Services\TailnetObserverRecovery`, "ImagePath", "18"},
 				[]string{"GuardType", "2", `SYSTEM\CurrentControlSet\Services\TailnetObserverRecovery`, "Type", "18"},
-				[]string{"OfficialProduct", "2", `SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\` + release.WindowsStock1066Product, "WindowsInstaller", "18"})
+				[]string{"OfficialProduct", "2", `SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\` + release.WindowsStock1066Product, "WindowsInstaller", "18"},
+				[]string{"BundledProduct", "2", `SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\` + release.WindowsStock1047Product, "WindowsInstaller", "18"})
 		case "AppSearch":
-			rows = append(rows, []string{"OWNERSTAGE", "OwnershipStage"}, []string{"RECOVERYIMAGE", "GuardImage"}, []string{"RECOVERYTYPE", "GuardType"}, []string{"STOCKOWNER", "OfficialProduct"})
+			rows = append(rows, []string{"OWNERSTAGE", "OwnershipStage"}, []string{"RECOVERYIMAGE", "GuardImage"}, []string{"RECOVERYTYPE", "GuardType"}, []string{"STOCKOWNER", "OfficialProduct"}, []string{"STOCKBUNDLE", "BundledProduct"})
 		case "CustomAction":
 			rows[1][3] = "Only complete removal is supported. Use verified Observer setup for maintenance."
-			for j, suffix := range []string{"", " v2"} {
-				label := ""
-				if j != 0 {
-					label = "2"
+			for slot := 1; slot <= guardSlots; slot++ {
+				label, suffix := fmt.Sprint(slot), ""
+				if slot != 1 {
+					suffix = " v" + label
 				}
 				cmd := `"[ProgramFiles64Folder]Tailnet Observer Recovery` + suffix + `\observer-migrate.exe" windows guard`
 				rows = append(rows, []string{"GuardQuoted" + label, "51", "ExpectedGuard" + label, cmd},
-					[]string{"GuardExpanded" + label, "51", "ExpandedGuard" + label, "#%" + cmd})
+					[]string{"GuardExpanded" + label, "51", "ExpandedGuard" + label, "#%" + cmd},
+					[]string{"GuardMatch" + label, "51", "MatchedGuard", "[RECOVERYIMAGE]"})
 			}
 		case "LaunchCondition":
 			rows[1] = []string{"Installed OR (" + ownerReady + ")", "Use the verified Observer setup to convert an existing installation."}
 			rows = append(rows,
 				[]string{"(Installed AND NOT RECOVERYIMAGE AND NOT RECOVERYTYPE) OR (" + guardMatches + ")", "The recovery service image has changed."},
-				[]string{"NOT STOCKOWNER", "The original service is still registered."},
-				[]string{"Installed OR (Privileged AND NOT REINSTALL AND NOT REMOVE AND NOT PATCH AND NOT TRANSFORMS AND NOT DISABLEROLLBACK)", "Only the signed setup can perform a guarded conversion."})
+				[]string{"NOT STOCKOWNER AND NOT STOCKBUNDLE", "The original service is still registered."},
+				[]string{"Installed OR (Privileged AND NOT REINSTALL AND NOT REMOVE AND NOT PATCH AND NOT TRANSFORMS AND NOT DISABLEROLLBACK AND NOT RollbackDisabled AND NOT MsiSystemRebootPending)", "Only the signed setup can perform a guarded conversion."})
 		case "InstallExecuteSequence":
 			rows = slices.DeleteFunc(rows, func(r []string) bool {
 				return r[0] == "InstallFiles" || r[0] == "CreateShortcuts" || r[0] == "RemoveShortcuts"
@@ -87,8 +97,12 @@ func ownershipTables(files []file) []table {
 					r[1] = `Installed AND REMOVE~="ALL"`
 				}
 			}
-			rows = append(rows, []string{"GuardQuoted", "", "1060"}, []string{"GuardExpanded", "", "1070"},
-				[]string{"GuardQuoted2", "", "1080"}, []string{"GuardExpanded2", "", "1090"})
+			for slot := 1; slot <= guardSlots; slot++ {
+				label, seq := fmt.Sprint(slot), 1050+3*slot
+				rows = append(rows, []string{"GuardQuoted" + label, "", fmt.Sprint(seq)},
+					[]string{"GuardExpanded" + label, "", fmt.Sprint(seq + 1)},
+					[]string{"GuardMatch" + label, guardPair(slot), fmt.Sprint(seq + 2)})
+			}
 		}
 		plan[i].Rows = rows
 	}

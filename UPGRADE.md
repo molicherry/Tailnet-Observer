@@ -37,6 +37,12 @@ Do not initialize a paired instance again. A [receiver identity change](docs/SER
 
 **Windows core trials.** The [wizard](deploy/full/WINDOWS-MIGRATION.md) requests a normal desktop exit. A desktop-only update keeps the VPN running. A core switch can interrupt remote access. During the 15-minute trial, verify node identity, expected addresses, DNS, routes and a real application from the original access path before selecting **Keep new version**. An unconfirmed timeout or reboot triggers rollback. If the desktop update fails after core confirmation, repeat desktop maintenance with the same installer. Do not delete earlier rollback folders or uninstall the stock client manually.
 
+**Making a migrated Windows installation independent.** On a supported machine, **Migrate and make independent** authorizes a second service handoff after you confirm the new Full instance. Remote access can drop again. Have a restorable snapshot and an independent console ready. **Migrate only** keeps the official installation and the original recovery option. For a previously confirmed migration, open [independent installation](deploy/full/WINDOWS-MIGRATION.md#转为独立安装) in maintenance. Updating the desktop does not remove the official client.
+
+The wizard checks the original Windows x64 machine-wide package, either the official 1.106.6 standalone MSI or the 1.104.7 EXE with its matching MSI. Before committing the handoff it verifies the node, addresses and network settings. After a successful rollback, it checks the original registration and requests a single start of the previous Full service if stopped and safe to start. Use the independent console if recovery is uncertain. The service keeps the name `Tailscale` after conversion. Check the verified installation type in the wizard to identify the owner.
+
+If Windows has pending file operations (`OWN12`), save your work, restart normally and run the check again. If the check is unavailable (`OWN13`), keep the current installation and check permissions and Windows Update. Leave the system flags in place. An already confirmed migration can continue from maintenance.
+
 ## Verify before continuing
 
 - Log in to the same dashboard, open an older interval and confirm that approved collectors produce two successive fresh reports. Check per-peer traffic using known activity. A missing measurement is not zero.

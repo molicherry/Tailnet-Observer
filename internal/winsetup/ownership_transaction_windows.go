@@ -20,6 +20,7 @@ const (
 	ownershipRolledBack
 	ownershipUncertain
 	ownershipCommitted
+	ownershipBundlePending
 )
 
 // Off-thread work holds the wizard and file locks. Never autoconvert on a
@@ -35,6 +36,7 @@ type ownershipFlow struct {
 	verify    func(context.Context) error
 	end       func(bool) error
 	close     func() error
+	resume    func(context.Context) error
 	reconcile func(context.Context, bool) error
 }
 
@@ -54,6 +56,7 @@ func (f ownershipFlow) transfer(ctx context.Context, action route) (result owner
 	// From here the system transaction needs exactly one decision. Any
 	// failure before the final commit request means rollback while owned.
 	committing := false
+	removing := false
 	defer func() {
 		cleanup, done := context.WithTimeout(context.WithoutCancel(ctx), 90*time.Second)
 		defer done()
@@ -66,9 +69,15 @@ func (f ownershipFlow) transfer(ctx context.Context, action route) (result owner
 			}
 		}
 		closeErr := f.close()
+		// MSI rollback can recreate the service without starting it. Never
+		// start on a lost decision, before removal, or after requesting commit.
+		var resumeErr error
+		if removing && !committing && decisionErr == nil && closeErr == nil {
+			resumeErr = f.resume(cleanup)
+		}
 		last := f.reconcile(cleanup, committing)
-		err = errors.Join(err, decisionErr, closeErr, last)
-		if last != nil || closeErr != nil || decisionErr != nil || committing && err != nil {
+		err = errors.Join(err, decisionErr, closeErr, resumeErr, last)
+		if last != nil || resumeErr != nil || closeErr != nil || decisionErr != nil || committing && err != nil {
 			result = ownershipUncertain
 		} else if !committing {
 			result = ownershipRolledBack
@@ -77,7 +86,10 @@ func (f ownershipFlow) transfer(ctx context.Context, action route) (result owner
 		}
 	}()
 	for _, operation := range []func(context.Context) error{
-		f.check, func(context.Context) error { return f.remove() }, f.vacant,
+		f.check, func(context.Context) error {
+			removing = true
+			return f.remove()
+		}, f.vacant,
 		func(context.Context) error { return f.adopt() }, f.verify,
 	} {
 		if e := ctx.Err(); e != nil {
@@ -102,6 +114,7 @@ type msiTransaction struct {
 	handle     uint32
 	lost       windows.Handle
 	path       string
+	original   string
 	finished   bool
 }
 
@@ -130,7 +143,7 @@ func (t *msiTransaction) start() error {
 		}
 	}
 	label, e := windows.UTF16PtrFromString("Tailnet Observer Full ownership")
-	if e != nil || t.path == "" || t.handle != 0 || t.finished {
+	if code, _ := release.WindowsStockProduct(t.original); code == "" || e != nil || t.path == "" || t.handle != 0 || t.finished {
 		return errOwnership
 	}
 	// Installer handles belong to the creating thread. Keep the same
@@ -164,7 +177,11 @@ func (t *msiTransaction) owned() bool {
 const installerSettings = "REBOOT=ReallySuppress MSIRESTARTMANAGERCONTROL=DisableShutdown"
 
 func (t *msiTransaction) remove() error {
-	id, e1 := windows.UTF16PtrFromString(release.WindowsStock1066Product)
+	code, _ := release.WindowsStockProduct(t.original)
+	if code == "" {
+		return errProduct
+	}
+	id, e1 := windows.UTF16PtrFromString(code)
 	settings, e2 := windows.UTF16PtrFromString(installerSettings)
 	if e1 != nil || e2 != nil || !t.owned() {
 		return errOwnership
@@ -194,6 +211,11 @@ func (t *msiTransaction) end(commit bool) error {
 	}
 	t.finished = true
 	rc, _, _ := endMSI.Call(decision)
+	if rc == 0 {
+		// A successful MsiEndTransaction consumes the MSIHANDLE. The
+		// change-of-owner event is a distinct Win32 handle we still own.
+		t.handle = 0
+	}
 	return installerResult(rc)
 }
 

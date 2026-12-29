@@ -181,6 +181,11 @@ func (d *setupDialog) render(hwnd uintptr) bool {
 	}
 	ready := !pick || s.eligible == blocked || s.chosen == s.eligible
 	alternate := "重新检查(&T)"
+	independent := "转为独立安装(&I)"
+	showIndependent := s.canReviewConversion() || s.canReviewBundle()
+	if s.canReviewBundle() {
+		independent = "检查原版登记(&I)"
+	}
 	openClient := s.page == desktopStep && s.eligible == configure && !s.preview
 	if openClient {
 		alternate = "打开客户端(&O)"
@@ -191,10 +196,13 @@ func (d *setupDialog) render(hwnd uintptr) bool {
 	if s.page == ownershipStep {
 		ready = !s.availableConversion() || s.acknowledged
 	}
+	if s.canCombine() {
+		ready, alternate = s.acknowledged, "仅迁移(&K)"
+	}
 	if s.updatePage() {
 		ready = done || s.updateAllowed() && (!s.needsConsent() || s.acknowledged)
 	}
-	review := pick || openClient || s.page == updateStep || s.page == updateUndoStep
+	review := pick || openClient || s.canCombine() || s.page == updateStep || s.page == updateUndoStep
 	tray := openClient && s.installed && !s.updating
 	panels := s.panels()
 	for j := 0; j < 3; j++ {
@@ -217,7 +225,7 @@ func (d *setupDialog) render(hwnd uintptr) bool {
 		!setControl(hwnd, recheckID, alternate, review, review) ||
 		!setControl(hwnd, detailsID, "诊断日志(&D)", s.canCheck(), s.canCheck()) ||
 		!setControl(hwnd, backID, back, showBack, s.page != welcomeStep && showBack) ||
-		!setControl(hwnd, independentID, "转为独立安装(&I)", s.canReviewConversion(), s.canReviewConversion()) ||
+		!setControl(hwnd, independentID, independent, showIndependent, showIndependent) ||
 		!setControl(hwnd, trayID, "登录时启动(&T)", tray, tray) ||
 		!setControl(hwnd, consentID, s.consentText(), s.needsConsent(), s.needsConsent()) ||
 		!setControl(hwnd, nextID, p.next, !working, ready && !working) ||
@@ -273,6 +281,10 @@ func (d *setupDialog) handle(hwnd, id uintptr) (close bool) {
 		}
 		return false
 	case independentID:
+		if d.steps.canReviewBundle() {
+			d.selected = checkBundleShell
+			return true
+		}
 		if d.steps.canReviewConversion() {
 			d.selected = checkOwnership
 			return true
@@ -288,6 +300,10 @@ func (d *setupDialog) handle(hwnd, id uintptr) (close bool) {
 	case cancelID:
 		return true
 	case recheckID:
+		if d.steps.canCombine() {
+			d.selected = preserve
+			return true
+		}
 		if d.steps.page == desktopStep && d.steps.eligible == configure && !d.steps.preview {
 			d.selected = desktopOnly
 			return true
