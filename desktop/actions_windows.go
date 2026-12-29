@@ -50,7 +50,8 @@ func settings(p *ipn.Prefs) preferenceState {
 }
 
 type controlState struct {
-	surveyNetwork string // native only, from the verified system tunnel
+	surveyNetwork string                       // native only, from the verified system tunnel
+	receivers     []windowsfull.ReceiverOption // native only, never a WebView selection
 	pathPeers     []pathMember
 	transport     *fullpath.Snapshot
 	service       windowsfull.Installation

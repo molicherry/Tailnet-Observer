@@ -13,6 +13,8 @@ import (
 // MonitorTarget exists only in native code and on the inherited input pipe.
 // Domain selects Scheme C and never participates in name resolution.
 type MonitorTarget struct {
+	Discover    bool
+	Receiver    [32]byte
 	Startup     MonitorStartup
 	Focus       string
 	SecondFocus string
@@ -64,6 +66,12 @@ const (
 )
 
 func (t MonitorTarget) Valid() bool {
+	if t.Discover {
+		return t == (MonitorTarget{Discover: true})
+	}
+	if t.Receiver != [32]byte{} {
+		return t == (MonitorTarget{IP: t.IP, Receiver: t.Receiver}) && t.IP.Is4() && protocol.IsTailnetIP(t.IP)
+	}
 	if t.Startup != (MonitorStartup{}) {
 		return t == (MonitorTarget{Startup: t.Startup}) && t.Startup.Valid()
 	}
@@ -137,6 +145,8 @@ var errMonitorFrame = errors.New("invalid private monitor request")
 // representation for each request. TOF5 carries a local preference operation
 // or a passive resume. It never permits an address, renewal or focus.
 // TOF6 carries exactly two explicitly chosen local targets with previews.
+// TOF7 is read-only discovery. TOF8 carries a selected IPv4 and its
+// network/node binding only. It cannot request a renewal or active probe.
 const monitorExtension = 3 + 16 + 253
 
 func MonitorRequest(hello MonitorHello, target MonitorTarget) ([]byte, error) {
@@ -148,6 +158,15 @@ func MonitorRequest(hello MonitorHello, target MonitorTarget) ([]byte, error) {
 	}
 	if !target.Valid() {
 		return nil, errMonitorFrame
+	}
+	if target.Discover {
+		hello[3] = '7'
+		return hello[:], nil
+	}
+	if target.Receiver != [32]byte{} {
+		hello[3] = '8'
+		frame := append(hello[:], target.IP.AsSlice()...)
+		return append(frame, target.Receiver[:]...), nil
 	}
 	if s := target.Startup; s.Mode != 0 {
 		hello[3] = '5'
@@ -191,6 +210,20 @@ func ReadMonitorRequest(input io.Reader) (MonitorHello, MonitorTarget, error) {
 		return hello, t, nil
 	case "TOF2":
 		hello[3] = '1'
+	case "TOF7":
+		hello[3] = '1'
+		return hello, MonitorTarget{Discover: true}, nil
+	case "TOF8":
+		var ip [4]byte
+		hello[3] = '1'
+		if _, err := io.ReadFull(input, ip[:]); err != nil {
+			return MonitorHello{}, MonitorTarget{}, errMonitorFrame
+		}
+		t.IP = netip.AddrFrom4(ip)
+		if _, err := io.ReadFull(input, t.Receiver[:]); err != nil || t.Receiver == [32]byte{} || !t.Valid() {
+			return MonitorHello{}, MonitorTarget{}, errMonitorFrame
+		}
+		return hello, t, nil
 	case "TOF5":
 		hello[3] = '1'
 		var b [65]byte

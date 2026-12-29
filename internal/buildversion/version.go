@@ -4,4 +4,4 @@ package buildversion
 
 // Current is the private iteration or the exact annotated release tag.
 // Update it once per release, before building any of its components.
-const Current = "25e"
+const Current = "25f"

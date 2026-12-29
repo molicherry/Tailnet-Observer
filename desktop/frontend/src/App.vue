@@ -42,7 +42,7 @@ function hideIntro() {
 }
 function setupMonitor() {
   navigate('monitor')
-  void control('monitor-configure')
+  void control('monitor-start')
 }
 // Only verified control of a running managed service permits showing local links.
 const managed = computed(() => !!controls.value && view.value.connected)
@@ -111,6 +111,10 @@ const transfers = [
   { key: 'received', label: '接收', icon: ArrowDown },
 ] as const
 const pending = ref<LocalAction | MonitorAction | PathAction | CheckAction | SurveyAction>()
+const checkingReceiver = computed(() =>
+  (pending.value === 'monitor-start' && monitor.value?.configure &&
+    (monitor.value.startup === 'setup' || data.value?.monitor?.state === 'unconfigured')) ||
+  (pending.value === 'monitor-configure' && data.value?.setup === true))
 const message = ref('')
 const pathAction = ref(false)
 const packetAction = ref(false)
@@ -216,7 +220,7 @@ async function inspect(feedback = '', silent = false) {
       if (started !== generation) void inspect()
       else if (requested) void dispatchTray()
       else if (!error.value && data.value?.setup === true && monitor.value?.configure && !offeredSetup) {
-        // Only the native window can submit a server address. Opening it
+        // Only the native window can select or enter a receiver. Opening it
         // once cannot enroll the machine or approve a collector.
         offeredSetup = true
         navigate('monitor')
@@ -367,23 +371,23 @@ function exportReport() {
     </header>
     <p v-if="(pending || message) && !pathFeedback && !checkFeedback" class="notice toast" role="status" aria-live="polite">
       <LoaderCircle v-if="pending" class="spin"/><Info v-else/>
-      {{ pending ? '请在 Windows 本机确认操作。' : message }}
+      {{ checkingReceiver ? '正在核对接收端，请在本机窗口确认。' : pending ? '请在 Windows 本机确认操作。' : message }}
       <button v-if="!pending" aria-label="关闭提示" @click="message = ''"><X/></button>
     </p>
     <div class="page" :data-page="section">
       <p v-if="data?.setup && !monitor && (section === 'overview' || section === 'monitor')" class="notice" role="status">
         安装向导 · 配置监控<br>
-        {{ view.connected ? '等待核实 Full 服务和当前登录用户。' : '请先登录并连接 Tailscale。连接成功后将打开服务器地址窗口。' }}
+        {{ view.connected ? '等待核实 Full 服务和当前登录用户。' : '请先登录并连接 Tailscale。连接成功后将打开接收端选择窗口。' }}
       </p>
       <section v-if="monitor?.startup === 'setup' && section === 'overview' && !data?.setup && !introHidden"
         class="startup-offer" aria-labelledby="monitor-intro">
         <div>
           <h3 id="monitor-intro"><Radio/>要开启本机监控采集吗？</h3>
-          <p>填写接收端地址，获批后上报节点与链路信息。之后可以选择随客户端启动采集。</p>
+          <p>启动时会自动查找当前网络的接收端。确认设备并获批后，上报节点和链路信息。</p>
         </div>
         <div class="inline-actions">
           <button :disabled="busy" @click="hideIntro">暂不开启</button>
-          <button class="primary" :disabled="busy" @click="setupMonitor">配置监控</button>
+          <button class="primary" :disabled="busy" @click="setupMonitor">启动采集</button>
         </div>
       </section>
       <section v-else-if="monitor?.startup === 'ask' && (section === 'overview' || section === 'monitor') && !data?.setup"
@@ -524,9 +528,9 @@ function exportReport() {
             <h3><Radio/>采集状态<span class="tag" :class="{ good: monitor.approved, waiting: monitor.waiting }">{{ monitor.status }}</span></h3>
           </div>
           <div class="inline-actions">
-            <button v-if="monitor.configure" class="primary" :disabled="busy" @click="control('monitor-configure')"><Server/>配置监控</button>
+            <button v-if="monitor.configure" :class="{ primary: monitor.renew }" :disabled="busy" @click="control('monitor-configure')"><Server/>配置监控</button>
             <button v-if="monitor.compare" class="primary" :disabled="busy" @click="control('monitor-compare')"><Fingerprint/>核对申请</button>
-            <button v-if="monitor.action && monitor.label" :disabled="busy" @click="control(monitor.action)">{{ monitor.label }}</button>
+            <button v-if="monitor.action && monitor.label" :class="{ primary: monitor.action === 'monitor-start' && !monitor.renew }" :disabled="busy" @click="control(monitor.action)">{{ monitor.label }}</button>
           </div>
         </div>
         <div class="receipt-strip">

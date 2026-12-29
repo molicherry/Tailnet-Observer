@@ -7,7 +7,7 @@ import (
 	"github.com/molicherry/Tailnet-Observer/pkg/protocol"
 )
 
-// TOV1–6 retain the corresponding TOF request body and opt in to a
+// TOV1–8 retain the corresponding TOF request body and opt in to a
 // version-bearing receipt. TOF clients must only ever receive the old K.
 func VersionedMonitorRequest(h MonitorHello, target MonitorTarget) ([]byte, error) {
 	p, err := MonitorRequest(h, target)

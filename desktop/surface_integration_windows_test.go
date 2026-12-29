@@ -16,6 +16,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/molicherry/Tailnet-Observer/internal/windowsfull"
 	"golang.org/x/sys/windows"
 )
 
@@ -415,6 +416,65 @@ func TestNativeSurfaceIconSizes(t *testing.T) {
 		if freed, _, _ := freeIcon.Call(icon); freed == 0 {
 			t.Fatal("icon release")
 		}
+	}
+}
+
+func TestReceiverChoiceNative(t *testing.T) {
+	options := receiverFixtures()
+	for _, mode := range []string{"one", "multiple", "none"} {
+		t.Run(mode, func(t *testing.T) {
+			runtime.LockOSThread()
+			t.Cleanup(runtime.UnlockOSThread)
+			var result windowsfull.ReceiverResult
+			if mode != "none" {
+				result.Verified = append(result.Verified, options[0].Pin)
+			}
+			if mode == "multiple" {
+				result.Verified = append(result.Verified, options[1].Pin)
+			}
+			q, _, err := receiverRequest(options, result)
+			if err != nil {
+				t.Fatal(err)
+			}
+			d := &choiceDialog{ctx: t.Context(), selected: -1, request: q}
+			if !activeChoice.CompareAndSwap(nil, d) {
+				t.Fatal("busy")
+			}
+			t.Cleanup(func() { activeChoice.Store(nil) })
+			h := makeLocalDialog(t, d.template(), choiceProcedure)
+			ok, manual := child(h, choiceOK), child(h, choiceManual)
+			if d.skin.hwnd != h || len(d.visible) != 3 || manual == 0 || ok == 0 ||
+				d.accept(h, choiceOK, manual, h) || d.accept(h, choiceOK, ok, 0) || d.selected != -1 {
+				t.Fatal("unexpected action")
+			}
+			want := -1
+			if mode == "one" {
+				want = 0
+			}
+			if d.pick() != want {
+				t.Fatal("wrong initial selection")
+			}
+			var listRect bounds
+			clientBounds.Call(child(h, devicesRows), uintptr(unsafe.Pointer(&listRect)))
+			row := d.skin.px(rowHeight)
+			if listRect.b != 3*row && listRect.b != 2*row {
+				t.Fatal("clipped owner-drawn receiver list")
+			}
+			work := d.skin.workArea()
+			if int((work.b-work.y)*96)/d.skin.dpi >= 290+3*rowHeight && listRect.b < 3*row {
+				t.Fatal("unnecessary scrolling or lost final row")
+			}
+			nativePreview(t, h, "receiver-"+mode)
+			if !setCaption(h, devicesQuery, "storage") || len(d.visible) != 1 || d.pick() != -1 || d.accept(h, choiceOK, ok, h) {
+				t.Fatal("filter retained or inferred a choice")
+			}
+			rows := child(h, devicesRows)
+			nativeSend.Call(rows, listSelect, 0, 0)
+			nativeSend.Call(h, wmCommand, devicesRows|1<<16, rows)
+			if !d.accept(h, choiceOK, ok, h) || d.selected != 2 {
+				t.Fatal("filtered index was used as the original index")
+			}
+		})
 	}
 }
 

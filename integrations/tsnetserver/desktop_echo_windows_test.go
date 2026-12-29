@@ -102,7 +102,7 @@ func TestDesktopEchoNegotiation(t *testing.T) {
 		}
 		at := time.Now().UTC().Truncate(time.Millisecond)
 		go func() {
-			err := monitorSession(ctx, r, out, func(live context.Context, hello windowsfull.MonitorHello, input windowsfull.MonitorTarget, notify func(string), samples chan<- lite.EchoSample) error {
+			err := monitorSession(ctx, r, out, nil, func(live context.Context, hello windowsfull.MonitorHello, input windowsfull.MonitorTarget, notify func(string), samples chan<- lite.EchoSample) error {
 				if h != hello || target != input || (samples != nil) != preview {
 					return errors.New("wrong negotiation")
 				}

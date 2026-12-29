@@ -61,6 +61,8 @@ type monitorStart func(context.Context, controlState, windowsfull.MonitorTarget,
 type desktopMonitor struct {
 	mu        sync.Mutex
 	start     monitorStart
+	find      func(context.Context, controlState) (windowsfull.ReceiverResult, error)
+	pick      func(context.Context, choiceRequest) (int, error)
 	configure func(context.Context, bool, bool) (windowsfull.MonitorTarget, bool, error)
 	compare   func(context.Context, string, string) error
 	child     *monitorChild
@@ -269,7 +271,7 @@ func (m *desktopMonitor) launch(parent context.Context, s controlState, target w
 	if m == nil || m.start == nil || parent == nil || parent.Err() != nil || s.state != "Running" || s.node == "" || s.profile == "" {
 		return false
 	}
-	if target != (windowsfull.MonitorTarget{}) && !target.Valid() {
+	if target.Discover || target != (windowsfull.MonitorTarget{}) && !target.Valid() {
 		return false
 	}
 	m.mu.Lock()
@@ -335,7 +337,6 @@ func (d *Desktop) controlMonitor(ctx context.Context, selection *observation, ac
 	if d.monitor == nil || d.actions == nil {
 		return "unavailable"
 	}
-	var target windowsfull.MonitorTarget
 	switch action {
 	case "monitor-startup-on", "monitor-startup-off":
 		return d.changeStartup(ctx, selection, action)
@@ -367,35 +368,22 @@ func (d *Desktop) controlMonitor(ctx context.Context, selection *observation, ac
 	default:
 		return "unavailable"
 	}
-	var ok bool
-	var err error
-	if action == "monitor-configure" {
-		target, ok, err = d.monitor.configure(ctx, d.setup, selection.canRenew)
-		d.setup = false
-		if ok && (!target.Valid() || target.Startup.Mode != 0 || target.Focus != "" || target.Renew && !selection.canRenew) {
-			return "unavailable"
-		}
-	} else {
-		ok, err = d.actions.confirm(ctx, prompt(action, ""))
+	intent, reason := d.confirmMonitor(ctx, selection, action)
+	if reason != "" {
+		return reason
 	}
-	if err != nil {
-		return "unavailable"
-	}
-	if !ok {
-		return "cancelled"
-	}
-	// Typing into the native form can outlive the original view. Acquire
+	// A native dialog can outlive the original view. Acquire
 	// fresh evidence and a fresh confirmation, then recheck after it. Never
 	// extend the life of a stale observation just because a dialog was open.
-	if action == "monitor-configure" && ctx.Err() == nil && time.Since(selection.at) > observationLifetime {
+	if intent.target.IP.IsValid() && ctx.Err() == nil && time.Since(selection.at) > observationLifetime {
 		check, cancel := context.WithTimeout(ctx, 8*time.Second)
 		now, api, readErr := d.actions.read(check)
 		cancel()
-		if readErr != nil || api == nil || !now.same(selection.state) || ctx.Err() != nil {
+		if readErr != nil || api == nil || !intent.current(now, selection.state) || ctx.Err() != nil {
 			return "refresh"
 		}
 		selection = &observation{at: time.Now(), state: now}
-		accepted, confirmErr := d.actions.confirm(ctx, "填写期间已重新核对本机，当前账号和连接未变化。继续提交刚才填写的监控申请？")
+		accepted, confirmErr := d.actions.confirm(ctx, "已重新核对本机，当前账号和连接未变化。继续提交刚才选择的监控申请？")
 		if confirmErr != nil {
 			return "unavailable"
 		}
@@ -415,13 +403,13 @@ func (d *Desktop) controlMonitor(ctx context.Context, selection *observation, ac
 	check, cancel := context.WithTimeout(ctx, 8*time.Second)
 	state, api, err := d.actions.read(check)
 	cancel()
-	if err != nil || api == nil || !state.same(selection.state) || state.state != "Running" || ctx.Err() != nil || time.Since(selection.at) > observationLifetime {
+	if err != nil || api == nil || !intent.current(state, selection.state) || state.state != "Running" || ctx.Err() != nil || time.Since(selection.at) > observationLifetime {
 		return "refresh"
 	}
 	d.mu.Lock()
 	parent := d.ctx
 	d.mu.Unlock()
-	if !d.monitor.launch(parent, state, target) {
+	if !d.monitor.launch(parent, state, intent.target) {
 		return "unavailable"
 	}
 	return "monitoring"

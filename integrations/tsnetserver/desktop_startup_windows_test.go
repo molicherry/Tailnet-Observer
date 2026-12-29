@@ -270,7 +270,7 @@ func TestDesktopStartupPipeReturnsWhileParentStaysOpen(t *testing.T) {
 	grant[12] = 4
 	done := make(chan error, 1)
 	go func() {
-		done <- monitorSession(ctx, input, &output, func(live context.Context, hello windowsfull.MonitorHello, q windowsfull.MonitorTarget, notify func(string), samples chan<- lite.EchoSample) error {
+		done <- monitorSession(ctx, input, &output, nil, func(live context.Context, hello windowsfull.MonitorHello, q windowsfull.MonitorTarget, notify func(string), samples chan<- lite.EchoSample) error {
 			if hello != h || q != target || samples != nil {
 				return errProfile
 			}

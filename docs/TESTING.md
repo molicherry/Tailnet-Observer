@@ -299,6 +299,17 @@ go -C desktop test -race -count=100 -run '^Test(DriveCloseDuringConnect|DriveAcc
 [接口测试](../desktop/client_extensions_windows_test.go)用内存传输替代本机服务，检查固定版本上游库的 Taildrop、共享列表、账号切换、拒绝访问和 SSH 平台限制。
 不使用真实守护进程、用户文件、凭据或网络。通过这些测试不能据此宣布客户端功能可用。
 
+### Windows Full 首次查找接收端
+
+按 [ADR-0118](adr/0118-windows-receiver-discovery.md)、D06、T40、T54、T56、AT23、AT24 复核。仅用户主动选择接入时允许匿名核验。
+
+- 在根模块运行 `go test -race -run Receiver ./internal/windowsfull`。核对短名、标签、地址歧义、不同本机及网络、单次私有请求和截断响应。
+- 在 `integrations/tsnetserver` 运行 `go test -race -tags=ts_omit_logtail,observer_windows_full -run 'Receiver|Desktop' .`。检查未配置时不写盘、已配置时不联系其他接收端、并发上限、错误身份和申请流程。
+- 在 `desktop` 运行 `go test -race -tags=integration,observer_setup_ui -run 'Receiver|SearchableChoice' .`。核对唯一响应预选、多个响应不预选、搜索后重选、手动配置、取消、账号变化和旧客户端错误。前端测试检查首页、监控页和安装向导三个入口。
+- 实网仅在明确核对本机和指定接收端后选择运行。在 `integrations/tsnetserver` 中将同一网络、本机节点、目标节点及直接分配的 IPv4 按 `windowsfull.ReceiverPin` 生成的 32 字节结果以十六进制放入本次进程的 `OBSERVER_RECEIVER_FIELD_PIN`。运行 `go test -count=1 -tags=integration,observer_receiver_field,ts_omit_logtail,observer_windows_full -run '^TestDesktopReceiverField$' .`。只核验这一个候选的匿名响应。该结果不代表注册、审批或上报通过，不在测试记录中保存设备标识或地址。
+
+- 25f 升级验收须从已验签的 25e 提取十个桌面文件，分别复核当前目录和归档，检查替换后新清单与归档旧清单、失败回退、重复检查、缺失和混版拒绝。桌面更新使用独立目录，不接入现网采集配置。另验已配置时不查找，未配置时匿名查找不提交申请。隔离验收不能代替真实 VPN 切换或生产注册。
+
 ### Windows 连接与本机操作回归
 
 按 [ADR-0061](adr/0061-windows-connections-and-sharing.md)、PRD 第 7.4 节及 T2、T9、T11、T37、T40、T56、T67、AT06，依次复核以下项目。使用仓库指定 Go 版本，切到相应模块运行。

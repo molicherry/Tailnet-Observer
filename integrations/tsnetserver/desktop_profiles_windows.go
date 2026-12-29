@@ -102,6 +102,20 @@ type desktopChoice struct {
 	key, slot, root string
 }
 
+// A CLI attempt can leave an empty directory or just the Windows lock.
+// Discovery, enrollment and pending-request recovery must agree about it.
+func (s desktopStore) legacyWriter(ctx context.Context) (bool, error) {
+	if ctx.Err() != nil {
+		return false, ctx.Err()
+	}
+	if _, err := os.Lstat(s.legacy); errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	} else if err != nil || checkLiteDir(s.legacy, false) != nil {
+		return false, errProfile
+	}
+	return writerDirectory(s.legacy)
+}
+
 func (s desktopStore) choice(ctx context.Context, key string, renew bool) (desktopChoice, error) {
 	var none desktopChoice
 	if !fieldHostSHA.MatchString(key) || ctx.Err() != nil {
@@ -120,25 +134,16 @@ func (s desktopStore) choice(ctx context.Context, key string, renew bool) (deskt
 	} else if slot == "" {
 		// An existing command-line grant is eligible only for its exact
 		// destination AND local identity. Never create a CLI profile here.
-		if _, err := os.Lstat(s.legacy); err == nil {
-			if checkLiteDir(s.legacy, false) != nil {
+		if exists, err := s.legacyWriter(ctx); err != nil {
+			return none, err
+		} else if exists {
+			c, err := loadWriter(ctx, s.legacy)
+			if err != nil || !ingest.FullCollector(c.AgentID) {
 				return none, errProfile
 			}
-			exists, err := writerDirectory(s.legacy)
-			if err != nil {
-				return none, err
+			if credentialKey(c) == key {
+				return desktopChoice{key: key, root: s.legacy}, nil
 			}
-			if exists {
-				c, err := loadWriter(ctx, s.legacy)
-				if err != nil || !ingest.FullCollector(c.AgentID) {
-					return none, errProfile
-				}
-				if credentialKey(c) == key {
-					return desktopChoice{key: key, root: s.legacy}, nil
-				}
-			}
-		} else if !errors.Is(err, os.ErrNotExist) {
-			return none, errProfile
 		}
 		slot = key
 	}
@@ -163,10 +168,10 @@ func (s desktopStore) stageApplication(ctx context.Context, c desktopChoice) err
 		return err
 	}
 	if current.key == "" {
-		if _, err := os.Lstat(current.root); errors.Is(err, os.ErrNotExist) {
-			return s.remember(ctx, c)
-		} else if err != nil {
+		if exists, err := s.legacyWriter(ctx); err != nil {
 			return err
+		} else if !exists {
+			return s.remember(ctx, c)
 		}
 		saved, err := monitorProfile(ctx, current.root)
 		if err != nil {

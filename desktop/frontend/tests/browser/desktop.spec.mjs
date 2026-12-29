@@ -722,7 +722,7 @@ for (const setup of [true, false]) test('native enrollment stays local and appro
     }
   }
   if (setup) {
-    await expect(page.getByText(/连接成功后将打开服务器地址窗口/)).toBeVisible()
+    await expect(page.getByText(/连接成功后将打开接收端选择窗口/)).toBeVisible()
     expect(await page.evaluate(() => window.actions)).toEqual([])
     await page.evaluate(() => window.connected())
     await page.clock.runFor(5000)
@@ -1272,9 +1272,12 @@ test('monitor introduction is optional and can never grant consent', async ({ pa
   await page.goto('http://desktop.invalid')
   const intro = page.getByRole('region', { name: '要开启本机监控采集吗？' })
   await expect(intro).toBeVisible()
-  await intro.getByRole('button', { name: '配置监控' }).click()
+  await expect(intro.getByText(/自动查找当前网络的接收端/)).toBeVisible()
+  expect(await page.evaluate(() => window.log)).toEqual([])
+  await intro.getByRole('button', { name: '启动采集' }).click()
   await expect(page.getByRole('heading', { level: 1, name: '监控采集' })).toBeVisible()
-  expect(await page.evaluate(() => window.log)).toEqual([['monitor-configure', current.controls.revision]])
+  expect(await page.evaluate(() => window.log)).toEqual([['monitor-start', current.controls.revision]])
+  await expect(page.getByText(/自动查找接收端，也可按设备名选择/)).toBeVisible()
   await openPage(page, '本机概览')
   await intro.getByRole('button', { name: '暂不开启' }).click()
   await expect(intro).toHaveCount(0)
@@ -1285,6 +1288,43 @@ test('monitor introduction is optional and can never grant consent', async ({ pa
   await expect(page.getByRole('button', { name: '配置监控' })).toBeVisible()
   await expect(page.getByRole('switch', { name: '随客户端启动采集' })).toHaveCount(0)
   expect(await page.evaluate(() => window.log)).toEqual([])
+})
+
+test('first start checks once and keeps the address form available on failure', async ({ page }) => {
+  const current = extensionSample()
+  current.monitor = { revision: current.controls.revision, action: 'monitor-start', state: 'unconfigured',
+    registration: 'unknown', configure: true }
+  await page.addInitScript(value => {
+    window.log = []
+    window.go = { main: { Desktop: {
+      Inspect: async () => structuredClone(value),
+      Control: async (...args) => {
+        window.log.push(args)
+        if (args[0] === 'monitor-start') return new Promise(resolve => { window.finish = () => resolve('receiver-check') })
+        return 'cancelled'
+      },
+    } } }
+  }, current)
+  await page.goto('http://desktop.invalid')
+  await openPage(page, '监控采集')
+  const panel = page.getByRole('region', { name: '本窗口监控采集' })
+  const start = panel.getByRole('button', { name: '启动采集' })
+  const address = panel.getByRole('button', { name: '配置监控' })
+  await expect(panel).toContainText('按设备名选择')
+  await expect(start).toHaveClass(/primary/)
+  expect(await page.evaluate(() => window.log)).toEqual([])
+  await start.click()
+  await expect(page.getByRole('status')).toContainText('正在核对接收端')
+  await expect(start).toBeDisabled()
+  await expect(address).toBeDisabled()
+  await page.evaluate(() => window.finish())
+  await expect(page.getByRole('status')).toContainText('未提交申请')
+  await expect(address).toBeEnabled()
+  await address.click()
+  await expect(start).toBeEnabled()
+  expect(await page.evaluate(() => window.log)).toEqual([
+    ['monitor-start', current.controls.revision], ['monitor-configure', current.controls.revision],
+  ])
 })
 
 test('approved startup choice and switch reflect only the native state', async ({ page }, info) => {

@@ -31,6 +31,11 @@ defineProps<{ managed: boolean; tray: boolean; unattended?: boolean }>()
   <section class="help-topics" aria-labelledby="reading">
     <h3 id="reading"><Fingerprint/>如何判读检查结果</h3>
     <details>
+      <summary>不知道服务器地址，怎么开始采集？<ChevronRight/></summary>
+      <p>连接 Tailscale 后点「启动采集」。首次使用会查找当前网络中的 Observer 接收端。确认设备名和地址，点「申请并启动」，再请管理员核对并批准。</p>
+      <p>没有自动找到时，可搜索服务器的设备名，选择后会先验证服务。使用 HTTPS 时选「手动填写」。已有配置会沿用原接收端。</p>
+    </details>
+    <details>
       <summary>怎样让监控自动采集？<ChevronRight/></summary>
       <p>首次获批并开始采集后，选择「开启自动采集」或「保持手动」。以后可在「监控采集」中修改「随客户端启动采集」。这个选择只对当前用户、账号和接收端的本次授权生效。</p>
       <p>退出后采集会停止。再次打开时要先核实服务端授权，只恢复被动采集。主动测量和文件共享需要单独开启。若希望登录 Windows 时启动托盘，请在完整安装向导中单独开启「登录时启动」。</p>

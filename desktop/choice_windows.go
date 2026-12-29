@@ -18,6 +18,7 @@ type choiceItem struct{ title, note string }
 type choiceRequest struct {
 	title, intro, accept string
 	items                []choiceItem
+	receiver, suggest    bool
 }
 type choiceDialog struct {
 	ctx      context.Context
@@ -31,7 +32,10 @@ const (
 	choiceOK = 701 + iota
 	choiceInfo
 	choiceEmpty
+	choiceManual
 )
+
+const manualReceiver = -2
 
 var (
 	choiceProcedure = windows.NewCallback(choiceProc)
@@ -42,9 +46,15 @@ func (d *choiceDialog) template() dialogTemplate {
 	b := newTemplate("Tailnet Observer · " + d.request.title)
 	b.heading(d.request.title, d.request.intro)
 	b.item(nativeEdit, devicesQuery, textEntry, "")
-	b.item(nativeList, devicesRows, nativeVisible|nativeTab|0x00200000|0xd1, "")
+	// LBS_NOINTEGRALHEIGHT prevents Windows rounding the list down using
+	// its default item height before the owner-drawn row height is set.
+	b.item(nativeList, devicesRows, nativeVisible|nativeTab|0x00200000|0x151, "")
 	b.item(nativeLabel, choiceEmpty, drawLabel&^nativeVisible, "没有匹配项，请更改搜索内容")
-	b.item(nativeLabel, choiceInfo, drawLabel, "")
+	if d.request.receiver {
+		b.item(nativeButton, choiceManual, drawButton, "手动填写")
+	} else {
+		b.item(nativeLabel, choiceInfo, drawLabel, "")
+	}
 	b.item(nativeButton, 2, drawButton, "取消")
 	b.item(nativeButton, choiceOK, drawButton|0x08000000, d.request.accept)
 	return b
@@ -55,6 +65,9 @@ func (d *choiceDialog) layout() bool {
 	work := s.workArea()
 	width := min(604, int((work.r-work.x)*96)/s.dpi-28)
 	rows := min(6, max(2, (int((work.b-work.y)*96)/s.dpi-290)/rowHeight))
+	if d.request.receiver {
+		rows = min(rows, max(2, len(d.request.items)))
+	}
 	bottom := 140 + rows*rowHeight
 	if width < 420 || !s.size(width, bottom+74, true) {
 		return false
@@ -63,13 +76,18 @@ func (d *choiceDialog) layout() bool {
 	s.cue(devicesQuery, "输入关键词筛选")
 	s.edit(devicesQuery, 24, 83, width-48)
 	nativeSend.Call(child(s.hwnd, devicesQuery), 0xc5, 128, 0)
-	s.place(devicesRows, 20, 140, width-40, rows*rowHeight)
+	list := child(s.hwnd, devicesRows)
+	positionWindow.Call(list, 0, uintptr(s.px(20)), uintptr(s.px(140)), uintptr(s.px(width-20)-s.px(20)), uintptr(int32(rows)*s.px(rowHeight)), 0x14)
 	s.place(choiceEmpty, 24, 140, width-48, rows*rowHeight)
-	s.place(choiceInfo, 24, bottom+12, width-282, 42)
+	if d.request.receiver {
+		s.place(choiceManual, 24, bottom+12, 118, 42)
+	} else {
+		s.place(choiceInfo, 24, bottom+12, width-282, 42)
+	}
 	s.place(2, width-240, bottom+12, 92, 42)
 	s.place(choiceOK, width-142, bottom+12, 118, 42)
 	s.font(devicesRows, s.regular)
-	result, _, _ := nativeSend.Call(child(s.hwnd, devicesRows), 0x1a0, 0, uintptr(s.px(rowHeight)))
+	result, _, _ := nativeSend.Call(list, 0x1a0, 0, uintptr(s.px(rowHeight)))
 	return int32(result) != -1
 }
 
@@ -90,9 +108,24 @@ func (d *choiceDialog) selection() {
 		text = "已选择  " + d.request.items[i].title
 	}
 	enableWindow.Call(child(h, choiceOK), on)
-	setCaption(h, choiceInfo, text)
-	redraw(child(h, choiceInfo))
+	if !d.request.receiver {
+		setCaption(h, choiceInfo, text)
+		redraw(child(h, choiceInfo))
+	}
 	redraw(child(h, choiceOK))
+}
+
+func (d *choiceDialog) initialSelection() bool {
+	if !d.filter() {
+		return false
+	}
+	// Only an independently verified, unique receiver may be suggested.
+	// Filtering later always clears the selection, even for a single hit.
+	if d.request.receiver && d.request.suggest && len(d.visible) > 0 && d.visible[0] == 0 {
+		nativeSend.Call(child(d.skin.hwnd, devicesRows), listSelect, 0, 0)
+		d.selection()
+	}
+	return true
 }
 
 func (d *choiceDialog) filter() bool {
@@ -159,6 +192,8 @@ func (d *choiceDialog) draw(v drawItem) bool {
 		s.line(v.dc, v.rect, s.small, s.muted, enrollmentText(s.hwnd, uintptr(v.id)), v.id == choiceEmpty)
 	case choiceOK:
 		s.button(v, d.request.accept, true)
+	case choiceManual:
+		s.button(v, "手动填写", false)
 	default:
 		return false
 	}
@@ -184,7 +219,7 @@ func choiceProc(h, msg, w, l uintptr) uintptr {
 	}
 	switch msg {
 	case wmInitDialog:
-		if d.skin.init(h) && d.layout() && d.filter() {
+		if d.skin.init(h) && d.layout() && d.initialSelection() {
 			return 1
 		}
 	case wmCommand:
@@ -192,6 +227,10 @@ func choiceProc(h, msg, w, l uintptr) uintptr {
 		switch {
 		case w == 2:
 			enrollClose.Call(h, 2)
+			return 1
+		case w == choiceManual && d.request.receiver && l != 0 && l == child(h, choiceManual) &&
+			h == d.skin.hwnd && h == uintptr(windows.GetForegroundWindow()) && d.ctx.Err() == nil:
+			enrollClose.Call(h, 3)
 			return 1
 		case id == devicesQuery && code == 0x300:
 			if d.filter() {
@@ -244,6 +283,9 @@ func chooseLocal(ctx context.Context, request choiceRequest) (int, error) {
 	}
 	if code == 2 {
 		return -1, nil
+	}
+	if code == 3 && request.receiver {
+		return manualReceiver, nil
 	}
 	if code != 1 || d.selected < 0 || d.selected >= len(request.items) {
 		return -1, errControl

@@ -34,10 +34,13 @@ func desktopFull(parent context.Context) error {
 		return errProfile
 	}
 	client := desktopLocalReader(instance)
+	lookup := func(ctx context.Context, hello windowsfull.MonitorHello) (windowsfull.ReceiverResult, error) {
+		return discoverDesktop(ctx, desktopProfiles(root), client, instance, hello)
+	}
 	run := func(ctx context.Context, hello windowsfull.MonitorHello, target windowsfull.MonitorTarget, report func(string), samples chan<- lite.EchoSample) error {
 		return desktopWriter(ctx, desktopProfiles(root), client, instance, hello, target, report, samples)
 	}
-	if err := monitorSession(parent, os.Stdin, os.Stdout, run); err != nil {
+	if err := monitorSession(parent, os.Stdin, os.Stdout, lookup, run); err != nil {
 		return errProfile
 	}
 	return nil
@@ -119,6 +122,7 @@ func monitorEvent(message string) byte {
 }
 
 type monitorWorker func(context.Context, windowsfull.MonitorHello, windowsfull.MonitorTarget, func(string), chan<- lite.EchoSample) error
+type receiverLookup func(context.Context, windowsfull.MonitorHello) (windowsfull.ReceiverResult, error)
 
 // Only fixed-width native approval, local preference and preview frames
 // cross the pipe. Optional numeric previews use a lower priority queue.
@@ -172,7 +176,7 @@ func nextMonitorOutput(queue <-chan []byte, samples <-chan lite.EchoSample, pair
 
 // A closed or malformed input cancels the private writer. Unexpected messages
 // are never forwarded. No blocking writes in the sampling loop.
-func monitorSession(parent context.Context, input io.ReadCloser, output io.Writer, run monitorWorker) (err error) {
+func monitorSession(parent context.Context, input io.ReadCloser, output io.Writer, lookup receiverLookup, run monitorWorker) (err error) {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	type request struct {
@@ -216,6 +220,25 @@ func monitorSession(parent context.Context, input io.ReadCloser, output io.Write
 	}
 	if ctx.Err() != nil {
 		return errProfile
+	}
+	// One fixed reply, separate from all monitor events and credentials.
+	// Discovery must never reach the writer, even if the lookup fails.
+	if req.target.Discover {
+		if lookup == nil {
+			return errProfile
+		}
+		result, err := lookup(ctx, req.hello)
+		if err != nil || ctx.Err() != nil {
+			return errProfile
+		}
+		frame, err := result.Frame()
+		if err != nil {
+			return errProfile
+		}
+		if n, err := output.Write(frame); err != nil || n != len(frame) {
+			return errProfile
+		}
+		return ctx.Err()
 	}
 	queue := make(chan []byte, 16)
 	var samples chan lite.EchoSample

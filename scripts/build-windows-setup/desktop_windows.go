@@ -48,7 +48,7 @@ func embedDesktop(ctx context.Context, work string) error {
 	}
 	js, err := os.ReadFile(assets[0])
 	if err != nil || !hasDesktopFeatures(js) {
-		return errors.New("rebuild the desktop frontend with enrollment, tray, connection quality, path history, measurements and file/account actions")
+		return errors.New("rebuild the desktop frontend with receiver discovery, enrollment, tray, connection quality, path history, measurements and file/account actions")
 	}
 	marks, err := filepath.Glob(filepath.Join(filepath.Dir(assets[0]), "observer-*.svg"))
 	if err != nil || len(marks) != 1 || !bytes.Contains(js, []byte(filepath.Base(marks[0]))) {
@@ -224,6 +224,7 @@ func hasDesktopFeatures(js []byte) bool {
 		"data-page", "help-topics", "device-summary", "traffic-summary", "localName",
 		"quality-reading", "quality-line", "quality-detail",
 		"switch-count", "minute-info", "path.first", "path.direct",
+		"monitor-start", "receiver-check",
 	} {
 		if !bytes.Contains(js, []byte(name)) {
 			return false

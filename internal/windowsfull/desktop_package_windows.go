@@ -239,6 +239,15 @@ func Desktop25d() map[string]string {
 	return files
 }
 
+// Desktop25e pins both binaries from the verified 25e setup. Its build
+// record and third-party notices are byte-identical to those in 25d.
+func Desktop25e() map[string]string {
+	files := Desktop25d()
+	files[desktopName] = "bd81a3b11aba0561a35818118369db422b5c6095992a0739734a2f2ae8ae45ff"
+	files[monitorName] = "d66270cdb15ee8a0cc873b8d8450fafe2d81dbe222cf856cf45875cda09b9d9a"
+	return files
+}
+
 func desktopRelease(files map[string]string) (string, error) {
 	switch {
 	case maps.Equal(files, Desktop21h()):
@@ -273,6 +282,8 @@ func desktopRelease(files map[string]string) (string, error) {
 		return "25c", nil
 	case maps.Equal(files, Desktop25d()):
 		return "25d", nil
+	case maps.Equal(files, Desktop25e()):
+		return "25e", nil
 	default:
 		return "", errTrial
 	}

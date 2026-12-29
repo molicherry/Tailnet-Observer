@@ -31,7 +31,7 @@ func desktopDestination(ctx context.Context, lc localIdentity, src liveNode, inp
 		ServerNodeID: src.id, TailnetID: src.tailnet,
 	}}
 	id, err := v.whoIs(ctx, netip.AddrPortFrom(input.IP, fieldPort).String())
-	if err != nil {
+	if err != nil || input.Receiver != [32]byte{} && windowsfull.ReceiverPin(src.tailnet, src.id, id, input.IP) != input.Receiver {
 		return joinTarget{}, errIdentity
 	}
 	args := []string{input.IP.String(), id, src.tailnet}
@@ -49,6 +49,9 @@ func desktopDestination(ctx context.Context, lc localIdentity, src liveNode, inp
 func desktopWriter(ctx context.Context, store desktopStore, lc *local.Client, instance windowsfull.Installation, hello windowsfull.MonitorHello, input windowsfull.MonitorTarget, notify func(string), samples chan<- lite.EchoSample) (err error) {
 	if ctx.Err() != nil {
 		return ctx.Err()
+	}
+	if input.Discover || input.Receiver != [32]byte{} && !input.Valid() {
+		return errProfile
 	}
 	startup := input.Startup
 	if startup != (windowsfull.MonitorStartup{}) {
@@ -147,6 +150,15 @@ func desktopWriter(ctx context.Context, store desktopStore, lc *local.Client, in
 		selection := desktopFocus(focus, second, saved, notify, samples)
 		cancel()
 		return runWriter(ctx, choice.root, lc, saved, "", false, withApplication(saved.AgentID), selection)
+	}
+	if input.Receiver != [32]byte{} {
+		// A foreground first-use choice cannot displace a writer that
+		// appeared while the user was reviewing the device list.
+		if selected, inspectErr := store.hasDestination(check); inspectErr != nil {
+			return inspectErr
+		} else if selected {
+			return errTargetChanged
+		}
 	}
 	target, err := desktopDestination(check, lc, src, input)
 	if err != nil {

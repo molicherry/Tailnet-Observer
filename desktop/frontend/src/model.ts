@@ -215,9 +215,9 @@ export function controlView(data?: Report) {
 }
 
 const monitoring: Record<string, [string, string]> = {
-  stopped: ['未启动', '首次使用请配置服务器。已有授权可直接启动采集。'],
+  stopped: ['未启动', '启动采集会沿用已配置的接收端。首次使用时自动查找，也可按设备名选择。'],
   starting: ['正在检查', '正在核对私网配置与当前节点，尚未确认授权。'],
-  unconfigured: ['尚未配置', '请点击“配置监控”，填写 Observer 接收端的私网地址。'],
+  unconfigured: ['尚未配置', '点击“启动采集”查找接收端，或按设备名选择。使用 HTTPS 时请在“配置监控”中填写地址。'],
   waiting: ['等待批准', '请管理员在接收端的“采集器”页核对并批准，申请有效期为 10 分钟。获批后会自动开始采集。'],
   expired: ['等待超时', '请先核对管理员的审批结果。已过期的申请可在“配置监控”里重新申请。'],
   unverified: ['身份未核实', '请核对 Full 服务、网络和服务器私网地址，确保两台设备在同一 Tailnet。'],
@@ -280,7 +280,9 @@ export function monitorView(data?: Report) {
     (m.startup === 'ask' || m.startup === 'on' || m.startup === 'off' || m.startup === 'checking' || m.startup === 'unavailable' ||
       (m.startup === 'setup' && starting && m.configure === true && m.state === 'stopped'))
     ? m.startup : undefined
+  if (startup === 'setup') info = '点击“启动采集”自动查找接收端，也可按设备名选择。使用 HTTPS 时请在“配置监控”中填写地址。'
   return { status, info, registration, receipt, server, approved: ready && m.state === 'running', waiting: pending && !detached, action: m.action, revision: m.revision,
+    renew: denied || m.state === 'expired',
     startup,
     probing: ready && m.probing === true,
     excluded: ready && m.probeExcluded === true && !m.probing,
@@ -349,6 +351,7 @@ const responses: Record<string, string> = {
   'startup-next': '已保存选择。本次未启动，请核对连接后手动启动。',
   'startup-unconfirmed': '未能确认启动设置，请刷新后核对。当前任务保持不变。',
   monitoring: '已发起监控检查，请查看下方私网授权和收发情况。',
+  'receiver-check': '暂时无法核对接收端，未提交申请。请确认 Full 已连接并重试，或在“配置监控”中手动填写地址。',
   stopping: '已请求停止本次采集。系统 VPN 不受此操作影响。',
   browser: '已请求打开 Tailscale 官方页面。请在浏览器中授权，然后刷新状态。',
   'key-invalid': '请填写完整的设备入网密钥。',

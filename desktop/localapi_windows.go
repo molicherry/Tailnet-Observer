@@ -194,9 +194,29 @@ func (lc localCore) snapshot(ctx context.Context, sid string, now time.Time) (co
 		s.pathPeers = pathMembers(st, now)
 		if st.TUN && st.CurrentTailnet != nil {
 			s.surveyNetwork = string(st.CurrentTailnet.StableID)
+			s.receivers = receiverOptions(st, now)
 		}
 	}
 	return s, nil
+}
+
+func receiverOptions(st *ipnstate.Status, now time.Time) []windowsfull.ReceiverOption {
+	if st == nil || !st.TUN || st.Self == nil || st.CurrentTailnet == nil || st.BackendState != "Running" {
+		return nil
+	}
+	peers := make([]windowsfull.ReceiverPeer, 0, len(st.Peer))
+	for _, p := range st.Peer {
+		if p == nil {
+			continue
+		}
+		entry := windowsfull.ReceiverPeer{ID: string(p.ID), DNSName: p.DNSName, HostName: p.HostName, IPs: p.TailscaleIPs,
+			Eligible: p.Online && !expired(p, now) && !p.ShareeNode && p.AltSharerUserID == 0}
+		if p.Tags != nil {
+			entry.Tags = p.Tags.AsSlice()
+		}
+		peers = append(peers, entry)
+	}
+	return windowsfull.ReceiverOptions(string(st.CurrentTailnet.StableID), string(st.Self.ID), peers)
 }
 
 // Use a single, unambiguous device label in a native Windows menu. Full
