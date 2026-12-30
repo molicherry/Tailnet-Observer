@@ -7,12 +7,12 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
-	"github.com/molicherry/Tailnet-Observer/internal/windowsupdate"
 	"io/fs"
 	"time"
 
 	"github.com/molicherry/Tailnet-Observer/internal/release"
 	"github.com/molicherry/Tailnet-Observer/internal/windowsfull"
+	"github.com/molicherry/Tailnet-Observer/internal/windowsupdate"
 	"golang.org/x/sys/windows"
 )
 
@@ -54,6 +54,9 @@ func (s updateSession) execute(ctx context.Context) error {
 	defer stop()
 	if e := s.rollback(rollback); e != nil {
 		return errors.Join(managedRollbackCheck, e, err)
+	}
+	if err == nil {
+		return errUpdateDeclined
 	}
 	return errors.Join(errUpdateDeclined, err)
 }
@@ -177,7 +180,7 @@ func waitRetired(ctx context.Context) error {
 }
 
 func (k Keys) offerUpdate(ctx context.Context, payload fs.FS, origin updateOrigin, kind windowsfull.ManagedKind, logNow func(context.Context) error, trace *attemptTrace) error {
-	var p windowsfull.TrialPaths
+	var before updateBaseline
 	managed := origin != retainedUpdate
 	var problem error
 	var nonce [16]byte
@@ -188,7 +191,7 @@ func (k Keys) offerUpdate(ctx context.Context, payload fs.FS, origin updateOrigi
 	for {
 		page := setupSteps{origin: origin, page: updateStep, eligible: prepareUpdate}
 		if problem == nil && managed {
-			p, problem = k.managedSource(ctx, payload, kind)
+			before, problem = k.managedSource(ctx, payload, kind)
 		}
 		if errors.Is(problem, managedTrialCheck) && kind != "" {
 			page.page, page.eligible = updateUndoStep, undoUpdate
@@ -215,13 +218,13 @@ func (k Keys) offerUpdate(ctx context.Context, payload fs.FS, origin updateOrigi
 				return errChanged
 			}
 			err = showProgress(ctx, "正在恢复旧版 Full", "正在核对上次更新的记录和备份。请勿手动切换服务。", func() error {
-				if e := k.managedStep(ctx, payload, p, "managed-recover", ""); e != nil {
+				if e := k.managedStep(ctx, payload, before.p, "managed-recover", ""); e != nil {
 					return e
 				}
 				return waitRetired(ctx)
 			})
 			if err != nil {
-				return refreshWarning()
+				return offerProblem(ctx, unverifiedUpdate, logNow)
 			}
 			return restoredNotice()
 		case prepareUpdate:
@@ -235,9 +238,9 @@ func (k Keys) offerUpdate(ctx context.Context, payload fs.FS, origin updateOrigi
 	}
 	call := func(c context.Context, verb string) error {
 		if !managed {
-			return k.refreshStep(c, payload, p, "update-"+verb)
+			return k.refreshStep(c, payload, before.p, "update-"+verb)
 		}
-		err := k.managedStep(c, payload, p, "managed-"+verb, id)
+		err := k.managedStep(c, payload, before.p, "managed-"+verb, id)
 		if verb != "start" && err == nil {
 			return waitRetired(c)
 		}
@@ -250,19 +253,19 @@ func (k Keys) offerUpdate(ctx context.Context, payload fs.FS, origin updateOrigi
 			return showProgress(c, "正在准备更新", "核对程序签名、服务、设备身份和恢复材料。\r\n\r\n网络服务仍在运行，请稍候。", func() error {
 				var err error
 				if managed {
-					p, err = k.prepareManaged(c, payload, kind)
+					before, err = k.prepareManaged(c, payload, kind)
 					return err
 				}
-				p, err = k.prepareRefresh(c, payload)
+				before, err = k.prepareRefresh(c, payload)
 				if err != nil {
 					return err
 				}
-				return k.refreshStep(c, payload, p, "update-check")
+				return k.refreshStep(c, payload, before.p, "update-check")
 			})
 		},
 		switchCore: func(c context.Context) error {
-			return showProgress(c, "正在更新网络核心", "正在请求旧客户端退出、保护当前状态并验证新版连接。\r\n\r\n请勿手动停止服务或重新登录。", func() error {
-				if err := k.closeUpdateClient(c, payload, p, origin); err != nil {
+			return showProgress(c, "正在更新网络核心", "正在保存当前状态并验证新版连接。启动可能需要约一分钟。\r\n\r\n请保持此窗口打开，无需重新登录。", func() error {
+				if err := k.closeUpdateClient(c, payload, before.p, origin); err != nil {
 					return errors.Join(errUpdateStopped, err)
 				}
 				return call(c, "start")
@@ -275,51 +278,37 @@ func (k Keys) offerUpdate(ctx context.Context, payload fs.FS, origin updateOrigi
 		},
 		rollback: func(c context.Context) error {
 			return showProgress(c, "正在恢复旧版 Full", "保留当前设备身份，恢复旧版程序并核对连接。", func() error {
-				if err := call(c, "rollback"); err != nil {
-					// A timeout or reboot may have already reverted the trial.
-					if !managed || waitRetired(c) != nil {
-						return err
-					}
-					if _, e := k.managedSource(c, payload, kind); e != nil {
-						return err
-					}
-				}
-				return nil
+				return call(c, "rollback")
 			})
 		},
 	}
 	err := session.execute(ctx)
-	if errors.Is(err, errUpdateDeclined) {
-		return restoredNotice()
-	}
 	if err != nil {
-		code, note := managedAdvice(err)
-		if trace != nil {
-			trace.add(stepFailed)
-			(*trace)[len(*trace)-1].detail = code + "　" + note
-		}
 		if errors.Is(err, errUpdateStopped) {
+			code, note := managedAdvice(err)
+			trace.updateFailure(code, note)
 			if !managed && (errors.Is(err, errGuardUnknown) || errors.Is(err, errGuardReverted) ||
 				errors.Is(err, errGuardConfig) || errors.Is(err, errGuardRestart)) {
 				return offerProblem(ctx, refreshPreparationWarning(err), logNow)
 			}
 			return offerProblem(ctx, "更新已暂停。尚未请求切换 VPN。\r\n\r\n"+customerText(note), logNow)
 		}
-		if managed {
-			if waitRetired(ctx) == nil {
-				if live, e := k.managedSource(ctx, payload, kind); e == nil && live == p {
-					return offerProblem(ctx, "此次更新未完成。已核实原有 Full 正在运行，设备身份和设置可读取。\r\n\r\n"+customerText(note), logNow)
-				}
-			}
+		// A timeout can race with the watchdog. Do not retry the switch or
+		// spend a recovery attempt just to determine the result.
+		verify := showProgress(ctx, "正在核对当前连接", "正在检查旧版是否已恢复。无需操作。", func() error {
+			return k.verifyOriginalUpdate(ctx, payload, kind, before)
+		})
+		if verify != nil {
+			return offerProblem(ctx, unknownUpdateResult(err, trace), logNow)
 		}
-		return refreshWarning()
+		return offerOriginalResult(ctx, err, trace, logNow)
 	}
 	if !completed {
 		return nil
 	}
 	h, err := k.verifiedHost(ctx, payload)
-	if err != nil || h.paths != p || managed != h.independent || !managed && !h.migrated {
-		return refreshWarning()
+	if err != nil || h.paths != before.p || managed != h.independent || !managed && !h.migrated {
+		return offerProblem(ctx, "更新已提交，但最后一次连接检查没有通过。请先保留程序和备份，不要重新登录或重复安装。", logNow)
 	}
 	if e := k.setupClient(ctx, payload, h, logNow, trace); e != nil {
 		if errors.Is(e, ErrExplained) {

@@ -134,21 +134,26 @@ const (
 	guard25d    generation = "25d"
 	guard25e    generation = "25e"
 	guard25h    generation = "25h"
+	guard25i    generation = "25i"
 )
 
 func (k Keys) operator(ctx context.Context, lock *windowsfull.TrialLock, p windowsfull.TrialPaths, i inspection, payload fs.FS) (generation, error) {
 	dir := filepath.Dir(p.Recovery)
-	if samePart(ctx, payload, "Recovery", dir) {
+	if !p.UsesCollectorRecovery() && samePart(ctx, payload, "Recovery", dir) {
 		if lock.VerifyWizard(ctx, dir, public(k.Migration)) != nil || !samePart(ctx, payload, "Recovery", dir) {
 			return currentKit, errPair
 		}
 		return currentKit, nil
 	}
-	if prior25hSlot(p, i.evidence, windowsfull.ManifestDigest(ctx, dir)) {
-		if lock.VerifyWizard(ctx, dir, public(k.Migration)) != nil || windowsfull.ManifestDigest(ctx, dir) != prior25hRecovery {
-			return guard25h, errPair
+	digest := windowsfull.ManifestDigest(ctx, dir)
+	if previous, ok := previousCollectorGuard(p, i.evidence, digest); ok {
+		if lock.VerifyWizard(ctx, dir, public(k.Migration)) != nil || windowsfull.ManifestDigest(ctx, dir) != digest {
+			return previous, errPair
 		}
-		return guard25h, nil
+		return previous, nil
+	}
+	if p.UsesCollectorRecovery() || p.UsesRefreshRecovery() {
+		return currentKit, errPair
 	}
 	if i.evidence == journalPresent && (p == p.RecoverySlot(false) || p.Uses25dRecovery()) &&
 		windowsfull.ManifestDigest(ctx, dir) == windowsupdate.RestoredRecovery {
@@ -277,9 +282,13 @@ func explainedWizardError(output []byte) error {
 }
 
 func (k Keys) matchFull(ctx context.Context, lock *windowsfull.TrialLock, p windowsfull.TrialPaths, payload fs.FS, kind generation) bool {
-	if kind == guard25h {
+	if kind == guard25h || kind == guard25i {
 		_, _, err := lock.VerifyPreservedTrial(ctx, p, public(k.Migration))
-		return err == nil && windowsfull.ManifestDigest(ctx, filepath.Dir(p.Recovery)) == prior25hRecovery &&
+		want := prior25hRecovery
+		if kind == guard25i {
+			want = prior25iRecovery
+		}
+		return err == nil && windowsfull.ManifestDigest(ctx, filepath.Dir(p.Recovery)) == want &&
 			windowsfull.ManifestDigest(ctx, p.FullDir) == prior25hFull && samePart(ctx, payload, "Full", p.FullDir)
 	}
 	if kind == guard25e {

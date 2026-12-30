@@ -11,7 +11,7 @@ func TestDesktopReleaseMatchesWholeInventory(t *testing.T) {
 		"23a": Desktop23a(), "23b": Desktop23b(), "23c": Desktop23c(), "23d": Desktop23d(),
 		"23e": Desktop23e(), "23f": Desktop23f(), "24a": Desktop24a(), "24b": Desktop24b(), "24c": Desktop24c(),
 		"24d": Desktop24d(), "25c": Desktop25c(), "25d": Desktop25d(), "25e": Desktop25e(), "25f": Desktop25f(),
-		"25g": Desktop25g(), "25h": Desktop25h(), "25h-r4": Desktop25hR4(),
+		"25g": Desktop25g(), "25h": Desktop25h(), "25h-r4": Desktop25hR4(), "25i": Desktop25i(),
 	}
 	for revision, files := range inventory {
 		got, err := desktopRelease(files)

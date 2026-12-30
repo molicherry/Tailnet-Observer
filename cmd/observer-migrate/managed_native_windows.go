@@ -103,7 +103,7 @@ func (h nativeWindows) managedRegistration(ctx context.Context, k windowsfull.Ma
 		return "", errRegistration
 	}
 	if k == windowsfull.ManagedClean {
-		for _, d := range []string{filepath.Dir(p.RecoverySlot(false).Recovery), filepath.Dir(p.RecoverySlot(true).Recovery), filepath.Dir(p.QualitySlot().Recovery), filepath.Dir(p.PathSlot().Recovery), filepath.Dir(p.Release25dSlot().Recovery), filepath.Dir(p.RefreshSlot().Recovery), p.Private} {
+		for _, d := range []string{filepath.Dir(p.RecoverySlot(false).Recovery), filepath.Dir(p.RecoverySlot(true).Recovery), filepath.Dir(p.QualitySlot().Recovery), filepath.Dir(p.PathSlot().Recovery), filepath.Dir(p.Release25dSlot().Recovery), filepath.Dir(p.CollectorSlot().Recovery), filepath.Dir(p.RefreshSlot().Recovery), p.Private} {
 			if windowsfull.TrialLocation(ctx, d, true) != "missing" {
 				return "", errRegistration
 			}

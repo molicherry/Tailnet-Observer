@@ -113,18 +113,46 @@ func (e refreshEngine) unit(ctx context.Context, r coreRefresh) (winUnit, error)
 // A committed machine may have rebooted since the original migration.
 // Re-attest its current process, never treat a saved PID as authority.
 func (e refreshEngine) observe(ctx context.Context, r coreRefresh, next bool, u winUnit) (winRecord, error) {
+	return e.attest(ctx, r, next, u, nil)
+}
+
+func (e refreshEngine) attest(ctx context.Context, r coreRefresh, next bool, u winUnit, startup *identity) (winRecord, error) {
 	if !u.running || !u.valid() || !u.full || !u.automatic {
 		return winRecord{}, errNative
 	}
 	v := r.record(next, u.instance)
-	id, err := e.m.inspect(ctx, v.Trial)
+	id, err := e.m.inspectFull(ctx, v.Trial, startup)
 	if err != nil || id != v.Trial.Original.Identity {
-		return winRecord{}, errIdentity
+		return winRecord{}, errors.Join(errIdentity, err)
 	}
 	if err := e.m.frozen(ctx, v.Trial, requireFrozen); err != nil {
 		return winRecord{}, err
 	}
 	return v, ctx.Err()
+}
+
+// Only the command that just started this instance may extend its readiness
+// wait. An expired trial still has to be recoverable. Retries get no new
+// startup allowance, even if a guard had to restart the old service again.
+func (e refreshEngine) afterRestart(ctx context.Context, r coreRefresh, next bool, expected identity,
+	check func(context.Context, *identity) error,
+) error {
+	if !next {
+		if r.Retries != 1 {
+			return check(ctx, nil)
+		}
+		return check(ctx, &expected)
+	}
+	wait, cancel, err := e.m.readinessContext(ctx, r.Start)
+	if err != nil {
+		return err
+	}
+	defer cancel()
+	err = check(wait, &expected)
+	if errors.Is(context.Cause(wait), errExpired) {
+		return errExpired
+	}
+	return errors.Join(err, wait.Err())
 }
 
 func (e refreshEngine) prepare(ctx context.Context, v winRecord) (coreRefresh, error) {
@@ -257,7 +285,12 @@ func (e refreshEngine) apply(ctx context.Context, r coreRefresh, next bool) (v w
 	if err != nil {
 		return winRecord{}, errNative
 	}
-	return e.observe(ctx, r, next, u)
+	err = e.afterRestart(ctx, r, next, r.Source.Trial.Original.Identity, func(wait context.Context, startup *identity) error {
+		var checkErr error
+		v, checkErr = e.attest(wait, r, next, u, startup)
+		return checkErr
+	})
+	return v, err
 }
 
 func (e refreshEngine) live(ctx context.Context, r coreRefresh) error {

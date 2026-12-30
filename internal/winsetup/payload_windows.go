@@ -76,6 +76,7 @@ func CheckPayload(ctx context.Context, root string, keys Keys) (err error) {
 	case "present":
 		if keys.Migration == "" || keys.Installer == "" ||
 			lock.VerifyMaintenance(ctx, maintenance, public(keys.Migration)) != nil ||
+			windowsfull.ManifestDigest(ctx, maintenance) != targetMaintenance ||
 			!matchesMaintenance(ctx, maintenance) ||
 			windowsfull.ManifestDigest(ctx, filepath.Join(root, "Full")) != windowsupdate.Full ||
 			windowsfull.ManifestDigest(ctx, filepath.Join(root, "Recovery")) != targetRecovery ||

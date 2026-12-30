@@ -60,8 +60,15 @@ func (p TrialPaths) Release25dMaintenanceVault() string {
 	return filepath.Join(filepath.Dir(p.Private), "Tailnet Observer Maintenance 25d")
 }
 
-func (p TrialPaths) Maintenance() TrialPaths {
+// Keep the previous binary for its pending transactions. Both revisions
+// operate on the same signed target, writer lock and protected receipts.
+func (p TrialPaths) CollectorMaintenance() TrialPaths {
 	p.Recovery = filepath.Join(filepath.Dir(p.FullDir), "Tailnet Observer Maintenance 25h", "observer-migrate.exe")
+	return p
+}
+
+func (p TrialPaths) Maintenance() TrialPaths {
+	p.Recovery = filepath.Join(filepath.Dir(p.FullDir), "Tailnet Observer Maintenance 25h R2", "observer-migrate.exe")
 	return p
 }
 func (p TrialPaths) MaintenanceVault() string {

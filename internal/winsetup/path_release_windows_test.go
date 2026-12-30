@@ -13,15 +13,19 @@ import (
 
 func TestPrior25hGuardOnlyForItsExistingLocations(t *testing.T) {
 	base := windowsfull.TrialPaths{FullDir: filepath.Join(t.TempDir(), "Full")}
-	if prior25hRecovery == targetRecovery || prior25hFull != windowsupdate.Full {
+	if prior25hRecovery == targetRecovery || prior25iRecovery == targetRecovery || prior25hFull != windowsupdate.Full {
 		t.Fatal("25h compatibility requires separate operators and the same Full")
 	}
-	for _, p := range []windowsfull.TrialPaths{base.RecoverySlot(false), base.RefreshSlot(), base.RecoverySlot(true), base.Release25dSlot(), base.QualitySlot(), base.PathSlot(), base.Maintenance(), {}} {
+	if filepath.Base(filepath.Dir(base.CollectorSlot().Recovery)) != "Tailnet Observer Recovery v6" {
+		t.Fatal("changed the original 25h/25i directory")
+	}
+	for _, p := range []windowsfull.TrialPaths{base.RecoverySlot(false), base.CollectorSlot(), base.RefreshSlot(), base.RecoverySlot(true), base.Release25dSlot(), base.QualitySlot(), base.PathSlot(), base.Maintenance(), {}} {
 		for _, e := range []recoveryEvidence{undetermined, incomplete, preparedOnly, journalPresent} {
-			for _, digest := range []string{prior25hRecovery, prior25eRecovery, targetRecovery, prior25hFull, ""} {
-				want := digest == prior25hRecovery && (p == base.RecoverySlot(false) && (e == preparedOnly || e == journalPresent) ||
-					p == base.RefreshSlot() && e == journalPresent)
-				if prior25hSlot(p, e, digest) != want {
+			for _, digest := range []string{prior25hRecovery, prior25iRecovery, prior25eRecovery, targetRecovery, prior25hFull, ""} {
+				want := (digest == prior25hRecovery || digest == prior25iRecovery) && (p == base.RecoverySlot(false) && (e == preparedOnly || e == journalPresent) ||
+					p == base.CollectorSlot() && e == journalPresent)
+				kind, ok := previousCollectorGuard(p, e, digest)
+				if ok != want || ok && (kind == guard25h) != (digest == prior25hRecovery) || ok && (kind == guard25i) != (digest == prior25iRecovery) {
 					t.Fatal("wrong guard compatibility decision", p.Recovery, e)
 				}
 			}
@@ -38,7 +42,7 @@ func TestPathReleasePinsAndPurpose(t *testing.T) {
 		t.Fatal("restored exception widened the prepared-only release set")
 	}
 	pins := map[string]bool{}
-	for _, id := range []string{windowsupdate.Full, windowsupdate.Clean, targetMSI, targetRecovery} {
+	for _, id := range []string{windowsupdate.Full, windowsupdate.Clean, targetMSI, targetRecovery, targetMaintenance, prior25hMaintenance, prior25hRecovery, prior25iRecovery} {
 		if public(id) == nil || release.Recovery25d(id) || id == windowsfull.Clean25dMSI || id == release.Managed25dFull || release.RefreshSource(id) || windowsfull.CleanSource(id) || id == windowsfull.ManagedQualityRecovery || id == windowsfull.CleanQualityMSI || id == release.ManagedPathRecovery || id == windowsfull.CleanPathMSI || pins[id] {
 			t.Fatal("invalid target or overlapping release generations")
 		}

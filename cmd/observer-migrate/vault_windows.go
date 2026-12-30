@@ -147,14 +147,15 @@ func (d winVault) lock(ctx context.Context) (*os.File, error) {
 }
 
 // A live recovery sweep takes the same writer lock as the operator. Only
-// status and identity verification may wait for a short collision. Retry
+// read-only checks may wait for a short collision, including the wizard's
+// independent connection check after a failed in-place update. Retry
 // acquisition alone, before reading any record or starting any action.
 func (d winVault) commandLock(ctx context.Context, action string) (*os.File, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	f, err := d.lock(ctx)
-	if !errors.Is(err, errExclusive) || action != "status" && action != "verify" {
+	if !errors.Is(err, errExclusive) || action != "status" && action != "verify" && action != "update-check" {
 		return f, err
 	}
 	until := time.Now().Add(2 * time.Second)

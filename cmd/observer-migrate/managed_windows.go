@@ -34,11 +34,11 @@ func (e managedEngine) service(ctx context.Context, layout string) (winUnit, err
 	return u, ctx.Err()
 }
 
-func (e managedEngine) identity(ctx context.Context, u winUnit) (identity, error) {
+func (e managedEngine) identity(ctx context.Context, u winUnit, startup *identity) (identity, error) {
 	if !u.running {
 		return identity{}, errNative
 	}
-	id, _, err := e.m.host.observe(ctx, u, winObservation{preserve: true})
+	id, _, err := e.m.host.observe(ctx, u, winObservation{preserve: true, startup: startup})
 	if err != nil {
 		return identity{}, errors.Join(errIdentity, err)
 	}
@@ -79,7 +79,7 @@ func (e managedEngine) baseline(ctx context.Context, kind windowsfull.ManagedKin
 		return r, err
 	}
 	r.Layout, r.Process = u.layout, u.instance
-	if r.Identity, err = e.identity(ctx, u); err != nil {
+	if r.Identity, err = e.identity(ctx, u, nil); err != nil {
 		return r, err
 	}
 	if r.owned() {
@@ -180,11 +180,11 @@ func (e managedEngine) authenticate(ctx context.Context, r managedRecord) (refre
 	return set, ctx.Err()
 }
 
-func (e managedEngine) observeManaged(ctx context.Context, r managedRecord, u winUnit, next bool) error {
+func (e managedEngine) observeManaged(ctx context.Context, r managedRecord, u winUnit, next bool, startup *identity) error {
 	if u.layout != r.Layout || !u.full || !u.automatic {
 		return errNative
 	}
-	id, err := e.identity(ctx, u)
+	id, err := e.identity(ctx, u, startup)
 	if err != nil || id != r.Identity {
 		return errors.Join(errIdentity, err)
 	}
@@ -237,10 +237,10 @@ func (e managedEngine) applyManaged(ctx context.Context, r *managedRecord, next 
 			return "", errState
 		}
 		if !next && set[liveImage] == r.Old {
-			return u.instance, e.observeManaged(ctx, *r, u, false)
+			return u.instance, e.observeManaged(ctx, *r, u, false, nil)
 		}
 		if next {
-			if err = e.observeManaged(ctx, *r, u, false); err != nil {
+			if err = e.observeManaged(ctx, *r, u, false, nil); err != nil {
 				return "", err
 			}
 			if err = e.window(ctx, *r); err != nil {
@@ -295,7 +295,10 @@ func (e managedEngine) applyManaged(ctx context.Context, r *managedRecord, next 
 	if err != nil {
 		return "", errNative
 	}
-	return u.instance, e.observeManaged(ctx, *r, u, next)
+	err = e.afterRestart(ctx, r.coreRefresh, next, r.Identity, func(wait context.Context, startup *identity) error {
+		return e.observeManaged(wait, *r, u, next, startup)
+	})
+	return u.instance, err
 }
 
 func (e managedEngine) recordInstance(ctx context.Context, r managedRecord, next bool, pid string) error {
@@ -394,7 +397,7 @@ func (e managedEngine) keep(ctx context.Context, r managedRecord) (err error) {
 			return errState
 		}
 	}
-	if err = e.observeManaged(ctx, r, u, true); err != nil {
+	if err = e.observeManaged(ctx, r, u, true, nil); err != nil {
 		return err
 	}
 	if err = e.window(ctx, r); err != nil {

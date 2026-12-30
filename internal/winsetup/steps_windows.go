@@ -28,6 +28,7 @@ const (
 	updateUndoStep
 	recommendStep
 	problemStep
+	originalOnlineStep
 )
 
 type setupSteps struct {
@@ -91,7 +92,7 @@ func (s *setupSteps) choose(r route) bool {
 }
 
 func (s setupSteps) canCheck() bool {
-	return !s.preview && (s.page == recommendStep || s.page == problemStep || s.page == welcomeStep || s.page == methodStep || s.page == reviewStep || s.page == desktopStep || s.page == desktopRetryStep || s.page == updateStep || s.page == updateUndoStep)
+	return !s.preview && (s.page == recommendStep || s.page == problemStep || s.page == originalOnlineStep || s.page == welcomeStep || s.page == methodStep || s.page == reviewStep || s.page == desktopStep || s.page == desktopRetryStep || s.page == updateStep || s.page == updateUndoStep)
 }
 
 func (s setupSteps) moreAvailable() bool {
@@ -184,7 +185,7 @@ func (s *setupSteps) next() (route, bool) {
 			return preserveAndAdopt, true
 		}
 		return s.chosen, true
-	case completeStep:
+	case completeStep, originalOnlineStep:
 		return "", true
 	case ownershipStep:
 		if s.availableConversion() && s.acknowledged {
@@ -299,6 +300,11 @@ func (s setupSteps) text() pageText {
 	switch s.page {
 	case recommendStep:
 		p = s.recommendation(p)
+	case originalOnlineStep:
+		p.heading, p.next = "旧版 Full 已在线", "关闭(&F)"
+		p.description = "未安装新版。已核对原设备、地址和网络设置，可以继续使用。"
+		p.body = s.finding
+		p.footer = "需要打开客户端时，请从开始菜单打开 Tailnet Observer Desktop。无需重新登录。"
 	case problemStep:
 		p.heading, p.next = "本次安装未完成", "重新检查(&R)"
 		p.description = "重新检查只会读取当前状态，不会重复安装或切换 VPN。"

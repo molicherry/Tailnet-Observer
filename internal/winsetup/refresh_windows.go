@@ -22,9 +22,8 @@ import (
 // Preparation never controls the VPN. A separate, independently signed
 // recovery program owns the stopped-service transition and its watchdog.
 type refreshSource struct {
-	p     windowsfull.TrialPaths
+	updateBaseline
 	owner windowsfull.Installation
-	run   recordedRun
 	guard guardState
 }
 
@@ -56,7 +55,7 @@ func (k Keys) checkRefresh(ctx context.Context, payload fs.FS, l *windowsfull.Tr
 	if err := k.baseRecovery(ctx, l, p, full); err != nil {
 		return none, err
 	}
-	if p.UsesRefreshRecovery() {
+	if p.UsesCollectorRecovery() || p.UsesRefreshRecovery() {
 		if err := k.pinRefreshGuard(ctx, payload, p, l); err != nil {
 			return none, err
 		}
@@ -76,11 +75,11 @@ func (k Keys) checkRefresh(ctx context.Context, payload fs.FS, l *windowsfull.Tr
 	if err != nil || version != r.version {
 		return none, errChanged
 	}
-	owner, _, err := fullSample(ctx, p)
+	owner, sample, err := fullSample(ctx, p)
 	if err != nil {
 		return none, errIdentity
 	}
-	return refreshSource{p, owner, r, g}, ctx.Err()
+	return refreshSource{updateBaseline{p: p, run: r, image: full, sample: sample}, owner, g}, ctx.Err()
 }
 
 func (k Keys) refreshAvailable(ctx context.Context, payload fs.FS) bool {
@@ -90,19 +89,24 @@ func (k Keys) refreshAvailable(ctx context.Context, payload fs.FS) bool {
 }
 
 func (k Keys) pinRefreshGuard(ctx context.Context, payload fs.FS, p windowsfull.TrialPaths, l *windowsfull.TrialLock) error {
-	dir := filepath.Dir(p.RefreshSlot().Recovery)
+	if p != p.CollectorSlot() && p != p.RefreshSlot() {
+		return errPair
+	}
+	dir := filepath.Dir(p.Recovery)
 	admin, err := windows.CreateWellKnownSid(windows.WinBuiltinAdministratorsSid)
 	if err != nil || !windowsfull.TrialDirectory(ctx, admin, dir, false) || l.VerifyWizard(ctx, dir, public(k.Migration)) != nil {
 		return errPair
 	}
 	// Only the already selected refresh service may use the preceding
 	// signed program. A new staging directory must match this payload.
-	if !samePart(ctx, payload, "Recovery", dir) {
+	if p.UsesCollectorRecovery() {
 		selected, err := configuredSlot(ctx, p)
-		if err != nil || selected != p || !p.UsesRefreshRecovery() ||
-			!prior25hSlot(p, recoveryFiles(ctx, p.Private), windowsfull.ManifestDigest(ctx, dir)) {
+		_, prior := previousCollectorGuard(p, recoveryFiles(ctx, p.Private), windowsfull.ManifestDigest(ctx, dir))
+		if err != nil || selected != p || !prior {
 			return errPair
 		}
+	} else if !samePart(ctx, payload, "Recovery", dir) || windowsfull.ManifestDigest(ctx, dir) != targetRecovery {
+		return errPair
 	}
 	return ctx.Err()
 }
@@ -150,7 +154,7 @@ func (k Keys) stageRefreshPart(ctx context.Context, payload fs.FS, p windowsfull
 	})
 }
 
-func (k Keys) prepareRefresh(parent context.Context, payload fs.FS) (out windowsfull.TrialPaths, err error) {
+func (k Keys) prepareRefresh(parent context.Context, payload fs.FS) (out updateBaseline, err error) {
 	ctx, cancel := context.WithTimeout(parent, 3*time.Minute)
 	defer cancel()
 	admin, err := windows.CreateWellKnownSid(windows.WinBuiltinAdministratorsSid)
@@ -182,7 +186,7 @@ func (k Keys) prepareRefresh(parent context.Context, payload fs.FS) (out windows
 	}
 	staged := p
 	staged.FullDir = p.RefreshNext()
-	if k.pinRefreshFull(ctx, payload, staged, &candidate) != nil || k.pinRefreshGuard(ctx, payload, p, &guard) != nil {
+	if k.pinRefreshFull(ctx, payload, staged, &candidate) != nil || k.pinRefreshGuard(ctx, payload, p.RefreshSlot(), &guard) != nil {
 		return out, errPair
 	}
 	if !p.UsesRefreshRecovery() {
@@ -215,7 +219,8 @@ func (k Keys) prepareRefresh(parent context.Context, payload fs.FS) (out windows
 	if live, e := p.RunningFullOwner(ctx); e != nil || live != proof.owner {
 		return out, errChanged
 	}
-	return p, ctx.Err()
+	proof.p = p
+	return proof.updateBaseline, ctx.Err()
 }
 
 func (k Keys) refreshStep(parent context.Context, payload fs.FS, p windowsfull.TrialPaths, action string) (err error) {
@@ -240,10 +245,7 @@ func (k Keys) refreshStep(parent context.Context, payload fs.FS, p windowsfull.T
 	child := exec.CommandContext(ctx, p.Recovery, args...)
 	child.Dir = filepath.Dir(p.Recovery)
 	child.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
-	if err := child.Run(); err != nil {
-		return errHandoff
-	}
-	return ctx.Err()
+	return runUpdateOperator(ctx, child, action)
 }
 
 // Fixed, elevated maintenance entry for a server without an interactive
@@ -275,11 +277,11 @@ func (k Keys) stageFromConsole(ctx context.Context, payload fs.FS, stage bool) (
 		}
 		return nil
 	}
-	p, err := k.prepareRefresh(ctx, payload)
+	before, err := k.prepareRefresh(ctx, payload)
 	if err != nil {
 		return err
 	}
-	return k.refreshStep(ctx, payload, p, "update-check")
+	return k.refreshStep(ctx, payload, before.p, "update-check")
 }
 
 // Only identify a verified recovery outcome. Never put process details,
@@ -296,9 +298,4 @@ func refreshPreparationWarning(err error) string {
 	default:
 		return "准备检查没有通过。请查看诊断日志。\n\n" + unchanged
 	}
-}
-
-func refreshWarning() error {
-	_, e := Dialog("更新结果尚未核实。请从独立控制台检查恢复服务与 VPN 连接，保留程序和备份，不要手动切换服务或重新登录。", windows.MB_ICONWARNING)
-	return errors.Join(ErrExplained, e)
 }

@@ -9,6 +9,27 @@ import (
 	"testing"
 )
 
+func TestUpdateReasonDoesNotExposeDetails(t *testing.T) {
+	private := errors.New("untrusted startup diagnostic")
+	for _, tc := range []struct {
+		err  error
+		want string
+	}{
+		{errWinFullStarting, "starting"},
+		{errWinFullSilent, "silent"},
+		{errWinStartupConflict, "conflict"},
+		{errPending, "login"},
+		{errVersion, "files"},
+		{errors.Join(errRestore, errWinFullSilent), "recovery"},
+		{errExpired, "expired"},
+		{private, "record"},
+	} {
+		if got := managedReason(errors.Join(private, tc.err)); got != tc.want {
+			t.Fatal("unexpected update classification")
+		}
+	}
+}
+
 func TestRefreshCLI(t *testing.T) {
 	for _, a := range [][]string{{"update-check"}, {"update-start", "--recovery-console"}, {"update-rollback", "--recovery-console"}, {"update-confirm", "--business-verified"}} {
 		if c, ok := trialCommand(a); !ok || c.action != a[0] {

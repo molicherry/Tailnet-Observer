@@ -144,3 +144,4 @@
 - [0131-collector-replacement.md](0131-collector-replacement.md) — 私网管理员一次确认更换同一设备的同步授权
 - [0132-guided-setup-sync.md](0132-guided-setup-sync.md) — 安装只显示本机可用的下一步，同步由用户单独开启
 - [0133-windows-25i-inventory.md](0133-windows-25i-inventory.md) — Windows 25i 的安装清单与旧版恢复
+- [0134-windows-update-readiness.md](0134-windows-update-readiness.md) — Windows 原地更新的启动等待与恢复结果

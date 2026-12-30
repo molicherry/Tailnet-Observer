@@ -21,6 +21,14 @@ func managedReason(err error) string {
 	switch {
 	case errors.Is(err, errRestore):
 		return "recovery"
+	case errors.Is(err, errWinFullSilent):
+		return "silent"
+	case errors.Is(err, errWinFullStarting):
+		return "starting"
+	case errors.Is(err, errWinStartupConflict):
+		return "conflict"
+	case errors.Is(err, errPending) && !errors.Is(err, errStarting):
+		return "login"
 	case errors.Is(err, errUnattended):
 		return "unattended"
 	case errors.Is(err, errRegistration):
@@ -35,7 +43,7 @@ func managedReason(err error) string {
 		return "store"
 	case errors.Is(err, errPrivate):
 		return "permissions"
-	case errors.Is(err, errKit):
+	case errors.Is(err, errKit), errors.Is(err, errVersion):
 		return "files"
 	case errors.Is(err, errExpired):
 		return "expired"

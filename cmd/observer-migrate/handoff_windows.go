@@ -337,21 +337,33 @@ func (m *winMachine) startFull(ctx context.Context, t transaction) (string, erro
 }
 
 func (m *winMachine) inspect(ctx context.Context, t transaction) (identity, error) {
+	return m.inspectFull(ctx, t, nil)
+}
+
+// Use the earlier of the two clocks and never grant a new trial window.
+// A committed migration's original clock can predate a core update by months.
+func (m *winMachine) readinessContext(ctx context.Context, start stamp) (context.Context, context.CancelFunc, error) {
+	now, err := m.now()
+	if err != nil || !start.live(now) {
+		return ctx, nil, errExpired
+	}
+	remaining := min(window-(now.Uptime-start.Uptime), window-time.Duration(now.UTC-start.UTC)*time.Second)
+	wait, cancel := context.WithTimeoutCause(ctx, remaining, errExpired)
+	return wait, cancel, nil
+}
+
+func (m *winMachine) inspectFull(ctx context.Context, t transaction, startup *identity) (identity, error) {
 	u, err := m.host.unit(ctx)
 	expectAuto := t.Phase == committed && t.Original.Enabled
 	if err != nil || !u.valid() || !u.full || !u.running || u.automatic != expectAuto || u.instance != t.Invocation {
 		return identity{}, errNative
 	}
-	var startup *identity
 	if t.preserves() && t.Phase == switching && t.Candidate == "" {
-		now, err := m.now()
-		if err != nil || !t.Start.live(now) {
-			return identity{}, errExpired
-		}
-		// The new wait is part of the trial, never extra time after it.
-		remaining := min(window-(now.Uptime-t.Start.Uptime), window-time.Duration(now.UTC-t.Start.UTC)*time.Second)
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeoutCause(ctx, remaining, errExpired)
+		ctx, cancel, err = m.readinessContext(ctx, t.Start)
+		if err != nil {
+			return identity{}, err
+		}
 		defer cancel()
 		startup = &t.Original.Identity
 	}

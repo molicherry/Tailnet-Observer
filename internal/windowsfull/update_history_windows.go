@@ -196,7 +196,7 @@ func (p TrialPaths) supportsHistory(steps []PastUpdate) bool {
 		if step.Managed {
 			continue
 		}
-		if p.UsesRefreshRecovery() {
+		if p.UsesCollectorRecovery() || p.UsesRefreshRecovery() {
 			return true
 		}
 		return (step.Next == release.Managed25dFull && p.Uses25dRecovery()) ||

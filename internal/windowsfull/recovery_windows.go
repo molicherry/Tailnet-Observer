@@ -72,10 +72,22 @@ func (p TrialPaths) Uses25dRecovery() bool {
 	return p.FullDir != "" && strings.EqualFold(p.Recovery, p.Release25dSlot().Recovery)
 }
 
-// RefreshSlot survives an interruption between moving the previous Full
-// out and putting its replacement in place. Neither directory is the guard.
-func (p TrialPaths) RefreshSlot() TrialPaths {
+// CollectorSlot is the original 25h/25i operator. Its fixed 12 second
+// readiness policy must not be inherited by a subsequent update.
+func (p TrialPaths) CollectorSlot() TrialPaths {
 	p.Recovery = filepath.Join(filepath.Dir(p.FullDir), "Tailnet Observer Recovery v6", "observer-migrate.exe")
+	return p
+}
+
+func (p TrialPaths) UsesCollectorRecovery() bool {
+	return p.FullDir != "" && strings.EqualFold(p.Recovery, p.CollectorSlot().Recovery)
+}
+
+// RefreshSlot survives an interruption between moving the previous Full
+// out and putting its replacement in place. The signed core is still the
+// 25h inventory. Only the operator is staged in a new directory.
+func (p TrialPaths) RefreshSlot() TrialPaths {
+	p.Recovery = filepath.Join(filepath.Dir(p.FullDir), "Tailnet Observer Recovery v7", "observer-migrate.exe")
 	return p
 }
 

@@ -5,18 +5,18 @@ package winsetup
 import (
 	"context"
 	"errors"
-	"github.com/molicherry/Tailnet-Observer/internal/windowsupdate"
 	"io/fs"
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"strings"
 	"syscall"
 	"time"
 
 	"github.com/molicherry/Tailnet-Observer/internal/release"
 	"github.com/molicherry/Tailnet-Observer/internal/windowsfull"
+	"github.com/molicherry/Tailnet-Observer/internal/windowsupdate"
 	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/svc/mgr"
 )
 
 type managedProblem string
@@ -39,11 +39,14 @@ const (
 	managedStoreCheck     managedProblem = "store"
 	managedRollbackCheck  managedProblem = "recovery"
 	managedCompanionCheck managedProblem = "desktop"
+	managedSilentCheck    managedProblem = "silent"
+	managedStartingCheck  managedProblem = "starting"
+	managedConflictCheck  managedProblem = "conflict"
+	managedSignInCheck    managedProblem = "login"
 )
 
-// Message keys are a closed vocabulary, not formatted errors from the OS
-// or subprocess. The same guidance appears on the page and in the report.
-func managedAdvice(err error) (string, string) {
+// Never format OS errors or a raw subprocess reply in a customer message.
+func managedIssue(err error) managedProblem {
 	var reason managedProblem
 	if !errors.As(err, &reason) {
 		switch {
@@ -55,8 +58,15 @@ func managedAdvice(err error) (string, string) {
 			reason = managedGuardCheck
 		case errors.Is(err, errPackage), errors.Is(err, errPair):
 			reason = managedImageCheck
+		default:
+			reason = managedRecordCheck
 		}
 	}
+	return reason
+}
+
+func managedAdvice(err error) (string, string) {
+	reason := managedIssue(err)
 	switch reason {
 	case managedProductCheck:
 		return "UPD01", "安装登记与组件路径不一致。请保留现有文件，核对是否有其他安装正在进行。"
@@ -89,6 +99,14 @@ func managedAdvice(err error) (string, string) {
 		return "UPD13", "桌面组件不完整或正在使用。请先完成文件传输，保留原有文件和备份。"
 	case managedTrialCheck:
 		return "UPD14", "存在尚未确认的更新。可返回原窗口确认业务，或在此恢复旧版 Full。"
+	case managedSilentCheck:
+		return "UPD16", "启动时连续 12 秒没有收到有效响应。"
+	case managedStartingCheck:
+		return "UPD17", "网络服务在 60 秒内未能就绪。"
+	case managedConflictCheck:
+		return "UPD18", "启动时设备身份、网络或地址与更新前不一致。"
+	case managedSignInCheck:
+		return "UPD19", "网络服务要求重新登录或批准设备，已停止更新。请保留原有登录。"
 	default:
 		return "UPD15", "无法核实当前安装和恢复记录。请保留程序和备份，查看诊断日志。"
 	}
@@ -125,124 +143,183 @@ func managedRoute(payload fs.FS) (windowsfull.ManagedKind, bool) {
 	}
 }
 
-func (k Keys) pinMaintenance(ctx context.Context, payload fs.FS, p windowsfull.TrialPaths, l *windowsfull.TrialLock) error {
-	dir := filepath.Dir(p.Maintenance().Recovery)
-	admin, err := windows.CreateWellKnownSid(windows.WinBuiltinAdministratorsSid)
-	if err != nil || !windowsfull.TrialDirectory(ctx, admin, dir, false) || l.VerifyMaintenance(ctx, dir, public(k.Migration)) != nil || !samePart(ctx, payload, "Maintenance", dir) {
-		return managedGuardCheck
+// A pending update belongs to its original guard. Only an existing read
+// or recovery can select the preceding operator. Never use it for a trial.
+func maintenanceSlot(p windowsfull.TrialPaths, action, old, current string, configured windowsfull.TrialPaths) (windowsfull.TrialPaths, error) {
+	switch action {
+	case "managed-check", "managed-start", "managed-confirm", "managed-rollback":
+		return p.Maintenance(), nil
+	case "managed-current", "managed-recover":
+		if configured != (windowsfull.TrialPaths{}) {
+			if action == "managed-recover" && (configured == p.Maintenance() && current == "present" ||
+				configured == p.CollectorMaintenance() && old == "present") {
+				return configured, nil
+			}
+			break
+		}
+		if current == "missing" && old == "present" {
+			return p.CollectorMaintenance(), nil
+		}
+		if current == "present" && (old == "missing" || action == "managed-current") {
+			return p.Maintenance(), nil
+		}
 	}
-	return ctx.Err()
+	return windowsfull.TrialPaths{}, managedGuardCheck
 }
 
-func (k Keys) checkOwned(ctx context.Context, payload fs.FS, p windowsfull.TrialPaths, i inspection, l *windowsfull.TrialLock, source string) error {
-	if !i.convertedCandidate() || !release.RefreshSource(source) || k.baseRecovery(ctx, l, p, source) != nil {
-		return managedRecordCheck
+func (k Keys) pinMaintenance(ctx context.Context, payload fs.FS, p windowsfull.TrialPaths, l *windowsfull.TrialLock, action string) (windowsfull.TrialPaths, error) {
+	var configured windowsfull.TrialPaths
+	if action == "managed-recover" && !windowsfull.GuardAbsent(windowsfull.MaintenanceService) {
+		err := withGuardService(ctx, windowsfull.MaintenanceService, false, func(s *mgr.Service) error {
+			cfg, e := s.Config()
+			actions, a := s.RecoveryActions()
+			if e == nil && a == nil {
+				for _, slot := range []windowsfull.TrialPaths{p.Maintenance(), p.CollectorMaintenance()} {
+					if windowsfull.ReliableRecovery(cfg, actions, slot.Recovery) {
+						configured = slot
+						return nil
+					}
+				}
+			}
+			return managedGuardCheck
+		})
+		if err != nil {
+			return configured, managedGuardCheck
+		}
 	}
-	if p.UsesRefreshRecovery() && k.pinRefreshGuard(ctx, payload, p, l) != nil {
-		return managedGuardCheck
+	slot, err := maintenanceSlot(p, action,
+		windowsfull.TrialLocation(ctx, filepath.Dir(p.CollectorMaintenance().Recovery), true),
+		windowsfull.TrialLocation(ctx, filepath.Dir(p.Maintenance().Recovery), true), configured)
+	if err != nil {
+		return slot, err
+	}
+	dir := filepath.Dir(slot.Recovery)
+	admin, err := windows.CreateWellKnownSid(windows.WinBuiltinAdministratorsSid)
+	if err != nil || !windowsfull.TrialDirectory(ctx, admin, dir, false) || l.VerifyMaintenance(ctx, dir, public(k.Migration)) != nil {
+		return slot, managedGuardCheck
+	}
+	if slot == p.CollectorMaintenance() {
+		if windowsfull.ManifestDigest(ctx, dir) != prior25hMaintenance || !matchesMaintenance(ctx, dir) {
+			return slot, managedGuardCheck
+		}
+	} else if windowsfull.ManifestDigest(ctx, dir) != targetMaintenance || !samePart(ctx, payload, "Maintenance", dir) {
+		return slot, managedGuardCheck
+	}
+	return slot, ctx.Err()
+}
+
+func (k Keys) checkOwned(ctx context.Context, payload fs.FS, p windowsfull.TrialPaths, i inspection, l *windowsfull.TrialLock, source string) (recordedRun, error) {
+	if !i.convertedCandidate() || !release.RefreshSource(source) || k.baseRecovery(ctx, l, p, source) != nil {
+		return recordedRun{}, managedRecordCheck
+	}
+	if (p.UsesCollectorRecovery() || p.UsesRefreshRecovery()) && k.pinRefreshGuard(ctx, payload, p, l) != nil {
+		return recordedRun{}, managedGuardCheck
 	}
 	if _, err := confirmedGuardian(ctx, p); err != nil {
-		return managedGuardCheck
+		return recordedRun{}, managedGuardCheck
 	}
 	admin, err := windows.CreateWellKnownSid(windows.WinBuiltinAdministratorsSid)
 	if err != nil || l.PinRecoveryVault(ctx, p, admin) != nil {
-		return managedAccessCheck
+		return recordedRun{}, managedAccessCheck
 	}
 	run := readRecordedRun(ctx, p)
 	if !proofFiles(ctx, p, run) || l.PinCommittedBackups(ctx, p, admin, run.id) != nil {
-		return managedSnapshotCheck
+		return recordedRun{}, managedSnapshotCheck
 	}
 	if windowsfull.TrialLocation(ctx, filepath.Join(p.Private, "core-update.pending"), false) != "missing" {
-		return managedBusyCheck
+		return recordedRun{}, managedBusyCheck
 	}
-	return ctx.Err()
+	return run, ctx.Err()
 }
 
 // Verify the source on both sides of staging. Only this app's service and
 // registration are eligible. In particular the retained stock route still
 // requires its original signed program and its own operator.
-func (k Keys) managedSource(parent context.Context, payload fs.FS, kind windowsfull.ManagedKind) (p windowsfull.TrialPaths, err error) {
+func (k Keys) managedSource(parent context.Context, payload fs.FS, kind windowsfull.ManagedKind) (before updateBaseline, err error) {
 	ctx, cancel := context.WithTimeout(parent, 45*time.Second)
 	defer cancel()
 	if !k.Valid() || k.Installer == "" || k.Migration == "" || !hasMaintenance(payload) {
-		return p, errPackage
+		return before, errPackage
 	}
-	var i inspection
-	p, i, err = inspect(ctx)
+	p, i, err := inspect(ctx)
+	before.p = p
 	if err != nil {
-		return p, err
+		return before, err
 	}
 	switch managedPending(ctx, p) {
 	case "present":
 		var pin windowsfull.TrialLock
-		if e := errors.Join(k.pinMaintenance(ctx, payload, p, &pin), pin.Close()); e != nil {
-			return p, managedGuardCheck
+		if _, e := k.pinMaintenance(ctx, payload, p, &pin, "managed-recover"); errors.Join(e, pin.Close()) != nil {
+			return before, managedGuardCheck
 		}
-		return p, managedTrialCheck
+		return before, managedTrialCheck
 	case "missing":
 	default:
-		return p, managedRecordCheck
+		return before, managedRecordCheck
 	}
 	if !windowsfull.GuardAbsent(windowsfull.MaintenanceService) {
-		return p, managedBusyCheck
+		return before, managedBusyCheck
 	}
 	if i.transferInProgress || kind == "" || !windowsfull.ManagedRegistration(ctx, p, kind, false) {
-		return p, managedProductCheck
+		return before, managedProductCheck
 	}
 	if !p.RunningFull(ctx) {
-		return p, managedServiceCheck
+		return before, managedServiceCheck
 	}
 	if windowsfull.TrialLocation(ctx, p.RefreshBackup(), true) != "missing" || windowsfull.TrialLocation(ctx, filepath.Join(p.MaintenanceVault(), windowsfull.MaintenanceCommitted), false) != "missing" {
-		return p, managedRecordCheck
+		return before, managedRecordCheck
 	}
 	var l windowsfull.TrialLock
 	defer func() { err = errors.Join(err, l.Close()) }()
 	switch kind {
 	case windowsfull.ManagedOwner:
 		if _, _, e := l.VerifyPreservedTrial(ctx, p, public(k.Migration)); e != nil || !l.ProtectedFull() {
-			return p, managedImageCheck
+			return before, managedImageCheck
 		}
-		if err = k.checkOwned(ctx, payload, p, i, &l, windowsfull.ManifestDigest(ctx, p.FullDir)); err != nil {
-			return p, err
+		before.image = windowsfull.ManifestDigest(ctx, p.FullDir)
+		if before.run, err = k.checkOwned(ctx, payload, p, i, &l, before.image); err != nil {
+			return before, err
 		}
 	case windowsfull.ManagedClean:
 		if !cleanDesktopCandidate(i) || windowsfull.TrialLocation(ctx, filepath.Dir(p.QualitySlot().Recovery), true) != "missing" ||
 			windowsfull.TrialLocation(ctx, filepath.Dir(p.PathSlot().Recovery), true) != "missing" ||
 			windowsfull.TrialLocation(ctx, filepath.Dir(p.Release25dSlot().Recovery), true) != "missing" ||
+			windowsfull.TrialLocation(ctx, filepath.Dir(p.CollectorSlot().Recovery), true) != "missing" ||
 			windowsfull.TrialLocation(ctx, filepath.Dir(p.RefreshSlot().Recovery), true) != "missing" {
-			return p, managedProductCheck
+			return before, managedProductCheck
 		}
 		id, _, _, e := l.VerifyClean(ctx, p, windowsupdate.Clean)
 		if e != nil || !windowsfull.CleanSource(id) {
-			return p, managedImageCheck
+			return before, managedImageCheck
 		}
+		before.image = id
 		if e := p.VerifyPastClean(ctx, id); e != nil {
-			return p, managedRecordCheck
+			return before, managedRecordCheck
 		}
 	default:
-		return p, managedProductCheck
+		return before, managedProductCheck
 	}
-	if _, _, e := fullSample(ctx, p); e != nil {
-		return p, e
+	if _, before.sample, err = fullSample(ctx, p); err != nil {
+		return before, err
 	}
 	dir := (desktopHost{paths: p}).directory()
 	switch windowsfull.TrialLocation(ctx, dir, true) {
 	case "present":
 		files, ok := desktopPayload(payload)
 		if !ok {
-			return p, errPackage
+			return before, errPackage
 		}
 		if pinDesktop(ctx, dir, files) != nil {
 			rev, e := previousDesktop(ctx, dir)
 			if e != nil || windowsfull.TrialLocation(ctx, dir+".previous-"+rev, true) != "missing" {
-				return p, managedCompanionCheck
+				return before, managedCompanionCheck
 			}
 		}
 	case "missing":
 	default:
-		return p, managedCompanionCheck
+		return before, managedCompanionCheck
 	}
-	return p, ctx.Err()
+	return before, ctx.Err()
 }
 
 // The original recovery service remains unchanged on a converted machine.
@@ -303,7 +380,8 @@ func (k Keys) stageMaintenance(ctx context.Context, payload fs.FS, p windowsfull
 		return managedAccessCheck
 	}
 	var l windowsfull.TrialLock
-	return errors.Join(k.pinMaintenance(ctx, payload, p, &l), l.Close())
+	_, err = k.pinMaintenance(ctx, payload, p, &l, "managed-check")
+	return errors.Join(err, l.Close())
 }
 
 func (k Keys) stageClean(ctx context.Context, payload fs.FS, p windowsfull.TrialPaths) error {
@@ -339,15 +417,16 @@ func (k Keys) stageClean(ctx context.Context, payload fs.FS, p windowsfull.Trial
 	})
 }
 
-func (k Keys) prepareManaged(ctx context.Context, payload fs.FS, kind windowsfull.ManagedKind) (windowsfull.TrialPaths, error) {
+func (k Keys) prepareManaged(ctx context.Context, payload fs.FS, kind windowsfull.ManagedKind) (updateBaseline, error) {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
-	p, err := k.managedSource(ctx, payload, kind)
+	before, err := k.managedSource(ctx, payload, kind)
+	p := before.p
 	if err != nil {
-		return p, err
+		return before, err
 	}
 	if err = k.stageMaintenance(ctx, payload, p); err != nil {
-		return p, err
+		return before, err
 	}
 	if kind == windowsfull.ManagedClean {
 		err = k.stageClean(ctx, payload, p)
@@ -361,9 +440,9 @@ func (k Keys) prepareManaged(ctx context.Context, payload fs.FS, kind windowsful
 		}
 	}
 	if err != nil {
-		return p, err
+		return before, err
 	}
-	return p, k.managedStep(ctx, payload, p, "managed-check", "")
+	return before, k.managedStep(ctx, payload, p, "managed-check", "")
 }
 
 var updateID = regexp.MustCompile("^[0-9a-f]{32}$")
@@ -400,26 +479,11 @@ func (k Keys) managedStep(parent context.Context, payload fs.FS, p windowsfull.T
 	if e != nil || len(args) == 0 || local.Maintenance() != p.Maintenance() {
 		return errChanged
 	}
-	p = local.Maintenance()
-	if err = k.pinMaintenance(ctx, payload, p, &pins); err != nil {
+	if p, err = k.pinMaintenance(ctx, payload, local, &pins, action); err != nil {
 		return err
 	}
 	child := exec.CommandContext(ctx, p.Recovery, args...)
 	child.Dir = filepath.Dir(p.Recovery)
 	child.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
-	var out statusBuffer
-	defer clear(out.b[:])
-	child.Stdout = &out
-	err = child.Run()
-	result := strings.TrimSpace(string(out.b[:out.n]))
-	if err != nil || ctx.Err() != nil || result != action+" verified" {
-		if code, ok := strings.CutPrefix(result, "managed "); ok {
-			switch reason := managedProblem(code); reason {
-			case managedRecordCheck, managedProductCheck, managedImageCheck, managedLoginCheck, managedBusyCheck, managedGuardCheck, managedNetworkCheck, managedServiceCheck, managedSnapshotCheck, managedAccessCheck, managedExpiredCheck, managedStoreCheck, managedRollbackCheck:
-				return reason
-			}
-		}
-		return managedRecordCheck
-	}
-	return nil
+	return runUpdateOperator(ctx, child, action)
 }

@@ -136,6 +136,13 @@ func (g guardControl) activate(ctx context.Context, before guardState) error {
 }
 
 func withGuard(ctx context.Context, change bool, use func(*mgr.Service) error) (err error) {
+	return withGuardService(ctx, windowsfull.RecoveryService, change, use)
+}
+
+func withGuardService(ctx context.Context, name string, change bool, use func(*mgr.Service) error) (err error) {
+	if name != windowsfull.RecoveryService && (name != windowsfull.MaintenanceService || change) {
+		return errGuardConfig
+	}
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -144,7 +151,7 @@ func withGuard(ctx context.Context, change bool, use func(*mgr.Service) error) (
 		return errGuardConfig
 	}
 	defer func() { err = errors.Join(err, windows.CloseServiceHandle(m)) }()
-	n, err := windows.UTF16PtrFromString(windowsfull.RecoveryService)
+	n, err := windows.UTF16PtrFromString(name)
 	if err != nil {
 		return errGuardConfig
 	}
@@ -156,7 +163,7 @@ func withGuard(ctx context.Context, change bool, use func(*mgr.Service) error) (
 	if err != nil {
 		return errGuardConfig
 	}
-	s := mgr.Service{Name: windowsfull.RecoveryService, Handle: h}
+	s := mgr.Service{Name: name, Handle: h}
 	defer func() { err = errors.Join(err, s.Close()) }()
 	return use(&s)
 }
@@ -177,7 +184,7 @@ func configuredSlot(ctx context.Context, p windowsfull.TrialPaths) (windowsfull.
 		if e != nil || ctx.Err() != nil {
 			return errGuardConfig
 		}
-		for _, slot := range []windowsfull.TrialPaths{p.QualitySlot(), p.PathSlot(), p.Release25dSlot(), p.RefreshSlot()} {
+		for _, slot := range []windowsfull.TrialPaths{p.QualitySlot(), p.PathSlot(), p.Release25dSlot(), p.CollectorSlot(), p.RefreshSlot()} {
 			if strings.EqualFold(c.BinaryPathName, windowsfull.RecoveryCommand(slot.Recovery)) {
 				selected = slot
 				return nil
@@ -206,7 +213,7 @@ func (g nativeGuard) slot(next bool) windowsfull.TrialPaths {
 		}
 		return g.p
 	}
-	if g.p.UsesQualityRecovery() || g.p.UsesPathRecovery() || g.p.Uses25dRecovery() {
+	if g.p.UsesQualityRecovery() || g.p.UsesPathRecovery() || g.p.Uses25dRecovery() || g.p.UsesCollectorRecovery() {
 		if next {
 			return g.p
 		}

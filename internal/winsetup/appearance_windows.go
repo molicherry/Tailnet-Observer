@@ -289,6 +289,8 @@ func (d *setupDialog) sidebar(hwnd uintptr, c *drawnControl) {
 		}
 	case problemStep:
 		steps, active = []string{"需要处理"}, 0
+	case originalOnlineStep:
+		steps, active = []string{"已核对连接"}, 0
 	case updateStep, updateSwitchStep, updateKeepStep:
 		steps = []string{"检查更新", "切换核心", "验证连接"}
 		active = int(d.steps.page - updateStep)

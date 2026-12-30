@@ -163,7 +163,7 @@ func (d *setupDialog) render(hwnd uintptr) bool {
 	s := d.steps
 	p := s.text()
 	pick := s.page == methodStep
-	done := s.page == completeStep
+	done := s.page == completeStep || s.page == originalOnlineStep
 	back, cancel := "< 上一步(&B)", "取消"
 	working := s.page == progressStep
 	showBack := !done && !working && s.page != ownershipStep && s.page != problemStep

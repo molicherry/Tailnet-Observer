@@ -2,6 +2,7 @@
 
 2026-12-28。依据 [PRD](../../PRD.md) D03、T22、T30、T40、T42、T56、AT11、AT12、AT24。
 经项目负责人确认，本次仅调整 [ADR-0048](0048-windows-preserve-identity.md) 中同机交接首次启动的等待方式和本地诊断。
+原地更新的启动等待后来由 [ADR-0134](0134-windows-update-readiness.md) 单独修订。
 
 ## 问题
 

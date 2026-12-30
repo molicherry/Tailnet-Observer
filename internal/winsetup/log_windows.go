@@ -27,6 +27,7 @@ type diagnosticLog struct {
 	first        error
 	firstHelp    string
 	priorFailure bool
+	verifiedOld  bool // connection verified at the end of this update, not inferred from a later scan
 }
 
 func (r *diagnosticLog) section(s string) {
@@ -62,6 +63,8 @@ func (r diagnosticLog) view(start time.Time) diagnosticView {
 	summary := "检查结束 · 未发现所查项目异常。正式操作仍需单独验证。"
 	if len(r.issues) > 0 {
 		summary = fmt.Sprintf("有 %d 项需要关注 · 请先查看 %s", len(r.issues), r.issues[0])
+	} else if r.verifiedOld {
+		summary = "新版未安装 · 更新结束时已核实旧版 Full 在线"
 	} else if r.priorFailure {
 		summary = "上次操作未确认完成 · 请查看本次向导操作记录"
 	}
@@ -87,6 +90,7 @@ const (
 	stepUpdated
 	stepDeclined
 	stepFailed
+	stepOriginalVerified
 )
 
 type attemptEvent struct {
@@ -152,6 +156,7 @@ func (r *diagnosticLog) history(trace attemptTrace) {
 		return
 	}
 	r.section("本次向导操作 · 以下时间为本机时间")
+	r.verifiedOld = trace[len(trace)-1].step == stepOriginalVerified
 	for _, ev := range trace {
 		var what string
 		switch ev.step {
@@ -169,6 +174,9 @@ func (r *diagnosticLog) history(trace attemptTrace) {
 			what = "已核对新恢复组件，切换 VPN 仍须单独确认。"
 		case stepDeclined:
 			what = "已取消更新恢复组件，未执行迁移。"
+		case stepOriginalVerified:
+			r.good(ev.at.Format("15:04:05"), "已核实旧版 Full 在线，设备身份、地址和网络设置与更新前一致。")
+			continue
 		case stepFailed:
 			r.priorFailure = true
 			what = ev.detail
@@ -286,6 +294,19 @@ func (r *diagnosticLog) recordPhase(i inspection, phase string) {
 	}
 }
 
+// A retained installation can intentionally run the earlier signed image.
+// This diagnostic only describes the current source. It never authorizes a
+// switch or establishes the outcome of an earlier attempt.
+func (r *diagnosticLog) retainedSource(p windowsfull.TrialPaths, run recordedRun, image string, checked updateBaseline, err error) {
+	expected := updateBaseline{p: p, run: run, image: image}
+	if err != nil || !expected.sameInstallation(checked, "") || !usableNetwork(checked.sample, time.Now()) {
+		r.fail("KIT02", "未能核实旧版 Full 的签名、安装记录和当前连接。请保留原有程序和备份。", errPair)
+		return
+	}
+	r.good("KIT02", "已核实当前旧版 Full 的签名、驱动和安装记录。")
+	r.good("UPD04", "已核实旧版 Full 的当前连接、地址和网络设置。")
+}
+
 func (r *diagnosticLog) recovery(ctx context.Context, k Keys, p windowsfull.TrialPaths, i inspection, payload fs.FS) {
 	r.section("迁移记录、备份与组件")
 	switch i.evidence {
@@ -352,6 +373,8 @@ func (r *diagnosticLog) recovery(ctx context.Context, k Keys, p windowsfull.Tria
 		r.good("KIT01", "已核实 25e / 25f 安装的恢复程序，原记录继续由原配组件处理。")
 	} else if previous == guard25h {
 		r.good("KIT01", "已核实 25h 的恢复程序签名，保留原有组件和记录。")
+	} else if previous == guard25i {
+		r.good("KIT01", "已核实 25i 的恢复程序签名，保留原有组件和记录。")
 	} else if previous != currentKit {
 		r.good("KIT01", "上一批恢复程序已验签，沿用原有版本限制。")
 	} else if p.UsesUpdatedRecovery() {
@@ -363,6 +386,14 @@ func (r *diagnosticLog) recovery(ctx context.Context, k Keys, p windowsfull.Tria
 	if i.evidence == journalPresent {
 		run = readRecordedRun(ctx, p)
 		r.recordPhase(i, phases[run.phase])
+	}
+	if run.phase == "committed" && i.choice() == resume && i.stock.Layout == "other" && i.stock.Service == "running" {
+		if image := windowsfull.ManifestDigest(ctx, p.FullDir); release.RefreshSource(image) {
+			var pins windowsfull.TrialLock
+			source, e := k.checkRefresh(ctx, payload, &pins)
+			r.retainedSource(p, run, image, source.updateBaseline, errors.Join(e, pins.Close(), ctx.Err()))
+			return
+		}
 	}
 	match := k.matchFull(ctx, &lock, p, payload, previous)
 	r.condition("KIT02", match, "Full 签名、驱动和配套版本核验通过。", "Full 文件或签名不匹配。请保留现有文件和备份。")

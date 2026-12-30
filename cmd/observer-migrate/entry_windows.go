@@ -213,7 +213,8 @@ func runWindowsTrial(args []string, w io.Writer) error {
 	t, err := winOperator(ctx, cmd, host.run)
 	if strings.HasPrefix(cmd.action, "update-") {
 		if err != nil {
-			return winFailure(err)
+			_, outErr := fmt.Fprintln(w, "update", managedReason(err))
+			return winOutput(winFailure(err), outErr)
 		}
 		_, e := fmt.Fprintln(w, cmd.action, "verified")
 		return winOutput(nil, e)

@@ -286,6 +286,16 @@ func Desktop25hR4() map[string]string {
 	return files
 }
 
+// Desktop25i pins the complete companion from the signed guided installer.
+// Its third-party notices are byte-identical to the 25h R4 inventory.
+func Desktop25i() map[string]string {
+	files := Desktop25hR4()
+	files[desktopName] = "d5b2857f482a9e049603020af17c32ffb090ba75be15753c446a4f90b4776b15"
+	files[monitorName] = "338e58485b0546c4759a1f35a6d730b6c3a915c040e2e5135110ec7ed90a0243"
+	files["BUILD.txt"] = "4705d6cae5492ae01bcabda0cd84b091ea48f3794287b53e0077bb95ff910ac3"
+	return files
+}
+
 func desktopRelease(files map[string]string) (string, error) {
 	switch {
 	case maps.Equal(files, Desktop21h()):
@@ -330,6 +340,8 @@ func desktopRelease(files map[string]string) (string, error) {
 		return "25h", nil
 	case maps.Equal(files, Desktop25hR4()):
 		return "25h-r4", nil
+	case maps.Equal(files, Desktop25i()):
+		return "25i", nil
 	default:
 		return "", errTrial
 	}

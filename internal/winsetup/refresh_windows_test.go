@@ -36,7 +36,7 @@ func TestRefreshSlotPairs(t *testing.T) {
 	if !v4.UsesRefreshRecovery() || v4.UsesUpdatedRecovery() || v4.RefreshSlot() != v4 || v4.RefreshBackup() == v4.RefreshNext() {
 		t.Fatal("ambiguous slots")
 	}
-	for _, prior := range []windowsfull.TrialPaths{base.RecoverySlot(false), base.RecoverySlot(true), base.QualitySlot()} {
+	for _, prior := range []windowsfull.TrialPaths{base.RecoverySlot(false), base.RecoverySlot(true), base.QualitySlot(), base.PathSlot(), base.Release25dSlot(), base.CollectorSlot()} {
 		g := nativeGuard{p: prior, refresh: true}
 		if prior.UsesRefreshRecovery() || g.slot(false) != prior || g.slot(true) != v4 {
 			t.Fatal("wrong refresh pair")
