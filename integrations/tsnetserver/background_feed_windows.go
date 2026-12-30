@@ -64,7 +64,7 @@ func checkBackgroundCapability(ctx context.Context, lc *local.Client) error {
 	return nil
 }
 
-func backgroundLocalReader(instance windowsfull.Installation, b wc.Binding) *local.Client {
+func backgroundLocalReader(instance windowsfull.CollectorFeed, b wc.Binding) *local.Client {
 	t := &backgroundTransport{binding: b}
 	t.open = func(ctx context.Context) (net.Conn, error) {
 		return winio.DialPipeAccessImpLevel(ctx, backgroundPipe, windows.GENERIC_READ|windows.FILE_WRITE_DATA, winio.PipeImpLevelIdentification)

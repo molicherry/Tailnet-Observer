@@ -15,7 +15,7 @@ import (
 )
 
 func TestDesktopExchangeRetainsOldRelease(t *testing.T) {
-	revisions := []string{"21h", "22b", "22d", "22e", "23a", "23b", "23c", "23d", "23e", "23f", "24a", "24b", "24c", "24d", "25c", "25d", "25e", "25f", "25g"}
+	revisions := []string{"21h", "22b", "22d", "22e", "23a", "23b", "23c", "23d", "23e", "23f", "24a", "24b", "24c", "24d", "25c", "25d", "25e", "25f", "25g", "25h"}
 	for i, revision := range revisions {
 		for _, state := range []string{"success", "existing", "wrong-old", "after-archive", "after-publish", "cancel", "hijack", "service-failed", "service-changing", "service-modified"} {
 			t.Run(revision+"/"+state, func(t *testing.T) {

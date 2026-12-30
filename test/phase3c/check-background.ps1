@@ -15,7 +15,7 @@ function ConvertTo-CollectorPulse([byte[]]$Record,[long]$ProcessNumber,[long]$St
     if (!$Record -or $Record.Length -gt 1024 -or $ProcessNumber -le 0 -or $Started -le 0 -or $Started -gt $Now) {return $bad}
     # The Go writer produces exactly this compact object. No untrusted
     # property is printed, and unknown fields, repeated keys and overflows fail.
-    $shape = '\A\{"PID":([1-9][0-9]{0,9}),"Health":\{"State":"(starting|waiting-vpn|pending|approved|reporting|buffering|retrying|rejected|invalid|stopping|stopped)","Updated":([1-9][0-9]{0,10}),"LastAck":(0|[1-9][0-9]{0,10}),"RetrySeconds":(0|[1-9][0-9]{0,2})\}\}\z'
+    $shape = '\A\{"PID":([1-9][0-9]{0,9}),"Health":\{"State":"(starting|checking-core|checking-feed|checking-receiver|waiting-vpn|pending|approved|reporting|buffering|retrying|rejected|invalid|stopping|stopped)","Updated":([1-9][0-9]{0,10}),"LastAck":(0|[1-9][0-9]{0,10}),"RetrySeconds":(0|[1-9][0-9]{0,2})\}\}\z'
     if ([Text.Encoding]::ASCII.GetString($Record) -cnotmatch $shape) {return $bad}
     $state = $Matches[2]
     $updated = [long]$Matches[3]
@@ -23,7 +23,7 @@ function ConvertTo-CollectorPulse([byte[]]$Record,[long]$ProcessNumber,[long]$St
     $retry = [int]$Matches[5]
     if ([long]$Matches[1] -ne $ProcessNumber -or $updated -lt $Started -or $updated -gt $Now -or
         $ack -gt $updated -or ($ack -gt 0 -and $ack -lt $Started) -or $retry -gt 120 -or
-        ($retry -ne 0 -and $state -notin @('waiting-vpn','retrying')) -or ($state -eq 'reporting' -and $ack -eq 0)) {return $bad}
+        ($retry -ne 0 -and $state -notin @('checking-core','checking-feed','checking-receiver','waiting-vpn','retrying')) -or ($state -eq 'reporting' -and $ack -eq 0)) {return $bad}
     if ($Now-$updated -gt 60) {$bad.State='stale';return $bad}
     return [pscustomobject]@{State=$state;Ack=$ack;Fresh=$true}
 }
@@ -165,7 +165,7 @@ function Get-BackgroundSummary([object[]]$Samples) {
         if ($restarts -eq 0 -and $advances -ge 1) {$reportingBeforeChange=$true}
         $base=$s.Ack
     }
-    $states=@('absent','unverified','stale','starting','waiting-vpn','pending','approved','reporting','buffering','retrying','rejected','invalid','stopping','stopped')
+    $states=@('absent','unverified','stale','starting','checking-core','checking-feed','checking-receiver','waiting-vpn','pending','approved','reporting','buffering','retrying','rejected','invalid','stopping','stopped')
     if ($states -cnotcontains $last.State) {throw 'unknown stage'}
     [pscustomobject]@{
         service=$last.State
@@ -194,6 +194,12 @@ if ($SelfTest) {
     $record='{"PID":14,"Health":{"State":"reporting","Updated":123,"LastAck":120,"RetrySeconds":0}}'
     $p=ConvertTo-CollectorPulse ([Text.Encoding]::UTF8.GetBytes($record)) 14 110 140
     if (!$p.Fresh -or $p.Ack -ne 120) {throw 'valid observation rejected'}
+    foreach($stage in @('checking-core','checking-feed','checking-receiver')) {
+        $pending=$record.Replace('reporting',$stage).Replace('"LastAck":120','"LastAck":0').Replace('"RetrySeconds":0','"RetrySeconds":120')
+        $check=ConvertTo-CollectorPulse ([Text.Encoding]::UTF8.GetBytes($pending)) 14 110 140
+        if (!$check.Fresh -or $check.State -cne $stage -or $check.Ack -ne 0) {throw 'startup stage misreported'}
+        if ((ConvertTo-CollectorPulse ([Text.Encoding]::UTF8.GetBytes($pending.Replace('120','121'))) 14 110 140).Fresh) {throw 'invalid stage backoff accepted'}
+    }
     foreach($bad in @($record.Replace('14,','15,'),$record.Replace('123','150'),$record.Replace('120','0'),$record.Replace('120','109'),$record.Replace('123','109'),$record.Replace('reporting','unknown'),$record.Replace('"PID"', '"Extra":0,"PID"'),$record.Replace('Seconds":0','Seconds":2'))){
         if ((ConvertTo-CollectorPulse ([Text.Encoding]::UTF8.GetBytes($bad)) 14 110 140).Fresh) {throw 'malformed observation accepted'}
     }

@@ -53,6 +53,7 @@ Pop-Location
 脚本不读取配置、凭据和队列，不改变服务或 VPN。只在内存中比较进程与启动时间，检查虚拟服务账号、会话 0、公开心跳和已配置的远程桌面端口。输出不含用户、地址、路径或进程号。
 
 - `service=absent` 表示服务未安装。`unverified`、`unavailable`、`stale` 表示证据不足。远程桌面连接数为 -1 时结果未知，不能据此安排重启。
+- 根据[后台进程核对规则](../../docs/adr/0130-windows-collector-core-identity.md)，`checking-core`、`checking-feed`、`checking-receiver` 分别表示核对 Full 进程、读取本机状态、核对接收端。退避时保留尚未通过的步骤。三种状态均不能作为待批或新上报的证明。检查「核对申请」只在 `pending` 时出现，已有授权未完成交接时不得提前撤销。
 - `continuouslyReporting` 要求整个观察期只有单个采集器、桌面已退出、VPN 进程相同、连续心跳有效且本地回执至少推进三次。单次快照无法证明连续运行。若中途重启，应看到实例改变并在恢复后另起一次连续观察。
 - `reportingAfterInstanceChange` 只说明在一次进程更替前有连续的新回执、更替后又观察到至少三次回执推进。期间允许服务短暂缺失，不能出现第二个采集器、桌面、VPN 进程更替、时钟倒退或超过 60 秒的观察缺口。默认周期可用 `-WatchSeconds 300` 覆盖前后两段。服务的有意重启也会触发同样结果，须另核对异常注入和 SCM 事件。
 - `bootToCurrentInstanceSeconds` 表示本次启动与当前后台实例创建之间的秒数。负值为未知。该差值和会话 0 都不能单独证明未登录或自动启动。

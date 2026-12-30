@@ -16,6 +16,10 @@ func TestExplicitBackgroundActions(t *testing.T) {
 		{wc.Absent, false, true, true, []string{"background-enable"}},
 		{wc.Absent, false, false, true, nil},
 		{wc.Approved, true, true, false, []string{"background-pause", "background-remove"}},
+		{wc.CheckingCore, true, true, false, []string{"background-pause", "background-remove"}},
+		{wc.CheckingFeed, true, true, false, []string{"background-pause", "background-remove"}},
+		{wc.CheckingReceiver, true, true, false, []string{"background-pause", "background-remove"}},
+		{wc.CheckingCore, false, false, false, []string{"background-pause", "background-remove"}},
 		{wc.Pending, true, true, false, []string{"background-compare", "background-pause", "background-remove"}},
 		{wc.Stopped, false, true, true, []string{"background-resume", "background-remove"}},
 		{wc.Stopped, false, false, true, []string{"background-remove"}},
@@ -26,7 +30,7 @@ func TestExplicitBackgroundActions(t *testing.T) {
 	} {
 		v := wc.View{State: tt.state, Automatic: tt.auto}
 		if desktopAllowed(v) != tt.desktop || !slices.Equal(backgroundActions(v, true, tt.idle), tt.actions) {
-			t.Errorf("unexpected action set %s", tt.state)
+			t.Errorf("unexpected actions for %s: desktop=%v actions=%v", tt.state, desktopAllowed(v), backgroundActions(v, true, tt.idle))
 		}
 	}
 	if len(backgroundActions(wc.View{State: wc.Absent}, false, true)) != 0 {

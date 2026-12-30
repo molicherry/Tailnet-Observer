@@ -101,32 +101,36 @@ func installed(ctx context.Context, cfg mgr.Config, pid uint32, desktop string) 
 			return Installation{}
 		}
 	}
-	path := configuredImage(cfg, root, desktop)
+	path := verifiedCoreImage(ctx, cfg, root, desktop)
 	if path == "" {
-		return Installation{}
-	}
-	for _, file := range []string{path, desktop} {
-		real, err := filepath.EvalSymlinks(file)
-		if err != nil || !strings.EqualFold(file, real) {
-			return Installation{}
-		}
-	}
-	info, err := buildinfo.ReadFile(path)
-	if err != nil || !isFullBuild(info) || ctx.Err() != nil {
 		return Installation{}
 	}
 	owner, err := readProcess(pid, path)
 	if errors.Is(err, windows.ERROR_ACCESS_DENIED) && companion(root, desktop) && !windows.GetCurrentProcessToken().IsElevated() {
-		pair, ok := serviceImagePair(ctx, path, pid, pid)
-		target := Installation{image: path, pid: pid, created: pair.owner.started, systemMetadata: true}
-		if ok && target.sameService(ctx) {
-			return target
-		}
+		return metadataInstallation(ctx, path, pid)
 	}
 	if err != nil {
 		return Installation{}
 	}
 	return Installation{image: path, pid: pid, created: owner.started}
+}
+
+func verifiedCoreImage(ctx context.Context, cfg mgr.Config, root, desktop string) string {
+	path := configuredImage(cfg, root, desktop)
+	if path == "" || ctx.Err() != nil {
+		return ""
+	}
+	for _, file := range []string{path, desktop} {
+		real, err := filepath.EvalSymlinks(file)
+		if err != nil || !strings.EqualFold(file, real) {
+			return ""
+		}
+	}
+	info, err := buildinfo.ReadFile(path)
+	if err != nil || !isFullBuild(info) || ctx.Err() != nil {
+		return ""
+	}
+	return path
 }
 
 type processIdentity struct {

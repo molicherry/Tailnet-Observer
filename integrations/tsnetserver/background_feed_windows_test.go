@@ -60,7 +60,7 @@ func TestBackgroundFeedReadOnly(t *testing.T) {
 			t.Fatal("foreign host")
 		}
 	}
-	client := backgroundLocalReader(windowsfull.Installation{}, b)
+	client := backgroundLocalReader(windowsfull.CollectorFeed{}, b)
 	if !client.OmitAuth || !client.UseSocketOnly {
 		t.Fatal("not private")
 	}

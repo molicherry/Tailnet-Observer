@@ -234,6 +234,7 @@ func hasDesktopFeatures(js []byte) bool {
 		"switch-count", "minute-info", "path.first", "path.direct",
 		"monitor-start", "receiver-check",
 		"background-enable", "background-compare", "background-pause", "background-resume", "background-remove",
+		"checking-core", "checking-feed", "checking-receiver",
 		"update-check", "update-download", "update-open", "update-on", "update-off", "update-cancel",
 	} {
 		if !bytes.Contains(js, []byte(name)) {

@@ -22,7 +22,10 @@ const needs: Record<string, [string, string]> = {
 
 const states: Record<string, [string, string]> = {
   absent: ['未启用', '无需登录 Windows，关掉桌面客户端后仍可上报。使用单独的授权，只做被动采集。'],
-  starting: ['正在启动', '正在等待后台采集服务的首次状态。'],
+  starting: ['正在启动', '后台采集正在准备。出现“核对申请”后才需要到接收端审批。'],
+  'checking-core': ['核验本机核心', '正在核对 Full 服务和进程身份。若反复重试，请检查完整安装包和本机服务状态。'],
+  'checking-feed': ['读取本机状态', '后台服务正在通过专用通道读取 Full。若反复重试，请检查 VPN 连接和无人值守设置。'],
+  'checking-receiver': ['核验接收端', '本机状态已读取。正在核对原接收端的连接和身份，请确认它仍在同一网络中。'],
   'waiting-vpn': ['等待连接', '请检查本机 VPN 和接收端。连接恢复后会自动重试。'],
   pending: ['等待批准', '核对本机申请编号，再到接收端的采集器页面批准。若已有同节点的 Full 授权，请先核实旧授权的用途。'],
   approved: ['已批准', '正在等待接收端确认上报。'],
@@ -55,15 +58,18 @@ export function backgroundView(v?: Background, at?: string) {
   })
   const last = (v.lastAck ?? 0) * 1000
   const elapsed = Date.parse(at ?? '') - last
+  const checking = ['checking-core', 'checking-feed', 'checking-receiver'].includes(v.state)
+  const canRetry = checking || v.state === 'waiting-vpn' || v.state === 'retrying'
   const hasAck = typeof v.lastAck === 'number' && Number.isSafeInteger(v.lastAck) && last > 0 && elapsed >= 0 &&
-    ['reporting', 'buffering', 'retrying', 'waiting-vpn', 'approved'].includes(v.state)
+    (canRetry || ['reporting', 'buffering', 'approved'].includes(v.state))
   const reporting = v.state === 'reporting' && hasAck && elapsed <= 90_000
   const retry = v.retrySeconds
-  const delay = ['waiting-vpn', 'retrying'].includes(v.state) && retry && Number.isInteger(retry) && retry > 0 && retry <= 120 ? retry : 0
+  const delay = canRetry && retry && Number.isInteger(retry) && retry > 0 && retry <= 120 ? retry : 0
   return {
     revision: v.revision, actions, reporting,
     status: v.state === 'reporting' && !reporting ? '回执待复核' : label,
-    info: v.state === 'reporting' && !reporting ? '暂时无法确认最近的上报，请核对接收端。' : hint,
+    info: v.state === 'reporting' && !reporting ? '暂时无法确认最近的上报，请核对接收端。' :
+      checking && delay ? '此步骤尚未通过，当前无需审批。' + hint : hint,
     receipt: hasAck ? new Date(last).toLocaleString('zh-CN', { hour12: false }) : '',
     installed: v.state !== 'absent', unavailable: v.state === 'unavailable',
     automatic: v.automatic, pending: v.state === 'pending', delay,

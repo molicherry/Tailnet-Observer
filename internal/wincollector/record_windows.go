@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/netip"
-	"strings"
 	"time"
 
 	"github.com/molicherry/Tailnet-Observer/internal/ingest"
@@ -15,7 +14,7 @@ import (
 )
 
 const (
-	Name      = "TailnetObserverCollector"
+	Name      = windowsfull.CollectorServiceName
 	account   = "NT SERVICE\\" + Name
 	baseKey   = "SYSTEM\\CurrentControlSet\\Services\\" + Name + "\\Observer"
 	healthKey = baseKey + "\\Health"
@@ -72,8 +71,8 @@ func observed(p pulse, pid uint32, running, auto bool, now time.Time) View {
 }
 
 func virtualSID() (*windows.SID, error) {
-	sid, domain, _, err := windows.LookupSID("", account)
-	if err != nil || sid == nil || !strings.EqualFold(domain, "NT SERVICE") || !strings.HasPrefix(sid.String(), "S-1-5-80-") {
+	sid, ok := windowsfull.CollectorSID()
+	if !ok {
 		return nil, ErrSetup
 	}
 	return sid, nil

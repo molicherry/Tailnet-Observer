@@ -36,7 +36,7 @@ func backgroundActions(v wc.View, canEnable, idle bool) []string {
 	case wc.Invalid, wc.Rejected:
 		actions = append(actions, "background-remove")
 	case wc.Unavailable, wc.Stopping:
-	case wc.Starting, wc.Waiting, wc.Pending, wc.Approved, wc.Sending, wc.Buffering, wc.Retrying, wc.Stale, wc.Stopped:
+	case wc.Starting, wc.CheckingCore, wc.CheckingFeed, wc.CheckingReceiver, wc.Waiting, wc.Pending, wc.Approved, wc.Sending, wc.Buffering, wc.Retrying, wc.Stale, wc.Stopped:
 		if v.State == wc.Pending {
 			actions = append(actions, "background-compare")
 		}

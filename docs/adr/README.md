@@ -140,3 +140,4 @@
 - [0127-windows-collector-upgrade.md](0127-windows-collector-upgrade.md) — Windows 后台采集版的逐代升级
 - [0128-linux-legacy-collector-unit.md](0128-linux-legacy-collector-unit.md) — Linux Full 22a 的原地更新与采集单元恢复
 - [0129-private-report-receipts.md](0129-private-report-receipts.md) — 私网采集器最近采样与收报记录
+- [0130-windows-collector-core-identity.md](0130-windows-collector-core-identity.md) — Windows 后台采集服务独立核对 Full 进程

@@ -41,6 +41,10 @@ func TestRejectIncompatibleDesktopAssets(t *testing.T) {
 		t.Fatal("UI without the signed update flow accepted")
 	}
 	js = append(js, []byte(" update-check update-download update-open update-on update-off update-cancel")...)
+	if hasDesktopFeatures(js) {
+		t.Fatal("UI missing service verification states accepted")
+	}
+	js = append(js, []byte(" checking-core checking-feed checking-receiver")...)
 	if !hasDesktopFeatures(js) {
 		t.Fatal("current actions missing")
 	}

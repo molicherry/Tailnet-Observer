@@ -14,8 +14,8 @@ import (
 // The interactive user can query SCM even when Windows denies both
 // SYNCHRONIZE and PROCESS_QUERY_LIMITED_INFORMATION on LocalSystem. Use
 // the kernel's service-process metadata in that case. No debug rights,
-// process memory, token access or ACL changes. This path is only available
-// to the installed companion desktop, never to the migration operator.
+// process memory, token access or ACL changes. Only the installed desktop
+// and its authenticated read-only collector use this proof, never migration.
 type servicePair struct{ owner, peer processIdentity }
 
 func processPair(buf []byte, owner, peer uint32) (servicePair, bool) {
@@ -154,6 +154,15 @@ func serviceImagePair(ctx context.Context, path string, owner, peer uint32) (pai
 		return zero, false
 	}
 	return first, true
+}
+
+func metadataInstallation(ctx context.Context, path string, pid uint32) Installation {
+	pair, ok := serviceImagePair(ctx, path, pid, pid)
+	target := Installation{image: path, pid: pid, created: pair.owner.started, systemMetadata: true}
+	if !ok || !target.sameService(ctx) {
+		return Installation{}
+	}
+	return target
 }
 
 func (i Installation) sameService(ctx context.Context) bool {

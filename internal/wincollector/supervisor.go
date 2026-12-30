@@ -11,20 +11,23 @@ import (
 )
 
 const (
-	Absent      = "absent"
-	Unavailable = "unavailable"
-	Starting    = "starting"
-	Waiting     = "waiting-vpn"
-	Pending     = "pending"
-	Approved    = "approved"
-	Sending     = "reporting"
-	Buffering   = "buffering"
-	Retrying    = "retrying"
-	Rejected    = "rejected"
-	Invalid     = "invalid"
-	Stopping    = "stopping"
-	Stopped     = "stopped"
-	Stale       = "stale"
+	Absent           = "absent"
+	Unavailable      = "unavailable"
+	Starting         = "starting"
+	CheckingCore     = "checking-core"
+	CheckingFeed     = "checking-feed"
+	CheckingReceiver = "checking-receiver"
+	Waiting          = "waiting-vpn"
+	Pending          = "pending"
+	Approved         = "approved"
+	Sending          = "reporting"
+	Buffering        = "buffering"
+	Retrying         = "retrying"
+	Rejected         = "rejected"
+	Invalid          = "invalid"
+	Stopping         = "stopping"
+	Stopped          = "stopped"
+	Stale            = "stale"
 )
 
 var (
@@ -79,7 +82,7 @@ func (h Health) Valid() bool {
 		return false
 	}
 	switch h.State {
-	case Waiting, Retrying:
+	case CheckingCore, CheckingFeed, CheckingReceiver, Waiting, Retrying:
 		return true
 	case Sending:
 		return h.LastAck > 0 && h.RetrySeconds == 0
@@ -187,7 +190,7 @@ func (s Supervisor) Serve(parent context.Context) error {
 					return
 				}
 				switch phase {
-				case Waiting, Pending, Approved, Buffering, Sending, Retrying:
+				case Starting, CheckingCore, CheckingFeed, CheckingReceiver, Waiting, Pending, Approved, Buffering, Sending, Retrying:
 					if phase == Sending {
 						delivered.Store(true)
 					}
@@ -211,9 +214,12 @@ func (s Supervisor) Serve(parent context.Context) error {
 			if delivered.Load() {
 				backoff = 2
 			}
-			phase := Retrying
-			if snapshot().State == Waiting {
-				phase = Waiting
+			phase := snapshot().State
+			switch phase {
+			case CheckingCore, CheckingFeed, CheckingReceiver, Waiting:
+				// Keep the last incomplete prerequisite visible during backoff.
+			default:
+				phase = Retrying
 			}
 			wait, seconds := retryDelay(backoff, err)
 			record(phase, seconds)

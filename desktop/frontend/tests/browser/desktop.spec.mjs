@@ -46,6 +46,23 @@ test('legacy Full keeps monitoring visible without offering an incompatible serv
   await expect(panel.getByRole('button')).toHaveCount(0)
 })
 
+test('background service check does not offer approval for an unsubmitted request', async ({ page }) => {
+  await page.addInitScript(data => {
+    window.go = { main: { Desktop: { Inspect: async () => structuredClone(data) } } }
+  }, { ...sample, background: { revision: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', state: 'checking-core', automatic: true,
+    retrySeconds: 120, actions: ['background-compare', 'background-pause', 'background-remove'] } })
+  await page.goto('http://desktop.invalid')
+  await openPage(page, '监控采集')
+  const panel = page.getByRole('region', { name: '开机后台采集' })
+  await expect(panel).toContainText('核验本机核心')
+  await expect(panel).toContainText('当前无需审批')
+  await expect(panel).toContainText('120 秒')
+  await expect(panel.getByRole('button', { name: '核对申请' })).toHaveCount(0)
+  await expect(panel.getByRole('button', { name: '停用后台采集' })).toBeVisible()
+  await expect(panel).not.toContainText('等待批准')
+  await expect(panel).not.toContainText('已收到回执')
+})
+
 test('background enrollment and receipt use separate checks and a one-use revision', async ({ page }) => {
   const revision = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'
   const at = sample.at

@@ -266,6 +266,16 @@ func Desktop25g() map[string]string {
 	return files
 }
 
+// Desktop25h is the first signed service-capable desktop. The installed
+// core and the standalone desktop have separate inventories.
+func Desktop25h() map[string]string {
+	files := Desktop25g()
+	files[desktopName] = "e39541fea0a8ad958df6a58e28d3df1f7ce7aabbce97a862486c79c013fdecd3"
+	files[monitorName] = "96780fdba1e22e68519de622fca9547b37f83d67bed53c803ea9d1f917e17a12"
+	files["BUILD.txt"] = "91d994f35acaa8dbf2add4e7ef84319c68ac15c3a7885214b83dc58655297481"
+	return files
+}
+
 func desktopRelease(files map[string]string) (string, error) {
 	switch {
 	case maps.Equal(files, Desktop21h()):
@@ -306,6 +316,8 @@ func desktopRelease(files map[string]string) (string, error) {
 		return "25f", nil
 	case maps.Equal(files, Desktop25g()):
 		return "25g", nil
+	case maps.Equal(files, Desktop25h()):
+		return "25h", nil
 	default:
 		return "", errTrial
 	}

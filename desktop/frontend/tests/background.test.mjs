@@ -17,6 +17,20 @@ test('the background service cannot present an old or unconfirmed receipt as liv
   assert.equal(backgroundView({ ...base, lastAck: now }, at).receipt, '')
   assert.equal(backgroundView({ ...base, state: 'stale', lastAck: now }, at).reporting, false)
 })
+test('preflight retries distinguish the core, read channel and receiver from an approval', () => {
+  for (const [state, status] of [['checking-core', '核验本机核心'], ['checking-feed', '读取本机状态'], ['checking-receiver', '核验接收端']]) {
+    const view = backgroundView({ ...base, state, retrySeconds: 120, lastAck: now - 2 }, at)
+    assert.equal(view.status, status)
+    assert.equal(view.pending, false)
+    assert.equal(view.reporting, false)
+    assert.ok(view.receipt)
+    assert.equal(view.delay, 120)
+    assert.match(view.info, /当前无需审批/)
+    assert.deepEqual(view.actions, ['background-pause', 'background-remove'])
+    assert.equal(backgroundView({ ...base, state }, at).receipt, '')
+  }
+})
+
 test('background controls are limited to fixed verbs valid for each service state', () => {
   assert.deepEqual(backgroundView(base).actions, ['background-compare', 'background-pause', 'background-remove'])
   assert.deepEqual(backgroundView({ ...base, state: 'absent', automatic: false }).actions, ['background-enable'])

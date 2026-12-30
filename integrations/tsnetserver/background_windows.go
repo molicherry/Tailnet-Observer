@@ -93,7 +93,7 @@ func backgroundAction(parent context.Context, args []string) error {
 		if err := checkBackgroundCapability(ctx, reader); err != nil {
 			return err
 		}
-		if _, _, err = verifyBackgroundTarget(ctx, b, reader); err != nil {
+		if _, _, err = verifyBackgroundTarget(ctx, b, reader, nil); err != nil {
 			return wc.ErrSetup
 		}
 		return wc.Install(ctx, b)
@@ -219,7 +219,7 @@ func chooseBackground(ctx context.Context, args []string) (wc.Binding, error) {
 	return none, context.Canceled
 }
 
-func verifyBackgroundTarget(ctx context.Context, b wc.Binding, lc *local.Client) (liveNode, joinTarget, error) {
+func verifyBackgroundTarget(ctx context.Context, b wc.Binding, lc *local.Client, notify func(string)) (liveNode, joinTarget, error) {
 	fail := func(e error) (liveNode, joinTarget, error) { return liveNode{}, joinTarget{}, e }
 	if !b.Valid() || lc == nil {
 		return fail(wc.ErrSetup)
@@ -230,6 +230,9 @@ func verifyBackgroundTarget(ctx context.Context, b wc.Binding, lc *local.Client)
 	}
 	if _, err = readFullCore(ctx, lc, src.id); err != nil {
 		return fail(wc.ErrTransient)
+	}
+	if notify != nil {
+		notify(wc.CheckingReceiver)
 	}
 	t, err := desktopDestination(ctx, lc, src, windowsfull.MonitorTarget{IP: b.IP, Domain: b.Domain})
 	if err != nil {
@@ -256,18 +259,20 @@ func backgroundFactory(b wc.Binding, register func(string) error) wc.Worker {
 		if !b.Valid() || register == nil || checkEnvironment() != nil {
 			return wc.ErrSetup
 		}
-		notify(wc.Waiting)
+		notify(wc.CheckingCore)
 		check, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
-		instance, ok := windowsfull.BackgroundInstallation(check)
+		instance, ok := windowsfull.VerifyCollectorFeed(check)
 		if !ok {
 			return wc.ErrTransient
 		}
+		notify(wc.CheckingFeed)
 		lc := backgroundLocalReader(instance, b)
-		src, target, e := verifyBackgroundTarget(check, b, lc)
+		src, target, e := verifyBackgroundTarget(check, b, lc, notify)
 		if e != nil {
 			return e
 		}
+		notify(wc.Starting)
 		base, e := windows.KnownFolderPath(windows.FOLDERID_LocalAppData, windows.KF_FLAG_CREATE)
 		if e != nil || !filepath.IsAbs(base) {
 			return wc.ErrSetup

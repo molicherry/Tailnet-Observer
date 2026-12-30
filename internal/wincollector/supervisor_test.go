@@ -201,6 +201,54 @@ func TestNoSamplingAfterFailedHealthOrCancelledStartup(t *testing.T) {
 	}
 }
 
+func TestStartupChecksStayVisibleDuringBackoff(t *testing.T) {
+	for _, stage := range []string{CheckingCore, CheckingFeed, CheckingReceiver} {
+		t.Run(stage, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			seen := make(chan Health, 1)
+			var attempts int
+			s := Supervisor{
+				Run: func(c context.Context, send func(string)) error {
+					attempts++
+					if attempts > 1 {
+						return ErrRejected
+					}
+					send(stage)
+					send("untrusted detail")
+					return ErrTransient
+				},
+				Publish: func(h Health) error {
+					if !h.Valid() || h.LastAck != 0 || h.State == Pending || h.State == Approved || h.State == Sending {
+						t.Errorf("incorrect stage before enrollment: %+v", h)
+					}
+					if h.RetrySeconds > 0 {
+						select {
+						case seen <- h:
+						default:
+						}
+					}
+					return nil
+				},
+				wait: func(c context.Context, delay time.Duration) error {
+					select {
+					case h := <-seen:
+						if h.State != stage || h.RetrySeconds != 2 || delay != 2*time.Second {
+							t.Errorf("stage lost during retry: %+v", h)
+						}
+						return nil
+					case <-c.Done():
+						return c.Err()
+					}
+				},
+			}
+			if err := s.Serve(ctx); !errors.Is(err, ErrRejected) || attempts != 2 {
+				t.Fatalf("expected one retry and a final rejection, got %d attempts and %v", attempts, err)
+			}
+		})
+	}
+}
+
 func TestSupervisorStartupWithoutNetworkAndLateApproval(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
