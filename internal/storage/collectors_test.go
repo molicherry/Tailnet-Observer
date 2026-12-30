@@ -210,6 +210,17 @@ func TestCollectorBounds(t *testing.T) {
 			t.Fatalf("active count %d: %v", i, err)
 		}
 	}
+	digest := sha256.Sum256([]byte("replacement at capacity"))
+	if state, err := a.Request(ctx, ns, "node-0", digest, at); err != nil || state != "pending" {
+		t.Fatalf("replacement at capacity: %s %v", state, err)
+	}
+	next, _ := ingest.CollectorIdentity(ns, "node-0", digest)
+	if err := a.Replace(ctx, "node-0", ids[0], next, at); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Decide(ctx, ids[MaxAdditionalCollectors], "approve", at); !errors.Is(err, ErrCollectorLimit) {
+		t.Fatalf("replacement freed an extra slot: %v", err)
+	}
 	store := mustOpen(t, filepath.Join(t.TempDir(), "private.sqlite"))
 	for _, list := range [][]string{nil, make([]string, MaxAdditionalCollectors+2)} {
 		if _, err := store.AuthorizedNodes(ctx, ns.TailnetID, list); !errors.Is(err, ErrInvalid) {

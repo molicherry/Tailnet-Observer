@@ -21,11 +21,12 @@ func TestDesktopSetupChoice(t *testing.T) {
 	for _, fresh := range []bool{true, false} {
 		for _, migrated := range []bool{true, false} {
 			s := setupSteps{page: desktopStep, eligible: configure, installed: fresh, migrated: migrated && !fresh}
-			if s.choose(clean) || s.choose(resume) || s.choose(preserve) || !s.canCheck() || !strings.Contains(s.text().next, "配置监控") {
+			if s.choose(clean) || s.choose(resume) || s.choose(preserve) || !s.canCheck() || !s.moreAvailable() ||
+				s.expanded || !strings.Contains(s.text().next, "打开客户端") {
 				t.Fatal("desktop route should not select installation or migration")
 			}
-			if r, close := s.next(); !close || r != configure {
-				t.Fatal("missing desktop action")
+			if r, close := s.next(); !close || r != desktopOnly {
+				t.Fatal("opening the desktop must not enroll the device")
 			}
 			s.preview = true
 			if r, close := s.next(); !close || r != "" || s.canCheck() {
@@ -50,7 +51,10 @@ func TestCleanDesktopRequiresRealHostEvidence(t *testing.T) {
 	for _, verified := range []bool{false, true} {
 		log := diagnosticLog{cleanFull: verified}
 		log.machine(good, 22631, true)
-		if (len(log.issues) == 0) != verified || strings.Contains(strings.Join(log.lines, " "), "配置监控") != verified {
+		text := strings.Join(log.lines, "\n")
+		if (len(log.issues) == 0) != verified ||
+			strings.Contains(text, "[通过] PLAN  已核对全新安装的 Full 和驱动，可在客户端开启监控同步。") != verified ||
+			strings.Contains(text, "[通过] SVC01  Observer Full 服务正在运行，进程路径已核对。") != verified {
 			t.Fatal("clean host diagnostics trusted a location alone")
 		}
 	}

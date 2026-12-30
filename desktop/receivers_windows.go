@@ -25,11 +25,12 @@ func (d *Desktop) confirmMonitor(ctx context.Context, selection *observation, ac
 	var intent monitorIntent
 	manual := action == "monitor-configure"
 	setup := manual && d.setup
-	if setup {
-		// A failed or cancelled handoff must not trap the manual button.
+	if manual || action == "monitor-start" {
+		// The installer only selects the page. Respect the user's explicit
+		// manual choice even when this is the first click on that page.
 		d.setup = false
 	}
-	if (action == "monitor-start" || setup) && selection.canConfigure && !selection.canRenew &&
+	if action == "monitor-start" && selection.canConfigure && !selection.canRenew &&
 		selection.startup.label() == "" && d.monitor.find != nil {
 		check, cancel := context.WithTimeout(ctx, 8*time.Second)
 		now, api, err := d.actions.read(check)
@@ -121,15 +122,15 @@ func receiverRequest(options []windowsfull.ReceiverOption, result windowsfull.Re
 	if _, err := result.Frame(); err != nil || result.Existing {
 		return choiceRequest{}, nil, errMonitor
 	}
-	q := choiceRequest{title: "选择监控接收端", accept: "申请并启动", receiver: true,
-		intro: "未自动找到接收端。请选择已知服务器，获批后上报节点和链路。"}
+	q := choiceRequest{title: "选择同步服务器", accept: "申请同步", receiver: true,
+		intro: "未自动找到服务器。请选择已知服务器，获批后上报节点和链路。"}
 	switch len(result.Verified) {
 	case 0:
 	case 1:
 		q.suggest = true
-		q.intro = "已找到接收端。请核对设备和地址，获批后上报节点和链路。"
+		q.intro = "已找到服务器。请核对设备和地址，获批后上报节点和链路。"
 	default:
-		q.intro = "找到多个接收端。请选择信任的设备，获批后上报节点和链路。"
+		q.intro = "找到多台服务器。请选择信任的设备，获批后上报节点和链路。"
 	}
 	var ordered []windowsfull.ReceiverOption
 	var seen [][32]byte

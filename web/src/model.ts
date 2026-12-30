@@ -186,6 +186,7 @@ export interface JoinTarget {
 }
 
 export interface Roster {
+  can_replace?: boolean
   server_version?: string
   sources: Source[]
   pending?: Application[]

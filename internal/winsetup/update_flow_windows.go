@@ -293,26 +293,22 @@ func (k Keys) offerUpdate(ctx context.Context, payload fs.FS, origin updateOrigi
 		return restoredNotice()
 	}
 	if err != nil {
+		code, note := managedAdvice(err)
 		if trace != nil {
 			trace.add(stepFailed)
-			code, note := managedAdvice(err)
 			(*trace)[len(*trace)-1].detail = code + "　" + note
 		}
 		if errors.Is(err, errUpdateStopped) {
-			if !managed {
-				_, e := Dialog(refreshPreparationWarning(err), windows.MB_ICONWARNING)
-				return errors.Join(e, logNow(ctx))
+			if !managed && (errors.Is(err, errGuardUnknown) || errors.Is(err, errGuardReverted) ||
+				errors.Is(err, errGuardConfig) || errors.Is(err, errGuardRestart)) {
+				return offerProblem(ctx, refreshPreparationWarning(err), logNow)
 			}
-			return logNow(ctx)
+			return offerProblem(ctx, "更新已暂停。尚未请求切换 VPN。\r\n\r\n"+customerText(note), logNow)
 		}
-		if managed && trace != nil {
-			if e := logNow(ctx); e != nil {
-				return e
-			}
+		if managed {
 			if waitRetired(ctx) == nil {
 				if live, e := k.managedSource(ctx, payload, kind); e == nil && live == p {
-					_, notice := Dialog("此次更新未完成，已核对原有 Full 正在运行，设备身份和设置可读取。请根据诊断日志处理后重试。", windows.MB_ICONINFORMATION)
-					return errors.Join(ErrExplained, notice)
+					return offerProblem(ctx, "此次更新未完成。已核实原有 Full 正在运行，设备身份和设置可读取。\r\n\r\n"+customerText(note), logNow)
 				}
 			}
 		}
@@ -332,11 +328,10 @@ func (k Keys) offerUpdate(ctx context.Context, payload fs.FS, origin updateOrigi
 		_, warn := Dialog("新版网络核心已保留，桌面客户端更新尚未完成。请保留原有文件，重新打开安装包即可重试桌面更新，无需再次切换 VPN。", windows.MB_ICONWARNING)
 		return errors.Join(ErrExplained, warn)
 	}
-	choice, err := showSteps(ctx, setupSteps{origin: origin, page: updateDoneStep, eligible: desktopOnly})
-	if err == nil && choice == desktopOnly {
-		return ErrClientOnly
+	if err := ctx.Err(); err != nil {
+		return err
 	}
-	return err
+	return ErrClientOnly
 }
 
 func restoredNotice() error {

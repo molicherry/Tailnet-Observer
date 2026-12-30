@@ -26,17 +26,17 @@ test('preflight retries distinguish the core, read channel and receiver from an 
     assert.ok(view.receipt)
     assert.equal(view.delay, 120)
     assert.match(view.info, /当前无需审批/)
-    assert.deepEqual(view.actions, ['background-pause', 'background-remove'])
+    assert.deepEqual(view.actions, ['background-pause', 'background-remove', 'background-server'])
     assert.equal(backgroundView({ ...base, state }, at).receipt, '')
   }
 })
 
 test('background controls are limited to fixed verbs valid for each service state', () => {
-  assert.deepEqual(backgroundView(base).actions, ['background-compare', 'background-pause', 'background-remove'])
+  assert.deepEqual(backgroundView(base).actions, ['background-compare', 'background-pause', 'background-remove', 'background-server'])
   assert.deepEqual(backgroundView({ ...base, state: 'absent', automatic: false }).actions, ['background-enable'])
-  assert.deepEqual(backgroundView({ ...base, state: 'rejected' }).actions, ['background-remove'])
+  assert.deepEqual(backgroundView({ ...base, state: 'rejected' }).actions, ['background-remove', 'background-server'])
   assert.deepEqual(backgroundView({ ...base, state: 'unavailable' }).actions, [])
-  assert.deepEqual(backgroundView({ ...base, state: 'stopped', automatic: false }).actions, ['background-resume', 'background-remove'])
+  assert.deepEqual(backgroundView({ ...base, state: 'stopped', automatic: false }).actions, ['background-resume', 'background-remove', 'background-server'])
   assert.deepEqual(backgroundView({ ...base, actions: ['arbitrary', 'constructor', 'background-enable'] }).actions, [])
   assert.equal(backgroundView({ ...base, state: 'retrying', retrySeconds: 120 }).delay, 120)
   assert.equal(backgroundView({ ...base, state: 'retrying', retrySeconds: 121 }).delay, 0)
@@ -44,9 +44,10 @@ test('background controls are limited to fixed verbs valid for each service stat
 })
 test('an incompatible core or disabled unattended mode cannot open the service confirmation', () => {
   for (const [requires, status] of [['core', '需更新核心'], ['unattended', '需开启无人值守'],
-    ['foreground', '桌面正在采集'], ['offline', '等待连接'], ['__proto__', '等待核对'], [null, '等待核对']]) {
+    ['foreground', '请核对同步状态'], ['offline', '等待连接'], ['__proto__', '等待核对'], [null, '等待核对']]) {
     const view = backgroundView({ ...base, state: 'absent', automatic: false, requires })
-    assert.deepEqual(view.actions, [])
+    assert.deepEqual(view.actions, requires === 'foreground' ? ['background-switch'] : [])
+    assert.ok(!view.actions.includes('background-enable'))
     assert.equal(view.status, status)
     assert.equal(view.installed, false)
   }

@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"net/netip"
+	"slices"
 	"strings"
 	"time"
 
@@ -135,25 +136,46 @@ func (a *privateAPI) writer(w http.ResponseWriter, r *http.Request) (privateWrit
 	return denied, false
 }
 
-// Accept a single named string. A duplicate JSON key must never silently
-// redirect an administrator's decision to a different request.
 func singleValue(w http.ResponseWriter, r *http.Request, key string) (string, bool) {
+	fields, ok := stringFields(w, r, key)
+	return fields[key], ok
+}
+
+// Accept only the exact set of named strings. A duplicate JSON key must
+// never silently redirect an administrator's decision to another request.
+func stringFields(w http.ResponseWriter, r *http.Request, keys ...string) (map[string]string, bool) {
 	data, ok := readJSON(w, r, 512, false)
 	if !ok {
-		return "", false
+		return nil, false
+	}
+	defer clear(data)
+	reject := func() (map[string]string, bool) {
+		http.Error(w, "invalid request", http.StatusBadRequest)
+		return nil, false
 	}
 	dec := json.NewDecoder(bytes.NewReader(data))
-	begin, err1 := dec.Token()
-	field, err2 := dec.Token()
-	var value string
-	err3 := dec.Decode(&value)
-	end, err4 := dec.Token()
-	if err1 != nil || err2 != nil || err3 != nil || err4 != nil || begin != json.Delim('{') || field != key ||
-		end != json.Delim('}') || dec.Decode(new(json.RawMessage)) != io.EOF {
-		http.Error(w, "invalid request", http.StatusBadRequest)
-		return "", false
+	if begin, err := dec.Token(); err != nil || begin != json.Delim('{') {
+		return reject()
 	}
-	return value, true
+	fields := make(map[string]string, len(keys))
+	for dec.More() {
+		k, err := dec.Token()
+		key, isString := k.(string)
+		if _, duplicate := fields[key]; err != nil || !isString || duplicate || !slices.Contains(keys, key) {
+			return reject()
+		}
+		v, err := dec.Token()
+		value, isString := v.(string)
+		if err != nil || !isString {
+			return reject()
+		}
+		fields[key] = value
+	}
+	end, err := dec.Token()
+	if err != nil || end != json.Delim('}') || len(fields) != len(keys) || dec.Decode(new(json.RawMessage)) != io.EOF {
+		return reject()
+	}
+	return fields, true
 }
 
 // Enrollment never takes an identity from JSON, URL parameters or forwarding

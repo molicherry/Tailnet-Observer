@@ -33,6 +33,7 @@ const (
 	independentID = 216
 	trayID        = 217
 	consentID     = 218
+	moreID        = 219
 	sidebarID     = 220
 )
 
@@ -165,16 +166,19 @@ func (d *setupDialog) render(hwnd uintptr) bool {
 	done := s.page == completeStep
 	back, cancel := "< 上一步(&B)", "取消"
 	working := s.page == progressStep
-	showBack := !done && !working && s.page != ownershipStep
+	showBack := !done && !working && s.page != ownershipStep && s.page != problemStep
+	if s.page == recommendStep {
+		back, showBack = "安装条件(&B)", s.expanded && s.moreAvailable()
+	}
 	if s.updatePage() {
 		showBack = false
-		done = s.page == updateDoneStep || s.page == updateStep && !s.updateAllowed()
+		done = s.page == updateStep && !s.updateAllowed() && (s.preview || s.eligible != blocked)
 		if s.page == updateKeepStep {
 			cancel = "回退旧版(&R)"
 		}
 	}
 	if s.page == desktopStep {
-		back, cancel, showBack = "迁移与恢复(&R)", "跳过(&S)", s.migrated && !s.independent
+		back, cancel, showBack = "迁移与恢复(&R)", "关闭", s.expanded && s.canReviewConversion()
 	}
 	if s.page == desktopRetryStep {
 		cancel, showBack = "稍后再试(&S)", false
@@ -182,28 +186,31 @@ func (d *setupDialog) render(hwnd uintptr) bool {
 	ready := !pick || s.eligible == blocked || s.chosen == s.eligible
 	alternate := "重新检查(&T)"
 	independent := "转为独立安装(&I)"
-	showIndependent := s.canReviewConversion() || s.canReviewBundle()
+	showIndependent := s.expanded && (s.canReviewConversion() || s.canReviewBundle())
 	if s.canReviewBundle() {
 		independent = "检查原版登记(&I)"
 	}
-	openClient := s.page == desktopStep && s.eligible == configure && !s.preview
-	if openClient {
-		alternate = "打开客户端(&O)"
-	}
-	if openClient && s.updating {
-		alternate = "更新并打开(&O)"
+	configureClient := s.page == desktopStep && s.moreAvailable() && s.expanded
+	if configureClient {
+		alternate = "监控同步(&M)"
 	}
 	if s.page == ownershipStep {
 		ready = !s.availableConversion() || s.acknowledged
 	}
-	if s.canCombine() {
+	if s.page == reviewStep && s.canCombine() {
 		ready, alternate = s.acknowledged, "仅迁移(&K)"
 	}
 	if s.updatePage() {
-		ready = done || s.updateAllowed() && (!s.needsConsent() || s.acknowledged)
+		ready = done || s.page == updateStep && s.eligible == blocked || s.updateAllowed() && (!s.needsConsent() || s.acknowledged)
 	}
-	review := pick || openClient || s.canCombine() || s.page == updateStep || s.page == updateUndoStep
-	tray := openClient && s.installed && !s.updating
+	review := pick || configureClient || s.page == reviewStep && s.canCombine() ||
+		s.page == updateUndoStep
+	tray := configureClient && s.installed && !s.updating
+	showLog := s.canCheck() && (!s.moreAvailable() || s.expanded)
+	more := "更多选项(&V)"
+	if s.expanded {
+		more = "收起选项(&V)"
+	}
 	panels := s.panels()
 	for j := 0; j < 3; j++ {
 		var entry setupPanel
@@ -223,7 +230,8 @@ func (d *setupDialog) render(hwnd uintptr) bool {
 		!setControl(hwnd, bodyID, p.body, !pick && len(panels) == 0, true) ||
 		!setControl(hwnd, footerID, p.footer, true, true) ||
 		!setControl(hwnd, recheckID, alternate, review, review) ||
-		!setControl(hwnd, detailsID, "诊断日志(&D)", s.canCheck(), s.canCheck()) ||
+		!setControl(hwnd, detailsID, "诊断日志(&D)", showLog, showLog) ||
+		!setControl(hwnd, moreID, more, s.moreAvailable(), s.moreAvailable()) ||
 		!setControl(hwnd, backID, back, showBack, s.page != welcomeStep && showBack) ||
 		!setControl(hwnd, independentID, independent, showIndependent, showIndependent) ||
 		!setControl(hwnd, trayID, "登录时启动(&T)", tray, tray) ||
@@ -253,15 +261,23 @@ func (d *setupDialog) render(hwnd uintptr) bool {
 			!setControl(hwnd, m.id+10, m.note, pick, true) {
 			return false
 		}
+		if pick && s.viewing == "" {
+			// A previous visit to More options may have left a checked radio
+			// in the dialog resource. Clear it with the underlying selection.
+			sendControl.Call(control(hwnd, m.id), 0xf1, 0, 0) // BM_SETCHECK
+		}
 		if pick && s.viewing == m.action {
 			focus = m.id
 		}
 	}
 	// Enter after Next must never double as permission to install.
 	defaultID := uintptr(nextID)
-	if (s.page == reviewStep || s.page == desktopStep || s.page == desktopRetryStep || s.needsConsent() || s.updateAllowed()) && !s.preview {
+	if (s.page == recommendStep || s.page == reviewStep || s.page == desktopStep || s.page == desktopRetryStep || s.needsConsent() || s.updateAllowed()) && !s.preview {
 		focus = cancelID
 		defaultID = cancelID
+	}
+	if s.expanded && s.moreAvailable() {
+		focus = moreID
 	}
 	sendControl.Call(hwnd, 0x401, defaultID, 0) // DM_SETDEFID
 	setFocus.Call(control(hwnd, focus))
@@ -273,14 +289,29 @@ func (d *setupDialog) handle(hwnd, id uintptr) (close bool) {
 		return false
 	}
 	switch id {
+	case moreID:
+		if !d.steps.moreAvailable() {
+			return false
+		}
+		d.steps.expanded = !d.steps.expanded
 	case consentID:
 		if d.steps.needsConsent() {
 			checked, _, _ := sendControl.Call(control(hwnd, consentID), 0xf0, 0, 0)
 			d.steps.acknowledged = checked == 1
-			enableControl.Call(control(hwnd, nextID), checked&1)
+			if d.steps.page == recommendStep {
+				if !textControl(control(hwnd, nextID), d.steps.text().next) {
+					d.err = errDialog
+					return true
+				}
+			} else {
+				enableControl.Call(control(hwnd, nextID), checked&1)
+			}
 		}
 		return false
 	case independentID:
+		if !d.steps.expanded {
+			return false
+		}
 		if d.steps.canReviewBundle() {
 			d.selected = checkBundleShell
 			return true
@@ -291,7 +322,7 @@ func (d *setupDialog) handle(hwnd, id uintptr) (close bool) {
 		}
 		return false
 	case trayID:
-		if d.steps.page == desktopStep && d.steps.eligible == configure && d.steps.installed &&
+		if d.steps.expanded && d.steps.page == desktopStep && d.steps.eligible == configure && d.steps.installed &&
 			!d.steps.updating && !d.steps.preview {
 			d.selected = traySettings
 			return true
@@ -300,28 +331,36 @@ func (d *setupDialog) handle(hwnd, id uintptr) (close bool) {
 	case cancelID:
 		return true
 	case recheckID:
-		if d.steps.canCombine() {
+		if d.steps.page == reviewStep && d.steps.canCombine() {
 			d.selected = preserve
 			return true
 		}
-		if d.steps.page == desktopStep && d.steps.eligible == configure && !d.steps.preview {
-			d.selected = desktopOnly
+		if d.steps.page == desktopStep && d.steps.expanded && d.steps.moreAvailable() {
+			d.selected = configure
 			return true
 		}
-		if d.steps.page != methodStep && d.steps.page != updateStep && d.steps.page != updateUndoStep {
+		if d.steps.page != methodStep && d.steps.page != updateUndoStep {
 			return false
 		}
 		d.selected = recheck
 		return true
 	case detailsID:
-		if !d.steps.canCheck() {
+		if !d.steps.canCheck() || d.steps.moreAvailable() && !d.steps.expanded {
 			return false
 		}
 		d.selected = details
 		return true
 	case backID:
+		if d.steps.page == recommendStep {
+			if !d.steps.expanded || !d.steps.moreAvailable() {
+				return false
+			}
+			d.steps.expanded, d.steps.acknowledged = false, false
+			d.steps.page = methodStep
+			break
+		}
 		if d.steps.page == desktopStep {
-			if d.steps.migrated && !d.steps.independent && !d.steps.preview {
+			if d.steps.expanded && d.steps.canReviewConversion() {
 				d.selected = resume
 				return true
 			}
@@ -506,16 +545,8 @@ func presentSetup(d *setupDialog) (route, error) {
 }
 
 // ShowPreview has no payload, installation callback or ability to launch
-// recovery. The same three pages display only a read-only plan.
+// recovery. The recommendation is a read-only plan.
 func ShowPreview(ctx context.Context) error {
-	for repeat := false; ; repeat = true {
-		steps := newSetupSteps(Preview(ctx), true, "")
-		if repeat {
-			steps.page = methodStep
-		}
-		choice, err := showSteps(ctx, steps)
-		if err != nil || choice != recheck {
-			return err
-		}
-	}
+	_, err := showSteps(ctx, recommendedSteps(Preview(ctx), true, ""))
+	return err
 }

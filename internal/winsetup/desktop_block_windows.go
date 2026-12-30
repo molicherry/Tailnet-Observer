@@ -83,9 +83,9 @@ func clientAdvice(err error) desktopNotice {
 	case clientDisappeared:
 		return desktopNotice{string(c), "桌面进程在检查期间发生变化", "请等待程序启动或退出完成再试，暂时不要重复启动。"}
 	case checkOldDesktop:
-		return desktopNotice{string(c), "旧桌面组件复核未通过", "请保留现有程序和备份，查看诊断日志中的 MON02。"}
+		return desktopNotice{string(c), "无法确认当前客户端版本", "请保留现有程序和备份，使用完整安装包重试。"}
 	case checkFullHost:
-		return desktopNotice{string(c), "无法再次确认 Full 服务或安装目录", "请在诊断日志核对 FULL 和 PLAN，不要停止系统 VPN。"}
+		return desktopNotice{string(c), "无法再次确认 Full 服务或安装目录", "请重新打开安装包检查当前安装，不要停止系统 VPN。"}
 	}
 	return desktopNotice{"MON11", "无法核实当前用户的旧客户端", "请检查其他登录会话或重复启动的客户端，确认由原用户退出后重试。"}
 }

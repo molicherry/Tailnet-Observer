@@ -48,7 +48,7 @@ func renderPage(t *testing.T, hwnd uintptr, name string) {
 	// children even when the caller requests only the client area.
 	sendControl.Call(hwnd, 0x14, dc, 0)
 	for _, id := range []uintptr{sidebarID, headingID, stepID, descriptionID, bodyID, cleanID, preserveID, resumeID,
-		221, 222, 223, 231, 232, 233, 241, 242, 243, consentID, footerID, independentID, trayID, recheckID, detailsID, backID, nextID, cancelID,
+		221, 222, 223, 231, 232, 233, 241, 242, 243, consentID, footerID, independentID, trayID, recheckID, detailsID, backID, moreID, nextID, cancelID,
 		logTitleID, logHintID, logBodyID, logMessageID, logRefreshID, logCopyID} {
 		child := control(hwnd, id)
 		if child == 0 {
@@ -135,6 +135,16 @@ func TestMaintenanceViews(t *testing.T) {
 		}
 		renderPage(t, hwnd, name)
 	}
+	for _, action := range []route{clean, preserve, resume, blocked} {
+		guided := recommendedSteps(Report{Action: action, Original: "1.106.6"}, false, "")
+		guided.canAdopt = action == preserve
+		shot("guided-"+string(action), guided)
+		if guided.moreAvailable() {
+			guided.expanded = true
+			shot("advanced-"+string(action), guided)
+		}
+	}
+	shot("problem", setupSteps{page: problemStep, finding: "请先保存工作，正常重启电脑，然后重新检查。"})
 	shot("welcome", s)
 	s.page = methodStep
 	if !s.choose(preserve) {
@@ -158,6 +168,9 @@ func TestMaintenanceViews(t *testing.T) {
 	}
 	s = setupSteps{page: desktopStep, eligible: configure, migrated: true, updating: true}
 	shot("update", s)
+	if d.handle(hwnd, independentID) || d.handle(hwnd, moreID) {
+		t.Fatal("hidden conversion or disclosure returned an action")
+	}
 	if !d.handle(hwnd, independentID) || d.selected != checkOwnership {
 		t.Fatal("must only request review")
 	}
@@ -178,6 +191,11 @@ func TestMaintenanceViews(t *testing.T) {
 	s.updating = false
 	s.installed = true
 	shot("maintenance", s)
+	if d.handle(hwnd, trayID) || d.handle(hwnd, moreID) {
+		t.Fatal("hidden tray settings or disclosure returned an action")
+	}
+	s.expanded = true
+	shot("maintenance-expanded", s)
 	if !d.handle(hwnd, trayID) || d.selected != traySettings {
 		t.Fatal("login tray")
 	}
@@ -219,8 +237,8 @@ func TestMaintenanceViews(t *testing.T) {
 		t.Fatal("no clean upgrade")
 	}
 	shot("full-denied", setupSteps{page: updateStep, origin: convertedUpdate, eligible: blocked, finding: "UPD05　请在客户端设置中启用无人值守，保持连接后重新检查。"})
-	if !d.handle(hwnd, nextID) || d.selected != "" {
-		t.Fatal("unexpected action on a blocked update")
+	if !d.handle(hwnd, nextID) || d.selected != recheck || d.steps.text().body != "请在客户端设置中启用无人值守，保持连接后重新检查。" {
+		t.Fatal("blocked updates can only recheck and should explain the next step")
 	}
 	for _, p := range []struct {
 		name   string
@@ -238,7 +256,7 @@ func TestMaintenanceViews(t *testing.T) {
 			t.Fatal("consent not applied", p.name)
 		}
 	}
-	shot("full-done", setupSteps{page: updateDoneStep, origin: cleanUpdate, eligible: desktopOnly})
+	shot("full-restart", completedInstall(true))
 	d.contrast = true
 	shot("contrast", setupSteps{page: desktopStep, eligible: configure, migrated: true, updating: true})
 }

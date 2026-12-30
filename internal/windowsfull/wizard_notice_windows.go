@@ -43,6 +43,28 @@ func (n WizardNotice) Error() string {
 	return n.guidance()
 }
 
+// Instructions is the customer-facing equivalent of the fixed diagnostic
+// message. Keep Error and Line stable for older installers and support logs.
+func (n WizardNotice) Instructions() string {
+	if n.guidance() == "" {
+		return ""
+	}
+	var next string
+	switch n.Recovery {
+	case "CHECK":
+		next = "请确认原来的连接和常用业务是否正常。若未恢复，请从独立控制台检查服务和恢复记录。"
+	case "WAIT":
+		next = "正在核对原版连接。请保留程序和备份，稍后重新检查，不要重复回退。"
+	case "TIMEOUT":
+		next = "原版服务已经启动，尚未确认连接。请从独立控制台检查网络，不要重复回退。"
+	case "CONSOLE":
+		next = recoveryMessages[n.Recovery]
+	default:
+		return ""
+	}
+	return strings.TrimSpace(trialMessages[n.Trial] + "\r\n\r\n" + next)
+}
+
 // Line returns a single allowlisted failure notice, or no bytes if unknown.
 // Keep the existing wizard exit code. Older clients produce no notice.
 func (n WizardNotice) Line() string {

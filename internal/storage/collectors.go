@@ -332,6 +332,40 @@ func (s *CollectorAccess) Decide(ctx context.Context, agent, decision string, no
 	})
 }
 
+// Replace exchanges exactly the two grants reviewed by the administrator.
+// WithWriter and the administration CLI take the same immediate write lock.
+// No other writer can observe the gap, and errors restore the previous grant.
+func (s *CollectorAccess) Replace(ctx context.Context, node, previous, next string, now time.Time) error {
+	if !ingest.ValidID(node) || !ingest.ValidCollectorID(previous) || !ingest.ValidCollectorID(next) ||
+		previous == next || ingest.WriterMode(previous) != ingest.WriterMode(next) || now.IsZero() {
+		return ErrInvalid
+	}
+	start := time.Now()
+	return transact(ctx, s.db, func(tx *sql.Tx) error {
+		// The clock includes the time spent waiting for the transaction lock.
+		change := func(query, agent string) error {
+			result, err := tx.ExecContext(ctx, query, now.Add(time.Since(start)).Unix(), agent, node)
+			if err != nil {
+				return fmt.Errorf("replace collector authorization: %w", err)
+			}
+			n, err := result.RowsAffected()
+			if err != nil {
+				return fmt.Errorf("confirm collector replacement: %w", err)
+			}
+			if n != 1 {
+				return ErrConflict
+			}
+			return nil
+		}
+		// The second change can consume only the slot released by the first,
+		// even at MaxAdditionalCollectors. Neither grant can be resurrected.
+		if err := change("UPDATE grants SET state='revoked',revoked=?1 WHERE agent=?2 AND node=?3 AND state='active'", previous); err != nil {
+			return err
+		}
+		return change("UPDATE grants SET state='active',decided=?1 WHERE agent=?2 AND node=?3 AND state='pending' AND requested<=?1 AND deadline>?1", next)
+	})
+}
+
 func (s *CollectorAccess) List(ctx context.Context, now time.Time, audit bool) ([]CollectorGrant, error) {
 	query := `SELECT agent,instance,node,state,requested,deadline,decided,revoked FROM grants
 		WHERE state='active' OR (state='pending' AND deadline>?)`

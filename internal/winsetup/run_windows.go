@@ -133,6 +133,7 @@ const (
 	stableKit   generation = "Stable"
 	guard25d    generation = "25d"
 	guard25e    generation = "25e"
+	guard25h    generation = "25h"
 )
 
 func (k Keys) operator(ctx context.Context, lock *windowsfull.TrialLock, p windowsfull.TrialPaths, i inspection, payload fs.FS) (generation, error) {
@@ -142,6 +143,12 @@ func (k Keys) operator(ctx context.Context, lock *windowsfull.TrialLock, p windo
 			return currentKit, errPair
 		}
 		return currentKit, nil
+	}
+	if prior25hSlot(p, i.evidence, windowsfull.ManifestDigest(ctx, dir)) {
+		if lock.VerifyWizard(ctx, dir, public(k.Migration)) != nil || windowsfull.ManifestDigest(ctx, dir) != prior25hRecovery {
+			return guard25h, errPair
+		}
+		return guard25h, nil
 	}
 	if i.evidence == journalPresent && (p == p.RecoverySlot(false) || p.Uses25dRecovery()) &&
 		windowsfull.ManifestDigest(ctx, dir) == windowsupdate.RestoredRecovery {
@@ -270,6 +277,11 @@ func explainedWizardError(output []byte) error {
 }
 
 func (k Keys) matchFull(ctx context.Context, lock *windowsfull.TrialLock, p windowsfull.TrialPaths, payload fs.FS, kind generation) bool {
+	if kind == guard25h {
+		_, _, err := lock.VerifyPreservedTrial(ctx, p, public(k.Migration))
+		return err == nil && windowsfull.ManifestDigest(ctx, filepath.Dir(p.Recovery)) == prior25hRecovery &&
+			windowsfull.ManifestDigest(ctx, p.FullDir) == prior25hFull && samePart(ctx, payload, "Full", p.FullDir)
+	}
 	if kind == guard25e {
 		if windowsfull.ManifestDigest(ctx, filepath.Dir(p.Recovery)) != prior25eRecovery {
 			return false
@@ -359,6 +371,32 @@ func (k Keys) clean(ctx context.Context, root string, companion bool) (restart b
 }
 
 func (k Keys) install(parent context.Context, p windowsfull.TrialPaths, action route, payload fs.FS) error {
+	heading, message := "正在准备迁移", "正在验证安装文件、准备恢复程序。此时还没有切换 VPN。切换前会再次请你确认。"
+	if action == clean {
+		heading, message = "正在安装 Tailnet Observer", "正在核对安装文件并安装网络服务。Windows 可能显示安装进度。请等待完成，无需再次运行安装包。"
+	}
+	// Do not try to open a second modal page from the worker. The progress
+	// window waits for Windows Installer, including its rollback, to finish.
+	var restart bool
+	err := showProgress(parent, heading, message, func() error {
+		var err error
+		restart, err = k.installFiles(parent, p, action, payload)
+		return err
+	})
+	if err != nil || action != clean {
+		return err
+	}
+	if _, ok := desktopPayload(payload); ok && !restart {
+		return nil
+	}
+	_, err = showSteps(parent, completedInstall(restart))
+	if err == nil && restart {
+		return errNeedsRestart
+	}
+	return err
+}
+
+func (k Keys) installFiles(parent context.Context, p windowsfull.TrialPaths, action route, payload fs.FS) (bool, error) {
 	ctx, cancel := context.WithTimeout(parent, 3*time.Minute)
 	defer cancel()
 	var restart bool
@@ -378,19 +416,7 @@ func (k Keys) install(parent context.Context, p windowsfull.TrialPaths, action r
 		}
 		return publish(ctx, stage, p, newDir)
 	})
-	if err != nil || action != clean {
-		return err
-	}
-	if _, ok := desktopPayload(payload); ok && !restart {
-		return nil
-	}
-	// Release installer handles and remove the staging directory before
-	// waiting for the user to dismiss the final page.
-	_, err = showSteps(parent, completedInstall(restart))
-	if err == nil && restart {
-		return errNeedsRestart
-	}
-	return err
+	return restart, err
 }
 
 // Run executes only in the elevated setup process. All signers are
@@ -423,7 +449,7 @@ func Run(ctx context.Context, payload fs.FS, keys Keys) (err error) {
 	for includesDesktop {
 		if host, checkErr := keys.verifiedHost(ctx, payload); checkErr == nil {
 			initial = host
-			again, e := keys.offerDesktop(ctx, payload, host, false, migrationOwnership{}, logNow, &trace)
+			again, e := keys.offerDesktop(ctx, payload, host, "", migrationOwnership{}, logNow, &trace)
 			if !again || e != nil {
 				return e
 			}
@@ -441,13 +467,16 @@ func Run(ctx context.Context, payload fs.FS, keys Keys) (err error) {
 	}
 	var completed route
 	var adoption migrationOwnership
-	// Returning from the installed desktop page goes straight to the
-	// unselected list. It must never invoke the recovery operator.
-	repeat := initial.migrated
+	// An explicit request for advanced recovery opens the unselected list.
+	// Rechecking never resumes a previous decision or consent.
 	show := func(c context.Context, r Report, unavailable string) (route, error) {
-		s := newSetupSteps(r, false, unavailable)
+		s := recommendedSteps(r, false, unavailable)
+		s.openAfter = includesDesktop && !initial.migrated && (s.eligible == clean || s.eligible == preserve)
 		s.canAdopt = combineAvailable(c, r, payload, includesDesktop && !initial.migrated && unavailable == "")
-		if repeat {
+		if s.canCombine() {
+			s.checkOptionalRemoval(checkOwnershipReboot(c))
+		}
+		if initial.migrated && s.eligible == resume {
 			s.page = methodStep
 		}
 		choice, e := showSteps(c, s)
@@ -472,13 +501,15 @@ func Run(ctx context.Context, payload fs.FS, keys Keys) (err error) {
 		},
 		check: func(c context.Context, p windowsfull.TrialPaths, i inspection) error {
 			trace.add(stepChecked)
-			if err := checks.checkPreserve(c, p, i); err != nil {
-				return err
-			}
-			if adoption.requested() {
-				return adoption.check(c, p, i)
-			}
-			return nil
+			return showProgress(c, "正在检查当前连接", "正在核对 Tailscale、设备身份和备份条件。检查期间仍可使用原来的连接。", func() error {
+				if err := checks.checkPreserve(c, p, i); err != nil {
+					return err
+				}
+				if adoption.requested() {
+					return adoption.check(c, p, i)
+				}
+				return nil
+			})
 		},
 		info: func(c context.Context, _ windowsfull.TrialPaths, _ inspection) error {
 			return logNow(c)
@@ -514,11 +545,14 @@ func Run(ctx context.Context, payload fs.FS, keys Keys) (err error) {
 			e := keys.wizard(c, p, i, payload, &adoption)
 			if e == nil && !initial.migrated {
 				completed = preserve
+				if i.evidence == journalPresent {
+					completed = resume
+				}
 			}
 			return e
 		},
 	}
-	for ; ; repeat = true {
+	for {
 		checks = diagnosticLog{}
 		adoption = migrationOwnership{}
 		completed = ""
@@ -528,8 +562,8 @@ func Run(ctx context.Context, payload fs.FS, keys Keys) (err error) {
 		}
 		if err == nil && includesDesktop && completed != "" {
 			host, e := keys.verifiedHost(ctx, payload)
-			if e == nil && host.migrated == (completed == preserve) {
-				_, e = keys.offerDesktop(ctx, payload, host, true, adoption, logNow, &trace)
+			if e == nil && host.migrated == (completed != clean) {
+				_, e = keys.offerDesktop(ctx, payload, host, completed, adoption, logNow, &trace)
 				return e
 			}
 			if adoption.run.phase == "committed" {
@@ -561,15 +595,13 @@ func Run(ctx context.Context, payload fs.FS, keys Keys) (err error) {
 			if err == nil || errors.Is(err, errDialog) {
 				return err
 			}
-			// Never retry a failed command from the log. Return to a
-			// fresh inspection even if a previous operator only provided
-			// a redacted failure category.
 			trace.failure(err, checks)
-			if e := logNow(ctx); e != nil {
+			// Explain the failure first. Reading the technical log is optional.
+			// Neither inspecting it nor rechecking can retry a previous action.
+			e := offerProblem(ctx, installationHelp(err, checks, trace), logNow)
+			if !errors.Is(e, errRecheck) {
 				return errors.Join(err, e)
 			}
-			// Require an entirely new selection after inspection.
-			continue
 		}
 	}
 }

@@ -123,7 +123,7 @@ test('monitor starts only on managed service, stops independently, and stays hon
   assert.equal(receiptVersion('24e', { receipt:verified.at, state:'paused' }), '未确认')
   assert.equal(receiptVersion('24e', { receipt:'2026-12-03T00:00:00Z' }), '未确认')
   assert.equal(receiptVersion('v1.8.0+lab'), '回执未提供')
-  assert.equal(monitorView({ ...verified, monitor: start }).label, '启动采集')
+  assert.equal(monitorView({ ...verified, monitor: start }).label, '开启同步')
   assert.equal(monitorView({ ...sample, monitor: start }), undefined)
   assert.equal(monitorView({ ...verified, monitor: { ...start, revision: 'other' } }), undefined)
   assert.equal(monitorView({ ...verified, monitor: { ...start, action: 'disconnect' } }), undefined)
@@ -142,7 +142,7 @@ test('monitor starts only on managed service, stops independently, and stays hon
     { revision: 'ZZZZZZZZZZZZZZZZZZZZZZZZZZ' },
   ]) assert.equal(view({ startup: 'ask', ...change })?.startup, undefined)
   assert.equal(monitorView({ ...verified, monitor: { ...start, state: 'expired', startup: 'on' } }).startup, undefined)
-  assert.equal(view({}).label, '停止采集')
+  assert.equal(view({}).label, '暂停同步')
   assert.ok(view({}).receipt)
   assert.equal(view({ receipt: '2027-11-11T00:00:00Z' }).receipt, '')
   assert.equal(view({ receipt: 'unexpected' }).receipt, '')

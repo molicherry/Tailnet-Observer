@@ -42,8 +42,9 @@ func TestDesktopHoldNoticeAndRetry(t *testing.T) {
 				questions++
 				if s.notice != n || !s.canCheck() || !s.warning() || s.canReviewConversion() || s.updatePage() ||
 					s.page != desktopRetryStep || !strings.Contains(s.text().next, "重试更新") ||
-					!strings.Contains(s.text().footer, "MON14") || strings.Contains(s.text().footer, "开始菜单") ||
-					!strings.Contains(s.panels()[0].title, n.code) || s.panels()[0].note != n.help || runs != 1 {
+					strings.Contains(s.text().footer, "MON14") || strings.Contains(s.text().footer, "开始菜单") ||
+					!strings.Contains(n.detail(), n.code) || s.panels()[0].title != n.title ||
+					strings.Contains(s.panels()[0].title, n.code) || s.panels()[0].note != n.help || runs != 1 {
 					t.Fatal("incorrect retry page", n.code)
 				}
 				if n.code == "MON15" && (!strings.Contains(n.title, "3 个桌面进程") ||

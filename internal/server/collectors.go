@@ -54,6 +54,7 @@ type collectorTarget struct {
 // CollectorRoster is shared by the web and reader projections. Only the
 // authenticated administrator gets pending requests and the join parameters.
 type CollectorRoster struct {
+	CanReplace    bool                     `json:"can_replace,omitempty"`
 	ServerVersion string                   `json:"server_version,omitempty"`
 	ServerTime    time.Time                `json:"server_time"`
 	Sources       []CollectorSummary       `json:"sources"`
@@ -187,6 +188,7 @@ func sourceSnapshotWithRelays(ctx context.Context, db *storage.Store, cfg Privat
 	now := clock().UTC()
 	roster := &CollectorRoster{ServerTime: now}
 	if admin {
+		roster.CanReplace = true
 		roster.ServerVersion = buildversion.Current
 		roster.Pending = pending
 		ns := cfg.Namespace
@@ -275,11 +277,17 @@ func (a *dashboardAPI) decideCollector(w http.ResponseWriter, r *http.Request, n
 		http.Error(w, "csrf rejected", http.StatusForbidden)
 		return
 	}
-	agent, ok := singleValue(w, r, "agent_id")
+	decision := strings.TrimPrefix(r.URL.Path, webPrefix+"collectors/")
+	keys := []string{"agent_id"}
+	if decision == "replace" {
+		keys = append(keys, "previous_agent_id", "node_id")
+	}
+	ids, ok := stringFields(w, r, keys...)
 	if !ok {
 		return
 	}
-	if !ingest.ValidCollectorID(agent) {
+	agent, previous, node := ids["agent_id"], ids["previous_agent_id"], ids["node_id"]
+	if !ingest.ValidCollectorID(agent) || agent == a.cfg.AgentID || a.cfg.liteOnly && ingest.CoreCollector(agent) {
 		http.Error(w, "invalid collector", http.StatusBadRequest)
 		return
 	}
@@ -288,8 +296,18 @@ func (a *dashboardAPI) decideCollector(w http.ResponseWriter, r *http.Request, n
 		http.Error(w, "login required", http.StatusUnauthorized)
 		return
 	}
-	decision := strings.TrimPrefix(r.URL.Path, webPrefix+"collectors/")
-	if err := a.cfg.Collectors.Decide(r.Context(), agent, decision, now); err != nil {
+	var err error
+	if decision == "replace" {
+		if previous == a.cfg.AgentID || node == a.cfg.Namespace.ServerNodeID ||
+			!ingest.CoreCollector(agent) && (node == a.cfg.Namespace.LocalNodeID || node == a.cfg.ReaderNodeID) {
+			http.Error(w, "invalid replacement", http.StatusBadRequest)
+			return
+		}
+		err = a.cfg.Collectors.Replace(r.Context(), node, previous, agent, now)
+	} else {
+		err = a.cfg.Collectors.Decide(r.Context(), agent, decision, now)
+	}
+	if err != nil {
 		writeError(w, err)
 		return
 	}

@@ -177,7 +177,7 @@ func (k Keys) needsUpdate(ctx context.Context, p windowsfull.TrialPaths, i inspe
 	if err != nil && !errors.Is(err, errPriorVersion) || !k.matchFull(ctx, &pins, p, payload, kind) {
 		return false, errPair
 	}
-	if kind != currentKit {
+	if kind != currentKit && kind != guard25h {
 		if needsNewOperator(i, kind, revised) {
 			return true, nil
 		}

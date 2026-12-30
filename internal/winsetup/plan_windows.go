@@ -354,7 +354,7 @@ func (r Report) Message() string {
 }
 
 func Dialog(message string, flags uint32) (int32, error) {
-	text, err := windows.UTF16PtrFromString(message)
+	text, err := windows.UTF16PtrFromString(customerText(message))
 	if err != nil {
 		return 0, err
 	}

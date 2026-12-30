@@ -158,7 +158,8 @@ func (a *dashboardAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		a.session(w, r, now)
 	case "POST " + webPrefix + "setup", "POST " + webPrefix + "login", "POST " + webPrefix + "logout":
 		a.authenticate(w, r, now)
-	case "POST " + webPrefix + "collectors/approve", "POST " + webPrefix + "collectors/deny", "POST " + webPrefix + "collectors/revoke":
+	case "POST " + webPrefix + "collectors/approve", "POST " + webPrefix + "collectors/deny",
+		"POST " + webPrefix + "collectors/revoke", "POST " + webPrefix + "collectors/replace":
 		a.decideCollector(w, r, now)
 	default:
 		a.read(w, r, now)

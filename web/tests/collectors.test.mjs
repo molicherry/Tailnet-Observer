@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { activeGrant, joinCommand } from '../src/collectors.ts'
+import { activeGrant, joinCommand, replacementFor } from '../src/collectors.ts'
 import { caches, deliveryEvidence, filterNodes, project, sourceState } from '../src/model.ts'
 import { sourceRoute } from '../src/api.ts'
 
@@ -22,6 +22,21 @@ test('same-device replacement is tied to an active grant and exact mode, not nam
     assert.equal(activeGrant({ ...request, agent_id: 'unknown' }, [existing]), undefined)
     assert.equal(activeGrant(request, []), undefined)
   }
+})
+
+test('replacement binds to exactly one existing grant with an explicit private capability', () => {
+  const item = { node_id: 'same-device', agent_id: 'fc-' + '1'.repeat(32) }
+  const old = { ...item, agent_id: 'fc-' + '2'.repeat(32), primary: false }
+  const other = { ...old, agent_id: 'lc-' + '3'.repeat(32) }
+  const roster = { can_replace: true, sources: [other, old] }
+  assert.deepEqual(replacementFor(item, roster), { node_id: item.node_id, previous_agent_id: old.agent_id })
+  for (const overrides of [
+    { can_replace: false }, { can_replace: undefined }, { can_replace: 'yes' },
+    { target: { server_node_id: item.node_id } },
+    { sources: [other, { ...old, primary: true }] }, { sources: [{ ...old, local: true }] },
+    { sources: [{ ...old, node_id: 'other-device' }] }, { sources: [item] },
+    { sources: [old, { ...old, agent_id: 'fc-' + '4'.repeat(32) }] },
+  ]) assert.equal(replacementFor(item, { ...roster, ...overrides }), undefined)
 })
 
 test('collector queue evidence has a distinct receipt time and no invented live backlog', () => {

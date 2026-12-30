@@ -73,9 +73,9 @@ func problemMessage(err error) string {
 	case errors.Is(err, errPriorVersion):
 		return "本机已准备的旧版恢复程序只支持原版 1.104.7、1.106.4 和 1.106.6。请保留组件和原版，不能用新版覆盖。"
 	case errors.Is(err, errRuntimeStamp):
-		return "文件版本与服务报告的构建不匹配，或恢复程序无法识别此修订。请在诊断日志查看 VER02。"
+		return "无法确认当前 Tailscale 版本。请保留原版。若刚更新过，请等更新完成后重新检查。"
 	case errors.Is(err, errLiveCheck), errors.Is(err, errAdapter), errors.Is(err, errAddresses):
-		return "原版实时检查未通过，请在诊断日志查看具体项目。"
+		return "暂时无法核实这台电脑的连接。请确认原版 Tailscale 已连接，等网络恢复后重新检查。"
 	case errors.As(err, &problem):
 		return "本次检查未部署组件或切换 VPN。\n\n" + windowsfull.StateGuidance(problem.cause)
 	default:

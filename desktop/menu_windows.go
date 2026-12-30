@@ -83,9 +83,9 @@ func (d *Desktop) trayItems() []menuItem {
 			}
 		}
 	}
-	return append(items, menuItem{}, menuItem{trayConnections, "对端连接"}, menuItem{trayMonitor, "监控与测量"},
+	return append(items, menuItem{}, menuItem{trayConnections, "对端连接"}, menuItem{trayMonitor, "监控同步"},
 		menuItem{trayFiles, "文件与共享"}, menuItem{traySettings, "VPN 设置"}, menuItem{trayVersions, "诊断和版本"},
-		menuItem{}, menuItem{trayHide, "隐藏到托盘"}, menuItem{trayExit, "退出桌面程序（停止采集和共享）"})
+		menuItem{}, menuItem{trayHide, "隐藏到托盘"}, menuItem{trayExit, "退出客户端（VPN 保持连接）"})
 }
 
 func chosenMenuItem(items []menuItem, id uintptr) trayAction {

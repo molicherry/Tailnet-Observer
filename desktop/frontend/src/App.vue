@@ -2,14 +2,16 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import {
   Activity, ArrowDown, ArrowDownToLine, ArrowUp, Check, ChevronRight,
-  CircleAlert, CircleHelp, Clock3, Cpu, FileCheck2, Fingerprint, FolderOpen, FolderPlus,
+  CircleAlert, CircleHelp, Cpu, FileCheck2, FolderOpen, FolderPlus,
   HardDrive, Inbox, Info, KeyRound, LayoutDashboard, LoaderCircle, Monitor, Network,
   PanelLeftClose, PanelLeftOpen, Power, Radio, RefreshCw, Send, Server, Shield, ShieldCheck,
   SlidersHorizontal, Stethoscope, Unplug, UsersRound, X,
 } from '@lucide/vue'
 import { controlView, monitorView, responseText, summarize, type LocalAction, type MonitorAction, type Report } from './model'
 import ConnectionPanel from './ConnectionPanel.vue'
-import { backgroundView, serviceLabels, type BackgroundAction } from './background'
+import { backgroundView, type BackgroundAction } from './background'
+import { syncView } from './sync'
+import SyncStatus from './SyncStatus.vue'
 import { updateView, type UpdateAction } from './updates'
 import { pathPanel, type PathAction } from './paths'
 import PacketCheck from './PacketCheck.vue'
@@ -34,6 +36,7 @@ const localName = computed(() => machineLabel(data.value, !!controls.value))
 const localStatus = computed(() => controls.value ? '本机控制' : '只读检查')
 const monitor = computed(() => monitorView(data.value))
 const boot = computed(() => backgroundView(data.value?.background, data.value?.at))
+const sync = computed(() => syncView(monitor.value, boot.value))
 const updates = computed(() => updateView(data.value?.updates, data.value?.at))
 // Only the visibility of a generic introduction is stored in the WebView.
 // Credentials, server selection and consent belong exclusively to the native client.
@@ -45,8 +48,10 @@ function hideIntro() {
   try { window.localStorage.setItem(introKey, '1') } catch { /* Dismiss for this window only. */ }
 }
 function setupMonitor() {
+  const selected = sync.value?.primary
   navigate('monitor')
-  void control('monitor-start')
+  if (sync.value?.firstUse && selected && !selected.checked &&
+    (selected.action === 'monitor-start' || selected.action === 'background-enable')) void control(selected.action)
 }
 // Only verified control of a running managed service permits showing local links.
 const managed = computed(() => !!controls.value && view.value.connected)
@@ -94,7 +99,7 @@ const pages = [
   { key: 'overview', title: '本机概览', icon: LayoutDashboard },
   { key: 'connections', title: '对端连接', icon: Network },
   { key: 'devices', title: '网络设备', icon: Monitor },
-  { key: 'monitor', title: '监控采集', icon: Radio },
+  { key: 'monitor', title: '监控同步', icon: Radio },
   { key: 'files', title: '文件与共享', icon: FolderOpen },
   { key: 'settings', title: 'VPN 设置', icon: SlidersHorizontal },
   { key: 'diagnostics', title: '诊断与版本', icon: Stethoscope },
@@ -115,10 +120,8 @@ const transfers = [
   { key: 'received', label: '接收', icon: ArrowDown },
 ] as const
 const pending = ref<LocalAction | MonitorAction | BackgroundAction | UpdateAction | PathAction | CheckAction | SurveyAction>()
-const checkingReceiver = computed(() =>
-  (pending.value === 'monitor-start' && monitor.value?.configure &&
-    (monitor.value.startup === 'setup' || data.value?.monitor?.state === 'unconfigured')) ||
-  (pending.value === 'monitor-configure' && data.value?.setup === true))
+const checkingReceiver = computed(() => pending.value === 'monitor-start' && monitor.value?.configure &&
+  (monitor.value.startup === 'setup' || data.value?.monitor?.state === 'unconfigured'))
 const message = ref('')
 const pathAction = ref(false)
 const packetAction = ref(false)
@@ -150,6 +153,7 @@ let refresh: number | undefined
 let followUp: number | undefined
 let quickChecks = 0
 let offeredSetup = false
+let watchSyncUntil = 0
 let current = true
 let generation = 0
 let offTray: (() => void) | undefined
@@ -223,12 +227,17 @@ async function inspect(feedback = '', silent = false) {
     if (current && !document.hidden) {
       if (started !== generation) void inspect()
       else if (requested) void dispatchTray()
-      else if (!error.value && data.value?.setup === true && monitor.value?.configure && !offeredSetup) {
-        // Only the native window can select or enter a receiver. Opening it
-        // once cannot enroll the machine or approve a collector.
+      else if (!error.value && data.value?.setup === true && !offeredSetup) {
+        // An installer handoff only opens the page. Login, configuration and
+        // enrollment need a separate user gesture, even on an eligible host.
         offeredSetup = true
         navigate('monitor')
-        void control('monitor-configure')
+      }
+      else if (section.value === 'monitor' && !error.value &&
+        (Date.now() < watchSyncUntil || boot.value?.pending || boot.value?.state === 'approved')) {
+        // ShellExecute acknowledges launch, not success. Observe only, never
+        // repeat the original action or claim that an application exists.
+        followUp = window.setTimeout(poll, Date.now() < watchSyncUntil ? 2000 : 5000)
       }
       else if (section.value === 'diagnostics' && updates.value?.busy) followUp = window.setTimeout(poll, 2000)
       else if (monitor.value && (monitor.value.startup === 'checking' || ['starting', 'stopping'].includes(data.value?.monitor?.state ?? ''))) {
@@ -238,7 +247,7 @@ async function inspect(feedback = '', silent = false) {
           quickChecks++
           followUp = window.setTimeout(poll, 2000)
         }
-      } else if ((data.value?.setup && !monitor.value) || data.value?.monitor?.state === 'waiting') {
+      } else if (data.value?.monitor?.state === 'waiting') {
         quickChecks = 0
         followUp = window.setTimeout(poll, 5000)
       } else quickChecks = 0
@@ -267,6 +276,7 @@ async function control(action: LocalAction | MonitorAction | BackgroundAction | 
   let result: unknown
   try {
     result = await api.Control(action, c.revision)
+    if (result === 'background-opened' && action.startsWith('background-')) watchSyncUntil = Date.now() + 30000
   } catch {
     result = 'unconfirmed'
   } finally {
@@ -325,6 +335,8 @@ function exportReport() {
     '网络　' + v.network, 'Wintun 0.14.1　' + v.digest, '签名　' + v.signature,
     ...metrics.map((m, i) => m.name + '　' + (v.counts[i] ?? '未知')),
     ...(v.paths ? v.paths.map((count, i) => pathLabels[i] + '　' + count) : ['活跃链路　未核验']),
+    '监控同步　' + (sync.value?.status ?? '未核验'),
+    ...(boot.value?.installed ? ['开机同步　' + boot.value.status, '开机同步上次回执　' + (boot.value.receipt || '未确认')] : []),
     '上报授权　' + (monitor.value?.registration ?? '未核验'),
     ...(monitor.value ? ['本窗口采集　' + monitor.value.status, '最近批次回执　' + (monitor.value.receipt || '未确认'), '服务端版本　' + monitor.value.server] : []),
   ]
@@ -380,32 +392,6 @@ function exportReport() {
       <button v-if="!pending" aria-label="关闭提示" @click="message = ''"><X/></button>
     </p>
     <div class="page" :data-page="section">
-      <p v-if="data?.setup && !monitor && !boot?.installed && (section === 'overview' || section === 'monitor')" class="notice" role="status">
-        安装向导 · 配置监控<br>
-        {{ view.connected ? '等待核实 Full 服务和当前登录用户。' : '请先登录并连接 Tailscale。连接成功后将打开接收端选择窗口。' }}
-      </p>
-      <section v-if="monitor?.startup === 'setup' && section === 'overview' && !data?.setup && !introHidden"
-        class="startup-offer" aria-labelledby="monitor-intro">
-        <div>
-          <h3 id="monitor-intro"><Radio/>要开启本机监控采集吗？</h3>
-          <p>启动时会自动查找当前网络的接收端。确认设备并获批后，上报节点和链路信息。</p>
-        </div>
-        <div class="inline-actions">
-          <button :disabled="busy" @click="hideIntro">暂不开启</button>
-          <button class="primary" :disabled="busy" @click="setupMonitor">启动采集</button>
-        </div>
-      </section>
-      <section v-else-if="monitor?.startup === 'ask' && (section === 'overview' || section === 'monitor') && !data?.setup"
-        class="startup-offer" aria-labelledby="startup-question">
-        <div>
-          <h3 id="startup-question"><Radio/>打开客户端时自动采集吗？</h3>
-          <p>仅对当前账号和接收端生效。核实授权后上报节点与链路信息，不会自动测量或共享文件。</p>
-        </div>
-        <div class="inline-actions">
-          <button :disabled="busy" @click="control('monitor-startup-off')">保持手动</button>
-          <button class="primary" :disabled="busy" @click="control('monitor-startup-on')">开启自动采集</button>
-        </div>
-      </section>
       <template v-if="section === 'overview'">
         <section class="network" :class="{ online: view.connected, failed: error }" aria-label="本机连接">
           <div class="connection">
@@ -437,6 +423,17 @@ function exportReport() {
               <span><component :is="m.icon"/>{{ m.name }}<ChevronRight/></span>
               <strong>{{ view.counts[i] ?? '—' }}</strong>
             </button>
+          </div>
+        </section>
+        <section v-if="sync?.firstUse && sync.primary && !data?.setup && !introHidden"
+          class="startup-offer" aria-labelledby="monitor-intro">
+          <div>
+            <h3 id="monitor-intro"><Radio/>要同步这台设备的连接统计吗？</h3>
+            <p>自动查找当前网络的服务器。可以跳过，VPN 不受影响。{{ sync.behavior }}</p>
+          </div>
+          <div class="inline-actions">
+            <button :disabled="busy" @click="hideIntro">暂不开启</button>
+            <button class="primary" :disabled="busy" @click="setupMonitor">开启同步</button>
           </div>
         </section>
         <section v-if="links" class="overview-quality" aria-label="本机连接质量">
@@ -482,7 +479,7 @@ function exportReport() {
         <div class="shortcuts">
           <button v-if="view.connected" @click="navigate('connections')"><Network/>查看对端连接<ChevronRight/></button>
           <button v-else @click="navigate('diagnostics')"><Stethoscope/>查看本机诊断<ChevronRight/></button>
-          <button @click="navigate('monitor')"><Radio/>监控采集<span class="tag" :class="{ good: boot?.installed ? boot.reporting : monitor?.approved }">{{ boot?.installed ? '后台 · ' + boot.status : monitor?.status || '未核验' }}</span><ChevronRight/></button>
+          <button @click="navigate('monitor')"><Radio/>监控同步<span class="tag" :class="{ good: sync?.recent, waiting: sync?.waiting }">{{ sync?.status || '未核验' }}</span><ChevronRight/></button>
         </div>
       </template>
       <section v-else-if="section === 'connections'" class="connections" aria-label="本机对端连接">
@@ -527,56 +524,14 @@ function exportReport() {
           </div>
         </section>
       </template>
-      <template v-else-if="section === 'monitor' && (monitor || boot)">
-      <section v-if="boot" class="monitor" aria-label="开机后台采集">
-        <div class="card-head">
-          <h3><Cpu/>开机后台采集<span class="tag" :class="{ good: boot.reporting, waiting: boot.pending }">{{ boot.status }}</span></h3>
-          <div class="inline-actions">
-            <button v-for="a in boot.actions" :key="a" :class="{ primary: a === 'background-compare' || a === 'background-resume' }" :disabled="busy" @click="control(a)">{{ serviceLabels[a] }}</button>
-          </div>
-        </div>
-        <div v-if="boot.installed && !boot.unavailable" class="receipt-strip">
-          <div><Power/>随系统启动 <strong>{{ boot.automatic ? '开启' : '关闭' }}</strong></div>
-          <div><Clock3/>最近批次回执 <strong>{{ boot.receipt || '未确认' }}</strong></div>
-          <div v-if="boot.delay">重试间隔 <strong>{{ boot.delay }} 秒</strong></div>
-        </div>
-        <p>{{ boot.info }}</p>
-        <p v-if="!boot.installed && monitor?.action === 'monitor-stop'">请先停止本窗口采集，再启用后台服务。</p>
-        <p v-else-if="!boot.installed && !boot.actions.length">请先确认 Full 已安装、联网且当前用户可管理。</p>
-      </section>
-      <section v-if="monitor" class="monitor" aria-label="本窗口监控采集">
-        <div class="card-head">
-          <div aria-live="polite">
-            <h3><Radio/>采集状态<span class="tag" :class="{ good: monitor.approved, waiting: monitor.waiting }">{{ monitor.status }}</span></h3>
-          </div>
-          <div class="inline-actions">
-            <button v-if="monitor.configure" :class="{ primary: monitor.renew }" :disabled="busy" @click="control('monitor-configure')"><Server/>配置监控</button>
-            <button v-if="monitor.compare" class="primary" :disabled="busy" @click="control('monitor-compare')"><Fingerprint/>核对申请</button>
-            <button v-if="monitor.action && monitor.label" :class="{ primary: monitor.action === 'monitor-start' && !monitor.renew }" :disabled="busy" @click="control(monitor.action)">{{ monitor.label }}</button>
-          </div>
-        </div>
-        <div class="receipt-strip">
-          <div><ShieldCheck/>上报授权 <strong>{{ monitor.registration }}</strong></div>
-          <div><Clock3/>最近批次回执 <strong>{{ monitor.receipt || '未确认' }}</strong></div>
-          <div><Server/>服务端版本 <strong>{{ monitor.server }}</strong></div>
-        </div>
-        <p>{{ monitor.info }}</p>
-        <div v-if="monitor.startup === 'on' || monitor.startup === 'off'" class="preference startup-setting">
-          <div>
-            <h3>随客户端启动采集</h3>
-            <p id="startup-hint">{{ monitor.startup === 'on'
-              ? '下次打开客户端时，核实授权后恢复被动采集。停止本次采集会保留此设置。'
-              : '打开客户端后手动启动。开启后仅适用于当前账号和接收端。' }}</p>
-          </div>
-          <button role="switch" aria-label="随客户端启动采集" aria-describedby="startup-hint"
-            :aria-checked="monitor.startup === 'on'" :disabled="busy"
-            @click="control(monitor.startup === 'on' ? 'monitor-startup-off' : 'monitor-startup-on')">
-            <span aria-hidden="true"/>{{ monitor.startup === 'on' ? '开启' : '关闭' }}
-          </button>
-        </div>
-        <p v-else-if="monitor.startup === 'checking'" role="status">正在核对启动设置…</p>
-        <p v-else-if="monitor.startup === 'unavailable'" role="status">无法核实启动设置，请刷新重试。仍可手动操作采集。</p>
-        <p v-else-if="(!monitor.startup || monitor.startup === 'setup') && monitor.configure && !monitor.approved">首次配置获批并开始采集后，可以选择随客户端启动。</p>
+      <section v-else-if="section === 'monitor'" class="monitor" aria-label="监控同步">
+        <SyncStatus v-if="sync" :sync="sync" :busy="busy" @choose="control"/>
+        <template v-else>
+          <h3><Radio/>同步监控数据</h3>
+          <p>{{ !view.connected ? '连接 VPN 后可在这里开启同步。监控设置可以稍后完成。' : '暂时无法核对同步状态。可以继续使用 VPN，稍后刷新。' }}</p>
+          <button v-if="!view.connected" @click="navigate('overview')">返回本机概览</button>
+        </template>
+        <template v-if="monitor">
         <div v-if="monitor.canProbe || monitor.probing || monitor.excluded || monitor.canPassive" class="measurement">
           <div>
             <h3><Activity/>链路测量</h3>
@@ -586,7 +541,7 @@ function exportReport() {
             <p v-else-if="monitor.probing">正在低频测量{{ links?.measuring ? ' ' + links.measuring : '所选设备' }}。{{ previews[0]?.data ? '服务端链路详情可查看已送达的记录。' : '等待本机 ICMP 结果。仅在满足授权、在线和频率限制时测量。' }}</p>
           </div>
           <div class="inline-actions">
-            <button v-if="monitor.canProbe" class="primary" :disabled="busy" @click="control('monitor-probe')">选择测量对端</button>
+            <button v-if="monitor.canProbe" :disabled="busy" @click="control('monitor-probe')">选择测量对端</button>
             <button v-if="monitor.canPair" :disabled="busy" @click="control('monitor-pair')">添加第二台设备</button>
             <button v-if="monitor.canPassive" :disabled="busy" @click="control('monitor-passive')">恢复被动采集</button>
           </div>
@@ -620,8 +575,8 @@ function exportReport() {
             </template>
           </div>
         </template>
+        </template>
       </section>
-      </template>
       <section v-else-if="section === 'files' && (controls?.files || controls?.drive)" class="tools" aria-label="文件与共享">
         <div v-if="controls.files" class="tool">
           <div><h3><Send/>Taildrop 文件传输</h3><p>在同一账号的个人设备之间发送文件。选择文件、核对设备和保存位置都在本机完成。</p></div>

@@ -69,6 +69,11 @@ func TestWizardPreservesFirstFailureDuringRecovery(t *testing.T) {
 			if strings.Contains(msg+out, "private-marker") || strings.Contains(msg+out, demoRun) || strings.Contains(msg, "已恢复原版") {
 				t.Fatal("unsafe or premature recovery message")
 			}
+			plain := notice.Instructions()
+			if plain == "" || strings.Contains(plain, tc.code) || strings.Contains(plain, "REC03") ||
+				strings.Contains(plain, "private-marker") || strings.Contains(plain, demoRun) || strings.Contains(plain, "已恢复原版") {
+				t.Fatal("customer guidance must explain recovery without requiring support codes")
+			}
 		}
 	}
 	if wizardNotice(transaction{Phase: restored}, nil).Line() != "" || wizardNotice(transaction{}, errPrivate).Line() != "" {

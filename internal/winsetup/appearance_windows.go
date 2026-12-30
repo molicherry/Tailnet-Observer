@@ -52,19 +52,41 @@ func positionControls(hwnd uintptr, s setupSteps) bool {
 		return ok != 0
 	}
 	body := box{132, 63, 466, 185}
+	// The optional actions have their own row and never share a hit target
+	// with the primary action. Restore all moved controls on page changes.
+	logBox := box{130, 237, 192, 260}
+	if s.moreAvailable() {
+		logBox = box{205, 237, 267, 260}
+	}
+	if !place(detailsID, logBox) {
+		return false
+	}
 	if s.page == desktopStep {
 		body.bottom = 146
-		trayLeft := int32(132)
-		if s.canReviewConversion() || s.canReviewBundle() {
-			trayLeft = 238
+		x := int32(132)
+		if !place(recheckID, box{x, 153, x + 70, 176}) {
+			return false
 		}
-		recoverLeft := int32(331)
-		if !s.installed {
-			recoverLeft = 238
+		x += 76
+		if s.installed && !s.updating {
+			if !place(trayID, box{x, 153, x + 76, 176}) {
+				return false
+			}
+			x += 82
 		}
-		return place(bodyID, body) && place(backID, box{recoverLeft, 153, recoverLeft + 87, 176}) &&
-			place(trayID, box{trayLeft, 153, trayLeft + 86, 176}) &&
-			place(nextID, box{235, 237, 310, 260}) && place(recheckID, box{316, 237, 405, 260})
+		return place(bodyID, body) && place(independentID, box{x, 153, x + 87, 176}) &&
+			place(backID, box{x + 93, 153, x + 175, 176}) && place(nextID, box{291, 237, 405, 260})
+	}
+	if s.page == recommendStep {
+		left := int32(292)
+		if s.expanded {
+			left = 319
+			if !place(detailsID, box{195, 237, 252, 260}) || !place(backID, box{256, 237, 315, 260}) {
+				return false
+			}
+		}
+		return place(bodyID, body) && place(moreID, box{130, 237, 191, 260}) &&
+			place(nextID, box{left, 237, 405, 260})
 	}
 	if s.needsConsent() {
 		body.bottom = 157
@@ -138,7 +160,7 @@ func (dc canvas) label(r box, value string, color uint32, h, weight int32, flags
 }
 
 func (s setupSteps) warning() bool {
-	return s.page == ownershipStep || s.page == reviewStep || s.page == desktopRetryStep || s.eligible == blocked || s.page == updateSwitchStep || s.page == updateUndoStep ||
+	return s.page == ownershipStep || s.page == reviewStep || s.page == desktopRetryStep || s.page == problemStep || s.eligible == blocked || s.page == updateSwitchStep || s.page == updateUndoStep ||
 		s.page == methodStep && validMethod(s.viewing) && s.viewing != s.eligible
 }
 
@@ -257,12 +279,19 @@ func (d *setupDialog) sidebar(hwnd uintptr, c *drawnControl) {
 	steps := []string{"准备安装", "选择方式", "确认操作"}
 	active := int(d.steps.page)
 	switch d.steps.page {
+	case recommendStep:
+		steps = []string{"检查完成", "确认安装"}
+		active = 1
+		if d.steps.eligible == blocked {
+			steps, active = []string{"检查安装条件"}, 0
+		} else if d.steps.eligible == resume {
+			steps[1] = "查看进度"
+		}
+	case problemStep:
+		steps, active = []string{"需要处理"}, 0
 	case updateStep, updateSwitchStep, updateKeepStep:
 		steps = []string{"检查更新", "切换核心", "验证连接"}
 		active = int(d.steps.page - updateStep)
-	case updateDoneStep:
-		steps = []string{"检查更新", "切换核心", "验证连接"}
-		active = 3
 	case updateUndoStep:
 		steps = []string{"更新恢复"}
 		active = 0
@@ -444,12 +473,8 @@ func (d *setupDialog) draw(hwnd, msg, wp, lp uintptr) (uintptr, bool) {
 		return fieldColors(wp, fg, bg), true
 	case 0x4e: // WM_NOTIFY
 		switch wp {
-		case nextID, cancelID, detailsID, backID, recheckID, independentID, trayID:
-			primary := uintptr(nextID)
-			if d.steps.page == desktopStep {
-				primary = recheckID
-			}
-			if customAction(hwnd, wp, primary, *(**customButton)(unsafe.Pointer(&lp))) {
+		case nextID, cancelID, detailsID, backID, recheckID, independentID, trayID, moreID:
+			if customAction(hwnd, wp, nextID, *(**customButton)(unsafe.Pointer(&lp))) {
 				return 1, true
 			}
 		}

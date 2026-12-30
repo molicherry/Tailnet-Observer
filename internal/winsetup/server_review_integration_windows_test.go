@@ -448,7 +448,7 @@ func driveLabDialog(t *testing.T, ctx context.Context, cancel context.CancelFunc
 		}
 	}
 	click := func(h, id uintptr) {
-		if !owner(h) || (id != detailsID && id != cancelID && id != backID) || !enabled(control(h, id)) {
+		if !owner(h) || (id != detailsID && id != cancelID && id != backID && id != moreID) || !enabled(control(h, id)) {
 			t.Fatal("unrecognized action")
 		}
 		ok, _, _ := ui.NewProc("PostMessageW").Call(h, 0x111, id, control(h, id))
@@ -456,7 +456,17 @@ func driveLabDialog(t *testing.T, ctx context.Context, cancel context.CancelFunc
 			t.Fatal("dialog action failed")
 		}
 	}
-	click(find(headingID, detailsID), detailsID)
+	openMore := func() uintptr {
+		page := find(headingID, moreID)
+		for _, id := range []uintptr{detailsID, backID, recheckID, independentID, trayID} {
+			if enabled(control(page, id)) {
+				t.Fatal("maintenance option already enabled", id)
+			}
+		}
+		click(page, moreID)
+		return find(headingID, detailsID)
+	}
+	click(openMore(), detailsID)
 	window := find(logBodyID, logRefreshID)
 	read := func(h, id uintptr) string {
 		edit := control(h, id)
@@ -477,10 +487,10 @@ func driveLabDialog(t *testing.T, ctx context.Context, cancel context.CancelFunc
 	if !strings.Contains(out, "[提示] MON01") || !strings.Contains(out, "[提示] MON02") {
 		t.Fatal("missing verified installation or expected absent companion")
 	}
-	desktop := find(headingID, backID)
-	if read(desktop, headingID) != "Windows Full 已在运行" || read(desktop, nextID) != "配置监控(&M)" ||
-		read(desktop, backID) != "迁移与恢复(&R)" || read(desktop, cancelID) != "跳过(&S)" ||
-		!enabled(control(desktop, recheckID)) || read(desktop, recheckID) != "打开客户端(&O)" {
+	desktop := openMore()
+	if read(desktop, headingID) != "Windows Full 已在运行" || read(desktop, nextID) != "安装并打开客户端(&O)" ||
+		read(desktop, backID) != "迁移与恢复(&R)" || read(desktop, cancelID) != "关闭" ||
+		!enabled(control(desktop, recheckID)) || read(desktop, recheckID) != "监控同步(&M)" {
 		t.Fatal("missing separate desktop action")
 	}
 	var defaultButton uintptr

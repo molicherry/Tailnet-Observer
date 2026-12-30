@@ -27,6 +27,9 @@
   font: 14px/1.45 Consolas, monospace; overflow-wrap: anywhere; resize: vertical; field-sizing: content }
 .desktop-target .text-link { min-height: 40px }
 #join-guide { margin-top: 18px; border-top: 1px solid var(--line); padding-top: 18px }
+.join-help { margin-top: 8px; font-size: 14px }
+.join-help summary { color: var(--deep); cursor: pointer; width: fit-content; padding: 4px 0 }
+.join-help[open] { padding-bottom: 6px }
 .platform { display: inline-flex; flex-wrap: wrap; padding: 4px; gap: 4px; background: var(--soft); border-radius: 10px }
 .platform button { padding: 6px 14px; color: var(--muted); font-size: 13px; border-radius: 7px; font-weight: 550 }
 .platform button[aria-pressed=true] { color: var(--green); background: white; box-shadow: 0 1px 5px #183e3521 }
@@ -45,6 +48,21 @@
 .source-identity > .grant-conflict { display: block; margin-top: 7px; font-size: 13px }
 .grant-conflict p { margin: 4px 0 }
 .grant-conflict button { display: inline-flex; align-items: center; gap: 4px }
+.request-row.has-replacement { grid-template-columns: minmax(0, 4fr) minmax(0, 5fr); align-items: start }
+.replacement { padding: 16px; font-size: 13px; overflow-wrap: anywhere }
+.replacement strong { display: block; font-size: 15px; line-height: 1.45 }
+.previous-grant { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 8px; margin-top: 12px }
+.previous-grant span, .replacement p { color: var(--muted); font-size: 12px }
+.replacement p:last-of-type { color: var(--ink); margin-block: 10px 14px; font-size: 13px }
+.replacement .source-actions { flex-wrap: wrap; gap: 8px; justify-content: flex-end }
+.replacement code { overflow-wrap: anywhere }
+@media (max-width: 1040px) {
+  .request-row.has-replacement { grid-template-columns: minmax(0,1fr) }
+}
+@media (max-width: 430px) {
+  .replacement { padding: 12px }
+  .replacement .source-actions button { flex: 1 1 auto; justify-content: center }
+}
 .source-row:focus { outline: 2px solid var(--green); outline-offset: -3px; border-radius: 10px }
 .source-identity, .source-last { display: grid; gap: 4px; min-width: 0; overflow-wrap: anywhere }
 .source-identity > div { display: flex; flex-wrap: wrap; align-items: center; gap: 7px }

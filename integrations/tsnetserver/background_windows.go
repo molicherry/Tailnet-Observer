@@ -40,12 +40,15 @@ func backgroundCommand(ctx context.Context, args []string) error {
 		if errors.Is(err, context.Canceled) {
 			return nil
 		}
-		message := "操作未完成。请核对 Full、当前网络和接收端。若自动查找没有结果，可在管理员终端使用 full-service enable 指定内网地址。请先在监控页核对当前服务状态。"
+		message := "暂时无法完成同步设置。请确认本机和服务器连在同一网络，稍后在「监控同步」查看状态。可继续使用 VPN。"
+		if args[0] == "server" || args[0] == "compare" {
+			message = "同步状态已变化，暂时无法核对。请回到客户端刷新后查看。"
+		}
 		switch {
 		case errors.Is(err, errBackgroundUpgrade):
-			message = "当前 Full 网络核心不支持独立后台读取。请先使用配套的完整安装包更新网络核心。桌面采集仍可使用，未安装后台服务。"
+			message = "当前版本暂不支持退出客户端后继续同步。可以先在客户端中同步，方便时再更新完整版。"
 		case errors.Is(err, errBackgroundUnattended):
-			message = "当前账号没有开启无人值守。后台采集需要 VPN 在退出桌面后仍可用。请按需在本机设置中启用无人值守，或继续使用桌面采集。当前设置未改变。"
+			message = "开机同步需要 VPN 在退出登录后保持连接。可先在客户端中同步，或在「VPN 设置」中开启无人值守后重试。"
 		}
 		if _, e := backgroundDialog(message, windows.MB_ICONWARNING); e != nil {
 			return errors.Join(wc.ErrSetup, e)
@@ -56,7 +59,7 @@ func backgroundCommand(ctx context.Context, args []string) error {
 }
 
 func backgroundDialog(message string, style uint32) (int32, error) {
-	title, e := windows.UTF16PtrFromString("Tailnet Observer · 开机后台采集")
+	title, e := windows.UTF16PtrFromString("Tailnet Observer · 监控同步")
 	if e != nil {
 		return 0, wc.ErrSetup
 	}
@@ -97,19 +100,23 @@ func backgroundAction(parent context.Context, args []string) error {
 			return wc.ErrSetup
 		}
 		return wc.Install(ctx, b)
-	case "compare":
-		id, err := wc.PendingID()
+	case "compare", "server":
+		address, id, err := wc.ConfirmationDetails(args[0] == "compare")
 		if err != nil {
 			return err
 		}
-		_, err = backgroundDialog("只在已配对的接收端核对本机和下列申请编号，再由管理员批准。\n\n"+id+"\n\n同一节点已有 Full 授权时，先核对旧授权的用途。不要同时启动两个采集器。", windows.MB_ICONINFORMATION)
+		msg = "已设置的服务器\n" + address
+		if args[0] == "compare" {
+			msg += "\n\n申请编号\n" + id + "\n\n请管理员在这台服务器的「采集器」页核对设备和完整编号后批准。若页面列出旧授权，请核实无误后选择「替换并批准」。"
+		}
+		_, err = backgroundDialog(msg, windows.MB_ICONINFORMATION)
 		return err
 	case "pause":
-		msg = "停用后台采集和开机启动？现有授权和待发数据保留，之后可以恢复。"
+		msg = "暂停监控同步？\n\n重新启动电脑后也保持暂停。已保存的授权和待发送数据会保留。"
 	case "resume":
-		msg = "恢复后台采集和开机启动？沿用这台设备的后台授权，只向原接收端发送。"
+		msg = "恢复监控同步？\n\n只向原服务器发送。重启电脑或退出客户端后也会继续。"
 	case "remove":
-		msg = "移除开机采集服务？原有后台队列不再使用。请另在接收端撤销这项授权，历史仍保留。"
+		msg = "移除这台电脑的开机同步设置？\n\n旧的待发送数据将不再使用。服务器上的历史保留，原授权需要由管理员处理。"
 	default:
 		return wc.ErrSetup
 	}
@@ -201,7 +208,7 @@ func chooseBackground(ctx context.Context, args []string) (wc.Binding, error) {
 		if b.Domain != "" {
 			label = "https://" + b.Domain + ":8080  ·  " + b.IP.String()
 		}
-		prompt := "向 " + label + " 申请新的后台采集授权？\n\n此服务随 Windows 启动，无需登录桌面。批准后会持续上报本机可见的设备、路径、计数和连接质量。即使退出桌面也会继续。不会接管桌面凭据、主动测量或更改 VPN。\n\n请在监控页选择「核对申请」，再到接收端批准。"
+		prompt := "向这台服务器申请同步？\n" + label + "\n\n管理员批准后，将同步本机可见的设备、路径、收发统计和连接质量。随 Windows 启动，退出客户端后也会继续。不会更改 VPN 或开启主动测量。\n\n请在「监控同步」查看申请编号，交给服务器管理员核对。"
 		if i+1 < len(choices) {
 			prompt += "\n选择「否」查看下一个接收端。"
 		}

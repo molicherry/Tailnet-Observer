@@ -67,7 +67,7 @@ func (w winWizard) open(ctx context.Context) (transaction, error) {
 	}
 	switch t.Phase {
 	case "", restored:
-		ok, err := w.ask("保留当前 Tailscale 身份进行迁移\n\n将核验签名、原版和状态，必要时安装独立恢复服务。请先确认已有可还原快照、独立控制台和维护窗口，并在另一台设备记录原节点及地址。检查阶段不会停止 VPN。\n\n现在检查吗？")
+		ok, err := w.ask("允许准备自动恢复吗？\n\n此步不会断开 VPN。安装程序会核对原连接和签名，必要时安装恢复服务。如果试用后没有确认保留，服务会恢复原版。\n\n请先备好可还原快照，确保有不依赖 VPN 的登录方式、可以短暂断网，并在另一台设备记下原节点和地址。\n\n选“是”准备恢复，切换前会再次询问。选“否”保留已准备的文件，稍后再装。")
 		if err != nil || !ok {
 			return t, err
 		}
@@ -80,7 +80,7 @@ func (w winWizard) open(ctx context.Context) (transaction, error) {
 		if _, err := w.step(ctx, t, "plan", ""); err != nil {
 			return t, err
 		}
-		ok, err = w.ask("迁移检查通过\n\n即将备份、停止原版并切换到 Windows Full。VPN 和远程桌面可能中断。请先保存工作，核对现有业务、远程桌面、DNS 和路由。\n\n首次启动核验最多需要 60 秒，请勿重复启动安装程序。未在 15 分钟内确认将触发回退。\n\n上述条件均已满足，现在切换吗？")
+		ok, err = w.ask("现在切换 VPN 吗？\n\n检查已通过。选“是”将备份设置、停止原版并试用 Windows Full。VPN 和远程桌面可能中断。请先保存工作，核对常用业务、远程桌面、DNS 和路由。\n\n首次启动核验最多需要 60 秒。15 分钟内未确认保留，系统会自动恢复原版。\n\n选“否”暂不切换，稍后可重新打开安装包。")
 		if err != nil || !ok {
 			return t, err
 		}
@@ -210,6 +210,12 @@ func wizardNotice(t transaction, err error) windowsfull.WizardNotice {
 }
 
 func wizardResult(t transaction, err error) string {
+	// Declining preparation or the switch on a new installation leaves no
+	// transaction. The choice already described what stays on the machine.
+	// Always report real trial outcomes, including successful rollback.
+	if err == nil && t == (transaction{}) {
+		return ""
+	}
 	if message := wizardNotice(t, err).Error(); message != "" {
 		return message
 	}
@@ -257,7 +263,14 @@ func showWizardResult(w io.Writer, t transaction, err error) error {
 	if err != nil {
 		flags = windows.MB_ICONERROR
 	}
-	_, display := wizardDialog(wizardResult(t, err), flags)
+	message := wizardNotice(t, err).Instructions()
+	if message == "" {
+		message = wizardResult(t, err)
+	}
+	if message == "" && err == nil {
+		return nil
+	}
+	_, display := wizardDialog(message, flags)
 	if display == nil && err != nil {
 		var write error
 		if line := wizardNotice(t, err).Line(); line != "" {

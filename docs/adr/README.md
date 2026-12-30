@@ -141,3 +141,6 @@
 - [0128-linux-legacy-collector-unit.md](0128-linux-legacy-collector-unit.md) — Linux Full 22a 的原地更新与采集单元恢复
 - [0129-private-report-receipts.md](0129-private-report-receipts.md) — 私网采集器最近采样与收报记录
 - [0130-windows-collector-core-identity.md](0130-windows-collector-core-identity.md) — Windows 后台采集服务独立核对 Full 进程
+- [0131-collector-replacement.md](0131-collector-replacement.md) — 私网管理员一次确认更换同一设备的同步授权
+- [0132-guided-setup-sync.md](0132-guided-setup-sync.md) — 安装只显示本机可用的下一步，同步由用户单独开启
+- [0133-windows-25i-inventory.md](0133-windows-25i-inventory.md) — Windows 25i 的安装清单与旧版恢复

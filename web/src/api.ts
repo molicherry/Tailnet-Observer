@@ -24,7 +24,7 @@ export function historyWaitSeconds(): number {
   return Math.max(0, Math.ceil((historyDeadline - performance.now()) / 1000))
 }
 
-export type Decision = 'approve' | 'deny' | 'revoke'
+export type Decision = 'approve' | 'deny' | 'revoke' | 'replace'
 type ViewRoute = 'snapshot' | 'receipts' | `links/${string}/history/compare/${number}/${number}` | `links/${string}/history` | `links/${string}/history/7d` | `links/${string}/history/range/${number}/${number}`
 type Route = 'session' | 'login' | 'setup' | 'logout' | 'topology' | 'events' | 'settings' | 'alerts' | 'accounts' | 'local-full' | 'host-collector' | 'derp' | 'derp-usage' | ViewRoute | `collectors/${string}/${ViewRoute}` | `collectors/${Decision}`
 

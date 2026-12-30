@@ -66,7 +66,7 @@ func TestPrivateSettingsAndAccountRoles(t *testing.T) {
 	if reader.session.ReadOnly || !reader.session.Viewer || admin.session.Viewer {
 		t.Fatal("wrong role")
 	}
-	for _, url := range []string{route, accounts, approvePath, revokePath} {
+	for _, url := range []string{route, accounts, approvePath, revokePath, replacePath} {
 		f.request(t, reader, url, change, 403)
 	}
 	f.request(t, reader, route, nil, 403)
@@ -76,7 +76,7 @@ func TestPrivateSettingsAndAccountRoles(t *testing.T) {
 	check := func(b *browserTest, want bool) {
 		t.Helper()
 		result := f.request(t, b, webPrefix+"snapshot", nil, 200)
-		for _, field := range []string{"pending-peer", "server_url", "server_ip"} {
+		for _, field := range []string{"pending-peer", "server_url", "server_ip", "can_replace"} {
 			if strings.Contains(result.Body.String(), field) != want {
 				t.Fatal("reader or owner saw wrong projection", field)
 			}

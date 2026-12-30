@@ -25,6 +25,7 @@ type diagnosticLog struct {
 	lines        []string
 	issues       []string
 	first        error
+	firstHelp    string
 	priorFailure bool
 }
 
@@ -40,6 +41,7 @@ func (r *diagnosticLog) note(code, text string) {
 func (r *diagnosticLog) fail(code, text string, reason error) {
 	if r.first == nil {
 		r.first = reason
+		r.firstHelp = text
 	}
 	r.issues = append(r.issues, code)
 	r.lines = append(r.lines, "[检查] "+code+"  "+text)
@@ -198,11 +200,11 @@ func (r *diagnosticLog) machine(i inspection, version uint32, elevated bool) {
 	r.condition("SYS02", elevated, "当前窗口具有管理员权限。", "请关闭后以管理员身份打开，保留文件原有权限。")
 	action, why := i.decision()
 	if r.ownedFull && i.convertedCandidate() {
-		r.good("PLAN", "已核对独立安装的 Full、服务和驱动。可以更新桌面或配置监控。")
+		r.good("PLAN", "已核对独立安装的 Full、服务和驱动。可以更新桌面或打开监控同步。")
 		r.good("OWN", "Observer 已接管安装。原版已移除，旧迁移记录仅供核对。")
 		action = configure
 	} else if r.cleanFull && cleanDesktopCandidate(i) {
-		r.good("PLAN", "已核对全新安装的 Full 和驱动，可选择“配置监控”。")
+		r.good("PLAN", "已核对全新安装的 Full 和驱动，可在客户端开启监控同步。")
 		action = configure
 	}
 	switch action {
@@ -348,6 +350,8 @@ func (r *diagnosticLog) recovery(ctx context.Context, k Keys, p windowsfull.Tria
 		r.good("KIT01", "已核实 25d 的恢复程序签名。")
 	} else if previous == guard25e {
 		r.good("KIT01", "已核实 25e / 25f 安装的恢复程序，原记录继续由原配组件处理。")
+	} else if previous == guard25h {
+		r.good("KIT01", "已核实 25h 的恢复程序签名，保留原有组件和记录。")
 	} else if previous != currentKit {
 		r.good("KIT01", "上一批恢复程序已验签，沿用原有版本限制。")
 	} else if p.UsesUpdatedRecovery() {
@@ -444,7 +448,7 @@ func (k Keys) collect(parent context.Context, payload fs.FS, trace attemptTrace)
 		r.section("桌面采集")
 		r.note("MON01", "Full 可配置监控。此处不读取个人采集配置，未验证注册、审批或上报。")
 		if windowsfull.TrialLocation(ctx, desktop.directory(), true) == "missing" {
-			r.note("MON02", "桌面组件尚未安装。选择“打开客户端”或“配置监控”即可安装，不切换 VPN。")
+			r.note("MON02", "桌面组件尚未安装。选择“安装并打开客户端”即可安装，不切换 VPN。")
 		} else if pinDesktop(ctx, desktop.directory(), files) == nil {
 			r.good("MON02", "桌面组件与本次安装包一致。")
 			r.desktopPresence(ctx, filepath.Join(desktop.directory(), desktopExe))

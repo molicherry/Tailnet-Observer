@@ -92,8 +92,17 @@ func (k Keys) refreshAvailable(ctx context.Context, payload fs.FS) bool {
 func (k Keys) pinRefreshGuard(ctx context.Context, payload fs.FS, p windowsfull.TrialPaths, l *windowsfull.TrialLock) error {
 	dir := filepath.Dir(p.RefreshSlot().Recovery)
 	admin, err := windows.CreateWellKnownSid(windows.WinBuiltinAdministratorsSid)
-	if err != nil || !windowsfull.TrialDirectory(ctx, admin, dir, false) || l.VerifyWizard(ctx, dir, public(k.Migration)) != nil || !samePart(ctx, payload, "Recovery", dir) {
+	if err != nil || !windowsfull.TrialDirectory(ctx, admin, dir, false) || l.VerifyWizard(ctx, dir, public(k.Migration)) != nil {
 		return errPair
+	}
+	// Only the already selected refresh service may use the preceding
+	// signed program. A new staging directory must match this payload.
+	if !samePart(ctx, payload, "Recovery", dir) {
+		selected, err := configuredSlot(ctx, p)
+		if err != nil || selected != p || !p.UsesRefreshRecovery() ||
+			!prior25hSlot(p, recoveryFiles(ctx, p.Private), windowsfull.ManifestDigest(ctx, dir)) {
+			return errPair
+		}
 	}
 	return ctx.Err()
 }

@@ -216,6 +216,6 @@ func Launch(ctx context.Context, payload fs.FS, keys Keys) (err error) {
 }
 
 func manualDesktop() error {
-	_, err := Dialog("已安装桌面客户端。请用日常 Windows 账号打开 Tailnet Observer Desktop。若开始菜单里找不到，请在程序文件夹的同名目录中打开 Observer-Desktop.exe。需要上报时再点击“配置监控”。", windows.MB_ICONINFORMATION)
+	_, err := Dialog("安装完成。请用日常 Windows 账号从开始菜单打开 Tailnet Observer Desktop。\n\n若找不到快捷方式，请在安装目录中打开 Observer-Desktop.exe。", windows.MB_ICONINFORMATION)
 	return err
 }

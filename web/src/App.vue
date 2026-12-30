@@ -12,6 +12,7 @@ import NetworkView from './Network.vue'
 import { networkURL, type NetworkSnapshot } from './network'
 import NodeDetail from './NodeDetail.vue'
 import Collectors from './Collectors.vue'
+import { replacementFor, type Replacement } from './collectors'
 import Diagnostics from './Diagnostics.vue'
 import ActivityView from './ActivityView.vue'
 import AlertCenter from './AlertCenter.vue'
@@ -241,34 +242,46 @@ function chooseSource(event: Event) {
   if (source) switchSource(source)
 }
 
-async function decide(action: Decision, agent: string) {
-  if (!admin.value || !session.value || !signedIn.value || deciding.value || !/^[lfe]c-[a-f0-9]{32}$/.test(agent)) return
+async function decide(action: Decision, agent: string, previous?: Replacement) {
+  if (!admin.value || !session.value || !signedIn.value || deciding.value || fetchError.value || !/^[lfe]c-[a-f0-9]{32}$/.test(agent)) return
+  let replacement: Replacement | undefined
+  if (action === 'replace') {
+    const item = view.value?.pending.find(p => p.agent_id === agent)
+    const pair = item && replacementFor(item, view.value?.roster)
+    if (!pair || !previous || pair.node_id !== previous.node_id || pair.previous_agent_id !== previous.previous_agent_id) {
+      decisionMessage.value = ui('申请或原授权已变化，请核对更新后的列表。')
+      void refresh()
+      return
+    }
+    replacement = pair
+  }
   const active = ++epoch
   pendingRead?.abort()
   deciding.value = true
   loading.value = false
   decisionMessage.value = ''
-  let revoked = false
+  let revoked = ''
   try {
-    await request(`collectors/${action}`, session.value.csrf, { agent_id: agent })
+    const body = replacement ? { agent_id: agent, previous_agent_id: replacement.previous_agent_id, node_id: replacement.node_id } : { agent_id: agent }
+    await request(`collectors/${action}`, session.value.csrf, body)
     if (active !== epoch) return
-    revoked = action === 'revoke'
+    revoked = action === 'revoke' ? agent : replacement?.previous_agent_id ?? ''
     const approve = agent.startsWith('ec-') ? ui('已批准。在受信配置中启用 Observer，重新加载并使用对应的 Tailscale 出站后即可上报。')
       : agent.startsWith('fc-')
-        ? ui('已批准。等待审批的 Windows 桌面客户端会自动开始采集，后台服务会自行上报。命令行接入请保持 full-run 运行。请在「已授权」核对首次上报。')
+        ? ui('已批准。正在等待的客户端会自动同步。请在「已授权」核对首次上报。')
         : ui('已批准。新设备运行 lite-run 后可独立上报。')
-    decisionMessage.value = { approve, deny: ui('已拒绝申请。'), revoke: ui('已撤销上报权限。') }[action]
+    decisionMessage.value = { approve, replace: ui('已替换授权，原历史已保留。请在「已授权」查看新设备的首次同步。'), deny: ui('已拒绝申请。'), revoke: ui('已撤销上报权限。') }[action]
   } catch (err) {
     if (active !== epoch) return
     const code = err instanceof ApiError ? err.status : 0
     if (code === 401) return sessionRejected()
-    decisionMessage.value = code === 409 ? ui('该节点已有采集器。请先核对并撤销旧授权。')
+    decisionMessage.value = code === 409 ? ui('申请或原授权已变化，请核对更新后的列表。')
       : code === 403 ? ui('申请已过期、状态已变化或无权操作。请核对列表。')
       : code === 429 ? ui('请求频繁或采集器已达上限，请稍后核对。') : ui('未确认操作结果，请刷新后核对列表。')
   } finally {
     if (active === epoch) {
       deciding.value = false
-      if (revoked && selected.value === agent) changeSource('')
+      if (revoked && selected.value === revoked) changeSource(action === 'replace' ? agent : '')
       else void refresh()
     }
   }

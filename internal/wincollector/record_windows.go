@@ -178,3 +178,33 @@ func PendingID() (string, error) {
 	}
 	return value, nil
 }
+
+// ConfirmationDetails is for the fixed native administrator dialog only.
+// Keep the address, application and generation out of View and Health. If
+// the service is recreated during the read, do not pair two generations.
+func ConfirmationDetails(pending bool) (address, application string, err error) {
+	if !windows.GetCurrentProcessToken().IsElevated() {
+		return "", "", ErrSetup
+	}
+	switch Inspect().State {
+	case Absent, Unavailable, Stopping:
+		return "", "", ErrSetup
+	}
+	var b, again Binding
+	if readRecord(baseKey, &b) != nil || !b.Valid() {
+		return "", "", ErrSetup
+	}
+	if pending {
+		application, err = PendingID()
+		if err != nil || Inspect().State != Pending {
+			return "", "", ErrSetup
+		}
+	}
+	if readRecord(baseKey, &again) != nil || again != b {
+		return "", "", ErrSetup
+	}
+	if b.Domain != "" {
+		return "https://" + b.Domain + ":8080  ·  " + b.IP.String(), application, nil
+	}
+	return "http://" + b.IP.String() + ":8080", application, nil
+}

@@ -48,7 +48,7 @@ func (u updateOrigin) title() string {
 	return "安装来源待核实"
 }
 
-func (s setupSteps) updatePage() bool { return s.page >= updateStep && s.page <= updateDoneStep }
+func (s setupSteps) updatePage() bool { return s.page >= updateStep && s.page <= updateUndoStep }
 func (s setupSteps) updateAllowed() bool {
 	if !s.updatePage() || s.preview || s.origin < retainedUpdate || s.origin > cleanUpdate || s.finding != "" {
 		return false
@@ -69,6 +69,9 @@ func (s setupSteps) needsConsent() bool {
 	return s.canCombine() || s.availableConversion() || s.updateAllowed() && s.page != updateStep
 }
 func (s setupSteps) consentText() string {
+	if s.page == recommendStep && s.canCombine() {
+		return "有快照和独立控制台，确认迁移成功后自动卸载原版 Tailscale(&A)"
+	}
 	if s.canCombine() {
 		return "有快照和独立控制台，允许短暂断网并在确认后卸载原版(&A)"
 	}
@@ -83,10 +86,10 @@ func (s setupSteps) consentText() string {
 	return "已备份，有独立控制台，允许暂时断开 VPN 连接(&A)"
 }
 func (s setupSteps) updateNext(now time.Time) (route, bool) {
-	if s.page == updateDoneStep && !s.preview && s.eligible == desktopOnly {
-		return desktopOnly, true
-	}
 	if !s.updateAllowed() {
+		if s.page == updateStep && !s.preview && s.eligible == blocked {
+			return recheck, true
+		}
 		return "", true
 	}
 	if s.needsConsent() && !s.acknowledged {
@@ -113,20 +116,22 @@ func (s setupSteps) updateText(p pageText) pageText {
 		}
 		if !s.updateAllowed() {
 			p.heading, p.next = "更新前需要处理", "关闭(&F)"
-			p.footer = s.finding
+			p.body = customerText(s.finding)
+			p.footer = "请保留原有程序和备份，勿自行卸载或重新登录。"
+			if !s.preview && s.eligible == blocked {
+				p.next = "重新检查(&T)"
+				p.footer = "请保留原有程序和备份。处理上面的问题后，点击“重新检查”。"
+			}
 		}
 	case updateSwitchStep:
 		p.heading, p.step, p.next = "准备就绪，确认切换", "2 / 3", "开始更新(&U)"
 		p.footer = "切换后 15 分钟内需确认业务。未确认、取消或中途重启会恢复旧版 Full。"
 	case updateKeepStep:
-		p.heading, p.step, p.next = "请验证网络连接", remainingLabel(time.Until(s.deadline)), "保留新版(&K)"
+		p.heading, p.step, p.next = "请验证网络连接", remainingLabel(time.Until(s.deadline)), "保留并打开(&K)"
 		p.footer = "右上角为剩余确认时间。关闭窗口、选择回退或超时，都会恢复旧版 Full。"
 	case updateUndoStep:
 		p.heading, p.step, p.next = "有一次更新尚未确认", "恢复", "恢复旧版(&R)"
 		p.footer = "本次只恢复旧版 Full。会短暂中断 VPN，保留节点身份和监控配置。"
-	case updateDoneStep:
-		p.heading, p.step, p.next = "Windows Full 更新完成", "完成", "打开客户端(&O)"
-		p.footer = "原来的设备、监控配置和采集授权保留。可在“网络设备”中查看连接质量。"
 	}
 	return p
 }
@@ -135,12 +140,7 @@ func (s setupSteps) updatePanels() []setupPanel {
 	switch s.page {
 	case updateStep:
 		if !s.updateAllowed() {
-			title := "已识别本机安装"
-			if s.origin == unknownUpdate {
-				title = "无法确认安装来源"
-			}
-			return []setupPanel{{title, "请保留现有程序和备份，按下方提示处理后重新检查。", "computer"},
-				{"查看本机检查结果", "点击“诊断日志”查看检查编号。请勿重新登录、卸载或删除程序目录。", "shield"}}
+			return nil
 		}
 		first := setupPanel{"更新网络核心和桌面客户端", "沿用现有账号、设备身份和设置。无需卸载或重新登录。", "switch"}
 		if s.origin == convertedUpdate {
@@ -160,9 +160,6 @@ func (s setupSteps) updatePanels() []setupPanel {
 	case updateUndoStep:
 		return []setupPanel{{"请先查看原更新窗口", "若刚才的窗口仍在，请回到那里检查连接。此处无法代为确认更新。", "computer"},
 			{"需要撤销这次更新时", "只使用已核实的旧版程序和当前设备状态。已有恢复进程将优先完成。", "shield"}}
-	case updateDoneStep:
-		return []setupPanel{{"新版网络核心已保留", "已核对节点身份和网络设置，原设备继续使用。", "shield"},
-			{"桌面客户端已就绪", "打开客户端即可查看设备、连接路径和最近流量。", "chart"}}
 	}
 	return nil
 }

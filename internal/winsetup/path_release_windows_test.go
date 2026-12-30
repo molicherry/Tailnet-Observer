@@ -11,6 +11,24 @@ import (
 	"github.com/molicherry/Tailnet-Observer/internal/windowsupdate"
 )
 
+func TestPrior25hGuardOnlyForItsExistingLocations(t *testing.T) {
+	base := windowsfull.TrialPaths{FullDir: filepath.Join(t.TempDir(), "Full")}
+	if prior25hRecovery == targetRecovery || prior25hFull != windowsupdate.Full {
+		t.Fatal("25h compatibility requires separate operators and the same Full")
+	}
+	for _, p := range []windowsfull.TrialPaths{base.RecoverySlot(false), base.RefreshSlot(), base.RecoverySlot(true), base.Release25dSlot(), base.QualitySlot(), base.PathSlot(), base.Maintenance(), {}} {
+		for _, e := range []recoveryEvidence{undetermined, incomplete, preparedOnly, journalPresent} {
+			for _, digest := range []string{prior25hRecovery, prior25eRecovery, targetRecovery, prior25hFull, ""} {
+				want := digest == prior25hRecovery && (p == base.RecoverySlot(false) && (e == preparedOnly || e == journalPresent) ||
+					p == base.RefreshSlot() && e == journalPresent)
+				if prior25hSlot(p, e, digest) != want {
+					t.Fatal("wrong guard compatibility decision", p.Recovery, e)
+				}
+			}
+		}
+	}
+}
+
 func TestPathReleasePinsAndPurpose(t *testing.T) {
 	if public(windowsupdate.RestoredRecovery) == nil || targetRecovery == windowsupdate.RestoredRecovery ||
 		windowsupdate.Full == windowsupdate.RestoredFull || windowsupdate.RestoredFull != release.Managed25dFull ||

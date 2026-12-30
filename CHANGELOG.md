@@ -9,6 +9,15 @@ Format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Setup and monitoring
+
+- The [25i private candidate](docs/adr/0133-windows-25i-inventory.md) recognizes both 25h desktop inventories and keeps existing recovery records with their original signed program. The VPN core remains unchanged.
+- A [guided Windows setup](docs/adr/0132-guided-setup-sync.md) recommends an action based on the existing installation. Desktop setup, network service changes and optional data sync are separate decisions. Diagnostics stay available on demand.
+- Windows Desktop shows a single sync status, the last confirmed delivery and whether sync continues after exit. First launch and navigation never submit a request.
+- Administrators can [replace an existing grant](docs/adr/0131-collector-replacement.md) when approving a request for the same device and mode. The change preserves history and rolls back if either step fails. Earlier servers retain the original two-step procedure.
+
+These changes are in source only. The 25h R4 installer is unchanged. Windows sign-off remains pending.
+
 ### Private alert center (25m development)
 
 - Private dashboard administrators can review, acknowledge and mute [evidence-based alerts](docs/ALERTS.md). Monitoring runs while the browser is closed. Optional outbound HTTPS sends aggregate counts only and requires host configuration and explicit administrator consent.

@@ -35,7 +35,7 @@ export function measurementHint(m: Monitor) {
   if (m?.canProbe) return '如需独立验证，可选择在线设备加测 ICMP 探测丢包率。'
   if (m?.waiting) return '采集申请待批准。获批后可选设备加测 ICMP。'
   if (m?.approved) return '当前没有可加测 ICMP 的在线设备。'
-  return '本机查看无需上报。启用已获批的监控采集后，还可以加测 ICMP。'
+  return '本机查看无需上报。使用客户端同步且已获批时，可加测 ICMP。'
 }
 
 // Older snapshots have no tray history. Keep only their window-local states,

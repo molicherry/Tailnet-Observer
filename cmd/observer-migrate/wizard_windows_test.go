@@ -53,6 +53,9 @@ func TestWinWizard(t *testing.T) {
 			if err != nil || tx.Phase != tc.phase || (tc.phase == "") != (len(h.transitions) == 0) {
 				t.Fatalf("unexpected %s / %v", tx.Phase, err)
 			}
+			if (wizardResult(tx, err) == "") != (tc.phase == "") || wizardResult(tx, errWinGuard) == "" {
+				t.Fatal("only a cancelled installation before switching can skip the result dialog")
+			}
 			if tc.phase == committed {
 				if !h.u.full || !h.u.running || !h.u.automatic {
 					t.Fatal("not committed")

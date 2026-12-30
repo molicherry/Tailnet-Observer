@@ -276,6 +276,16 @@ func Desktop25h() map[string]string {
 	return files
 }
 
+// Desktop25hR4 is the separately sealed service revision. The displayed
+// version is shared with 25h, but the files and rollback directory are not.
+func Desktop25hR4() map[string]string {
+	files := Desktop25h()
+	files[desktopName] = "faf5bf1c797260bc0b2f15eefa961b9aa9d5a3ac410ae0aa2c29b551db5a31c5"
+	files[monitorName] = "756ce7d52e11660899fd16876ea0bf30c1e19b37fdd548772202d69d8e0ad3d6"
+	files["BUILD.txt"] = "f92f8197253414af4173bc4a840a05e7ee2f966abaa56f12514e73e4a1f92a2b"
+	return files
+}
+
 func desktopRelease(files map[string]string) (string, error) {
 	switch {
 	case maps.Equal(files, Desktop21h()):
@@ -318,6 +328,8 @@ func desktopRelease(files map[string]string) (string, error) {
 		return "25g", nil
 	case maps.Equal(files, Desktop25h()):
 		return "25h", nil
+	case maps.Equal(files, Desktop25hR4()):
+		return "25h-r4", nil
 	default:
 		return "", errTrial
 	}

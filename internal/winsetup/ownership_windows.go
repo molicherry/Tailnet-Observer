@@ -274,7 +274,7 @@ func (k Keys) convertInstallation(ctx context.Context, payload fs.FS, h desktopH
 	})
 	page := setupSteps{page: ownershipStep, eligible: takeOwnership, migrated: h.migrated, independent: h.independent, canAdopt: e == nil}
 	if e != nil {
-		page.finding = ownershipAdvice(e)
+		page.finding = customerText(ownershipAdvice(e))
 	}
 	choice, err := showSteps(ctx, page)
 	if err != nil || choice == "" {

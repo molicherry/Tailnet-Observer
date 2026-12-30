@@ -109,16 +109,27 @@ func TestSetupDialogResource(t *testing.T) {
 							t.Fatal("desktop")
 						}
 						check(headingID, true, true, "Windows Full 已在运行")
-						check(nextID, true, true, "配置监控(&M)")
-						check(cancelID, true, true, "跳过(&S)")
-						check(detailsID, true, true, "诊断日志(&D)")
-						check(backID, s.migrated, s.migrated, "迁移与恢复(&R)")
+						label := "安装并打开客户端(&O)"
+						if s.installed {
+							label = "打开客户端(&O)"
+						}
+						check(nextID, true, true, label)
+						check(cancelID, true, true, "关闭")
+						check(moreID, true, true, "更多选项(&V)")
+						check(detailsID, false, false, "诊断日志(&D)")
+						check(backID, false, false, "迁移与恢复(&R)")
+						check(recheckID, false, false, "重新检查(&T)")
+						for _, id := range []uintptr{detailsID, backID, recheckID, independentID, trayID} {
+							click(id, false)
+							if d.selected != "" {
+								t.Fatal("hidden control activated", id)
+							}
+						}
 						def, _, _ := sendControl.Call(hwnd, 0x400, 0, 0) // DM_GETDEFID
 						if def&0xffff != cancelID {
 							t.Fatal("default action must skip")
 						}
-						check(recheckID, true, true, "打开客户端(&O)")
-						click(recheckID, true)
+						click(nextID, true)
 						if d.selected != desktopOnly {
 							t.Fatal("open client must not request enrollment")
 						}
@@ -128,6 +139,12 @@ func TestSetupDialogResource(t *testing.T) {
 						if d.selected != "" {
 							t.Fatal("skip started setup")
 						}
+						click(moreID, false)
+						check(moreID, true, true, "收起选项(&V)")
+						check(nextID, true, true, label)
+						check(detailsID, true, true, "诊断日志(&D)")
+						check(backID, s.migrated, s.migrated, "迁移与恢复(&R)")
+						check(recheckID, true, true, "监控同步(&M)")
 						click(backID, s.migrated)
 						if s.migrated != (d.selected == resume) {
 							t.Fatal("recovery entry")
@@ -138,7 +155,7 @@ func TestSetupDialogResource(t *testing.T) {
 							t.Fatal("diagnostics")
 						}
 						d.selected = ""
-						click(nextID, true)
+						click(recheckID, true)
 						if d.selected != configure {
 							t.Fatal("configuration")
 						}

@@ -262,7 +262,7 @@ func desktopProblem(cause error) error {
 	if errors.Is(cause, ErrExplained) {
 		return cause
 	}
-	message := "桌面客户端未准备完成。请保留桌面目录、原版和恢复记录，打开诊断日志查看 MON02。无需停止系统 VPN。"
+	message := "桌面客户端未准备完成。请保留原有程序和备份，重新打开安装包检查。无需停止系统 VPN。"
 	if notice, ok := desktopAdvice(cause); ok {
 		message = notice.detail() + "无需停止系统 VPN。"
 	}
@@ -289,9 +289,16 @@ func (k Keys) setupClient(ctx context.Context, payload fs.FS, h desktopHost, log
 	}, showSteps, log)
 }
 
+// Reviewing an earlier trial (even one that is now committed) is not
+// authorization to install, replace or launch the desktop automatically.
+func includesDesktopInstall(completed route) bool {
+	return completed == clean || completed == preserve
+}
+
 // Fresh installs and updates never silently change a machine-wide login
 // preference. Editing the tray is a separate, explicit maintenance action.
-func (k Keys) offerDesktop(ctx context.Context, payload fs.FS, h desktopHost, fresh bool, adoption migrationOwnership, log func(context.Context) error, trace *attemptTrace) (again bool, err error) {
+func (k Keys) offerDesktop(ctx context.Context, payload fs.FS, h desktopHost, completed route, adoption migrationOwnership, log func(context.Context) error, trace *attemptTrace) (again bool, err error) {
+	fresh := includesDesktopInstall(completed)
 	files, ok := desktopPayload(payload)
 	if !ok {
 		return false, desktopProblem(errDesktop)
@@ -305,6 +312,12 @@ func (k Keys) offerDesktop(ctx context.Context, payload fs.FS, h desktopHost, fr
 			if err != nil {
 				return false, err
 			}
+		}
+		// Only a newly completed installation promised to open the client.
+		// The original, unelevated process re-pins the desktop before launch.
+		// Never treat opening the VPN client as permission to start monitoring.
+		if ctx.Err() == nil && !(h.migrated && h.independent && !bundleAbsent()) {
+			return false, ErrClientOnly
 		}
 	}
 	for ctx.Err() == nil {
@@ -370,7 +383,7 @@ func (k Keys) offerDesktop(ctx context.Context, payload fs.FS, h desktopHost, fr
 }
 
 // Only the original interactive user starts the desktop. The fixed option
-// can show a dialog but cannot submit it or change any network setting.
+// can navigate to sync, but cannot submit it or change any network setting.
 func openDesktop(ctx context.Context, payload fs.FS, enroll bool) (err error) {
 	if windows.GetCurrentProcessToken().IsElevated() {
 		return errDesktop

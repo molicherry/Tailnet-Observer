@@ -79,11 +79,11 @@ func TestReceiverSnapshotOnlyShowsEligibleDevices(t *testing.T) {
 }
 
 func TestReceiverStartupNativeChoice(t *testing.T) {
-	for _, mode := range []string{"first", "installer", "multiple", "by-name", "manual", "explicit", "manual-https", "empty", "existing", "previous", "expired", "rejected", "cancel", "picker-error", "out-of-range", "lookup-error", "unknown-pin", "lost-peer", "other-profile", "other-account", "before-network", "other-network", "stale", "slow", "slow-cancel", "malformed-manual"} {
+	for _, mode := range []string{"first", "installer", "installer-manual", "multiple", "by-name", "manual", "explicit", "manual-https", "empty", "existing", "previous", "expired", "rejected", "cancel", "picker-error", "out-of-range", "lookup-error", "unknown-pin", "lost-peer", "other-profile", "other-account", "before-network", "other-network", "stale", "slow", "slow-cancel", "malformed-manual"} {
 		t.Run(mode, func(t *testing.T) {
 			d, api, revision := testDesktop(t, "Running", ipn.Prefs{WantRunning: true})
 			options := receiverFixtures()
-			d.setup = mode == "installer"
+			d.setup = mode == "installer" || mode == "installer-manual"
 			selection := d.last
 			api.state.surveyNetwork = "net"
 			api.state.receivers = options
@@ -179,7 +179,7 @@ func TestReceiverStartupNativeChoice(t *testing.T) {
 			switch mode {
 			case "previous":
 				selection.startup = startupChoice{mode: windowsfull.StartupOff, grant: [32]byte{1}}
-			case "installer", "explicit", "malformed-manual":
+			case "explicit", "installer-manual", "malformed-manual":
 				action = "monitor-configure"
 			case "before-network":
 				api.state.surveyNetwork = "replacement"
@@ -211,8 +211,8 @@ func TestReceiverStartupNativeChoice(t *testing.T) {
 				if (mode == "existing") != (findCalls == 1) || pickCalls+manualCalls != 0 || api.asks != 1 {
 					t.Fatal("replacement or missing confirmation")
 				}
-			case "manual", "explicit", "manual-https", "empty":
-				if manualCalls != 1 || api.asks > 0 || mode == "explicit" && findCalls > 0 || mode == "empty" && pickCalls > 0 {
+			case "manual", "explicit", "installer-manual", "manual-https", "empty":
+				if manualCalls != 1 || api.asks > 0 || (mode == "explicit" || mode == "installer-manual") && findCalls+pickCalls > 0 || mode == "empty" && pickCalls > 0 {
 					t.Fatal("manual flow")
 				}
 				want.IP = options[0].IP

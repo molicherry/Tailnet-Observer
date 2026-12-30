@@ -1,9 +1,11 @@
 export const serviceLabels = {
-  'background-enable': '开启开机采集',
-  'background-compare': '核对申请',
-  'background-resume': '恢复后台采集',
-  'background-pause': '停用后台采集',
-  'background-remove': '移除服务',
+  'background-enable': '开启同步',
+  'background-compare': '查看申请编号',
+  'background-resume': '恢复同步',
+  'background-pause': '暂停同步',
+  'background-remove': '移除开机同步设置',
+  'background-server': '查看服务器',
+  'background-switch': '改为退出后继续同步',
 } as const
 
 export type BackgroundAction = keyof typeof serviceLabels
@@ -13,30 +15,30 @@ export interface Background {
 }
 
 const needs: Record<string, [string, string]> = {
-  offline: ['等待连接', '请先连接本机 Full。后台采集只会向核对过的接收端上报。'],
+  offline: ['等待连接', '请先连接 VPN。只向核对过的服务器同步。'],
   unknown: ['等待核对', '暂时无法核实本机 Full 的读取能力。请稍后刷新。'],
-  foreground: ['桌面正在采集', '如要改用后台服务，请先停止本窗口采集。已有的桌面授权不会被自动撤销。'],
-  core: ['需更新核心', '当前网络核心不支持后台采集。请使用配套的完整安装包更新核心，期间可继续使用桌面采集。'],
-  unattended: ['需开启无人值守', '后台采集要求退出桌面后仍能连接 VPN。请按需开启无人值守，或继续使用桌面采集。'],
+  foreground: ['请核对同步状态', '正在读取客户端的同步状态，暂时不能申请开机同步。'],
+  core: ['需更新核心', '可先在客户端中同步。如需退出后继续，请更新完整安装包。'],
+  unattended: ['需开启无人值守', '可先在客户端中同步。如需退出后继续，请在「VPN 设置」开启无人值守。'],
 }
 
 const states: Record<string, [string, string]> = {
-  absent: ['未启用', '无需登录 Windows，关掉桌面客户端后仍可上报。使用单独的授权，只做被动采集。'],
-  starting: ['正在启动', '后台采集正在准备。出现“核对申请”后才需要到接收端审批。'],
+  absent: ['未开启', '会自动查找服务器。确认后向管理员申请同步，获批前不采集。'],
+  starting: ['正在启动', '正在检查连接。出现申请编号后才需要管理员批准。'],
   'checking-core': ['核验本机核心', '正在核对 Full 服务和进程身份。若反复重试，请检查完整安装包和本机服务状态。'],
   'checking-feed': ['读取本机状态', '后台服务正在通过专用通道读取 Full。若反复重试，请检查 VPN 连接和无人值守设置。'],
   'checking-receiver': ['核验接收端', '本机状态已读取。正在核对原接收端的连接和身份，请确认它仍在同一网络中。'],
-  'waiting-vpn': ['等待连接', '请检查本机 VPN 和接收端。连接恢复后会自动重试。'],
-  pending: ['等待批准', '核对本机申请编号，再到接收端的采集器页面批准。若已有同节点的 Full 授权，请先核实旧授权的用途。'],
-  approved: ['已批准', '正在等待接收端确认上报。'],
-  reporting: ['已收到回执', '回执可能对应暂存的批次。请在接收端核对最新样本。'],
+  'waiting-vpn': ['等待连接', '请检查本机 VPN 和服务器。连接恢复后会自动重试。'],
+  pending: ['等待管理员批准', '请管理员在服务器的「采集器」页核对申请编号。批准后自动同步，无需再次开启。'],
+  approved: ['已批准', '正在等待服务器确认收到数据。'],
+  reporting: ['同步中', '服务器已收到数据，可能包含之前暂存的记录。'],
   buffering: ['正在暂存', '上报延迟或采样有缺口。请核对连接，恢复后将自动补传可用数据。'],
   retrying: ['正在重试', '暂时无法完成注册或上报。恢复后会自动继续。'],
-  rejected: ['授权不可用', '申请未获批准、已过期或授权被撤销。服务已停止，请核实后移除并重新申请。'],
-  invalid: ['需要检查', '本机配置、网络身份或接收端绑定无法核实，采集已停止。请核实原有授权后再操作。'],
-  stopping: ['正在停止', '正在关闭后台采集，不会停止系统 VPN。'],
-  stopped: ['已停止', '已保留后台授权和待发数据。恢复后只向原接收端发送。'],
-  stale: ['心跳超时', '无法确认当前采集状态。请检查服务和接收端最近的回执。'],
+  rejected: ['授权不可用', '申请被拒绝、已过期或授权已撤销。确认后可在同步设置中移除旧设置，再重新申请。'],
+  invalid: ['需要检查', '暂时无法核实本机身份或原服务器，已停止同步。请先核对连接和原有授权。'],
+  stopping: ['正在暂停', '正在暂停同步。VPN 会保持连接。'],
+  stopped: ['已暂停', '可恢复原来的同步设置。恢复后只向原服务器发送。'],
+  stale: ['心跳超时', '无法确认当前同步状态。请检查服务器上次收到数据的时间。'],
   unavailable: ['无法核实', '无法读取已安装的后台服务。请先在本机核对服务及安装状态。'],
 }
 
@@ -49,8 +51,10 @@ export function backgroundView(v?: Background, at?: string) {
     : states[v.state]!
   const actions = [...new Set(v.actions)].filter(action => {
     if (typeof action !== 'string' || !Object.hasOwn(serviceLabels, action)) return false
-    if (v.state === 'absent') return action === 'background-enable' && !v.automatic && !required
+    if (v.state === 'absent') return !v.automatic && (action === 'background-enable' && !required ||
+      action === 'background-switch' && v.requires === 'foreground')
     if (v.state === 'unavailable' || v.state === 'stopping') return false
+    if (action === 'background-server') return true
     if (action === 'background-compare') return v.state === 'pending'
     if (action === 'background-resume') return v.state === 'stopped'
     if (action === 'background-pause') return !['invalid', 'rejected'].includes(v.state) && (v.automatic || v.state !== 'stopped')
@@ -66,7 +70,8 @@ export function backgroundView(v?: Background, at?: string) {
   const retry = v.retrySeconds
   const delay = canRetry && retry && Number.isInteger(retry) && retry > 0 && retry <= 120 ? retry : 0
   return {
-    revision: v.revision, actions, reporting,
+    revision: v.revision, actions, reporting, state: v.state,
+    requirement: required && typeof v.requires === 'string' && Object.hasOwn(needs, v.requires) ? v.requires : '',
     status: v.state === 'reporting' && !reporting ? '回执待复核' : label,
     info: v.state === 'reporting' && !reporting ? '暂时无法确认最近的上报，请核对接收端。' :
       checking && delay ? '此步骤尚未通过，当前无需审批。' + hint : hint,

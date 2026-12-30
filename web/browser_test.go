@@ -225,26 +225,33 @@ func runBrowser(t *testing.T, suite string) {
 	if state, err := access.Request(setupCtx, ns, "outside-view", otherDigest, time.Now()); err != nil || state != "pending" {
 		t.Fatal("missing second synthetic request")
 	}
-	var oldGrant, nextGrant string
+	var oldGrant, nextGrant, oldSwap, newSwap string
 	if localCapture {
 		// Reproduce the handover from a signed-in writer to a separate service.
 		// No report is needed for the previous grant to block the replacement.
-		newFull := func() string {
+		newFull := func(node string) (string, protocol.NamespaceBinding) {
 			d := sha256.Sum256([]byte(rand.Text()))
-			id, _ := ingest.WriterIdentity(ns, "full-handoff", d, true)
-			if state, err := access.RequestWriter(setupCtx, ns, "full-handoff", d, time.Now(), true); err != nil || state != "pending" {
+			id, source := ingest.WriterIdentity(ns, node, d, true)
+			if state, err := access.RequestWriter(setupCtx, ns, node, d, time.Now(), true); err != nil || state != "pending" {
 				t.Fatal("background application missing")
 			}
-			return id
+			return id, source
 		}
-		oldGrant = newFull()
+		oldGrant, _ = newFull("full-handoff")
 		if access.Decide(setupCtx, oldGrant, "approve", time.Now()) != nil {
 			t.Fatal("old background grant")
 		}
-		nextGrant = newFull()
+		nextGrant, _ = newFull("full-handoff")
 		if nextGrant == oldGrant || !errors.Is(access.Decide(setupCtx, nextGrant, "approve", time.Now()), storage.ErrConflict) {
 			t.Fatal("overlapping same-mode grants allowed")
 		}
+		var swapNS protocol.NamespaceBinding
+		oldSwap, swapNS = newFull("full-swap")
+		if err := access.Decide(setupCtx, oldSwap, "approve", time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		seedCore(t, db, oldSwap, swapNS, ns.LocalNodeID)
+		newSwap, _ = newFull("full-swap")
 	}
 	assets, err := web.Assets()
 	if err != nil {
@@ -359,8 +366,14 @@ func runBrowser(t *testing.T, suite string) {
 					t.Fatal(err)
 				}
 				var revoked int
-				var handedOff, replaced bool
+				var handedOff, replaced, swappedOut, swappedIn bool
 				for _, g := range grants {
+					if g.AgentID == oldSwap && g.State == "revoked" {
+						swappedOut = true
+					}
+					if g.AgentID == newSwap && g.State == "active" {
+						swappedIn = true
+					}
 					if g.AgentID == oldGrant && g.State == "revoked" {
 						handedOff = true
 					}
@@ -379,6 +392,9 @@ func runBrowser(t *testing.T, suite string) {
 				}
 				if !handedOff || !replaced {
 					t.Fatal("separate approval after explicit handover was not persisted")
+				}
+				if !swappedOut || !swappedIn {
+					t.Fatal("explicit grant replacement was not persisted")
 				}
 				return
 			}

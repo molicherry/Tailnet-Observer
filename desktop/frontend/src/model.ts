@@ -217,11 +217,11 @@ export function controlView(data?: Report) {
 }
 
 const monitoring: Record<string, [string, string]> = {
-  stopped: ['未启动', '启动采集会沿用已配置的接收端。首次使用时自动查找，也可按设备名选择。'],
+  stopped: ['未开启', '会使用已保存的服务器。首次开启时自动查找，也可以手动选择。'],
   starting: ['正在检查', '正在核对私网配置与当前节点，尚未确认授权。'],
-  unconfigured: ['尚未配置', '点击“启动采集”查找接收端，或按设备名选择。使用 HTTPS 时请在“配置监控”中填写地址。'],
-  waiting: ['等待批准', '请管理员在接收端的“采集器”页核对并批准，申请有效期为 10 分钟。获批后会自动开始采集。'],
-  expired: ['等待超时', '请先核对管理员的审批结果。已过期的申请可在“配置监控”里重新申请。'],
+  unconfigured: ['未开启', '开启后会自动查找服务器。也可在同步设置中填写地址。'],
+  waiting: ['等待管理员批准', '请管理员在服务器的「采集器」页核对申请编号。申请有效期为 10 分钟，批准后自动同步。'],
+  expired: ['申请已过期', '请核实管理员的审批结果，确认过期后再重新申请。'],
   unverified: ['身份未核实', '请核对 Full 服务、网络和服务器私网地址，确保两台设备在同一 Tailnet。'],
   unreachable: ['未连通接收端', '请核对服务器地址、服务端口和 HTTPS 证书。恢复后可再次尝试。'],
   storage: ['配置不可用', '无法安全读取或保存当前用户的配置。请检查本机权限和可用空间。'],
@@ -230,9 +230,9 @@ const monitoring: Record<string, [string, string]> = {
   buffering: ['离线缓冲', '暂时无法向已配对的私网服务核实授权，已有队列保留在本机。'],
   gap: ['采样有缺口', '本机状态、节点身份或采样连续性未能确认。缺失的时间不会计入路径统计。'],
   delayed: ['正在重试', '部分数据尚未收到回执，待传记录保留在本机。'],
-  paused: ['上报已暂停', '请核对私网授权、绑定和本机状态。处理后再启动采集。'],
-  detached: ['连接状态已变化', '无法复核启动时的身份。仍可停止本窗口启动的采集。'],
-  stopping: ['正在停止', '正在等待本窗口的采集进程退出。'],
+  paused: ['已暂停', '请核对服务器授权和本机连接，处理后再开启同步。'],
+  detached: ['连接状态已变化', '无法确认原来的身份。可以先暂停同步并检查 VPN 连接。'],
+  stopping: ['正在暂停', '正在等待上一轮同步结束。'],
   failed: ['采集未运行', '请检查 Full 配置、权限和网络，以及是否已有其他采集进程占用此配置。'],
 }
 const registrations: Record<string, string> = {
@@ -262,7 +262,7 @@ export function monitorView(data?: Report) {
     status = '正在重查审批'
     info = '申请已送达，暂时无法读取审批结果。将在原有效期内自动重试，确认批准前不会采集。'
   }
-  if (denied) info = '申请被拒绝、已过期或授权被撤销。请先联系管理员，确认后可在“配置监控”里重新申请。'
+  if (denied) info = '申请被拒绝、已过期或授权已撤销。请与管理员核对后重新申请。'
   if ((m.state === 'running' && !approval) || (m.state === 'waiting' && !pending)) {
     status = '状态未核验'
     info = '当前采集和授权状态不一致，请刷新复核。'
@@ -282,8 +282,9 @@ export function monitorView(data?: Report) {
     (m.startup === 'ask' || m.startup === 'on' || m.startup === 'off' || m.startup === 'checking' || m.startup === 'unavailable' ||
       (m.startup === 'setup' && starting && m.configure === true && m.state === 'stopped'))
     ? m.startup : undefined
-  if (startup === 'setup') info = '点击“启动采集”自动查找接收端，也可按设备名选择。使用 HTTPS 时请在“配置监控”中填写地址。'
-  return { status, info, registration, receipt, server, approved: ready && m.state === 'running', waiting: pending && !detached, action: m.action, revision: m.revision,
+  if (startup === 'setup') info = '开启后会自动查找服务器。也可在同步设置中填写地址。'
+  const recent = !!confirmed && m.state === 'running' && Date.parse(data.at) - Date.parse(m.receipt!) <= 90_000
+  return { status, info, registration, receipt, server, state: m.state, recent, approved: ready && m.state === 'running', waiting: pending && !detached, action: m.action, revision: m.revision,
     renew: denied || m.state === 'expired',
     startup,
     probing: ready && m.probing === true,
@@ -294,13 +295,15 @@ export function monitorView(data?: Report) {
     canPassive: ready && m.probing === true && m.canPassive === true && !m.canProbe,
     configure: starting && m.configure === true,
     compare: pending && stopping && m.compare === true && controlView(data)?.revision === m.revision,
-    label: starting ? '启动采集' : stopping ? '停止采集' : '', active: stopping }
+    label: starting ? '开启同步' : stopping ? '暂停同步' : '', active: stopping }
 }
 
 const responses: Record<string, string> = {
   'update-requested': '已提交请求。请在“客户端更新”中核对结果。',
-  'background-opened': '已请求打开管理员确认窗口。请完成确认，再核对服务状态和最近回执。',
-  'background-busy': '本机已有后台采集服务或暂时无法核实状态，请先在监控采集页检查。',
+  'background-opened': '请在 Windows 窗口确认。同步状态会自动刷新。',
+  'background-busy': '正在核对本机的同步设置，请稍后查看「监控同步」。',
+  'sync-details': '请在 Windows 窗口查看服务器信息。',
+  'sync-paused': '同步已暂停，未能确认开机设置。请检查当前状态，需要时重新开启同步。',
   'survey-complete': '本次中继测量已完成，可在本机查看结果。',
   'survey-partial': '部分站点未能完成验证，请查看各站结果。',
   'survey-expired': '测量时间已到。已预留的额度不会返还。',
@@ -322,7 +325,7 @@ const responses: Record<string, string> = {
   'profile-halted': '已停止本窗口的采集和共享。账号状态发生变化，未继续切换。',
   'profile-unavailable': '无法核对当前用户的账号列表，请确认服务与登录状态。',
   'profile-empty': '当前 Windows 用户没有其他可切换的已登录账号。',
-  'profile-changed': '已切换账号。请核对连接并为当前账号配置监控。',
+  'profile-changed': '已切换账号。请核对连接，再为当前账号开启同步。',
   'profile-unknown': '未能确认切换结果。请核对当前账号和连接，暂勿重复切换。',
   'drive-empty': '本机还没有共享目录。可选择“新建共享”。',
   'drive-denied': '未能读取 Taildrive 配置，请核对当前账号和网络的共享权限。',
@@ -348,16 +351,16 @@ const responses: Record<string, string> = {
   'partial-file': '保存未完成，临时文件清理失败。请检查本次保存目录，待收文件仍保留。',
   'receive-failed': '未能完成保存，请检查磁盘空间和写入权限后重试。',
   'unsafe-path': '无法安全打开文件或目录。请选择普通本地文件或目录。',
-  'stopped-check': '原采集已停止。状态有变化，请核实当前连接后重新启动采集。',
+  'stopped-check': '同步已暂停。连接有变化，请核实后再开启同步。',
   compared: '请以接收端的实际审批结果为准。',
-  'startup-starting': '已开启随客户端启动，正在核对当前授权。',
-  'startup-on': '已开启随客户端启动，下次自动恢复被动采集。',
-  'startup-off': '已记住手动启动。本次任务保持不变。',
+  'startup-starting': '已开启自动同步，正在核对当前授权。',
+  'startup-on': '下次打开客户端时会自动同步。',
+  'startup-off': '已关闭自动同步。当前任务保持不变。',
   'startup-next': '已保存选择。本次未启动，请核对连接后手动启动。',
   'startup-unconfirmed': '未能确认启动设置，请刷新后核对。当前任务保持不变。',
-  monitoring: '已发起监控检查，请查看下方私网授权和收发情况。',
-  'receiver-check': '暂时无法核对接收端，未提交申请。请确认 Full 已连接并重试，或在“配置监控”中手动填写地址。',
-  stopping: '已请求停止本次采集。系统 VPN 不受此操作影响。',
+  monitoring: '正在检查同步状态。请查看下方进度。',
+  'receiver-check': '暂时没找到可核实的服务器，未提交申请。请确认 VPN 已连接，或打开「同步设置」手动填写地址。',
+  stopping: '正在暂停同步。VPN 保持连接。',
   browser: '已请求打开 Tailscale 官方页面。请在浏览器中授权，然后刷新状态。',
   'key-invalid': '请填写完整的设备入网密钥。',
   'key-submitted': '已提交入网请求。请核对最新状态，部分网络还需要管理员批准。',

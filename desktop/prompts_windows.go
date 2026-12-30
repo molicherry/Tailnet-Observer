@@ -9,11 +9,11 @@ import (
 func prompt(action, device string) string {
 	switch action {
 	case "monitor-startup-on":
-		return "随客户端启动监控采集？\n\n仅对当前 Windows 用户、Tailscale 账号和已配对的接收端生效。现在和以后打开客户端时，确认服务端授权后将自动采集并上报节点与链路信息。\n\n不会自动进行主动测量、共享文件或更改 Windows 启动项。可在「监控采集」中关闭。"
+		return "打开客户端时自动同步？\n\n仅对当前 Windows 用户、Tailscale 账号和已配对的接收端生效。现在和以后打开客户端时，确认服务端授权后将自动采集并上报节点与链路信息。\n\n不会自动进行主动测量、共享文件或更改 Windows 启动项。可在「监控同步 → 同步设置」中关闭。"
 	case "monitor-startup-off":
-		return "记住手动启动？以后打开客户端时不自动采集。当前任务保持原状，需要立即停止时请选择「停止采集」。"
+		return "关闭自动同步？下次打开客户端时不会自动同步。当前同步不受影响，要立即暂停请点「暂停同步」。"
 	case "monitor-start":
-		return "启动本机监控采集？仅使用当前用户已配对的 Full 配置。经私网服务批准后，每 10 至 30 秒采集节点与链路信息，默认 30 秒。断报时可能在本机暂存。退出桌面会停止本轮采集。"
+		return "开启监控同步？使用当前用户已经确认的服务器。经私网服务批准后，每 10 至 30 秒采集节点与链路信息，默认 30 秒。断报时可能在本机暂存。退出客户端后暂停同步。"
 	case "monitor-probe":
 		if deviceLabel.MatchString(device) {
 			return "仅本轮向 “" + device + "” 测量延迟和探测丢包率？\n\n本窗口的采集器将重新启动，核实私网授权后，每 5 分钟最多发送一次 ICMP 回显。可能维持 NAT 映射或影响选路。超时也可能由防火墙造成，不能推算业务丢包。\n\n可随时恢复被动采集，退出桌面自动清除选择。"
@@ -21,7 +21,7 @@ func prompt(action, device string) string {
 	case "monitor-passive":
 		return "停止主动测量并恢复被动采集？仅重新启动本窗口的采集器，不会断开 VPN。"
 	case "monitor-stop":
-		return "停止本窗口本次采集？保留配对和待传记录，VPN 和其他进程继续运行。此操作不改变「随客户端启动」设置。"
+		return "暂停同步？保留已配对的服务器和待发送的数据。VPN 继续运行，「打开客户端时自动同步」的设置不变。"
 	case "login":
 		return "在默认浏览器打开 Tailscale 官方登录页面？批准后本机将使用该账号连接 VPN。"
 	case "logout":
