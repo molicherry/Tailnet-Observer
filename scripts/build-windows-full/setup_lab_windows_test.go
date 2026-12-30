@@ -20,13 +20,16 @@ import (
 
 	"github.com/molicherry/Tailnet-Observer/internal/release"
 	"github.com/molicherry/Tailnet-Observer/internal/windowsfull"
+	"github.com/molicherry/Tailnet-Observer/internal/windowsupdate"
 	"github.com/molicherry/Tailnet-Observer/internal/winsetup"
 	"github.com/molicherry/Tailnet-Observer/scripts/internal/pinned"
+	"golang.org/x/sys/windows"
 )
 
 var (
-	labMSI   = flag.String("msi-root", "", "absolute path to the unsigned x64 clean MSI release")
-	labTrial = flag.String("preserve-root", "", "absolute path to the unsigned x64 same-device migration kit")
+	labMSI      = flag.String("msi-root", "", "absolute path to the unsigned x64 clean MSI release")
+	labTrial    = flag.String("preserve-root", "", "absolute path to the unsigned x64 same-device migration kit")
+	labMeasured = flag.Bool("measured-guards", false, "also build both standalone operators for the pinned Full inventory")
 )
 
 // Exercise the real offline assembly without ever running an installer or
@@ -98,6 +101,9 @@ func TestSetupOffline(t *testing.T) {
 		}
 	}
 	clear(msiKey)
+	if *labMeasured {
+		verifyMeasuredGuards(t, dir, key, migrationPath, migrationKey)
+	}
 	clear(migrationKey)
 	if err := winsetup.CheckPayload(ctx, dir, key); err != nil {
 		t.Fatal(err)
@@ -139,7 +145,31 @@ func TestSetupOffline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, part := range []string{"Full manifest", "Clean manifest", "Recovery manifest", "Execution requireAdministrator"} {
+	// The outer asInvoker launcher returns to its original non-elevated
+	// user after the verified runas child. Read both the actual launcher
+	// and the independent record. A preview is not an installable result.
+	// The payload includes other PE files with their own manifests.
+	// Query RT_MANIFEST #1 of the outer executable without executing it.
+	mod, err := windows.LoadLibraryEx(filepath.Join(out, windowsfull.SetupName), 0, windows.LOAD_LIBRARY_AS_DATAFILE_EXCLUSIVE|windows.LOAD_LIBRARY_AS_IMAGE_RESOURCE)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := windows.FreeLibrary(mod); err != nil {
+			t.Error(err)
+		}
+	}()
+	ref, err := windows.FindResource(mod, windows.ResourceID(1), windows.RT_MANIFEST)
+	if err != nil {
+		t.Fatal(err)
+	}
+	binary, err := windows.LoadResourceData(mod, ref)
+	if err != nil || bytes.Count(binary, []byte("requestedExecutionLevel")) != 1 ||
+		!bytes.Contains(binary, []byte(`<requestedExecutionLevel level="asInvoker" uiAccess="false"/>`)) ||
+		bytes.Count(data, []byte("\nExecution ")) != 1 || bytes.Count(data, []byte("\nElevation: ")) != 1 {
+		t.Fatalf("launcher permissions or elevation mode: read=%v bytes=%d levels=%d asInvoker=%d executionLines=%d elevationLines=%d", err, len(binary), bytes.Count(binary, []byte("requestedExecutionLevel")), bytes.Count(binary, []byte(`<requestedExecutionLevel level="asInvoker" uiAccess="false"/>`)), bytes.Count(data, []byte("\nExecution ")), bytes.Count(data, []byte("\nElevation: ")))
+	}
+	for _, part := range []string{"Full manifest", "Clean manifest", "Recovery manifest", "\nExecution asInvoker\n", "\nElevation: pinned setup via runas. Background enrollment requires a separate approval.\n"} {
 		if strings.Count(string(data), part) != 1 {
 			t.Fatal("invalid build record", part)
 		}
@@ -165,4 +195,62 @@ func TestSetupOffline(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Log("tampering rejected in each signed inner component")
+}
+
+// A lab authority may authenticate its own operators, but can never satisfy
+// the production recovery digest. Never emit a complete signed launcher here.
+func verifyMeasuredGuards(t *testing.T, dir string, keys winsetup.Keys, public string, private ed25519.PrivateKey) {
+	t.Helper()
+	ctx := t.Context()
+	full := filepath.Join(dir, "Full")
+	if windowsfull.ManifestDigest(ctx, full) != windowsupdate.Full {
+		t.Fatal("expected the two-build verified Full inventory")
+	}
+	for _, role := range []string{"Recovery", "Maintenance"} {
+		managed := role == "Maintenance"
+		name := "guard-lab-" + role + "-" + keys.Setup[:20]
+		out, err := target(name, "amd64")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := buildGuard(ctx, name, full, public, managed); err != nil {
+			t.Fatal("build operator", role, err)
+		}
+		defer func() {
+			if err := os.RemoveAll(out); err != nil {
+				t.Error(err)
+			}
+		}()
+		if !managed {
+			if windowsfull.ManifestDigest(ctx, out) != windowsfull.ManifestDigest(ctx, filepath.Join(dir, "Recovery")) {
+				t.Fatal("separate recovery build differs from paired build")
+			}
+			continue
+		}
+		dest := filepath.Join(dir, role)
+		if err := os.Mkdir(dest, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := winsetup.CopyPart(ctx, os.DirFS(out), dest); err != nil {
+			t.Fatal(err)
+		}
+		doc, err := os.ReadFile(filepath.Join(dest, release.Manifest))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dest, release.Signature), ed25519.Sign(private, doc), 0600); err != nil {
+			t.Fatal(err)
+		}
+		var lock windowsfull.TrialLock
+		if err := errors.Join(lock.VerifyMaintenance(ctx, dest, private.Public().(ed25519.PublicKey)), lock.Close()); err != nil {
+			t.Fatal("local operator verification", err)
+		}
+		if winsetup.CheckPayload(ctx, dir, keys) == nil {
+			t.Fatal("a lab recovery unexpectedly satisfied the production pin")
+		}
+		if err := os.RemoveAll(dest); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Log("separate recovery reproduced, maintenance verified, different-authority recovery rejected")
 }

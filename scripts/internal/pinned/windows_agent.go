@@ -8,14 +8,18 @@ import (
 	"strings"
 )
 
-// The shared integration still builds Linux, Lite and Server with their own
-// pinned module. Derive an isolated, read-only build list for the Windows agent.
+// Lite and Server keep their own pin. Each Full target derives its isolated
+// read-only build list outside the source tree.
 func WindowsAgentModule(work string) (string, error) {
 	return matchingClientModule(work, "windows-agent")
 }
 
 func AndroidModule(work string) (string, error) {
 	return matchingClientModule(work, "full")
+}
+
+func LinuxAgentModule(work string) (string, error) {
+	return matchingClientModule(work, "linux-full")
 }
 
 func matchingClientModule(work, name string) (string, error) {

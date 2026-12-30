@@ -75,7 +75,7 @@ func checkRestoredOnly(parent context.Context) (err error) {
 	if pins.PinRecoveryVault(ctx, p, access.principal) != nil {
 		return errPrivate
 	}
-	for _, slot := range []windowsfull.TrialPaths{p.QualitySlot(), p.PathSlot(), p.RefreshSlot()} {
+	for _, slot := range []windowsfull.TrialPaths{p.QualitySlot(), p.PathSlot(), p.Release25dSlot(), p.RefreshSlot()} {
 		if windowsfull.TrialLocation(ctx, filepath.Dir(slot.Recovery), true) != "missing" {
 			return errKit
 		}

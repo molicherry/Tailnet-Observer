@@ -10,5 +10,6 @@ import './access.css'
 import './collectors.css'
 import './preferences.css'
 import './theme.css'
+import './alerts.css'
 
 createApp(App).mount('#app')

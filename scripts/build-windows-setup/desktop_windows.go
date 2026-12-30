@@ -16,6 +16,8 @@ import (
 	"strings"
 
 	"github.com/molicherry/Tailnet-Observer/internal/branding"
+	"github.com/molicherry/Tailnet-Observer/internal/buildversion"
+	"github.com/molicherry/Tailnet-Observer/internal/clientupdate"
 	"github.com/molicherry/Tailnet-Observer/internal/release"
 	"github.com/molicherry/Tailnet-Observer/internal/windowsfull"
 	"github.com/molicherry/Tailnet-Observer/scripts/internal/pinned"
@@ -24,7 +26,7 @@ import (
 
 // A complete installer can update the user interface without invalidating
 // the migration pair, changing the MSI or replacing a running VPN service.
-func embedDesktop(ctx context.Context, work string) error {
+func embedDesktop(ctx context.Context, work string, updates clientupdate.Trust) error {
 	base := filepath.Join(work, "payload")
 	out := filepath.Join(base, "Desktop")
 	if err := os.Mkdir(out, 0700); err != nil {
@@ -48,7 +50,7 @@ func embedDesktop(ctx context.Context, work string) error {
 	}
 	js, err := os.ReadFile(assets[0])
 	if err != nil || !hasDesktopFeatures(js) {
-		return errors.New("rebuild the desktop frontend with receiver discovery, enrollment, tray, connection quality, path history, measurements and file/account actions")
+		return errors.New("rebuild the desktop frontend with receiver discovery, enrollment, tray, connection quality, path history, measurements, file/account actions, background collection and update controls")
 	}
 	marks, err := filepath.Glob(filepath.Join(filepath.Dir(assets[0]), "observer-*.svg"))
 	if err != nil || len(marks) != 1 || !bytes.Contains(js, []byte(filepath.Base(marks[0]))) {
@@ -69,6 +71,12 @@ func embedDesktop(ctx context.Context, work string) error {
 		{pinned.Integration, "observer-agent-full.exe", "ts_omit_logtail,observer_windows_full", "-s -w", pe.IMAGE_SUBSYSTEM_WINDOWS_CUI},
 	} {
 		dest := filepath.Join(out, p.name)
+		if p.dir == "desktop" && updates != (clientupdate.Trust{}) {
+			if !updates.Valid(buildversion.Current) {
+				return release.ErrInvalid
+			}
+			p.flags += " -X main.updateRoot=" + updates.Root + " -X main.updateChannel=" + updates.Channel + " -X main.updateFeedKey=" + updates.FeedKey + " -X main.updateSetupKey=" + updates.SetupKey
+		}
 		args := []string{"build", "-mod=readonly", "-buildvcs=false", "-trimpath", "-tags=" + p.tags, "-ldflags=" + p.flags, "-o", dest}
 		dir := p.dir
 		if dir == "desktop" {
@@ -225,6 +233,8 @@ func hasDesktopFeatures(js []byte) bool {
 		"quality-reading", "quality-line", "quality-detail",
 		"switch-count", "minute-info", "path.first", "path.direct",
 		"monitor-start", "receiver-check",
+		"background-enable", "background-compare", "background-pause", "background-resume", "background-remove",
+		"update-check", "update-download", "update-open", "update-on", "update-off", "update-cancel",
 	} {
 		if !bytes.Contains(js, []byte(name)) {
 			return false

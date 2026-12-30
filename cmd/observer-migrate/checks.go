@@ -13,9 +13,12 @@ import (
 	"github.com/molicherry/Tailnet-Observer/internal/migrationcheck"
 )
 
-const fullVersion = "1.106.4-observer-full"
+const (
+	legacyFullVersion = "1.106.4-observer-full"
+	fullVersion       = "1.106.6-observer-full"
+)
 
-// cmd/tailscaled/tailscaled.service from the pinned v1.106.4 source.
+// Same service template in both pinned v1.106.4 and v1.106.6 sources.
 // A modified unit may select a different state backend when restarted.
 func stockUnit(data []byte) bool {
 	return hash(data) == "b975caad21103ab3086998b56e0003181e7473819921226bb22d243a4df7e7f6"
@@ -44,7 +47,7 @@ var (
 // The same-device Windows trial narrows this range further. Never silently
 // offer a downgrade, an unstable track or a vendor build.
 func nativeVersion(v string) bool {
-	return nativeVersionFor(runtime.GOOS, v)
+	return nativeVersionFor(runtime.GOOS, v) || (runtime.GOOS == "linux" && currentLinuxRelease(v))
 }
 
 func nativeVersionFor(platform, v string) bool {
@@ -64,8 +67,29 @@ func (o *opaque) UnmarshalJSON(b []byte) error {
 }
 
 func fileStore(data []byte) bool {
-	var keys map[string]opaque
-	if json.Unmarshal(data, &keys) != nil {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	tok, e := decoder.Token()
+	if e != nil || tok != json.Delim('{') {
+		return false
+	}
+	keys := map[string]opaque{}
+	for decoder.More() {
+		tok, e = decoder.Token()
+		k, ok := tok.(string)
+		if !ok || e != nil || k == "" {
+			return false
+		}
+		if _, duplicate := keys[k]; duplicate {
+			return false
+		}
+		var value opaque
+		if decoder.Decode(&value) != nil {
+			return false
+		}
+		keys[k] = value
+	}
+	tok, e = decoder.Token()
+	if e != nil || tok != json.Delim('}') || len(bytes.TrimSpace(data[decoder.InputOffset():])) != 0 {
 		return false
 	}
 	machine := bool(keys["_machinekey"])

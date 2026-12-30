@@ -25,8 +25,8 @@ export function historyWaitSeconds(): number {
 }
 
 export type Decision = 'approve' | 'deny' | 'revoke'
-type ViewRoute = 'snapshot' | `links/${string}/history/compare/${number}/${number}` | `links/${string}/history` | `links/${string}/history/7d` | `links/${string}/history/range/${number}/${number}`
-type Route = 'session' | 'login' | 'setup' | 'logout' | 'topology' | 'events' | 'settings' | 'accounts' | 'local-full' | 'host-collector' | 'derp' | 'derp-usage' | ViewRoute | `collectors/${string}/${ViewRoute}` | `collectors/${Decision}`
+type ViewRoute = 'snapshot' | 'receipts' | `links/${string}/history/compare/${number}/${number}` | `links/${string}/history` | `links/${string}/history/7d` | `links/${string}/history/range/${number}/${number}`
+type Route = 'session' | 'login' | 'setup' | 'logout' | 'topology' | 'events' | 'settings' | 'alerts' | 'accounts' | 'local-full' | 'host-collector' | 'derp' | 'derp-usage' | ViewRoute | `collectors/${string}/${ViewRoute}` | `collectors/${Decision}`
 
 export function sourceRoute(agent: string, path: ViewRoute): Route {
   if (!agent) return path
@@ -36,7 +36,7 @@ export function sourceRoute(agent: string, path: ViewRoute): Route {
 
 export async function request<T>(route: Route,
   csrf?: string, body?: object, signal?: AbortSignal, projection?: 'overview' | 'diagnostics'): Promise<T> {
-  const history = route.includes('/history')
+  const history = route.includes('/history') || route.endsWith('receipts')
   if (history && historyWaitSeconds()) throw new ApiError(429)
   const headers: Record<string, string> = { 'X-Observer-Web': '1' }
   if (projection === 'overview' && route.endsWith('snapshot')) headers['X-Observer-Overview'] = '1'

@@ -152,7 +152,8 @@ func (a *dashboardAPI) read(w http.ResponseWriter, r *http.Request, now time.Tim
 	comparison = comparison && !a.public && ingest.CoreCollector(agent)
 	topology := !a.public && r.URL.Path == webPrefix+"topology"
 	events := !a.public && r.URL.Path == webPrefix+"events"
-	if r.Method != http.MethodGet || (!comparison && !historyRequest && !topology && !events && path != webPrefix+"snapshot") {
+	receipts := !a.public && a.cfg.Collectors != nil && path == webPrefix+"receipts"
+	if r.Method != http.MethodGet || (!comparison && !historyRequest && !topology && !events && !receipts && path != webPrefix+"snapshot") {
 		http.NotFound(w, r)
 		return
 	}
@@ -163,14 +164,27 @@ func (a *dashboardAPI) read(w http.ResponseWriter, r *http.Request, now time.Tim
 	}
 	var data any
 	var err error
-	if historyRequest || comparison {
+	if receipts && session.viewer {
+		http.Error(w, "administrator required", http.StatusForbidden)
+		return
+	}
+	if historyRequest || comparison || receipts {
 		if !a.historyLimit.allow(now) {
 			slowDown(w)
 			return
 		}
 		var cfg PrivateConfig
 		cfg, err = resolveSource(r.Context(), a.cfg, agent, now)
-		if err == nil && comparison {
+		if err == nil && receipts {
+			data, err = a.db.RecentDeliveries(r.Context(), cfg.Namespace, cfg.AgentID, now)
+			if err == nil {
+				var fresh PrivateConfig
+				fresh, err = resolveSource(r.Context(), a.cfg, agent, a.now())
+				if err == nil && (fresh.AgentID != cfg.AgentID || fresh.Namespace.Key() != cfg.Namespace.Key()) {
+					err = storage.ErrLinkUnavailable
+				}
+			}
+		} else if err == nil && comparison {
 			if cfg.trafficPurpose(other) != "business" {
 				err = storage.ErrLinkUnavailable
 			} else {

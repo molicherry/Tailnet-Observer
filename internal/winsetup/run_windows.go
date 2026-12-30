@@ -143,7 +143,7 @@ func (k Keys) operator(ctx context.Context, lock *windowsfull.TrialLock, p windo
 		}
 		return currentKit, nil
 	}
-	if i.evidence == journalPresent && (p == p.RecoverySlot(false) || p.UsesRefreshRecovery()) &&
+	if i.evidence == journalPresent && (p == p.RecoverySlot(false) || p.Uses25dRecovery()) &&
 		windowsfull.ManifestDigest(ctx, dir) == windowsupdate.RestoredRecovery {
 		return guard25d, k.pin25d(ctx, lock, dir)
 	}
@@ -151,7 +151,7 @@ func (k Keys) operator(ctx context.Context, lock *windowsfull.TrialLock, p windo
 	// transactions on their original operator, including the v2 slot
 	// activated after an independently verified 25d rollback.
 	if (i.evidence == journalPresent || i.evidence == preparedOnly) &&
-		(p == p.RecoverySlot(p.UsesUpdatedRecovery()) || p.UsesRefreshRecovery()) &&
+		(p == p.RecoverySlot(p.UsesUpdatedRecovery()) || p.Uses25dRecovery()) &&
 		windowsfull.ManifestDigest(ctx, dir) == prior25eRecovery {
 		if lock.VerifyWizard(ctx, dir, public(k.Migration)) != nil || windowsfull.ManifestDigest(ctx, dir) != prior25eRecovery {
 			return guard25e, errPair

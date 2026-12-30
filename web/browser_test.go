@@ -42,6 +42,10 @@ func TestBrowserPreferences(t *testing.T) {
 	runBrowser(t, "preferences")
 }
 
+func TestBrowserAlerts(t *testing.T) {
+	runBrowser(t, "alerts")
+}
+
 func TestBrowserLocalFull(t *testing.T) {
 	runBrowser(t, "local-full")
 }
@@ -195,6 +199,20 @@ func runBrowser(t *testing.T, suite string) {
 		cfg.DERP = browserRelays(t, setupCtx, meter)
 	}
 	cfg.ServerIP = "100.64.0.2"
+	var alertLog *storage.AlertLog
+	if suite == "alerts" {
+		journal, e := storage.OpenAlertLog(setupCtx, filepath.Join(dir, "alerts.sqlite"), server.WebScope(cfg))
+		if e != nil {
+			t.Fatal(e)
+		}
+		defer func() {
+			if e := journal.Close(); e != nil {
+				t.Error(e)
+			}
+		}()
+		alertLog = journal
+		cfg.Alerts = server.NewAlertCenter(journal, nil)
+	}
 	digest := sha256.Sum256([]byte(rand.Text()))
 	extra, second := ingest.CollectorIdentity(ns, "node-02", digest)
 	if state, err := access.Request(setupCtx, ns, "node-02", digest, time.Now()); err != nil || state != "pending" {
@@ -207,14 +225,66 @@ func runBrowser(t *testing.T, suite string) {
 	if state, err := access.Request(setupCtx, ns, "outside-view", otherDigest, time.Now()); err != nil || state != "pending" {
 		t.Fatal("missing second synthetic request")
 	}
+	var oldGrant, nextGrant string
+	if localCapture {
+		// Reproduce the handover from a signed-in writer to a separate service.
+		// No report is needed for the previous grant to block the replacement.
+		newFull := func() string {
+			d := sha256.Sum256([]byte(rand.Text()))
+			id, _ := ingest.WriterIdentity(ns, "full-handoff", d, true)
+			if state, err := access.RequestWriter(setupCtx, ns, "full-handoff", d, time.Now(), true); err != nil || state != "pending" {
+				t.Fatal("background application missing")
+			}
+			return id
+		}
+		oldGrant = newFull()
+		if access.Decide(setupCtx, oldGrant, "approve", time.Now()) != nil {
+			t.Fatal("old background grant")
+		}
+		nextGrant = newFull()
+		if nextGrant == oldGrant || !errors.Is(access.Decide(setupCtx, nextGrant, "approve", time.Now()), storage.ErrConflict) {
+			t.Fatal("overlapping same-mode grants allowed")
+		}
+	}
 	assets, err := web.Assets()
 	if err != nil {
 		t.Fatal(err)
 	}
-	ts.Config.Handler, err = server.NewPrivateDashboard(db, cfg, accounts, assets)
+	handler, err := server.NewPrivateDashboard(db, cfg, accounts, assets)
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Measure only the synthetic entry point. A page.goto timeout by itself
+	// cannot distinguish an unaccepted TCP connection from a slow handler.
+	// No URLs, bodies, headers, identifiers or caller addresses are logged.
+	var accepted, reached, returned atomic.Bool
+	ts.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		if state == http.StateNew {
+			accepted.Store(true)
+		}
+	}
+	ts.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/" {
+			reached.Store(true)
+			defer returned.Store(true)
+		}
+		handler.ServeHTTP(w, r)
+	})
+	defer func() {
+		if !t.Failed() {
+			return
+		}
+		switch {
+		case returned.Load():
+			t.Log("browser fixture: entry handler returned")
+		case reached.Load():
+			t.Log("browser fixture: entry handler reached")
+		case accepted.Load():
+			t.Log("browser fixture: connection accepted without entry")
+		default:
+			t.Log("browser fixture: no connection accepted")
+		}
+	}()
 	ts.Start()
 	if localCapture {
 		live, stop := context.WithCancel(t.Context())
@@ -225,6 +295,12 @@ func runBrowser(t *testing.T, suite string) {
 	start := time.Now().UTC().Truncate(time.Second).Add(-24 * time.Hour)
 	if !localFull {
 		seedBrowser(t, setupCtx, db, cfg, start, 0, nil)
+	}
+	if cfg.Alerts != nil {
+		live, stop := context.WithCancel(t.Context())
+		drained := make(chan struct{})
+		go func() { defer close(drained); cfg.Alerts.Run(live) }()
+		defer func() { stop(); <-drained }()
 	}
 	finishSetup()
 
@@ -241,6 +317,8 @@ func runBrowser(t *testing.T, suite string) {
 		pattern, results = "local-full\\.spec\\.mjs$", "test-results/local-full"
 	} else if localCapture {
 		pattern, results = "host-collector\\.spec\\.mjs$", "test-results/host-collector"
+	} else if suite == "alerts" {
+		pattern, results = "alerts\\.spec\\.mjs$", "test-results/alerts"
 	}
 	cmd := exec.CommandContext(ctx, "node", "node_modules/@playwright/test/cli.js", "test", "--workers=1", "--reporter=line", "--output="+results, pattern)
 	cmd.Env = append(os.Environ(), "OBSERVER_TEST_ORIGIN="+origin, "OBSERVER_TEST_FINGERPRINT="+fingerprint)
@@ -281,7 +359,14 @@ func runBrowser(t *testing.T, suite string) {
 					t.Fatal(err)
 				}
 				var revoked int
+				var handedOff, replaced bool
 				for _, g := range grants {
+					if g.AgentID == oldGrant && g.State == "revoked" {
+						handedOff = true
+					}
+					if g.AgentID == nextGrant && g.State == "active" {
+						replaced = true
+					}
 					if g.NodeID == ns.ServerNodeID {
 						if g.State != "revoked" || db.CheckRegistration(ctx, g.AgentID, g.InstanceID, g.NodeID, ns.TailnetID) != nil {
 							t.Fatal("missing durable local registration or revocation")
@@ -291,6 +376,21 @@ func runBrowser(t *testing.T, suite string) {
 				}
 				if revoked != 2 {
 					t.Fatal("expected two revoked local modes")
+				}
+				if !handedOff || !replaced {
+					t.Fatal("separate approval after explicit handover was not persisted")
+				}
+				return
+			}
+			if alertLog != nil {
+				if err != nil || !approved {
+					t.Fatalf("alert browser check incomplete: %v", err)
+				}
+				current, err := alertLog.Read(ctx)
+				if err != nil || current.Revision != 2 || current.Policy.DERPSeconds != 45 || len(current.Policy.Watch) != 1 ||
+					len(current.Open) != 2 || current.Open[0].Ack == 0 && current.Open[1].Ack == 0 ||
+					current.Open[0].MutedUntil == 0 && current.Open[1].MutedUntil == 0 || current.EnabledFor != "" {
+					t.Fatal("expected an acknowledgement, mute and local policy change")
 				}
 				return
 			}

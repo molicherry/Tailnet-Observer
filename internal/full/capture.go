@@ -16,6 +16,7 @@ var ErrCore = errors.New("verified Full core snapshot unavailable")
 // Frame never contains a public key, control URL, endpoint or payload.
 type Frame struct {
 	Revision, Self, Source string
+	LinuxProfile           string `json:",omitempty"`
 	Cursor, Dropped        uint64
 	Peers                  map[string]protocol.CorePeer
 	Quality                map[string]Reading `json:",omitempty"`
@@ -45,7 +46,19 @@ func (f Frame) Valid(self string) bool {
 }
 
 func (f Frame) ValidOn(self, platform string) bool {
-	return ingest.FullRevisionFor(platform, f.Revision) && f.valid(self, false)
+	return f.matchesPlatform(platform) && f.valid(self, false)
+}
+
+// The shared 1.106.6 commit alone is not a Linux projection. Preserve the
+// strict legacy boundary even when two hosts run identical upstream code.
+func (f Frame) matchesPlatform(platform string) bool {
+	if !ingest.FullRevisionFor(platform, f.Revision) {
+		return false
+	}
+	if platform == "linux" && f.Revision == ingest.LinuxFullRevision {
+		return f.LinuxProfile == ingest.LinuxFullVersion
+	}
+	return f.LinuxProfile == ""
 }
 
 func (f Frame) ValidFor(self, agent string) bool {
@@ -53,6 +66,9 @@ func (f Frame) ValidFor(self, agent string) bool {
 }
 
 func (f Frame) valid(self string, embedded bool) bool {
+	if f.LinuxProfile != "" && (embedded || f.LinuxProfile != ingest.LinuxFullVersion || f.Revision != ingest.LinuxFullRevision) {
+		return false
+	}
 	if embedded {
 		if f.Revision != ingest.EmbeddedRevision || f.Dials == nil || f.Dials.Failed > f.Dials.Total {
 			return false
@@ -118,7 +134,7 @@ func (c *Cursor) AttachAt(b *protocol.TelemetryBatch, f Frame, captured time.Tim
 	if c.platform != "" && c.platform != n.OS {
 		return ErrCore
 	}
-	if ingest.FullCollector(k.AgentID) && !ingest.FullRevisionFor(n.OS, f.Revision) {
+	if ingest.FullCollector(k.AgentID) && !f.matchesPlatform(n.OS) {
 		return ErrCore
 	}
 	var lag time.Duration
@@ -145,6 +161,9 @@ func (c *Cursor) AttachAt(b *protocol.TelemetryBatch, f Frame, captured time.Tim
 		}
 	} else if n.OS == "linux" {
 		n.AgentVersion, n.Capabilities = ingest.FullVersion, ingest.FullCapabilities()
+		if f.Revision == ingest.LinuxFullRevision {
+			n.AgentVersion = ingest.LinuxFullVersion
+		}
 	} else {
 		return ErrCore
 	}

@@ -11,12 +11,13 @@ import (
 	"slices"
 	"time"
 
+	"github.com/molicherry/Tailnet-Observer/internal/wincollector"
 	"github.com/molicherry/Tailnet-Observer/internal/windowsfull"
 	"golang.org/x/sys/windows"
 )
 
 func archiveRevisions() []string {
-	return []string{"21h", "22b", "22d", "22e", "23a", "23b", "23c", "23d", "23e", "23f", "24a", "24b", "24c", "24d", "25c", "25d", "25e", "25f"}
+	return []string{"21h", "22b", "22d", "22e", "23a", "23b", "23c", "23d", "23e", "23f", "24a", "24b", "24c", "24d", "25c", "25d", "25e", "25f", "25g"}
 }
 
 func previousDesktop(ctx context.Context, dir string) (string, error) {
@@ -98,8 +99,8 @@ func verifyIdleRelease(ctx context.Context, dir, revision string, verify func(co
 // The old desktop is archived outside the ephemeral stage. If power fails
 // after the first rename, the next run verifies the archive before resuming.
 // Neither installed directory is ever recursively removed.
-func exchangeDesktop(ctx context.Context, src, live, revision string, validate func(context.Context, string, bool) error) (err error) {
-	if !slices.Contains(archiveRevisions(), revision) || filepath.Clean(live) != live || !filepath.IsAbs(live) || filepath.Base(live) != windowsfull.DesktopDirectory ||
+func exchangeDesktop(ctx context.Context, src, live, revision string, activate wincollector.Activate, validate func(context.Context, string, bool) error) (err error) {
+	if activate == nil || validate == nil || !slices.Contains(archiveRevisions(), revision) || filepath.Clean(live) != live || !filepath.IsAbs(live) || filepath.Base(live) != windowsfull.DesktopDirectory ||
 		filepath.Dir(filepath.Dir(src)) != filepath.Dir(live) || filepath.Base(src) != "Desktop" || ctx.Err() != nil {
 		return errDesktop
 	}
@@ -121,9 +122,9 @@ func exchangeDesktop(ctx context.Context, src, live, revision string, validate f
 	if e != nil || ctx.Err() != nil || moveNew(live, archive) != nil {
 		return errDesktop
 	}
-	published := false
+	published, validated := false, false
 	defer func() {
-		if err == nil {
+		if err == nil || errors.Is(err, wincollector.ErrInUse) {
 			return
 		}
 		rollback, done := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
@@ -135,7 +136,17 @@ func exchangeDesktop(ctx context.Context, src, live, revision string, validate f
 		if published {
 			// Retain an unverified installation outside the temporary stage.
 			// A failed final check never authorizes executing or deleting it.
-			if fi, e := directoryID(live); e != nil || !os.SameFile(fi, newID) || moveNew(live, live+".unverified") != nil {
+			destination := live + ".unverified"
+			if validated {
+				// A launch failure is retryable. Only a still-verified, idle
+				// candidate may go back into our private staging directory.
+				if validate(rollback, live, false) != nil || idleDesktop(live) != nil {
+					err = errors.Join(err, errChanged)
+					return
+				}
+				destination = src
+			}
+			if fi, e := directoryID(live); e != nil || !os.SameFile(fi, newID) || moveNew(live, destination) != nil {
 				err = errors.Join(err, errChanged)
 				return
 			}
@@ -154,7 +165,8 @@ func exchangeDesktop(ctx context.Context, src, live, revision string, validate f
 	if fi, e := directoryID(live); e != nil || !os.SameFile(fi, newID) || validate(ctx, live, false) != nil || ctx.Err() != nil {
 		return errDesktop
 	}
-	return nil
+	validated = true
+	return activate(ctx)
 }
 
 func updateDesktop(ctx context.Context, live string, files fs.FS) error {
@@ -168,18 +180,27 @@ func updateDesktop(ctx context.Context, live string, files fs.FS) error {
 		if newDir(ctx, src, true) != nil || CopyPart(ctx, files, src) != nil || pinDesktop(ctx, src, files) != nil {
 			return errDesktop
 		}
-		// Do not disturb a running client until the entire replacement
-		// has been staged and verified. Never signal an archival fixture.
-		if idleDesktop(live) != nil {
-			if err := closePriorDesktop(ctx, live, revision); err != nil {
-				return err
+		verify := func(c context.Context, previous bool) bool {
+			if !previous {
+				return pinDesktop(c, live, files) == nil
 			}
+			old, err := previousDesktop(c, live)
+			return err == nil && old == revision
 		}
-		return exchangeDesktop(ctx, src, live, revision, func(c context.Context, path string, old bool) error {
-			if old {
-				return verifyIdleRelease(c, path, revision, previousDesktop)
+		return wincollector.WithUpdate(ctx, live, verify, func(activate wincollector.Activate) error {
+			// Do not disturb a running client until the entire replacement
+			// has been staged and verified. Never signal an archival fixture.
+			if idleDesktop(live) != nil {
+				if err := closePriorDesktop(ctx, live, revision); err != nil {
+					return err
+				}
 			}
-			return pinDesktop(c, path, files)
+			return exchangeDesktop(ctx, src, live, revision, activate, func(c context.Context, path string, old bool) error {
+				if old {
+					return verifyIdleRelease(c, path, revision, previousDesktop)
+				}
+				return pinDesktop(c, path, files)
+			})
 		})
 	})
 }

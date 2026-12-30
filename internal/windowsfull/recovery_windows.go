@@ -62,10 +62,20 @@ func (p TrialPaths) UsesPathRecovery() bool {
 	return p.FullDir != "" && strings.EqualFold(p.Recovery, p.PathSlot().Recovery)
 }
 
+// Release25dSlot holds the last release shared by 25d through 25g.
+// It is only ever consulted as existing recovery evidence.
+func (p TrialPaths) Release25dSlot() TrialPaths {
+	p.Recovery = filepath.Join(filepath.Dir(p.FullDir), "Tailnet Observer Recovery v5", "observer-migrate.exe")
+	return p
+}
+func (p TrialPaths) Uses25dRecovery() bool {
+	return p.FullDir != "" && strings.EqualFold(p.Recovery, p.Release25dSlot().Recovery)
+}
+
 // RefreshSlot survives an interruption between moving the previous Full
 // out and putting its replacement in place. Neither directory is the guard.
 func (p TrialPaths) RefreshSlot() TrialPaths {
-	p.Recovery = filepath.Join(filepath.Dir(p.FullDir), "Tailnet Observer Recovery v5", "observer-migrate.exe")
+	p.Recovery = filepath.Join(filepath.Dir(p.FullDir), "Tailnet Observer Recovery v6", "observer-migrate.exe")
 	return p
 }
 
@@ -73,12 +83,14 @@ func (p TrialPaths) UsesRefreshRecovery() bool {
 	return p.FullDir != "" && strings.EqualFold(p.Recovery, p.RefreshSlot().Recovery)
 }
 
-func (p TrialPaths) QualityNext() string   { return p.FullDir + ".incoming-quality" }
-func (p TrialPaths) QualityBackup() string { return p.FullDir + ".prior-quality" }
-func (p TrialPaths) PathNext() string      { return p.FullDir + ".incoming-path" }
-func (p TrialPaths) PathBackup() string    { return p.FullDir + ".prior-path" }
-func (p TrialPaths) RefreshNext() string   { return p.FullDir + ".incoming-25d" }
-func (p TrialPaths) RefreshBackup() string { return p.FullDir + ".prior-25d" }
+func (p TrialPaths) QualityNext() string      { return p.FullDir + ".incoming-quality" }
+func (p TrialPaths) QualityBackup() string    { return p.FullDir + ".prior-quality" }
+func (p TrialPaths) PathNext() string         { return p.FullDir + ".incoming-path" }
+func (p TrialPaths) PathBackup() string       { return p.FullDir + ".prior-path" }
+func (p TrialPaths) Release25dNext() string   { return p.FullDir + ".incoming-25d" }
+func (p TrialPaths) Release25dBackup() string { return p.FullDir + ".prior-25d" }
+func (p TrialPaths) RefreshNext() string      { return p.FullDir + ".incoming-25h" }
+func (p TrialPaths) RefreshBackup() string    { return p.FullDir + ".prior-25h" }
 
 func RecoveryCommand(path string) string { return `"` + path + `" windows guard` }
 

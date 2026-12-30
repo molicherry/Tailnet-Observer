@@ -33,6 +33,14 @@ func TestRejectIncompatibleDesktopAssets(t *testing.T) {
 		t.Fatal("UI predating receiver discovery accepted")
 	}
 	js = append(js, []byte(" monitor-start receiver-check")...)
+	if hasDesktopFeatures(js) {
+		t.Fatal("UI predating background collector accepted")
+	}
+	js = append(js, []byte(" background-enable background-compare background-pause background-resume background-remove")...)
+	if hasDesktopFeatures(js) {
+		t.Fatal("UI without the signed update flow accepted")
+	}
+	js = append(js, []byte(" update-check update-download update-open update-on update-off update-cancel")...)
 	if !hasDesktopFeatures(js) {
 		t.Fatal("current actions missing")
 	}

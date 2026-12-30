@@ -9,6 +9,33 @@ Format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Private alert center (25m development)
+
+- Private dashboard administrators can review, acknowledge and mute [evidence-based alerts](docs/ALERTS.md). Monitoring runs while the browser is closed. Optional outbound HTTPS sends aggregate counts only and requires host configuration and explicit administrator consent.
+
+### Local path presets (25l development)
+
+- Full clients on Windows, Android and Linux can save the current peer and relay selection for review after a restart. Applying a preset still requires consent. Automatic mode compares simultaneous direct and selected-relay probes when samples are sufficient. See the [path guide](docs/PRIVATE-PATH.md#keep-a-preset-on-this-device).
+
+### Android Full receiver selection (25k development)
+
+- On first use, look for a private receiver among up to four eligible peers. Discovery sends an anonymous challenge. Registration still requires an explicit choice. After approval, temporary outages can be retried against the original receiver without relaxing checks or redirecting reports. Device testing remains pending. See the [Android guide](docs/ANDROID-FULL.md#可选私网上报).
+
+### Linux Full upgrades (25j development)
+
+- Linux Full now builds from the same 1.106.6 sources as Windows and Android. Deploy a compatible receiver first. A separate, signed authorization binds an installed kit to its replacement. Linux amd64 with systemd can stage a trial, check the existing identity, and revert unconfirmed changes. Live upgrade and reboot validation are pending. See the [operator guide](deploy/full/README.md#试用升级).
+
+### Windows Full update checks (25i development)
+
+- A build can pin an HTTPS channel and a second signing identity. In Diagnostics, check manually or opt in to daily checks, then approve the download and opening the existing setup wizard separately. The desktop verifies the channel, exact version and installer before use. Unconfigured builds stay offline. No production channel has been published. See the [channel contract](docs/VERSIONING.md#windows-full-更新渠道).
+
+### Windows Full background collection (25h development)
+
+- A pending desktop enrollment can resume after a temporary interruption without creating another request or extending the approval window. Both the desktop and the background service respect server retry delays during enrollment.
+
+- Private dashboard administrators can open report details to compare sample and receipt times for up to four retained snapshots. Use this alongside the [Windows service checks](test/phase3c/BACKGROUND-25H.md) to distinguish fresh reports from queued data. It cannot establish a reboot or measure network delay.
+- An optional service can report without an open desktop. It needs an updated Windows Full core and unattended mode. Its local read channel cannot select a VPN profile or change preferences. It requires separate approval and keeps its own protected queue. The desktop shows approval, retries and receipt times. [Boot and recovery acceptance](test/phase3c/BACKGROUND-25H.md) is pending.
+
 ### Windows Full ownership transfer (25g)
 
 - The installer can [transfer an existing migration](deploy/full/WINDOWS-MIGRATION.md) to an independent installation after confirmation. A new migration can opt in before the trial. The original client is removed only as part of the guarded handoff.

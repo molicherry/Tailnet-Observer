@@ -171,6 +171,22 @@ func PackSetup(ctx context.Context, dir string, key ed25519.PublicKey, dst io.Wr
 // VerifySetupFile validates a complete self-contained x64 distribution
 // with an independently pinned key. It never executes or extracts the file.
 func VerifySetupFile(ctx context.Context, src io.ReaderAt, size int64, key ed25519.PublicKey) error {
+	return verifySetupFile(ctx, src, size, key, "")
+}
+
+const UpdateVersionLine = "Observer update version: "
+
+// VerifySetupVersion additionally requires the setup signer's build record
+// to name the version independently offered by the channel signer. Earlier
+// signed offline packages remain valid only for manual installation.
+func VerifySetupVersion(ctx context.Context, src io.ReaderAt, size int64, key ed25519.PublicKey, version string) error {
+	if version == "" || len(version) > 64 || bytes.ContainsAny([]byte(version), "\r\n\x00") {
+		return ErrInvalid
+	}
+	return verifySetupFile(ctx, src, size, key, version)
+}
+
+func verifySetupFile(ctx context.Context, src io.ReaderAt, size int64, key ed25519.PublicKey, version string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -190,6 +206,10 @@ func VerifySetupFile(ctx context.Context, src io.ReaderAt, size int64, key ed255
 	}
 	payload := size - int64(n)
 	if payload <= 0 || payload > setupLimit || !m.authorized(key) {
+		return ErrInvalid
+	}
+	if version != "" && (bytes.Count(m["BUILD.txt"], []byte(UpdateVersionLine)) != 1 ||
+		!bytes.Contains(m["BUILD.txt"], []byte("\n"+UpdateVersionLine+version+"\n"))) {
 		return ErrInvalid
 	}
 	body := io.NewSectionReader(src, 0, payload)

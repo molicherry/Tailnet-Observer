@@ -142,24 +142,37 @@ func monitorFrame(message string) []byte {
 	return []byte{monitorEvent(message)}
 }
 
-// A single writer serializes complete frames. Prefer queued state transitions.
-// A slow desktop drops previews rather than consuming status queue space.
-func nextMonitorOutput(queue <-chan []byte, samples <-chan lite.EchoSample, paired bool) ([]byte, bool) {
+// One writer owns the pending preview. When status and sample channels both
+// become ready after the initial non-blocking read, select may return either.
+// Keep at most one checked preview and check status again before dispatch.
+type monitorOutput struct {
+	queue   <-chan []byte
+	samples <-chan lite.EchoSample
+	paired  bool
+	preview []byte
+}
+
+func (o *monitorOutput) next() ([]byte, bool) {
 	for {
 		select {
-		case event, ok := <-queue:
+		case event, ok := <-o.queue:
 			return event, ok
 		default:
 		}
+		if o.preview != nil {
+			frame := o.preview
+			o.preview = nil
+			return frame, true
+		}
 		select {
-		case event, ok := <-queue:
+		case event, ok := <-o.queue:
 			return event, ok
-		case s, ok := <-samples:
+		case s, ok := <-o.samples:
 			if !ok {
-				event, more := <-queue
+				event, more := <-o.queue
 				return event, more
 			}
-			if s.Second && !paired {
+			if s.Second && !o.paired {
 				// Only a validated TOF6 request can opt in to a second
 				// preview stream. Never relabel it as the first peer.
 				continue
@@ -168,7 +181,7 @@ func nextMonitorOutput(queue <-chan []byte, samples <-chan lite.EchoSample, pair
 				if s.Second {
 					frame[0] = windowsfull.MonitorSecondEcho
 				}
-				return frame, true
+				o.preview = frame
 			}
 		}
 	}
@@ -247,8 +260,9 @@ func monitorSession(parent context.Context, input io.ReadCloser, output io.Write
 	}
 	sent := make(chan error, 1)
 	go func() {
+		frames := monitorOutput{queue: queue, samples: samples, paired: req.target.SecondFocus != ""}
 		for {
-			event, ok := nextMonitorOutput(queue, samples, req.target.SecondFocus != "")
+			event, ok := frames.next()
 			if !ok {
 				break
 			}

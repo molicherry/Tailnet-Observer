@@ -42,6 +42,24 @@ export const suites = {
     'RelayCheckMustFollowApproval', 'StaleRelayCannotAuthorize',
     ...['draft', 'approve', 'deliver', 'apply', 'healthcheck'].map(mode => 'StaleRelayCannotAuthorize/' + mode)],
   dashboard: ['Browser', 'BrowserPreferences', 'BrowserLocalFull', 'BrowserHostCollector'],
+  alertbrowser: ['BrowserAlerts'],
+  alerts: ['AlertLifecycleAndWatch', 'AlertDirectionRequiresActualProof', 'AlertReplacementDoesNotReuseBaselineOrAcknowledgement',
+    'AlertThresholdsAndLimit', 'AlertNotificationRejectsUntrustedConfiguration', 'AlertNotificationPinnedAndMinimal'],
+  privatealerts: ['PrivateAlertDashboard', 'PrivateAlertHostCollection', 'PrivateAlertRevocation', 'AlertRelayMeterAndConsent',
+    'PrivateDeliveryWindow', 'PrivateDeliveryGrant', 'PrivateDeliveryPermissions'],
+  channel: ['TrustedRootAndVersionPolicy', 'ChannelEndToEnd'],
+  linuxarchive: ['LinuxUpgradeArchive'],
+  linuxupdate: ['LegacyCollectorInventory', 'AgentUnitRecoveryOrdering', 'UpdateBindsBothKitsAndTrust', 'UpgradeOnlyRetainsAfterLocalConfirmation',
+    'UnconfirmedRecoveryAndInterruptions', 'UpgradeRejectsRebootOrClockDiscontinuityAndKeepsRecoveryBounded',
+    'UpgradeDetectsEveryFailedStep', 'JournalRejectsAmbiguity', 'BoundAdvanceOnly'],
+  mobile: ['ReceiverHintsAndAmbiguity', 'ReceiverLookupLimitsAndCancellation', 'DiscoveryCloseDrainsDetachedDial',
+    'StaleReceiverChoiceNeverRegisters', 'RegistrationBackoffAndPermanentFailures', 'PreviousActiveOnlyExtendsNetworkWait',
+    'MonitorWakeRespectsServerLimits', 'DiscoveryNoPriorDestinationOrImplicitScan', 'FullAndroidPrivateReceiver',
+    'AndroidPresetRebindsWithoutChangingProfileOrPath'],
+  background: ['BindingAndPublicStatusAreSeparate', 'CollectorNeverManagesThirdPartyServices',
+    'SupervisorServerHoldAndBackoff', 'SupervisorCancellationDuringServerHold',
+    'ControlDispatcherDuringColdStart', 'SupervisorBackoffRejectionAndDelivery', 'SupervisorCallbacksSerializedAndCancelled',
+    'NoSamplingAfterFailedHealthOrCancelledStartup', 'SupervisorStartupWithoutNetworkAndLateApproval', 'OnlyClosedHealthVocabulary'],
   sqlite: ['SQLiteWALConcurrentWriteAndLongRead', 'SQLiteWALOnlineBackupVACUUMInto',
     'SQLiteWALBatchedRetentionVacuumCheckpoint', 'SQLiteDiskBudgetGuard'],
   capacity: ['ReceiverStorageLoad', 'OnlineHistoryIncludesWALAndRestoresReceipts',
@@ -51,6 +69,13 @@ export const suites = {
     'FrameExpiryBoundedAfterAbnormalIDJump', 'RelayExpiryBoundedIncludingCascade', 'RelayExpiryAtomicPreservesQuotas',
     'RelayUsageNeedsCurrentCheck', 'RelayUsageNeedsCurrentCheck/expired',
     'RelayUsageNeedsCurrentCheck/missing', 'RelayUsageNeedsCurrentCheck/ahead'],
+  migrationlab: ['LinuxLockContention', 'LinuxSameDeviceInitialState', 'LinuxNewIdentityNeedsPrivateState',
+    'LinuxPrivateBackupAndNoLinks', 'LinuxJournalRejectsPartialData', 'LinuxLocalSocketOwner',
+    'LinuxBackupCorruptionBlocksCommit', 'LinuxRecoveryFromDurableRecord', 'LinuxUpdatePrivateInventory',
+    'LinuxUpdateSeparateOperatorAndAtomicExchange', 'LinuxUpdateAgentUnitExchange', 'LinuxInterruptProcess',
+    ...['masked', 'sealed', 'started', 'saved_awaiting-login', 'pinned', 'saved_awaiting-business-check',
+      'saved_committing', 'enabled', 'saved_committed', 'restoring', 'saved_restored']
+      .flatMap(p => ['false', 'true'].map(enabled => `LinuxInterruptProcess/${p}/startup=${enabled}`))],
   offline: ['FullOfflineBlockedTransportAndEviction', 'FullOfflineLoad', 'FullOfflineRecovery'],
   android: ['StandaloneReadback', 'StandaloneReadback/omit-lib/arm64-v8a/libobserver.so',
     'StandaloneReadback/duplicate-lib/arm64-v8a/libobserver.so', 'StandaloneReadback/mutate-lib/arm64-v8a/libobserver.so',
@@ -70,8 +95,15 @@ export const suites = {
   telemetry: ['PassiveSmoke', 'PassiveSmoke/agent-full', 'PassiveSmoke/agent-embedded',
     'PassiveSmoke/agent-lite', 'RecoveryPipeline', 'FullFeedbackBudget'],
   rebind: ['ReceiverPairedWindows', 'ReceiverMoveGuards', 'ReceiverRebindAndRollback', 'ReceiverHostRoster'],
+  servicepipe: ['WindowsBackgroundFeedLab'],
+  heartbeat: ['BackgroundThreeIntervals'],
   windows: ['ReadFullCore', 'FullHistoryFilter', 'WindowsFullCLI', 'DesktopFullCannotRunDirectly',
-    'DesktopMonitorOnlyPairedFull', 'DesktopMonitorPipeLifecycle', 'DesktopEchoStatusHasPriority',
+    'BackgroundProfileBoundaries', 'BackgroundCrashReleasesOnlyOwnProfile', 'BackgroundReopensOnlyForLostCore',
+    'BackgroundRestartAfterCommittedUpload', 'BackgroundFeedReadOnly', 'BackgroundFeedRejectsInvalidFrameAndLostOwner',
+    'BackgroundRequiresCompatibleUnattendedCore', 'BackgroundEnrollmentHold',
+    'DesktopApprovalThroughFirstSnapshot', 'DesktopPendingRestartAndExplicitRenewal', 'DesktopRetrySameApprovedApplication',
+    'DesktopApprovalPollTemporary', 'DesktopApprovalTemporaryCannotHideRejection',
+    'DesktopMonitorOnlyPairedFull', 'DesktopMonitorPipeLifecycle', 'DesktopEchoStatusHasPriority', 'DesktopEchoSelectedDuringApproval',
     'DesktopPairedEchoExclusions', 'DesktopEchoNegotiation', 'CollectorJoinAndPinnedReadback',
     'CollectorProfileIsolation', 'AttendedPage', 'AttendedPageDirectory', 'AttendedPagePreflight',
     'LiteAutoProtectsExistingProfile', 'LiteDPAPIAndWriterLock', 'DesktopReceiverRegistrationBarrier',
@@ -82,7 +114,10 @@ export const suites = {
     'ManagedProfileConsistency', 'LocalMachineLabel', 'DirectoryRectangle', 'DirectoryObservationLifetime',
     'DirectoryNavigationDoesNotConsumeActions', 'DirectoryConcurrentRefreshAndHide', 'DirectoryCloseWhileVisible',
     'DirectoryActivityMatchesVerifiedConnection', 'DeviceDirectoryNative',
-    'DesktopPairedEchoConsent', 'DesktopPairedEchoFrameSeparation'],
+    'DesktopPairedEchoConsent', 'DesktopPairedEchoFrameSeparation',
+    'ExplicitBackgroundActions', 'BackgroundReadinessRequiresVerifiedCore', 'OfflineBackgroundControlsGrantNoDesktopControls', 'UpdateScopeAndNativeChoice',
+    'UpdateNoImplicitNetworkOrCredentialStorage', 'UpdateShutdownWaitsForOutstandingTask', 'UpdateExclusiveStageAndLaunch',
+    'DesktopSavePresetDoesNotChangeCore', 'PathPresetsBoundToCurrentUserAndScope'],
 }
 
 // A failed worker may not have reached the receiver at all. Report only
@@ -122,17 +157,24 @@ export function failureSummary(suite, stdout) {
   const known = new Set(suites[suite].map(n => 'Test' + n))
   const failed = new Set()
   const stages = new Map()
+  const fixture = new Map()
   for (const line of stdout.split(/\r?\n/)) {
     let event
     try { event = JSON.parse(line) } catch { continue }
     const name = event?.Test
     if (!known.has(name)) continue
     if (event.Action === 'fail') failed.add(name)
+    if (['dashboard', 'alertbrowser'].includes(suite) && event.Action === 'output' &&
+        event.Package === 'github.com/molicherry/Tailnet-Observer/web' && typeof event.Output === 'string' && event.Output.length < 128) {
+      const result = /^browser_test\.go:\d+: browser fixture: (entry handler returned|entry handler reached|connection accepted without entry|no connection accepted)$/.exec(event.Output.trim())
+      if (result) fixture.set(name, result[1])
+    }
     if (stages.has(name)) continue
-    const stage = suite === 'telemetry' ? passiveStage(event) : suite === 'dashboard' ? dashboardStage(event) : undefined
+    const stage = suite === 'telemetry' ? passiveStage(event) : ['dashboard', 'alertbrowser'].includes(suite) ? dashboardStage(event) : undefined
     if (stage) stages.set(name, stage)
   }
-  const notes = [...failed].filter(n => stages.has(n)).map(n => n + ' ' + stages.get(n))
+  const notes = [...failed].filter(n => stages.has(n)).map(n =>
+    n + ' ' + stages.get(n) + (fixture.has(n) ? ' (' + fixture.get(n) + ')' : ''))
   return [[...failed].join(', '), notes]
 }
 
@@ -161,9 +203,15 @@ export function verifyTests(suite, output) {
 if (import.meta.main) {
   const [suite, ...args] = process.argv.slice(2)
   assert.ok(Object.hasOwn(suites, suite) && args.length > 0, 'Expected a suite and go test arguments')
-  const command = ['test', '-json', '-race', '-count=1', '-mod=readonly', ...args]
+  // This lab needs an isolated Linux mount namespace and a static test binary.
+  // Decode its framed output here. The enclosing pipeline checks docker's exit separately.
+  const lab = suite === 'migrationlab'
+  if (lab) assert.deepEqual(args, ['--offline-container'])
+  const command = lab ? ['tool', 'test2json', '-p', 'github.com/molicherry/Tailnet-Observer/cmd/observer-migrate']
+    : ['test', '-json', '-race', '-count=1', '-mod=readonly', ...args]
   const result = spawnSync('go', command, {
     encoding: 'utf8', windowsHide: true, maxBuffer: 64 << 20, timeout: 900_000,
+    stdio: [lab ? 'inherit' : 'ignore', 'pipe', 'pipe'],
   })
   try {
     const n = verifyTests(suite, result.stdout ?? '')

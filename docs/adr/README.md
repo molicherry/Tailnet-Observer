@@ -130,3 +130,13 @@
 - [0117-restored-windows-guard.md](0117-restored-windows-guard.md) — 仅为已恢复原版的 25d 迁移旁装新版恢复组件
 - [0118-windows-receiver-discovery.md](0118-windows-receiver-discovery.md) — Windows Full 首次启动采集时查找私网接收端
 - [0119-windows-migration-ownership.md](0119-windows-migration-ownership.md) — Windows 确认迁移后自动接管服务与原版卸载
+- [0120-windows-background-collector.md](0120-windows-background-collector.md) — Windows Full 无人登录时的可选采集
+- [0121-windows-signed-update-channel.md](0121-windows-signed-update-channel.md) — Windows Full 主动检查可信更新
+- [0122-linux-full-upgrade.md](0122-linux-full-upgrade.md) — Linux Full 统一核心、独立部署和原地更新回退
+- [0123-android-discovery-recovery.md](0123-android-discovery-recovery.md) — 独立 Android Full 首次选择接收端与断报恢复
+- [0124-full-path-presets.md](0124-full-path-presets.md) — Full 本机选路预设与同期探测差值
+- [0125-private-alert-center.md](0125-private-alert-center.md) — 私网告警中心与可核对的诊断证据
+- [0126-windows-collector-feed.md](0126-windows-collector-feed.md) — Windows Full 服务专用的只读采集通道
+- [0127-windows-collector-upgrade.md](0127-windows-collector-upgrade.md) — Windows 后台采集版的逐代升级
+- [0128-linux-legacy-collector-unit.md](0128-linux-legacy-collector-unit.md) — Linux Full 22a 的原地更新与采集单元恢复
+- [0129-private-report-receipts.md](0129-private-report-receipts.md) — 私网采集器最近采样与收报记录

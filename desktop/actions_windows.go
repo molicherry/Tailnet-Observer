@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/molicherry/Tailnet-Observer/internal/fullpath"
+	wc "github.com/molicherry/Tailnet-Observer/internal/wincollector"
 	"github.com/molicherry/Tailnet-Observer/internal/windowsfull"
 	"tailscale.com/ipn"
 	"tailscale.com/tailcfg"
@@ -72,6 +73,7 @@ type controlState struct {
 }
 
 type observation struct {
+	background   wc.View
 	survey       map[string]pathMember
 	packet       map[string]pathMember
 	path         *pathSelection
@@ -294,8 +296,17 @@ func (d *Desktop) Control(action, revision string) string {
 	d.hideDirectory()
 	selection := d.last
 	d.last = nil
+	if strings.HasPrefix(action, "update-") {
+		return d.updateAction(ctx, action, revision)
+	}
 	if d.actions == nil || selection == nil || selection.revision != revision || revision == "" || time.Since(selection.at) > observationLifetime {
 		return "refresh"
+	}
+	if strings.HasPrefix(action, "background-") {
+		return d.backgroundControl(ctx, selection, action)
+	}
+	if (action == "monitor-start" || action == "monitor-configure" || action == "monitor-startup-on") && !desktopAllowed(wc.Inspect()) {
+		return "background-busy"
 	}
 	if d.startup != nil {
 		switch action {

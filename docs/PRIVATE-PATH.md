@@ -61,6 +61,14 @@ With a compatible Full core and client, the path details or `tailnet-observer pa
 - **Available** describes the connection. **Eligible** means the relay meets the quality limits this round. Two sites may both return all ten replies. A site averaging 700 ms is still an option for manual mode but cannot win this automatic comparison.
 - **Confirming 2/3** means two consecutive votes for that path. The switch is still pending. Hold and cooldown seconds are estimates at sample time. Reloading adds no votes and a change in conditions may interrupt confirmation. Check the chosen path and increasing packet counts on both devices.
 
+## Keep a preset on this device
+
+After applying a choice, save it on the connection page in Windows, in the Android device detail, or in the Linux path editor. The preset remembers the mode and relay order for up to 30 days. Each local account and network can keep up to eight presets. Opening the client does not activate them. Fill in a preset, verify the peer and relay names, then explicitly apply it. Both peers must still consent.
+
+On Linux, run `tailnet-observer preset save PEER_IP` as the same local user who runs the desktop. Use `tailnet-observer paths` to review matching presets and the current route. Replace the placeholder with the peer's Tailnet IPv4. The command displayed for each preset is a suggestion. Check the devices again before using the privileged path command above. `tailnet-observer preset clear` removes all presets for this identity without changing any connection. The equivalent action in Android is in Settings, and in Windows it is in the path editor.
+
+An unavailable, renamed or replaced member can make a preset unusable. The original manual controls remain available. When comparable probes exist for the selected relay and direct path, automatic mode shows relay minus direct values for RTT, jitter and timeout percentage points. A decrease describes those probes only. See [ADR-0124](adr/0124-full-path-presets.md).
+
 ## Troubleshooting
 
 - **Only the default path appears.** Check both Full cores for [patch 0013](../upstream/tailscale/0013-full-private-path.patch) and compatible controls. Check same-tailnet membership, valid identities, inbound permissions, PeerAPI and relay reachability. Local write access to Full is required. Monitoring enrollment is optional.

@@ -18,10 +18,13 @@ const upstream = prefix => {
   assert.match(module, /^tailscale\.com@v\d+\.\d+\.\d+$/)
   return [module.split('@')[1], constant(pins, prefix + 'Revision')]
 }
-const linux = upstream('Official')
+const base = upstream('Official')
 const windows = upstream('Windows')
+// The shipping Linux build stages an isolated module. The receiver's
+// base module stays at the revision needed for the original profiles.
+const linux = windows
 const platforms = [
-  ['Linux', ...linux, constant(profiles, 'FullVersion')],
+  ['Linux', ...linux, constant(profiles, 'LinuxFullVersion')],
   ['Windows', ...windows, constant(profiles, 'WindowsFullVersion')],
   ['Android', ...windows, constant(profiles, 'AndroidFullVersion')],
 ]
@@ -37,7 +40,11 @@ function checkMatrix(markdown) {
   assert.deepEqual(markdown.split('\n').filter(line => /^\| (Linux|Windows|Android) \|/.test(line)), rows, 'Unexpected Full profile or upstream pin')
   assert.ok(markdown.includes('**Observer ' + code(build) + ' '), 'Observer version mismatch')
   assert.ok(markdown.includes('Go ' + code(toolchain)), 'Runtime toolchain mismatch')
-  assert.ok(markdown.includes(code(constant(profiles, 'AndroidLegacyVersion'))), 'Missing older Android profile')
+  const legacy = markdown.split('\n').filter(line => /^- \*\*(Receiver first\.|接收端先行。)\*\*/.test(line))
+  assert.equal(legacy.length, 1, 'Missing receiver upgrade guidance')
+  for (const token of [constant(profiles, 'FullVersion'), constant(profiles, 'AndroidLegacyVersion'), ...base]) {
+    assert.ok(legacy[0].includes(code(token)), 'Missing or swapped older profile or revision')
+  }
   const platform = markdown.split('\n').find(line => line.includes('arm64-v8a'))
   const manifest = ['minSdkVersion', 'targetSdkVersion', 'package'].map(name => mobile.match(new RegExp('\\b' + name + '="([^"]+)"'))[1])
   const inline = line => [...line.matchAll(/\x60([^\x60\n]+)\x60/g)].map(match => match[1])
@@ -47,10 +54,14 @@ function checkMatrix(markdown) {
 }
 
 test('both compatibility matrices follow the runtime, writer profiles and pinned cores', () => {
-  assert.equal(constant(profiles, 'FullRevision'), linux[1])
+  assert.equal(constant(profiles, 'FullRevision'), base[1])
+  for (const field of ['Module', 'Revision', 'Sum']) {
+    assert.match(pins, new RegExp('^[ \\t]*Linux' + field + '[ \\t]*=[ \\t]*Windows' + field + '[ \\t]*$', 'm'))
+  }
+  assert.match(profiles, /^\s*LinuxFullRevision\s*=\s*WindowsFullRevision\s*$/m)
   assert.equal(constant(profiles, 'WindowsFullRevision'), windows[1])
   assert.match(profiles, /^\s*AndroidFullRevision\s*=\s*WindowsFullRevision\s*$/m)
-  for (const [dir, [version]] of [['desktop', windows], ['integrations/tsnetserver', linux]]) {
+  for (const [dir, [version]] of [['desktop', windows], ['integrations/tsnetserver', base]]) {
     const mod = read(dir + '/go.mod')
     assert.ok(mod.includes('\n\t' + 'tailscale.com ' + version + '\n'), dir + ' core mismatch')
     assert.ok(mod.includes('\ngo ' + toolchain + '\n'), dir + ' toolchain mismatch')
@@ -64,7 +75,11 @@ test('a stale, swapped, absent or repeated platform claim cannot satisfy the mat
     assert.throws(() => checkMatrix(text.replace(line, '')))
     assert.throws(() => checkMatrix(text + '\n' + line))
   }
-  assert.throws(() => checkMatrix(text.replace(windows[1], linux[1])))
+  assert.throws(() => checkMatrix(text.replace(windows[1], base[1])))
+  assert.throws(() => checkMatrix(text.replace(code(constant(profiles, 'LinuxFullVersion')), code(constant(profiles, 'FullVersion')))))
+  for (const token of [constant(profiles, 'FullVersion'), constant(profiles, 'AndroidLegacyVersion'), ...base]) {
+    assert.throws(() => checkMatrix(text.replace(code(token), code('unknown'))))
+  }
   assert.throws(() => checkMatrix(text.replace(code(build), code('unknown'))))
   assert.throws(() => checkMatrix(text.replace(code(toolchain), code('unknown'))))
 })

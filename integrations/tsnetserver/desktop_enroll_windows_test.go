@@ -11,8 +11,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/molicherry/Tailnet-Observer/integrations/tsnetserver/internal/enroll"
 	"github.com/molicherry/Tailnet-Observer/internal/windowsfull"
 	"github.com/molicherry/Tailnet-Observer/pkg/protocol"
 	"github.com/molicherry/Tailnet-Observer/test/testutil"
@@ -293,6 +295,97 @@ func TestDesktopRetrySameApprovedApplication(t *testing.T) {
 				t.Fatal("unverified response retried or started collection", mode)
 			}
 		})
+	}
+}
+
+func TestDesktopApprovalPollTemporary(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		after  time.Duration
+		expect time.Duration
+	}{
+		{"transport", 0, 15 * time.Second},
+		{"minimum", time.Second, 15 * time.Second},
+		{"rate-limit", 75 * time.Second, 75 * time.Second},
+		{"beyond-deadline", time.Hour, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				const interval = 15 * time.Second
+				start := time.Now()
+				var calls, stores, retries, starts int
+				notify := func(msg string) {
+					if msg == "approval-retry" {
+						retries++
+					}
+				}
+				request := desktopApproval(func(ctx context.Context) (string, error) {
+					if until, ok := ctx.Deadline(); !ok || until.Sub(start) != 10*time.Minute {
+						t.Fatal("changed application deadline")
+					}
+					calls++
+					switch calls {
+					case 1:
+						return "pending", nil
+					case 2:
+						if time.Since(start) != interval {
+							t.Fatal("missing initial poll interval")
+						}
+						return "", &enroll.Temporary{After: tc.after}
+					case 3:
+						if tc.expect == 0 || time.Since(start) != interval+tc.expect || stores != 1 || retries != 1 || starts != 0 {
+							t.Fatal("poll escaped the rate limit, storage or approval barrier")
+						}
+						return "active", nil
+					default:
+						t.Fatal("unexpected extra poll")
+						return "", errJoin
+					}
+				}, notify, interval)
+				err := enrollAndStream(t.Context(), "sample", request, func(context.Context) error { stores++; return nil }, func(context.Context) error { starts++; return nil }, notify, interval)
+				if tc.expect == 0 {
+					if !errors.Is(err, context.DeadlineExceeded) || time.Since(start) != 10*time.Minute || calls != 2 || retries != 1 || stores != 1 || starts != 0 {
+						t.Fatal("pending application outlived its deadline or started prematurely")
+					}
+					return
+				}
+				if err != nil || calls != 3 || retries != 1 || stores != 1 || starts != 1 {
+					t.Fatal("same application did not resume after a temporary poll failure")
+				}
+			})
+		})
+	}
+}
+
+func TestDesktopApprovalTemporaryCannotHideRejection(t *testing.T) {
+	for _, denied := range []error{errIdentity, errDenied, context.Canceled, errDesktopStore} {
+		calls := 0
+		failure := errors.Join(denied, &enroll.Temporary{})
+		request := desktopApproval(func(ctx context.Context) (string, error) {
+			calls++
+			if calls == 1 {
+				return "pending", nil
+			}
+			return "", failure
+		}, func(string) { t.Fatal("retried a mixed failure") }, time.Millisecond)
+		if state, err := request(t.Context()); state != "pending" || err != nil {
+			t.Fatal("no pending grant")
+		}
+		if _, err := request(t.Context()); err != failure || calls != 2 {
+			t.Fatal("masked a terminal result")
+		}
+		if _, err := request(t.Context()); err != failure || calls != 3 {
+			t.Fatal("reopened a terminal decision")
+		}
+	}
+	calls := 0
+	temporary := &enroll.Temporary{}
+	first := desktopApproval(func(context.Context) (string, error) {
+		calls++
+		return "", temporary
+	}, func(string) { t.Fatal("retry before a verified pending response") }, time.Millisecond)
+	if _, err := first(t.Context()); err != temporary || calls != 1 {
+		t.Fatal("temporary first request was retried")
 	}
 }
 

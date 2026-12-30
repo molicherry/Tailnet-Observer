@@ -260,13 +260,14 @@ func inspect(parent context.Context) (windowsfull.TrialPaths, inspection, error)
 	// service can select it for an existing transaction.
 	quality := dir(filepath.Dir(paths.QualitySlot().Recovery))
 	pathSlot := dir(filepath.Dir(paths.PathSlot().Recovery))
+	previous := dir(filepath.Dir(paths.Release25dSlot().Recovery))
 	refresh := dir(filepath.Dir(paths.RefreshSlot().Recovery))
-	if (i.supplement == "present" || quality == "present" || pathSlot == "present" || refresh == "present") && !i.noGuard {
+	if (i.supplement == "present" || quality == "present" || pathSlot == "present" || previous == "present" || refresh == "present") && !i.noGuard {
 		selected, err := configuredSlot(ctx, paths)
 		if err != nil {
 			return paths, i, err
 		}
-		if selected.UsesQualityRecovery() || selected.UsesPathRecovery() || selected.UsesRefreshRecovery() {
+		if selected.UsesQualityRecovery() || selected.UsesPathRecovery() || selected.Uses25dRecovery() || selected.UsesRefreshRecovery() {
 			if dir(filepath.Dir(selected.Recovery)) != "present" || i.evidence != journalPresent {
 				return paths, i, errGuardConfig
 			}

@@ -35,6 +35,10 @@ const usage = `observer-migrate (Linux amd64, local administrator only)
   confirm RUN_ID --business-verified
   rollback RUN_ID --recovery-console
   watch  (systemd timer)
+  update check | update prepare --recovery-console
+  update status | update begin RUN_ID --recovery-console --baseline-verified
+  update confirm RUN_ID --business-verified | update rollback RUN_ID --recovery-console
+  update watch RUN_ID  (independent systemd timer)
 Use a separate console. With --preserve, never initiate a fresh login.
 Never pass login URLs, keys or tokens. See MIGRATION.md before beginning.`
 
@@ -86,6 +90,12 @@ func parse(args []string) (command, bool) {
 }
 
 func platformCommand(goos string, args []string) (command, bool) {
+	if goos == "linux" && len(args) > 0 && args[0] == "update" {
+		return parseLinuxUpdate(args[1:])
+	}
+	if goos == "linux" && len(args) == 1 && args[0] == "update-idle" {
+		return command{action: "update-idle"}, true
+	}
 	if goos == "linux" && len(args) == 1 && args[0] == "guard-start" {
 		return command{action: "guard-start"}, true
 	}
@@ -93,6 +103,34 @@ func platformCommand(goos string, args []string) (command, bool) {
 		return command{}, false
 	}
 	return parse(args)
+}
+
+func parseLinuxUpdate(args []string) (command, bool) {
+	if len(args) == 0 {
+		return command{}, false
+	}
+	c := command{action: "update-" + args[0]}
+	switch args[0] {
+	case "status", "check":
+		return c, len(args) == 1
+	case "prepare":
+		return c, len(args) == 2 && args[1] == "--recovery-console"
+	}
+	if len(args) < 2 || !runID.MatchString(args[1]) {
+		return command{}, false
+	}
+	c.id = args[1]
+	switch args[0] {
+	case "begin":
+		return c, len(args) == 4 && args[2] == "--recovery-console" && args[3] == "--baseline-verified"
+	case "watch":
+		return c, len(args) == 2
+	case "confirm":
+		return c, len(args) == 3 && args[2] == "--business-verified"
+	case "rollback":
+		return c, len(args) == 3 && args[2] == "--recovery-console"
+	}
+	return command{}, false
 }
 
 func main() {

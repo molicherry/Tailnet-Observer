@@ -21,7 +21,7 @@ import (
 	"tailscale.com/tailcfg"
 )
 
-const version = "1.106.4-observer-full"
+const version = "1.106.6-observer-full"
 
 var (
 	errInput    = errors.New("请核对操作和参数。用 tailnet-observer help 查看可用命令")
@@ -219,6 +219,8 @@ func parse(args []string) (action, error) {
 	case "survey":
 		return parseSurvey(args)
 	case "paths":
+	case "preset", "preset-window":
+		return parsePreset(args)
 	case "path", "path-window":
 		if a.name == "path" && len(args) == 2 && args[1] == "list" {
 			return action{name: "paths"}, nil

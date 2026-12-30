@@ -125,7 +125,8 @@ def run(args):
     # Only a whitelisted application command is privileged. No desktop,
     # shell, browser, URL, account password or general-purpose terminal.
     reading = args in (["snapshot"], ["read-settings"])
-    cmd = ([CLIENT] if args == ["snapshot"] else [ELEVATE, CLIENT]) + (["snapshot"] if reading else args)
+    local = args == ["snapshot"] or args[:1] == ["preset-window"]
+    cmd = ([CLIENT] if local else [ELEVATE, CLIENT]) + (["snapshot"] if reading else args)
     try:
         p = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                            stderr=subprocess.DEVNULL, timeout=12 if args == ["snapshot"] else 135,
@@ -229,6 +230,15 @@ def path_text(item, names):
         if hints:
             summary.append("    " + hints["relays"][i])
     if hints:
+        delta = item.get("delta")
+        if delta and relay and item["mode"] == "auto":
+            def change(n, unit):
+                if not n:
+                    return "持平"
+                return ("↓ " if n < 0 else "↑ ") + ("<0.1" if abs(n) < .1 else f"{abs(n):.1f}") + unit
+            summary.append(f'中继相对直连 · {delta["rounds"]} 轮探测 · 往返 ' + change(delta["rtt_ms"], " ms") +
+                           " · 超时率 " + change(delta["loss_points"], " 个百分点") +
+                           " · 抖动 " + change(delta["jitter_ms"], " ms"))
         summary.append("近 10 轮选路探测，分数越低越好。超时率不代表业务丢包率。")
     summary.append(f'本次内网中继  ↑ {item["sent"]} 包   ↓ {item["received"]} 包')
     return "\n".join(summary)
@@ -239,6 +249,24 @@ def path_choices(panel, peers, ip):
     targets = {p["peer"] for p in panel["Paths"]}
     return [d for d in peers if d.get("State") == "online" and d["IP"] in eligible and
             d["IP"] != ip and d["IP"] not in targets]
+
+
+def path_preset(panel, peers, ip):
+    saved = panel.get("Presets") or {}
+    available = {d["IP"] for d in path_choices(panel, peers, ip)}
+    if not any(d.get("State") == "online" and d.get("IP") == ip for d in peers):
+        return None
+    for item in saved.get("items", []):
+        if item.get("peer") != ip:
+            continue
+        mode = item.get("mode")
+        relays = item.get("relays")
+        if (mode not in ("manual", "assist", "auto") or not isinstance(relays, list) or
+                not 1 <= len(relays) <= (1 if mode == "manual" else 3) or
+                len(set(relays)) != len(relays) or not all(r in available for r in relays)):
+            return None
+        return mode, list(relays)
+    return None
 
 
 def caption(text, secondary=False):
@@ -297,7 +325,7 @@ class Observer(Gtk.Application):
         self.window.set_position(Gtk.WindowPosition.CENTER)
         self.window.set_icon_name("network-vpn")
         self.window.connect("delete-event", self.close)
-        header = Gtk.HeaderBar(title="Tailnet Observer", subtitle="Linux Full · 1.106.4")
+        header = Gtk.HeaderBar(title="Tailnet Observer", subtitle="Linux Full · 1.106.6")
         header.set_show_close_button(True)
         self.refresh_button = button("刷新", self.refresh)
         header.pack_end(self.refresh_button)
@@ -427,6 +455,9 @@ class Observer(Gtk.Application):
             if ok:
                 self.edit_path = None
                 value = "已更新本次连接的偏好。请在设备下方核对实际路径和对端状态。"
+        if args[0] == "preset-window":
+            failure = "未能更新预设。请核对当前设备、用户目录权限和预设条数。"
+            value = "已更新本机预设，当前连接未改变。"
         self.notice.set_text(value if ok else failure)
         self.refresh()
         return False
@@ -447,6 +478,8 @@ class Observer(Gtk.Application):
                 "只重启采集进程，不切换 VPN。关闭后不再发起新测量。" if args[1] == "off" else
                 "仅本次开机有效。只重启采集进程，获批并收到上报回执后每五分钟最多向此设备发送一个 ICMP 回显。"
                 "超时率用于参考，无法反映具体业务丢包。请勿选择接收端。")
+        elif args[0] == "preset-window":
+            prompt.format_secondary_text("仅更新当前用户在本机的选路预设。有效期 30 天，不自动应用，也不会中断现有连接。")
         elif args[0] == "path-window":
             prompt.format_secondary_text(
                 "停止本连接的择路测量，恢复核心的默认选路。" if args[3] == "off" else
@@ -488,7 +521,8 @@ class Observer(Gtk.Application):
             prompt.destroy()
             self.busy = False
         if decision == Gtk.ResponseType.OK:
-            self.notice.set_text("正在核对桌面启动项…" if args[0] == "tray-start" else "正在请求本机授权并核对结果…")
+            self.notice.set_text("正在更新本机预设…" if args[0] == "preset-window" else
+                                 "正在核对桌面启动项…" if args[0] == "tray-start" else "正在请求本机授权并核对结果…")
             if credential is None:
                 self.dispatch(list(args))
             else:
@@ -597,6 +631,11 @@ class Observer(Gtk.Application):
         members = set(transport.get("Members", []))
         names = {d["IP"]: d["Name"] for d in peers}
         used = {r["id"] for p in paths.values() for r in p["relays"]}
+        presets = transport.get("Presets")
+        if presets and (presets["items"] or presets["hidden"]):
+            row(devices, "本机选路预设", f'可用 {len(presets["items"])} 条 · 过期或设备不可用 {presets["hidden"]} 条',
+                button("清除预设", lambda stamp=transport["Stamp"]:
+                       self.request("清除当前账号和网络的全部预设？", "preset-window", stamp, "clear")))
         if self.edit_path and self.edit_path[0] != transport.get("Stamp"):
             self.edit_path = None
         for d in peers:
@@ -697,6 +736,21 @@ class Observer(Gtk.Application):
         mode.set_active_id(selected)
         row(section, "此设备的连接路径", "本机选自动或手动，对端选配合。双方指定同一台运行 Observer DERP 的可信设备。", mode)
         choices = path_choices(panel, peers, ip)
+        saved = path_preset(panel, peers, ip)
+        if saved:
+            def prefill():
+                if self.edit_path and self.edit_path[:2] == (stamp, ip):
+                    self.edit_path = (stamp, ip, saved[0], list(saved[1]))
+                    self.render(self.state, repaint=True)
+            row(section, "本机预设 · " + PATH_MODES[saved[0]], "、".join(names[r] for r in saved[1]) +
+                " · 填入后需手动应用", button("填入预设", prefill))
+        if panel.get("Presets") is not None and policy and device["State"] == "online":
+            active = [r["id"] for r in policy["relays"]]
+            if (policy["mode"], active) != saved and all(r in {d["IP"] for d in choices} for r in active):
+                label = "将正在使用的设置保存为预设"
+                title = label + " · " + device["Name"] + "\n" + PATH_MODES[policy["mode"]] + " · " + "、".join(names[r] for r in active)
+                section.pack_start(button(label, lambda: self.request(title, "preset-window", stamp, ip,
+                                                                      policy["mode"], *active)), False, False, 0)
         switches = []
         for d in choices:
             addr = d["IP"]
@@ -727,7 +781,9 @@ class Observer(Gtk.Application):
             if kind not in PATH_MODES:
                 return
             enabled = kind != "off"
-            relays = [a for a, c in switches if c.get_active()] if enabled else []
+            checked = [a for a, c in switches if c.get_active()] if enabled else []
+            previous = self.edit_path[3] if self.edit_path and self.edit_path[:2] == (stamp, ip) else []
+            relays = [r for r in previous if r in checked] + [r for r in checked if r not in previous]
             limit = 1 if kind == "manual" else 3
             for _, check in switches:
                 check.set_sensitive(enabled and (check.get_active() or len(relays) < limit))

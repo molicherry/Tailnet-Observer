@@ -40,6 +40,7 @@ type PrivateConfig struct {
 	LocalFull                 LocalFullInstaller       // private, locally preauthorized installation only
 	DERP                      DERPConsole              // local Manager view and drafts only
 	RelayUsage                *storage.RelayUsage      // receiver-only, not a manager capability
+	Alerts                    *AlertCenter             // only the private dashboard worker
 	Fallback                  *FallbackAccess          // nil unless the operator enables the separate origin runtime
 }
 

@@ -94,6 +94,11 @@ func (*Device) ObserverInitialPrefs(p *ipn.Prefs) {
 }
 
 type peerOptions struct {
+	DNSName, HostName                               string
+	TailscaleIPs                                    []netip.Addr
+	Tags                                            []string
+	Online                                          bool
+	KeyExpiry                                       time.Time
 	ID                                              string
 	UserID                                          uint64
 	ExitNodeOption, ExitNode, InNetworkMap, Expired bool

@@ -30,12 +30,18 @@ func TestCurrentWindowsBuild(t *testing.T) {
 		secure := strings.Replace(progress, "\n\ntailscaled", "\n"+patch+"0016-security-deps.patch\n\ntailscaled", 1)
 		secure = strings.Replace(secure, WindowsLegacyGo, WindowsGo, 1)
 		secure = strings.Replace(secure, "\n\ntailscaled", "\n"+patch+"0017-path-failback.patch\n\ntailscaled", 1)
-		if WindowsBuildToolchain([]byte(secure), v) != WindowsGo ||
+		background := strings.Replace(secure, "\n\ntailscaled", "\n"+patch+"0019-windows-background-feed.patch\n\ntailscaled", 1)
+		if WindowsBuildToolchain([]byte(background), v) != WindowsGo ||
+			WindowsBuildToolchain([]byte(secure), v) != WindowsGo ||
 			WindowsBuildToolchain([]byte(progress), v) != WindowsLegacyGo ||
 			WindowsBuildToolchain([]byte(choice), v) != WindowsLegacyGo {
 			t.Fatal("expected exact toolchain for each supported build")
 		}
 		for _, changed := range []string{
+			strings.Replace(background, WindowsGo, WindowsLegacyGo, 1),
+			strings.Replace(background, "0019-windows-background-feed", "0019-other", 1),
+			strings.Replace(background, patch+"0017-path-failback.patch\n", "", 1),
+			strings.NewReplacer("0019-windows-background-feed", "0017-path-failback", "0017-path-failback", "0019-windows-background-feed").Replace(background),
 			strings.Replace(secure, WindowsGo, WindowsLegacyGo, 1),
 			strings.Replace(secure, WindowsGo, "go1.27.50", 1),
 			strings.Replace(choice, WindowsLegacyGo, WindowsGo, 1),

@@ -5,6 +5,19 @@ import (
 	"testing"
 )
 
+func TestLinuxCurrentPreservationIsSeparateFromPriorRecord(t *testing.T) {
+	for _, stamp := range []string{"1.106.6", "1.106.6-tbd219a1", "1.106.6-tbd219a182-g0123456", "1.106.6-tbd219a1824803eebe7d61aa7454d94c684f2d22d"} {
+		if !currentLinuxRelease(stamp) || sameLinuxRelease(stamp) {
+			t.Fatal("current stamp rejected", stamp)
+		}
+	}
+	for _, stamp := range []string{"1.106.4", "1.106.6-t495fc46e0", "1.106.6-tbd219a", "1.106.6-tbd219a1-g", "1.106.6-tbd219a1-gnonhex!", "1.106.6-tbd219a1-g0123456-g0123456", "1.106.6-tbd219a1-g0123456\n", "1.106.6-1", "1.106.5", "1.106.7", fullVersion} {
+		if currentLinuxRelease(stamp) {
+			t.Fatal("unreviewed stamp accepted", stamp)
+		}
+	}
+}
+
 func TestSameDeviceLinuxEntryAndLimits(t *testing.T) {
 	for mode, valid := range map[string]bool{
 		"1.106.4": true, "1.106.4-t495fc46e0-g012345678": true,

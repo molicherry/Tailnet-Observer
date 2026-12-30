@@ -8,8 +8,42 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/molicherry/Tailnet-Observer/internal/buildversion"
+	"github.com/molicherry/Tailnet-Observer/internal/clientupdate"
 	"github.com/molicherry/Tailnet-Observer/internal/winsetup"
 )
+
+func TestWindowsUpdateBuildRequiresSeparateTrust(t *testing.T) {
+	k := winsetup.Keys{Setup: strings.Repeat("12", 32), Installer: strings.Repeat("ab", 32), Migration: strings.Repeat("bc", 32)}
+	ch := "preview"
+	if strings.Contains(buildversion.Current, "-beta.") {
+		ch = "beta"
+	} else if strings.HasPrefix(buildversion.Current, "v") {
+		ch = "stable"
+	}
+	channel := clientupdate.Trust{Root: "https://updates.example.invalid/windows/", Channel: ch, FeedKey: strings.Repeat("cd", 32), SetupKey: k.Setup}
+	o := options{name: "test", installer: "new", migration: "trial", keys: k, updates: channel}
+	if !o.valid() {
+		t.Fatal("complete channel rejected")
+	}
+	for _, key := range []string{"", k.Setup, k.Installer, k.Migration} {
+		bad := o
+		bad.updates.FeedKey = key
+		if bad.valid() {
+			t.Fatal("missing or shared key accepted")
+		}
+	}
+	for _, bad := range []options{
+		{name: "only-setup", signed: "dir", keys: winsetup.Keys{Setup: k.Setup}, updates: channel},
+		{name: "only-msi", installer: "new", keys: winsetup.Keys{Setup: k.Setup, Installer: k.Installer}, updates: channel},
+		{name: "incomplete", installer: "new", migration: "trial", keys: k, updates: clientupdate.Trust{Root: channel.Root}},
+		{name: "read", readOnly: true, updates: channel},
+	} {
+		if bad.valid() {
+			t.Fatal("incomplete build accepted")
+		}
+	}
+}
 
 func TestLauncherInputs(t *testing.T) {
 	k := winsetup.Keys{Setup: strings.Repeat("12", 32), Installer: strings.Repeat("ab", 32), Migration: strings.Repeat("bc", 32)}

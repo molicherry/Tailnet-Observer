@@ -17,10 +17,11 @@
 |---|---|
 | 全新 Linux x86_64 主机，使用 systemd | 依下文执行 `sh ./setup.sh check`。无需先装官方客户端 |
 | 已有正在运行的标准原版 | 先阅读[迁移与回退](MIGRATION.md)，在原版保持运行时执行 `sh ./setup.sh check` |
-| 已有 Full、配置、迁移记录或遗留目录 | 保留原样，先核对现有服务和恢复记录。本包不做直接覆盖升级 |
+| 已登录的系统 Full，且为独立安装或迁移已确认 | 使用[独立签名的试用升级](#试用升级)。原地保留配置、身份、队列、恢复材料和旧程序 |
+| 存在其他配置、未完成的迁移或遗留目录 | 保留原样，先核对现有服务和恢复记录。不要覆盖目录 |
 | 独立容器 | 使用[隔离 Docker 验证](#隔离-docker-验证)，不执行宿主准备脚本 |
 
-本包基于 Linux 核心 1.106.4。迁移要求原版不高于该版本且满足服务和状态要求。
+本包基于 Linux 核心 1.106.6。请先确保接收端支持 `full-linux-2`。迁移要求原版不高于该版本且满足服务和状态要求。
 标准同版文件存储可显式试用保留身份。无法通过保留预检时，只能维持原状或单独选择兼容的重新登录路径。
 新装与迁移使用相同的 `Tailnet Observer`、核心、命令行和监控入口。新机没有可用的本地身份，需在官方页面登录。
 迁移保留原程序、原身份文件和恢复记录，确认后只运行 Full。不要同时启动两个核心。
@@ -63,6 +64,32 @@ tailnet-observer login
 
 在官方页面完成登录和审批。不要把认证链接、授权码或状态文件复制到工单、终端历史或 CI。
 
+## 试用升级
+
+仅限 Linux amd64、systemd、已登录的独立 Full，或已确认迁移且原版保持停用的 Full。
+先保有独立控制台、可恢复快照和维护窗口，核实接收端能接受新版本。在本机控制台记录业务基线，
+冻结本次试用以外的安装、服务、采集和网络配置操作。升级会中断 VPN，试用期间暂停采集。
+容器、其他状态后端、未确认迁移和自定义单元不走此流程。通常两套清单的 systemd 文件应完全一致。
+唯一支持的单元差异是已核实的 22a 原始 24 项清单升级至完整的 26 项布局，采集单元只增加
+`NotifyAccess=main`。启动方式、权限、服务路径和其他单元不变。其他 1.106.4 包不能仅凭版本号采用此路径。
+
+1. 通过独立可信来源取得管理员固定的 Linux 更新公钥、已核对的候选包，以及只对应新旧两份 `SHA256SUMS` 的 `UPDATE.json` 与原始 64 字节 `UPDATE.json.sig`。公钥 (Ed25519 PKIX PEM) 放在 `/etc/tailnet-observer/linux-update.pub`，不要信任候选包自带的公钥。未取得配对签名时保留现有安装。
+2. 先从独立可信来源核对 ZIP 摘要。在全新的 root 专用目录（如 `/opt/observer-candidate`，权限 0700）解压，把两份授权文件放到与 `setup.sh` 相同的目录。各级父目录仅限 root 可写，勿使用共享临时目录。进入该目录执行 `sh ./setup.sh check-update`。通过后在独立控制台运行 `sh ./setup.sh prepare-update`。第二步准备独立副本、事务、恢复单元模板并重载 systemd，不切换服务。22a 还会在系统单元目录保留 `.observer-full-update-RUN_ID.agent`。它与原采集单元成对保留，不要启动、替换或移除。
+3. 以下 `RUN_ID` 替换成刚才输出的 32 位事务编号。核对计时器确实处于 enabled 与 active。未通过时不要开始。已准备的事务也可显式取消。
+
+```sh
+id=RUN_ID
+op="/opt/observer-full-updates/$id/operator"
+timer="observer-full-update@$id.timer"
+systemctl enable --now "$timer"
+systemctl is-enabled "$timer" && systemctl is-active "$timer"
+"$op" update status
+```
+
+4. 基线无误后，单独执行 `"$op" update begin "$id" --recovery-console --baseline-verified`。它会在暂停前后分别保留状态，交换程序目录，核实身份、服务、地址和策略。22a 路径在停稳后先原子交换采集单元并重载，再原子交换程序目录。失败回退按相反顺序处理。15 分钟从准备好首份备份后开始，按输出的 UTC 截止时间和本次开机时钟共同限制。恢复程序与两套程序独立。
+5. 在独立控制台检查常用业务、双向连接和名称解析。只有都正常才运行 `"$op" update confirm "$id" --business-verified`，按原状态恢复采集并核对首报。主动回退用 `"$op" update rollback "$id" --recovery-console`。不要一起执行。未确认重启、进程中断或超时由独立定时器检查并恢复。只恢复原程序，不用旧备份覆盖当前身份。
+6. 再运行 `"$op" update status`。只有 `committed`、`restored`、`aborted` 为终态，核实业务后才可 `systemctl disable --now "$timer"`。保留整个更新目录和原迁移记录。`console-required` 时停止操作，通过独立控制台核实当前服务与备份，不要反复启动或删除文件。
+
 ## 打开客户端
 
 普通用户可在系统应用列表启动 Tailnet Observer，或执行 `tailnet-observer desktop`。
@@ -77,7 +104,7 @@ tailnet-observer login
 
 按 [ADR-0080](../../docs/adr/0080-observer-versions.md) 与 [ADR-0081](../../docs/adr/0081-observed-relays.md)，
 连接和监控页可核对本机 Observer 版本及服务端回执。配套的 `observer-agent-full.service` 使用 `NotifyAccess=main`。
-升级时须同步安装套件和系统中的单元文件，并在重载 systemd 后重启采集器。仅在当前服务的主进程有最近 90 秒的有效回执时显示接收端版本。
+试用升级前后系统服务单元必须保持一致。仅在当前服务的主进程有最近 90 秒的有效回执时显示接收端版本。
 开发版支持在首页或以普通用户执行 `tailnet-observer status` 查看[底层网络](../../docs/PRIVATE-RUNTIME.md#本机底层网络)。使用兼容的核心与客户端时，即使未配置采集也可查看近期 STUN 和映射协议发现结果。只读操作不会触发新的外部探测。
 
 新版 Linux Full 的「设备」页提供「选路」，命令行通过 `tailnet-observer paths` 查看。两端各自允许相同的私有中继后，可[手动指定或自动择优](../../docs/zh-CN/PRIVATE-PATH.md)，例如 `sudo tailnet-observer path PEER_IP auto RELAY_IP`。将占位符换成当前设备的 Tailnet IPv4，每端指定对方作为 PEER_IP。用 `sudo tailnet-observer path PEER_IP off` 恢复上游选路。详见 [ADR-0089](../../docs/adr/0089-full-private-path.md)。

@@ -19,6 +19,7 @@ import (
 	"github.com/molicherry/Tailnet-Observer/internal/fullpath"
 	"github.com/molicherry/Tailnet-Observer/pkg/protocol"
 	"tailscale.com/net/stun/stuntest"
+	"tailscale.com/tailcfg"
 	"tailscale.com/tsnet"
 	"tailscale.com/tstest/integration/testcontrol"
 	"tailscale.com/tstest/natlab"
@@ -48,6 +49,15 @@ func newPathLabWithRelay(t *testing.T, withUDP bool, wrap func(net.Listener) net
 	t.Helper()
 	started := time.Now()
 	ctrl := labController(t, "", false)
+	// testcontrol normally leaves the tailnet's stable identity unset.
+	// Model a network which advertises it in *every* map, including the
+	// initial response. The client must still resolve it through LocalAPI.
+	ctrl.ModifyFirstMapResponse = func(res *tailcfg.MapResponse, _ *tailcfg.MapRequest) {
+		if res.Node != nil && res.Node.StableTailnetID.IsZero() {
+			res.Node.StableTailnetID = "lab-network"
+			ctrl.UpdateNode(res.Node.Clone())
+		}
+	}
 	// testing cancels t.Context *before* cleanup callbacks run. The test
 	// link must carry both sides' TCP FIN until the stream has closed.
 	// Own its deadline and cancel it last, after all listeners shut down.
@@ -359,6 +369,7 @@ func TestObserverPathManual(t *testing.T) {
 
 	p.waitManual(31*time.Second, "mutual private transport")
 	p.verifyFrames()
+	preset := p.rememberManual()
 	if kind, label := p.selected(); kind != "derp" || label != "private/lab-relay" {
 		t.Fatalf("private transport missing from Full counters %q %q", kind, label)
 	}
@@ -377,6 +388,7 @@ func TestObserverPathManual(t *testing.T) {
 		t.Fatal("withdrawal still reports a private relay")
 	}
 	p.wait(8*time.Second, "other end to stop following", func() bool { return p.view(p.b).Relay == "" })
+	p.reviewManual(preset)
 	p.echo()
 	next := p.request(p.a, "manual", 200, p.site.id)
 	if len(next) != 1 || next[0].Relay != "" || next[0].Sent != 0 || next[0].Received != 0 {
@@ -812,6 +824,7 @@ func testAutomatic(t *testing.T, fault string) {
 	}
 	t.Logf("impaired %s RTT/loss/jitter %.1f/%.1f/%.1f; private %.1f/%.1f/%.1f", fault, *d.RTT, *d.Loss, *d.Jitter, *r.RTT, *r.Loss, *r.Jitter)
 	p.verifyFrames()
+	p.checkAdvantage(fault)
 	if kind, label := p.selected(); kind != "derp" || label != "private/lab-relay" {
 		t.Fatalf("wrong private projection %q %q", kind, label)
 	}
@@ -836,6 +849,9 @@ func testAutomatic(t *testing.T, fault string) {
 		t.Fatal("missed pending direct recovery")
 	}
 	after := p.view(p.a)
+	if _, client := p.clientPath(); client.Relay != "" || client.Delta != nil {
+		t.Fatal("direct recovery retained a comparison with the old relay")
+	}
 	p.echo()
 	if kind, label := p.selected(); kind != "direct_ipv4" || label != "" || p.view(p.a).Sent != after.Sent || after.Direct.RTT == nil || *after.Direct.RTT > 90 {
 		raw, err := json.Marshal(after.Direct)

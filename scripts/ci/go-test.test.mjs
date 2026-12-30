@@ -34,6 +34,22 @@ test('each targeted job must actually run its named Go tests, without skipped or
   }
 })
 
+test('Linux offline journal lab requires the signed upgrade, all interrupts and an intact container pipeline', () => {
+  const workflow = readFileSync(new URL('../../.github/workflows/ci.yml', import.meta.url), 'utf8').replaceAll('\r', '')
+  const step = workflow.split('      - name: Exercise the migration journal,')[1].split('      - name:')[0]
+  assert.match(step, /shell: bash\n +run: \|\n +set -euo pipefail\n/)
+  assert.match(step, /-tags=integration,migrationlab .*\.\/cmd\/observer-migrate/)
+  assert.match(step, /docker run --rm --network=none --read-only --cap-drop=ALL /)
+  assert.match(step, /exec \/lab\/run -test\.v=test2json -test\.timeout=45s' \|\n +node scripts\/ci\/go-test\.mjs migrationlab --offline-container/)
+  const required = suites.migrationlab
+  assert.equal(required.filter(name => name.startsWith('LinuxInterruptProcess/')).length, 22)
+  assert.ok(required.includes('LinuxUpdateAgentUnitExchange'))
+  const native = readFileSync(new URL('../../cmd/observer-migrate/update_native_linux_test.go', import.meta.url), 'utf8')
+  const names = [...native.matchAll(/^func Test(\w+)\(t \*testing\.T\)/gm)].map(m => m[1])
+  assert.deepEqual(names, ['LinuxUpdatePrivateInventory', 'LinuxUpdateSeparateOperatorAndAtomicExchange'])
+  for (const name of names) assert.ok(required.includes(name))
+})
+
 test('only disclose fixed lab stages for an exact passive smoke counter line', () => {
   const line = { Action: 'output', Package: 'github.com/molicherry/Tailnet-Observer/test/phase3',
     Test: 'TestPassiveSmoke/agent-full',
@@ -91,6 +107,40 @@ test('a package or parent pass cannot replace a required scenario', () => {
       assert.throws(() => verifyTests(suite, rest + partial + pkg))
     }
     assert.equal(verifyTests(suite, rest + event(scenario, 'pass') + pkg), suites[suite].length)
+  }
+})
+
+test('every private browser test is mandatory in exactly one CI suite', () => {
+  const source = readFileSync(new URL('../../web/browser_test.go', import.meta.url), 'utf8')
+  const tests = [...source.matchAll(/^func Test(Browser\w*)\(t \*testing\.T\)/gm)].map(m => m[1])
+  assert.deepEqual([...suites.dashboard, ...suites.alertbrowser].sort(), tests.sort())
+  assert.deepEqual(suites.alertbrowser, ['BrowserAlerts'])
+  const events = ['output', 'fail'].map(Action => JSON.stringify({
+    Action, Package: 'github.com/molicherry/Tailnet-Observer/web', Test: 'TestBrowserAlerts',
+    Output: 'Error: expect(locator).toBeVisible() failed',
+  })).join('\n')
+  assert.deepEqual(failureSummary('alertbrowser', events),
+    ['TestBrowserAlerts', ['TestBrowserAlerts browser assertion failed']])
+  assert.deepEqual(failureSummary('dashboard', events), ['', []])
+})
+
+test('private browser failures report only fixed listener stages for the correct test', () => {
+  const event = { Package: 'github.com/molicherry/Tailnet-Observer/web', Test: 'TestBrowserHostCollector' }
+  const failure = {
+    ...event, Action: 'output',
+    Output: 'Error: page.goto: net::ERR_CONNECTION_TIMED_OUT at http://observer.test:9001/',
+  }
+  function summary(detail) {
+    const lines = [failure, { ...failure, ...detail }, { ...event, Action: 'fail' }]
+    return failureSummary('dashboard', lines.map(v => JSON.stringify(v)).join('\n'))[1]
+  }
+  const label = 'TestBrowserHostCollector browser navigation timeout'
+  for (const stage of ['entry handler reached', 'entry handler returned', 'connection accepted without entry', 'no connection accepted']) {
+    const Output = '    browser_test.go:89: browser fixture: ' + stage + '\n'
+    assert.deepEqual(summary({ Output }), [label + ' (' + stage + ')'])
+    assert.deepEqual(summary({ Output, Package: 'other' }), [label])
+    assert.deepEqual(summary({ Output, Test: 'TestBrowser' }), [label])
+    assert.deepEqual(summary({ Output: Output.trim() + ' extra detail' }), [label])
   }
 })
 

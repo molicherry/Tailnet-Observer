@@ -18,6 +18,8 @@ web/src/** text=auto eol=lf
 web/*.ts text eol=lf
 internal/branding/observer.ico binary
 internal/branding/observer.sha256 text eol=lf
+internal/linuxupdate/testdata/*.sha256 text eol=lf
+cmd/observer-migrate/testdata/*.service text eol=lf
 scripts/build-windows-setup/testdata/setup.rc text eol=lf
 # Unified diffs have a single space before context lines, including blank
 # lines and gofmt tabs. The Full builder checks whitespace on applied code.

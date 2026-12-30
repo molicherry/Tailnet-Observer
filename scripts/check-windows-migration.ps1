@@ -60,17 +60,17 @@ function Get-FullBuildToolchain([string] $Build, [string] $Version, [bool] $Pres
         '0006-passive-quality.patch', '0007-observed-relays.patch',
         'wireguard-go/0001-passive-receive.patch', '0013-full-private-path.patch',
         '0014-cached-network.patch', '0015-path-progress.patch',
-        '0016-security-deps.patch', '0017-path-failback.patch'
+        '0016-security-deps.patch', '0017-path-failback.patch', '0019-windows-background-feed.patch'
     )
     $extra = $lines.Count - 7 - $base.Count
     if ($extra -eq 2) {
         $base += $ordered[0], $ordered[2]
-    } elseif (($extra -ge 3 -and $extra -le 6) -or $extra -eq $ordered.Count) {
+    } elseif (($extra -ge 3 -and $extra -le 6) -or $extra -eq 8 -or $extra -eq $ordered.Count) {
         $base += $ordered[0..($extra - 1)]
     } elseif ($extra -ne 0) {
         throw 'Unknown Full generation.'
     }
-    $go = if ($extra -eq $ordered.Count) { 'go1.27.5' } else { 'go1.27.4' }
+    $go = if ($extra -eq 8 -or $extra -eq $ordered.Count) { 'go1.27.5' } else { 'go1.27.4' }
     if ($lines[0] -cne "Tailnet Observer Windows Full amd64 $Version" -or
         !$lines[1].StartsWith('Private development build. Unsigned. ', [StringComparison]::Ordinal) -or
         $lines[2] -cne "Toolchain $go" -or

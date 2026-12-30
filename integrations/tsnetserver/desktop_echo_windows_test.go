@@ -23,19 +23,64 @@ func TestDesktopEchoStatusHasPriority(t *testing.T) {
 	s <- lite.EchoSample{At: time.Now(), Outcome: ingest.ProbeReceived}
 	s <- lite.EchoSample{At: time.Now(), Outcome: ingest.ProbeReceived, RTT: 2 * time.Millisecond, Second: true}
 	s <- lite.EchoSample{At: time.Now(), Outcome: ingest.ProbeReceived, RTT: time.Millisecond}
+	frames := monitorOutput{queue: q, samples: s}
 	q <- monitorFrame("active")
-	if f, ok := nextMonitorOutput(q, s, false); !ok || !bytes.Equal(f, []byte{windowsfull.MonitorApproved}) {
+	if f, ok := frames.next(); !ok || !bytes.Equal(f, []byte{windowsfull.MonitorApproved}) {
 		t.Fatal("preview overtook authorization")
 	}
-	f, ok := nextMonitorOutput(q, s, false)
+	f, ok := frames.next()
 	got, valid := windowsfull.ReadEchoFrame(f)
 	if !ok || !valid || got.RTT != time.Millisecond {
 		t.Fatal("unsafe numeric output")
 	}
 	s <- lite.EchoSample{At: time.Now(), Outcome: ingest.ProbeTimeout}
 	close(q)
-	if _, ok := nextMonitorOutput(q, s, false); ok {
+	if _, ok := frames.next(); ok {
 		t.Fatal("preview after shutdown")
+	}
+}
+
+// Model a preview selected at the same time as an already-sent status.
+// The pending preview must not be lost, reordered with the next peer, or
+// emitted if the status stream closes before it can be written.
+func TestDesktopEchoSelectedDuringApproval(t *testing.T) {
+	at := time.Now().UTC().Truncate(time.Millisecond)
+	first, valid := (windowsfull.EchoResult{At: at, Outcome: ingest.ProbeTimeout}).Frame()
+	if !valid {
+		t.Fatal("invalid test sample")
+	}
+	for _, closing := range []bool{false, true} {
+		status := make(chan []byte, 2)
+		samples := make(chan lite.EchoSample, 1)
+		frames := monitorOutput{queue: status, samples: samples, paired: true, preview: first}
+		status <- monitorFrame("pending")
+		status <- monitorFrame("active")
+		samples <- lite.EchoSample{At: at, Outcome: ingest.ProbeReceived, RTT: time.Millisecond, Second: true}
+		if closing {
+			close(status)
+		}
+		for _, state := range []string{"pending", "active"} {
+			if got, ok := frames.next(); !ok || !bytes.Equal(got, monitorFrame(state)) {
+				t.Fatal("status lost priority over the selected preview")
+			}
+		}
+		if closing {
+			if _, ok := frames.next(); ok {
+				t.Fatal("selected preview escaped shutdown")
+			}
+			continue
+		}
+		if got, ok := frames.next(); !ok || !bytes.Equal(got, first) || frames.preview != nil || len(samples) != 1 {
+			t.Fatal("selected sample was dropped or the next peer was consumed early")
+		}
+		second, ok := frames.next()
+		if !ok || len(second) != windowsfull.EchoFrameSize || second[0] != windowsfull.MonitorSecondEcho || len(samples) != 0 {
+			t.Fatal("lost the other peer")
+		}
+		close(status)
+		if _, ok := frames.next(); ok {
+			t.Fatal("duplicate preview")
+		}
 	}
 }
 
@@ -133,8 +178,8 @@ func TestDesktopEchoNegotiation(t *testing.T) {
 			length += windowsfull.EchoFrameSize
 		}
 		buf := make([]byte, length)
-		if _, err := io.ReadFull(read, buf); err != nil || buf[0] != windowsfull.MonitorApproved {
-			t.Fatal("missing authorization")
+		if n, err := io.ReadFull(read, buf); err != nil || buf[0] != windowsfull.MonitorApproved {
+			t.Fatalf("missing authorization mode=%s complete=%t bytes=%d previewFirst=%t", mode, err == nil, n, buf[0] == windowsfull.MonitorEcho || buf[0] == windowsfull.MonitorSecondEcho)
 		}
 		if preview {
 			if got, ok := windowsfull.ReadEchoFrame(buf[1 : 1+windowsfull.EchoFrameSize]); !ok || got.At != at || got.Outcome != ingest.ProbeTimeout || got.RTT != 0 {

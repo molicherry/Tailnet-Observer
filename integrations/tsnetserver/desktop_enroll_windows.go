@@ -9,6 +9,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/molicherry/Tailnet-Observer/integrations/tsnetserver/internal/enroll"
 	"github.com/molicherry/Tailnet-Observer/internal/lite"
 	"github.com/molicherry/Tailnet-Observer/internal/windowsfull"
 	"github.com/molicherry/Tailnet-Observer/pkg/protocol"
@@ -253,15 +254,23 @@ func desktopApproval(request func(context.Context) (string, error), notify func(
 	return func(ctx context.Context) (string, error) {
 		for ctx.Err() == nil {
 			state, err := request(ctx)
-			if !pending || err != errJoin {
+			// Match only the two transport results emitted by this poll. A
+			// joined identity, storage or rejection error must stop enrollment,
+			// even when it also wraps a temporary loss.
+			temporary, _ := err.(*enroll.Temporary)
+			if !pending || state != "" || (err != errJoin && temporary == nil) {
 				pending = state == "pending" && err == nil
 				return state, err
+			}
+			wait := interval
+			if temporary != nil {
+				wait = max(wait, temporary.After)
 			}
 			notify("approval-retry")
 			select {
 			case <-ctx.Done():
 				return "", ctx.Err()
-			case <-time.After(interval):
+			case <-time.After(wait):
 			}
 		}
 		return "", ctx.Err()

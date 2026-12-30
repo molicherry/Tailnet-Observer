@@ -48,12 +48,27 @@ func (c *Client) Control(raw string) error {
 	if err != nil {
 		return err
 	}
-	if a.Kind != "path" && a.Relays != nil {
+	if a.Kind != "path" && a.Kind != "savePath" && a.Relays != nil {
 		return errUnavailable
 	}
 	switch a.Kind {
+	case "findReceivers", "useReceiver", "cancelDiscovery":
+		if a.Name != "" || a.Enabled || (a.Key != "") != (a.Kind == "useReceiver") {
+			return errUnavailable
+		}
+		switch a.Kind {
+		case "useReceiver":
+			return c.useReceiver(s, a.Key, time.Now())
+		case "findReceivers":
+			return c.findReceivers(s, time.Now())
+		default:
+			c.cancelDiscovery()
+			return nil
+		}
 	case "path":
 		return c.setPath(ctx, s, a)
+	case "savePath", "clearPaths":
+		return c.changePresets(ctx, s, a)
 	case "share", "stopShare", "removeShare":
 		return c.share(ctx, s, a)
 	case "cancelTransfer":

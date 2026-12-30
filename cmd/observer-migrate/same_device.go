@@ -6,11 +6,11 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/molicherry/Tailnet-Observer/internal/ingest"
 	"github.com/molicherry/Tailnet-Observer/pkg/protocol"
 )
 
-// A same-device handoff is more restrictive than a separate login.
-// The system package may report the exact upstream revision and build stamp.
+// Retain the original release check for old signed-off migration records.
 func sameLinuxRelease(v string) bool {
 	if !nativeVersionFor("linux", v) {
 		return false
@@ -25,9 +25,26 @@ func sameLinuxRelease(v string) bool {
 }
 
 func (b baseline) canPreserveLinux() bool {
-	return sameLinuxRelease(b.Version) && !b.Identity.Policy.Unattended &&
+	return (sameLinuxRelease(b.Version) || currentLinuxRelease(b.Version)) && !b.Identity.Policy.Unattended &&
 		digest.MatchString(b.Identity.Addresses) && digest.MatchString(b.Identity.Device) &&
 		digest.MatchString(b.Daemon)
+}
+
+// New transfers use only the matching current release. Accept exactly the
+// upstream base or its pinned commit prefix and an optional build stamp.
+func currentLinuxRelease(v string) bool {
+	const base = "1.106.6"
+	if v == base {
+		return true
+	}
+	stamp, ok := strings.CutPrefix(v, base+"-t")
+	commit, build, tagged := strings.Cut(stamp, "-g")
+	return ok && len(commit) >= 7 && strings.HasPrefix(ingest.LinuxFullRevision, commit) &&
+		(!tagged || validLinuxStamp(build))
+}
+
+func validLinuxStamp(s string) bool {
+	return len(s) >= 7 && len(s) <= 40 && strings.Trim(s, "0123456789abcdef") == ""
 }
 
 func addressSet(ips []netip.Addr) (string, error) {

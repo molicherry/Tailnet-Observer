@@ -5,11 +5,11 @@ import { ArrowRight, Check, Clock3, Download, Laptop, Monitor, Plus, Radio, Shie
 import { age, clientVersion, current, modeName, samplingPeriod, sourceState, timeText, type Source, type View } from './model'
 import { observerVersion } from '../../ui/observer'
 import ReportDelivery from './ReportDelivery.vue'
-import { joinCommand } from './collectors'
+import { activeGrant, joinCommand } from './collectors'
 import type { Decision } from './api'
 
 const props = defineProps<{ view: View; selected?: string; busy: boolean; message: string }>()
-const emit = defineEmits<{ choose: [source: Source]; decide: [action: Decision, agent: string] }>()
+const emit = defineEmits<{ unauthorized: []; choose: [source: Source]; decide: [action: Decision, agent: string] }>()
 const platform = ref<'windows' | 'linux' | 'linux-full' | 'windows-full' | 'embedded'>('windows')
 const windows = computed(() => platform.value === 'windows' || platform.value === 'windows-full')
 const full = computed(() => platform.value === 'linux-full' || platform.value === 'windows-full')
@@ -20,6 +20,9 @@ const rebind = ref(false)
 const switching = computed(() => rebind.value && platform.value !== 'embedded')
 const roster = computed(() => props.view.roster)
 const sources = computed(() => roster.value?.sources ?? [])
+const requests = computed(() => props.view.pending.map(item => ({
+  ...item, existing: activeGrant(item, sources.value),
+})))
 const names = computed(() => new Map(props.view.nodes.map(n => [n.id, n.name])))
 const fresh = computed(() => sources.value.filter(s => s.registered && current(s.fresh_until, props.view.now)).length)
 const command = computed(() => platform.value === 'embedded' ? '' : joinCommand(roster.value?.target, windows.value, full.value))
@@ -36,8 +39,18 @@ const desktop = computed(() => {
   return { url: t.server_url, pin, download: t.server_url + '\n' + (pin ? pin + '\n' : '') }
 })
 function publish(decision: Decision, agent: string) {
+  if (decision === 'approve' && !requests.value.some(r => r.agent_id === agent && !r.existing)) return
   confirmID.value = ''
   emit('decide', decision, agent)
+}
+function review(source: Source) {
+  confirmID.value = ''
+  const row = document.getElementById('authorized-' + source.agent_id)
+  if (!row) return
+  const ids = row.querySelector('details')
+  if (ids) ids.open = true
+  row.focus({ preventScroll: true })
+  row.scrollIntoView({ block: 'center' })
 }
 function minutes(iso: string) {
   return Math.max(1, Math.ceil((Date.parse(iso) - props.view.now) / 60000))
@@ -74,10 +87,14 @@ function minutes(iso: string) {
         </ol>
         <ol v-else-if="!switching">
           <template v-if="platform === 'windows-full'">
-            <li>{{ ui('在开始菜单打开') }} <b>Tailnet Observer Desktop</b>{{ ui('，选择“配置监控”。旧版没有此入口时，打开新版完整安装包，选择“配置监控”，无需重新迁移。') }}
+            <li>{{ ui('在开始菜单打开') }} <b>Tailnet Observer Desktop</b>{{ ui('，进入「监控采集」。旧版可从新版完整安装包打开「配置监控」，无需重复迁移。') }}
               <p class="hint">{{ ui('新电脑可在安装向导中选择“全新安装”，无需预装 Tailscale。已有原版时，按向导检查能否保留节点迁移。切换前请准备备份和独立控制台。') }}</p>
             </li>
-            <li>{{ ui('确认设备已登录同一 Tailnet，填写下方地址，选择“申请并启动采集”。') }}
+            <li>{{ ui('确认设备已登录同一 Tailnet。在「监控采集」中选择一种运行方式。') }}
+              <div class="collection-modes">
+                <p><b>{{ ui('桌面采集') }}</b>{{ ui('点击「启动采集」查找接收端。也可在「配置监控」填写下方地址。隐藏到托盘仍可上报，退出桌面程序会停止。') }}</p>
+                <p><b>{{ ui('开机后台采集') }}</b>{{ ui('需要支持此功能的 Full 核心，并已开启无人值守。先停止桌面采集，再点「开启开机采集」，由本机管理员确认。关掉窗口后仍能上报。') }}</p>
+              </div>
               <div v-if="desktop" class="desktop-target">
                 <label>{{ ui('Observer 服务器地址') }}<textarea readonly rows="1" :value="desktop.url"></textarea></label>
                 <label v-if="desktop.pin">{{ ui('HTTPS 的 Tailnet IP') }}<textarea readonly rows="1" :value="desktop.pin"></textarea></label>
@@ -86,7 +103,7 @@ function minutes(iso: string) {
               </div>
               <p v-else class="error">{{ ui('私网地址未通过检查，请核对服务端配置。') }}</p>
             </li>
-            <li>{{ ui('在客户端点击“核对申请”，与本页的完整申请 ID、节点 ID 比对。10 分钟内批准后，客户端会自动采集。可隐藏到托盘，退出客户端会停止本次采集。') }}</li>
+            <li>{{ ui('在客户端点击「核对申请」。比对本机与完整申请 ID，在 10 分钟内批准。请在「已授权」确认采样时间持续更新。') }}</li>
           </template>
           <li v-else-if="full">{{ ui('确认 Linux Full 套件的系统服务已登录同一 Tailnet。使用独立的非 root 账号，在套件的 bin 目录打开终端。下方命令只申请私网上报权限，不能替换或迁移原客户端。') }}</li>
           <li v-else>{{ ui('在新设备上确认已登录同一 Tailnet，并解压可信的运行包。') }}
@@ -121,7 +138,7 @@ function minutes(iso: string) {
         </template>
         <ol v-if="!switching && platform !== 'embedded' && (platform !== 'windows-full' || showShell)" :start="platform === 'windows-full' ? 1 : 2">
           <li>
-            <template v-if="platform === 'windows-full'">{{ ui('仅在未使用桌面采集时，用当前用户在 Windows Full 安装目录打开 PowerShell。') }}</template>
+            <template v-if="platform === 'windows-full'">{{ ui('确认桌面和后台服务均未采集，再用当前用户在 Windows Full 安装目录打开 PowerShell。') }}</template>
             {{ ui('运行下方命令，保持窗口打开。命令只包含目标参数，凭据由新设备自行生成。') }}
             <template v-if="command">
               <textarea class="command" rows="4" readonly :aria-label="ui('采集器接入命令')" :value="command"></textarea>
@@ -140,17 +157,22 @@ function minutes(iso: string) {
     <section class="panel requests" v-if="view.pending.length">
       <div class="panel-head"><h2>{{ ui('待审批 ·') }} {{ view.pending.length }}</h2><span class="caption"><Clock3/>{{ ui('10 分钟有效') }}</span></div>
       <p>{{ ui('请核对采集模式、完整申请 ID 和节点 ID。设备名仅供参考。') }}</p>
-      <div class="request-row" v-for="item in view.pending" :key="item.agent_id">
+      <div class="request-row" v-for="item in requests" :key="item.agent_id">
         <div class="source-identity">
           <b>{{ names.get(item.node_id) || item.node_id }}</b>
           <span>{{ modeName(item) }} · {{ modeName(item) === 'Embedded' ? ui('出站选路、分路径计数与底层拨号统计') : modeName(item) === 'Full' ? ui('核心选路与分路径计数') : ui('本机状态与选定路径') }}</span>
           <span>{{ ui('节点 ID') }} <code>{{ item.node_id }}</code></span>
           <span>{{ ui('申请 ID') }} <code>{{ item.agent_id }}</code></span>
           <span class="request-time">{{ ui('约') }} {{ minutes(item.expires_at) }} {{ ui('分钟后失效 ·') }} {{ timeText(item.expires_at) }}</span>
+          <div v-if="item.existing" class="grant-conflict">
+            <strong>{{ ui('同一节点已有此模式的授权') }}</strong>
+            <p>{{ ui('要保留原采集器，请拒绝新申请。确需更换时，先核对并停止旧采集器，再单独撤销旧授权，最后批准本次申请。') }}</p>
+            <button class="text-link" @click="review(item.existing)">{{ ui('核对原授权') }}<ArrowRight/></button>
+          </div>
         </div>
         <div class="source-actions">
           <button class="outline" :disabled="busy" @click="publish('deny', item.agent_id)">{{ ui('拒绝') }}</button>
-          <button class="primary" :disabled="busy" @click="publish('approve', item.agent_id)"><Check/>{{ ui('批准') }}</button>
+          <button class="primary" :disabled="busy || !!item.existing" @click="publish('approve', item.agent_id)"><Check/>{{ ui('批准') }}</button>
         </div>
       </div>
     </section>
@@ -160,7 +182,7 @@ function minutes(iso: string) {
         <span class="caption server-version">{{ ui('服务端版本') }} <b>{{ observerVersion(roster?.server_version) || ui('未提供') }}</b></span>
         <span class="caption"><Radio/>{{ ui('新鲜采样') }} · {{ fresh }} / {{ sources.length }}</span>
       </div>
-      <div v-for="s in sources" :key="s.agent_id" class="source-row">
+      <div v-for="s in sources" :key="s.agent_id" :id="'authorized-' + s.agent_id" tabindex="-1" class="source-row">
         <span :class="['icon-tile', { blue: !s.primary }]"><Laptop v-if="s.primary"/><Monitor v-else/></span>
         <div class="source-identity">
           <div><b>{{ s.machine_name || names.get(s.node_id) || s.node_id }}</b>
@@ -189,9 +211,9 @@ function minutes(iso: string) {
           <button class="text-link" :disabled="busy" @click="emit('choose', s)">{{ ui('查看视角') }}<ArrowRight/></button>
           <button v-if="!s.primary" class="revoke" :disabled="busy" @click="confirmID = s.agent_id">{{ ui('撤销') }}</button>
         </div>
-        <ReportDelivery :source="s" :now="view.now"/>
+        <ReportDelivery :source="s" :now="view.now" @unauthorized="emit('unauthorized')"/>
         <div v-if="!s.primary && confirmID === s.agent_id" class="revoke-confirm">
-          <p>{{ ui('撤销后该凭据将永久失效，已有历史保留。') }}<template v-if="modeName(s) === 'Full'">{{ ui('Windows 桌面用户可在「配置监控」中重新申请。命令行接入请使用新目录。') }}</template><template v-else>{{ ui('重新接入需用新目录申请。') }}</template></p>
+          <p>{{ ui('撤销后该凭据将永久失效，已有历史保留。') }}<template v-if="modeName(s) === 'Full'">{{ ui('Windows 桌面用户可在「配置监控」中重新申请。后台服务需由管理员移除后重新启用。命令行接入请使用新目录。') }}</template><template v-else>{{ ui('重新接入需用新目录申请。') }}</template></p>
           <button class="text-link" @click="confirmID = ''">{{ ui('取消') }}</button>
           <button class="outline revoke" :disabled="busy" @click="publish('revoke', s.agent_id)">{{ ui('确认撤销') }}</button>
         </div>

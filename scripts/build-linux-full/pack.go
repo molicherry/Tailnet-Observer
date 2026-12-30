@@ -16,6 +16,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/molicherry/Tailnet-Observer/internal/buildversion"
+	"github.com/molicherry/Tailnet-Observer/internal/linuxupdate"
 	"github.com/molicherry/Tailnet-Observer/scripts/internal/pinned"
 )
 
@@ -31,6 +33,7 @@ func pack(ctx context.Context, work, src, bin, output string, transfer bool) err
 	var members []member
 	var info strings.Builder
 	fmt.Fprintf(&info, "Tailnet Observer Full, Linux amd64, development kit\nModified upstream %s\nBase commit %s\n%s\nToolchain %s\n", upstream, revision, moduleSum, toolchain)
+	fmt.Fprintf(&info, "Observer release %s\n", buildversion.Current)
 	vendor, err := os.ReadFile(filepath.Join(src, "cmd", "tailscaled", "tailscaled.service"))
 	if err != nil {
 		return err
@@ -53,6 +56,9 @@ func pack(ctx context.Context, work, src, bin, output string, transfer bool) err
 			if err := pinned.CheckFullTransport(meta); err != nil {
 				return err
 			}
+		}
+		if (name == "tailnet-observer" || name == "observer-agent-full") && !pinned.LinuxClientPins(meta) {
+			return errors.New("unexpected Linux Full Client dependencies")
 		}
 		settings := map[string]string{}
 		for _, s := range meta.Settings {
@@ -81,6 +87,15 @@ func pack(ctx context.Context, work, src, bin, output string, transfer bool) err
 			mode = 0755
 		}
 		members = append(members, member{name, filepath.Join("deploy", "full", name), nil, mode})
+	}
+	names := linuxupdate.Members()
+	if len(names) != len(members) {
+		return linuxupdate.ErrKit
+	}
+	for i, member := range members {
+		if names[i] != member.name {
+			return linuxupdate.ErrKit
+		}
 	}
 	return archive(ctx, filepath.Join(work, "kit.zip"), output, members, transfer)
 }

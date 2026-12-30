@@ -258,6 +258,14 @@ func Desktop25f() map[string]string {
 	return files
 }
 
+// 25g used the same build record as 25f, but both programs changed.
+func Desktop25g() map[string]string {
+	files := Desktop25f()
+	files[desktopName] = "331838450ead3cb48dd316b0248f7c4c5735323e3cf7a39791f3cd9bd640c5fd"
+	files[monitorName] = "2a62d0e86cdfd6680cba4aec105e22cd29749fdd71ddd3a2e54432e13e40ed4a"
+	return files
+}
+
 func desktopRelease(files map[string]string) (string, error) {
 	switch {
 	case maps.Equal(files, Desktop21h()):
@@ -296,6 +304,8 @@ func desktopRelease(files map[string]string) (string, error) {
 		return "25e", nil
 	case maps.Equal(files, Desktop25f()):
 		return "25f", nil
+	case maps.Equal(files, Desktop25g()):
+		return "25g", nil
 	default:
 		return "", errTrial
 	}

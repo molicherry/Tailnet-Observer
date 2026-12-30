@@ -120,7 +120,7 @@ func TestReportPersistsAndRejectsConflictingReplay(t *testing.T) {
 			ack, err := lite.Report(ctx, policy, token, batch)
 			if err != nil || ack.ServerVersion != buildversion.Current || ack.RelaysV1 || ack.BatchID != batch.BatchID || ack.IdempotencyKey != batch.IdempotencyKey ||
 				ack.AckedThroughSeq != 1 || ack.ClockExchange == nil || registrations.Load() != 1 || uploads.Load() != 1 {
-				t.Fatalf("missing or invalid persistence ACK (registrations=%d uploads=%d): %v", registrations.Load(), uploads.Load(), err)
+				t.Fatalf("missing or invalid persistence ACK (registrations=%d uploads=%d failed=%t errno=%d)", registrations.Load(), uploads.Load(), err != nil, lite.TransportErrnoForTest(err))
 			}
 			if phase == "after restart" {
 				conflict := batch
@@ -128,13 +128,13 @@ func TestReportPersistsAndRejectsConflictingReplay(t *testing.T) {
 				_, err := lite.Report(ctx, policy, token, conflict)
 				var upload *sdk.UploadError
 				if !errors.As(err, &upload) || upload.StatusCode != http.StatusConflict || upload.Kind != sdk.FailureConflict {
-					t.Fatalf("expected HTTP 409 for conflicting replay, got %v", err)
+					t.Fatalf("expected HTTP 409 for conflicting replay (registrations=%d uploads=%d failed=%t errno=%d)", registrations.Load(), uploads.Load(), err != nil, lite.TransportErrnoForTest(err))
 				}
 			}
 			nodes, err := db.Nodes(ctx, cfg.Namespace.TailnetID)
 			if err != nil || len(nodes) != 1 || nodes[0].ReceivedAt == nil || nodes[0].ReceivedAt.IsZero() ||
 				nodes[0].ClientVersion != buildversion.Current || !reflect.DeepEqual(nodes[0].Snapshot, &batch.Node) {
-				t.Fatalf("persisted snapshot missing or changed: %v", err)
+				t.Fatalf("persisted snapshot missing or changed (nodes=%d read_failed=%t)", len(nodes), err != nil)
 			}
 			if phase == "initial" {
 				received = *nodes[0].ReceivedAt
@@ -181,7 +181,7 @@ func TestReportRejectsWrongPeerBindingAndAck(t *testing.T) {
 		t.Fatal("unexpected peer must not receive credentials or expose them in an error")
 	}
 	if ack, err := lite.Report(t.Context(), policy, token, batch); err == nil || ack.AckedThroughSeq != 0 || requests.Load() != 2 {
-		t.Fatal("mismatched ACK must not advance the cursor")
+		t.Fatalf("mismatched ACK check (requests=%d failed=%t nonzero_acked_sequence=%t errno=%d)", requests.Load(), err != nil, ack.AckedThroughSeq != 0, lite.TransportErrnoForTest(err))
 	}
 }
 
@@ -226,12 +226,12 @@ func TestReportSchemeCVerifiesCertificateBeforeRegistration(t *testing.T) {
 	_, err = lite.Report(t.Context(), policy, token, batch)
 	var untrusted x509.UnknownAuthorityError
 	if !errors.As(err, &untrusted) || requests.Load() != 0 || strings.Contains(err.Error(), token.Value()) {
-		t.Fatalf("expected certificate rejection before sending HTTP requests, got %v", err)
+		t.Fatalf("expected certificate rejection before HTTP (requests=%d unknown_authority=%t failed=%t errno=%d)", requests.Load(), errors.As(err, &untrusted), err != nil, lite.TransportErrnoForTest(err))
 	}
 	// Trust only the ephemeral httptest certificate, never a system CA change.
 	policy.RootCAs.AddCert(ts.Certificate())
 	ack, err := lite.Report(t.Context(), policy, token, batch)
 	if err != nil || ack.AckedThroughSeq != 1 || requests.Load() != 2 {
-		t.Fatalf("verified upload failed: %v", err)
+		t.Fatalf("verified upload failed (requests=%d acknowledged=%t failed=%t errno=%d)", requests.Load(), ack.AckedThroughSeq == 1, err != nil, lite.TransportErrnoForTest(err))
 	}
 }

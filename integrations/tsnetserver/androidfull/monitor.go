@@ -118,6 +118,7 @@ func (b bound) policy(ns protocol.NamespaceBinding) sdk.DialPolicyConfig {
 type Report struct {
 	State, Address, Agent, Server string
 	LastAck                       int64
+	RetryAt                       int64 `json:",omitempty"`
 	// In-process UI facts only. Never enter a batch or the binding store.
 	MonitorRun uint64 `json:",omitempty"`
 	Receipts   uint64 `json:",omitempty"`
@@ -141,6 +142,7 @@ type monitor struct {
 	current  atomic.Pointer[Report]
 	cancel   context.CancelFunc
 	done     chan struct{}
+	resume   chan struct{}
 }
 
 func (m *monitor) view() Report {
@@ -162,17 +164,23 @@ func (m *monitor) stop() {
 // Each directory is scoped to application, owner, network, local node and
 // verified receiver. Neither credentials nor queues can follow an IP reuse.
 func privateFile(path string) ([]byte, error) {
+	return privateFileLimit(path, 2048)
+}
+func privateFileLimit(path string, limit int64) ([]byte, error) {
+	if limit <= 0 || limit > 8<<10 {
+		return nil, errUnavailable
+	}
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}
 	meta, e := f.Stat()
 	link, l := os.Lstat(path)
-	if e != nil || l != nil || !meta.Mode().IsRegular() || meta.Mode().Perm()&0077 != 0 || !os.SameFile(meta, link) || meta.Size() > 2048 {
+	if e != nil || l != nil || !meta.Mode().IsRegular() || meta.Mode().Perm()&0077 != 0 || !os.SameFile(meta, link) || meta.Size() > limit {
 		return nil, errors.Join(errUnavailable, f.Close())
 	}
-	data, e := io.ReadAll(io.LimitReader(f, 2049))
-	if closeErr := f.Close(); e != nil || closeErr != nil || len(data) > 2048 {
+	data, e := io.ReadAll(io.LimitReader(f, limit+1))
+	if closeErr := f.Close(); e != nil || closeErr != nil || int64(len(data)) > limit {
 		clear(data)
 		return nil, errors.Join(errUnavailable, e, closeErr)
 	}
@@ -291,7 +299,7 @@ func (m *monitor) rejected(root string, err error) string {
 
 func beginMonitor(ctx context.Context, root string, b bound, explicit bool, sampling *sampling) *monitor {
 	ctx, cancel := context.WithCancel(ctx)
-	m := &monitor{target: b.target, sampling: sampling, cancel: cancel, done: make(chan struct{})}
+	m := &monitor{target: b.target, sampling: sampling, cancel: cancel, done: make(chan struct{}), resume: make(chan struct{}, 1)}
 	progress := newReport(b.target.Address)
 	emit := func(state string) { progress.State = state; v := progress; m.current.Store(&v) }
 	emit("verifying")
@@ -329,15 +337,37 @@ func (m *monitor) run(ctx context.Context, root string, b bound, explicit bool, 
 	token := hex.EncodeToString(key)
 	agent, ns := t.namespace(token)
 	policy := b.policy(ns)
+	// One deadline covers proof, storage and waiting for approval. A matching
+	// receipt only permits a longer network wait on restart, never collection.
+	// Only the receiver can confirm an active grant. Never share this hint
+	// across reissues, receivers or accounts.
+	approvedPath := filepath.Join(dir, "approved")
+	approved, readErr := privateFile(approvedPath)
+	if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
+		return errUnavailable
+	}
+	matched := readErr == nil && ns.InstanceID != "" && string(approved) == ns.InstanceID
+	pending, stop := context.WithTimeout(ctx, 10*time.Minute)
+	defer stop()
 	// Proof precedes both the first credential write and every HTTP dial.
 	if explicit {
-		attempt, cancel := context.WithTimeout(ctx, 15*time.Second)
 		ip, parseErr := netip.ParseAddr(t.Address)
-		if parseErr != nil || policy.VerifyTailnetPeer(attempt, ip, t.Node) != nil || attempt.Err() != nil {
-			cancel()
+		if parseErr != nil {
 			return sdk.ErrPeerVerificationFailed
 		}
-		cancel()
+		if err := retryEnrollment(pending, r, emit, m.wait, func(ctx context.Context) (string, error) {
+			attempt, cancel := context.WithTimeout(ctx, 15*time.Second)
+			defer cancel()
+			if e := policy.VerifyTailnetPeer(attempt, ip, t.Node); e != nil {
+				return "", e
+			}
+			if attempt.Err() != nil {
+				return "", sdk.ErrPeerVerificationFailed
+			}
+			return "active", nil
+		}); err != nil {
+			return err
+		}
 		if fresh {
 			if err := storeGrant(path, key, renewed); err != nil {
 				return err
@@ -349,24 +379,17 @@ func (m *monitor) run(ctx context.Context, root string, b bound, explicit bool, 
 		}
 	}
 	r.Agent = agent
-	pending, stop := context.WithTimeout(ctx, 10*time.Minute)
-	defer stop()
-	for {
-		state, err := enroll.Request(pending, policy, ns, agent, token)
-		if err != nil {
-			return err
-		}
-		if state == "active" {
-			break
-		}
-		emit("pending")
-		select {
-		case <-pending.Done():
-			return pending.Err()
-		case <-time.After(15 * time.Second):
-		}
+	if err := reconnectEnrollment(ctx, pending, matched && !explicit, r, emit, m.wait, func(ctx context.Context) (string, error) {
+		return enroll.Request(ctx, policy, ns, agent, token)
+	}); err != nil {
+		return err
 	}
 	stop()
+	if !matched {
+		if err := atomicFile(approvedPath, []byte(ns.InstanceID)); err != nil {
+			return errUnavailable
+		}
+	}
 	emit("approved")
 	cfg := lite.ContinuousConfig{
 		Diagnostics:     m.sampling.diagnostics(root, b),

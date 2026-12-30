@@ -13,11 +13,17 @@ type dashboardResources struct {
 	accounts *storage.WebAuth
 	usage    *storage.RelayUsage
 	source   server.DERPConsole
+	alerts   *storage.AlertLog
+	center   *server.AlertCenter
 }
 
 func (h *dashboardResources) Close() error {
-	if h.usage != nil {
-		return errors.Join(h.usage.Close(), h.accounts.Close())
+	err := h.accounts.Close()
+	if h.alerts != nil {
+		err = errors.Join(err, h.alerts.Close())
 	}
-	return h.accounts.Close()
+	if h.usage != nil {
+		err = errors.Join(err, h.usage.Close())
+	}
+	return err
 }

@@ -39,6 +39,13 @@
   align-items: center; padding: 18px var(--pad); gap: 16px; border-top: 1px solid var(--line)
 }
 .request-row { grid-template-columns: minmax(0,1fr) auto }
+.collection-modes { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(min(245px, 100%), 1fr)); margin: 10px 0 }
+.collection-modes p, .grant-conflict { margin: 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--faint); color: var(--ink); line-height: 1.65 }
+.collection-modes b { color: var(--deep); display: block; margin-bottom: 4px }
+.source-identity > .grant-conflict { display: block; margin-top: 7px; font-size: 13px }
+.grant-conflict p { margin: 4px 0 }
+.grant-conflict button { display: inline-flex; align-items: center; gap: 4px }
+.source-row:focus { outline: 2px solid var(--green); outline-offset: -3px; border-radius: 10px }
 .source-identity, .source-last { display: grid; gap: 4px; min-width: 0; overflow-wrap: anywhere }
 .source-identity > div { display: flex; flex-wrap: wrap; align-items: center; gap: 7px }
 .source-identity b { color: var(--ink); font-size: 15px }

@@ -59,6 +59,13 @@ func TestDiagnosticSignalsProjectOnlyFreshVisibleTraffic(t *testing.T) {
  WHERE f.agent_id=batches.agent_id AND f.session_id=batches.session_id AND f.sequence=batches.sequence)`); err != nil {
 		t.Fatal(err)
 	}
+	t.Run("alert-journal", func(t *testing.T) {
+		signals, e := s.AlertSignals(t.Context(), ns, id, []string{peer, "unseen"}, last, now)
+		a := signals[peer].Alert
+		if e != nil || len(signals) != 1 || a == nil || signals[peer].Fallback == nil || a.Switches != 1 || !a.StableFrom.Equal(last.Add(-30*time.Second)) {
+			t.Fatalf("no correlated switch %v %+v", e, a)
+		}
+	})
 	t.Run("private-diagnostic-signals", func(t *testing.T) {
 		signals, e := s.DiagnosticSignals(t.Context(), ns, id, []string{peer, "unseen"}, last, now)
 		if e != nil || len(signals) != 1 || signals[peer].Inbound == nil || signals[peer].Inbound.Heartbeat || signals[peer].Fallback == nil || !signals[peer].Fallback.FirstRelay.Equal(last.Add(-30*time.Second)) {
@@ -89,6 +96,9 @@ func TestDiagnosticSignalsProjectOnlyFreshVisibleTraffic(t *testing.T) {
 	}
 	if v, e := s.DiagnosticSignals(t.Context(), ns, id, []string{peer}, last, now); e != nil || v[peer].Fallback != nil || v[peer].Inbound == nil {
 		t.Fatal("quarantined or missing journal", e, v)
+	}
+	if v, e := s.AlertSignals(t.Context(), ns, id, []string{peer}, last, now); e != nil || v[peer].Fallback != nil || v[peer].Alert == nil || v[peer].Alert.Switches != 0 {
+		t.Fatalf("unattested transition used %v %+v", e, v)
 	}
 	if _, e := s.db.ExecContext(t.Context(), `UPDATE link_frames SET captured_ns=? WHERE sequence=3`, last.UnixNano()); e != nil {
 		t.Fatal(e)

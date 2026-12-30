@@ -16,6 +16,7 @@ import (
 	"github.com/molicherry/Tailnet-Observer/internal/history"
 	"github.com/molicherry/Tailnet-Observer/internal/ingest"
 	"github.com/molicherry/Tailnet-Observer/internal/lite"
+	"github.com/molicherry/Tailnet-Observer/internal/receivers"
 	"github.com/molicherry/Tailnet-Observer/pkg/protocol"
 	"tailscale.com/net/tsaddr"
 )
@@ -32,8 +33,9 @@ type status struct {
 	state, login string
 	keyLogin     bool
 	identity
-	node    protocol.NodeSnapshot
-	options map[string]peerOptions
+	node      protocol.NodeSnapshot
+	options   map[string]peerOptions
+	receivers []receivers.Peer
 }
 
 func readStatus(ctx context.Context, request requestLocal) (status, error) {
@@ -89,6 +91,7 @@ func parseStatus(data []byte) (status, error) {
 		}
 		s.options[peer.ID] = peer
 	}
+	s.receivers = receiverPeers(s, raw.Peer, time.Now())
 	return s, nil
 }
 

@@ -208,6 +208,7 @@ func (k Keys) managedSource(parent context.Context, payload fs.FS, kind windowsf
 	case windowsfull.ManagedClean:
 		if !cleanDesktopCandidate(i) || windowsfull.TrialLocation(ctx, filepath.Dir(p.QualitySlot().Recovery), true) != "missing" ||
 			windowsfull.TrialLocation(ctx, filepath.Dir(p.PathSlot().Recovery), true) != "missing" ||
+			windowsfull.TrialLocation(ctx, filepath.Dir(p.Release25dSlot().Recovery), true) != "missing" ||
 			windowsfull.TrialLocation(ctx, filepath.Dir(p.RefreshSlot().Recovery), true) != "missing" {
 			return p, managedProductCheck
 		}

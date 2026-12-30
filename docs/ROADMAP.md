@@ -1,5 +1,7 @@
 # ROADMAP.md — 开发阶段与 Phase 0 执行计划
 
+> [25h 开发验证](../test/phase3/DEVELOPMENT-25H.md)覆盖 Windows 后台采集、可信更新、Linux 升级、Android 发现、中继偏好、私网告警和上报记录。开发次序不代表已发行版本。
+
 > [Phase 4 交付核对与后续验收](PHASE4-EXIT-REVIEW.md)区分两站点现场记录、本地修复和仍需实测的项目，并列出 Phase 5、Phase 6 的证据要求。
 
 > Phase 6 的[开发版兼容矩阵](zh-CN/COMPATIBILITY.md)和[升级说明](zh-CN/UPGRADE.md)列出各平台的限制与恢复顺序。实际发行须另验签名制品、实机证据和交付清单。

@@ -67,7 +67,7 @@ func TestFullAndroidPrivateReceiver(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var invalid, failOnce, refuseProof atomic.Bool
+	var invalid, failOnce, refuseProof, busyProof atomic.Bool
 	var credentials, registrations, posts, proofs atomic.Int32
 	var first atomic.Pointer[string]
 	h := http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -79,6 +79,11 @@ func TestFullAndroidPrivateReceiver(t *testing.T) {
 			proofs.Add(1)
 			if r.Header.Get("Authorization") != "" {
 				t.Error("credential sent during proof")
+			}
+			if busyProof.Swap(false) {
+				w.Header().Set("Retry-After", "17")
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
 			}
 			if refuseProof.Load() {
 				w.WriteHeader(http.StatusForbidden)
@@ -177,6 +182,49 @@ func TestFullAndroidPrivateReceiver(t *testing.T) {
 		t.Fatal("anonymous proof failure confused with a revoked writer")
 	}
 	refuseProof.Store(false)
+	// The native picker can verify an actual Server over this in-memory
+	// Tailnet without issuing an enrollment request. A deliberate second
+	// action and an unchanged live map are required to proceed.
+	display := &fakeCore{s: discoveryStatus(t), f: sampleFrame(), dialFn: f.dialFn}
+	picker := pickerClient(t, display)
+	now := time.Now()
+	if err := picker.Control(`{"Session":"example","Kind":"findReceivers"}`); err != nil {
+		t.Fatal("start discovery", err)
+	}
+	if picker.findReceivers(display.s, now) == nil {
+		t.Fatal("no lookup rate limit")
+	}
+	var choice ReceiverChoice
+	for {
+		view := picker.receiverView(display.s, time.Now())
+		if view == nil {
+			t.Fatal("receiver picker disabled")
+		}
+		if view.State != "checking" {
+			if view.State != "choose" || len(view.Choices) != 1 {
+				t.Fatal("expected the privately verified receiver", view.State, proofs.Load())
+			}
+			choice = view.Choices[0]
+			break
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal("discovery timeout")
+		case <-time.After(time.Millisecond):
+		}
+	}
+	if choice.Name != "observer-server" || choice.Address != dest.Address || choice.Key == "" || choice.Key == dest.Node || !emptyMonitorRoot(picker.root) || credentials.Load() != 0 || proofs.Load() != 3 || picker.monitor != nil {
+		t.Fatal("discovery changed enrollment state")
+	}
+	picker.cancelDiscovery()
+	if picker.useReceiver(display.s, choice.Key, now) == nil {
+		t.Fatal("canceled picker accepted")
+	}
+	busyProof.Store(true)
+	var temporary *enroll.Temporary
+	if _, err := request(); !errors.As(err, &temporary) || temporary.After != 17*time.Second || credentials.Load() != 0 || posts.Load() != 0 {
+		t.Fatal("private service retry did not survive the verified transport", err)
+	}
 	if state, err := request(); err != nil || state != "pending" || posts.Load() != 0 {
 		t.Fatal("not pending", state, err)
 	}

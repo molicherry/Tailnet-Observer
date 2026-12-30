@@ -111,6 +111,9 @@ func checkDockerProgram(path, name, arch string) (err error) {
 			return err
 		}
 	}
+	if (name == "tailnet-observer" || name == "observer-agent-full") && !pinned.LinuxClientPins(info) {
+		return errors.New("unexpected Linux Full client dependencies")
+	}
 	return checkDockerBuild(info, name, arch)
 }
 

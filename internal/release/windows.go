@@ -63,10 +63,28 @@ const (
 	ManagedQualityFull       = "912d3c2004eda3da1ae00efda5bc817887d3f403d832c6aef8dd17e2d379b701"
 	ManagedPathFull          = "dee56fdcc167998e701aad59122f1726d8003b8a3bbfefba5feb31fe67196a62"
 	ManagedPathRecovery      = "1108024144e2cd1e56f9d418f7a9300542fe621a5e84ce5ed3f244058338b626"
+	Managed25dFull           = "348dc9fc3af476ded5ad11b9ab72328cd76eedaa4dc32901c9d4fb5cc41d90c3"
+	Managed25dRecovery       = "75516a7caa466f3592510b53514986b7c28a49c3732cfa4bcf0fec4245d43193"
+	Managed25eRecovery       = "4d54decee1a7370827cf6e370b8cb37b91e13fa1eafe9d252f5a8a1e0737fb2d"
+	Managed25gRecovery       = "d0878609521332e27edf7e0f192d5ee5d7253b72fb544cd214d8967f851b6a4d"
 	MaintenanceMark          = "Managed Full update v1."
 )
 
+// Only signed operators distributed with this exact core may occupy
+// its former v5 slot. A v2 update was only available after 25d.
+func Recovery25d(id string) bool {
+	return id == Managed25dRecovery || Updated25d(id)
+}
+
+func Updated25d(id string) bool {
+	return id == Managed25eRecovery || id == Managed25gRecovery
+}
+
 func RefreshSource(full string) bool {
+	return full == Managed25dFull || Pre25dSource(full)
+}
+
+func Pre25dSource(full string) bool {
 	return full == ManagedPathFull || PrePathSource(full)
 }
 
@@ -82,6 +100,8 @@ func EarlierFull(source, target string) bool {
 		return PreQualitySource(source)
 	case ManagedPathFull:
 		return PrePathSource(source)
+	case Managed25dFull:
+		return Pre25dSource(source)
 	}
 	return false
 }
@@ -189,16 +209,16 @@ func WindowsBuildToolchain(record []byte, version string) string {
 	case 0:
 	case 2:
 		patches = append(patches, "0006-passive-quality.patch", "wireguard-go/0001-passive-receive.patch")
-	case 3, 4, 5, 6, 8:
+	case 3, 4, 5, 6, 8, 9:
 		// The new compiler, dependency fixes and consecutive-rule
 		// failback ship as one generation. There was no 7-patch release.
 		ordered := []string{
 			"0006-passive-quality.patch", "0007-observed-relays.patch", "wireguard-go/0001-passive-receive.patch",
 			"0013-full-private-path.patch", "0014-cached-network.patch", "0015-path-progress.patch",
-			"0016-security-deps.patch", "0017-path-failback.patch",
+			"0016-security-deps.patch", "0017-path-failback.patch", "0019-windows-background-feed.patch",
 		}
 		patches = append(patches, ordered[:extra]...)
-		if extra == len(ordered) {
+		if extra == 8 || extra == len(ordered) {
 			toolchain = WindowsGo
 		}
 	default:

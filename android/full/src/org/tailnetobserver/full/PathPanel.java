@@ -22,7 +22,8 @@ final class PathPanel {
     private final String key, session;
     private final JSONArray peers;
     private final Set<String> targets = new HashSet<>(), sites = new HashSet<>(), chosen = new HashSet<>();
-    private JSONObject policy;
+    private JSONObject policy, preset;
+    private final boolean canStore;
 
     PathPanel(MainActivity app, Ui ui, JSONObject frame, JSONObject peer) {
         this.app = app;
@@ -31,6 +32,13 @@ final class PathPanel {
         key = peer.optString("PathKey");
         session = frame.optString("Session");
         peers = frame.optJSONArray("Peers");
+        JSONObject saved = frame.optJSONObject("Presets");
+        JSONArray items = saved == null ? null : saved.optJSONArray("items");
+        for (int i = 0; items != null && i < items.length(); i++) {
+            JSONObject item = items.optJSONObject(i);
+            if (item != null && key.equals(item.optString("peer"))) preset = item;
+        }
+        canStore = items != null && (preset != null || items.length() + saved.optInt("hidden") < 8);
         JSONArray paths = frame.optJSONArray("Paths");
         for (int i = 0; paths != null && i < paths.length(); i++) {
             JSONObject entry = paths.optJSONObject(i);
@@ -133,10 +141,79 @@ final class PathPanel {
                 if (r != null) quality(card, name(r.optString("id")) + " · " + state(r.optString("state")), r.optJSONObject("quality"),
                         sites == null ? "" : sites.optString(i));
             }
+            JSONObject delta = policy.optJSONObject("delta");
+            if (!via.isEmpty() && hints != null && delta != null && delta.optInt("rounds") >= 6) {
+                ui.line(card, "中继相对直连 · " + delta.optInt("rounds") + " 轮探测", 13, ui.text, true, 12);
+                ui.line(card, "往返 " + change(delta,"rtt_ms"," ms") + "   超时率 " +
+                        change(delta,"loss_points"," 个百分点") + "   抖动 " + change(delta,"jitter_ms"," ms"),
+                        12, ui.hint, false, 6);
+            }
             ui.line(card, "本次内网中继  ↑ " + policy.optLong("sent") + " 包   ↓ " + policy.optLong("received") +
                     " 包\n近 10 轮选路探测，分数越低越好。超时率不代表业务丢包率。", 12, ui.hint, false, 12);
         }
         ui.add(card, ui.button("选择连接路径", ui.tinted, ui.teal, v -> choose()), 14);
+        if (!peer.optBoolean("Online")) return;
+        JSONArray stored = preset == null ? null : preset.optJSONArray("relays");
+        JSONArray active = new JSONArray();
+        JSONArray current = policy == null ? null : policy.optJSONArray("relays");
+        for (int i = 0; current != null && i < current.length(); i++) {
+            JSONObject item = current.optJSONObject(i);
+            if (item != null) active.put(item.optString("id"));
+        }
+        boolean matches = stored != null && policy != null && policy.optString("mode").equals(preset.optString("mode"))
+                && active.toString().equals(stored.toString());
+        if (stored != null) {
+            StringBuilder note = new StringBuilder("本机预设 · ").append(mode(preset.optString("mode")));
+            for (int i = 0; i < stored.length(); i++) note.append(" · ").append(name(stored.optString(i)));
+            if (matches) note.append(" · 与本轮一致");
+            ui.line(card, note.toString(), 13, ui.text, true, 12);
+            if (!matches) ui.add(card, ui.button("填入预设并核对", ui.tinted, ui.teal, v -> review(stored)), 9);
+        }
+        if (!matches && policy != null && canStore && active.length() > 0)
+            ui.add(card, ui.button(preset == null ? "保存本轮设置为预设" : "更新本机预设",
+                    ui.tinted, ui.teal, v -> save(active)), 9);
+    }
+
+    private static String change(JSONObject delta, String field, String unit) {
+        double value = delta.optDouble(field, Double.NaN);
+        if (!Double.isFinite(value)) return "—";
+        if (value == 0) return "持平";
+        return (value < 0 ? "↓ " : "↑ ") + (Math.abs(value) < .1 ? "<0.1" :
+                String.format(Locale.ROOT, "%.1f", Math.abs(value))) + unit;
+    }
+
+    private void review(JSONArray stored) {
+        ArrayList<JSONObject> selected = new ArrayList<>();
+        for (int i = 0; i < stored.length(); i++) {
+            String id = stored.optString(i);
+            for (int j = 0; j < peers.length(); j++) {
+                JSONObject p = peers.optJSONObject(j);
+                if (p != null && p.optBoolean("Online") && !targets.contains(id) && !id.equals(key)
+                        && !id.isEmpty() && id.equals(p.optString("PathKey"))) selected.add(p);
+            }
+        }
+        for (int i = 1; i < MODES.length; i++) {
+            if (MODES[i].equals(preset.optString("mode")) && selected.size() == stored.length()
+                    && !selected.isEmpty() && selected.size() <= (i == 2 ? 1 : 3)) {
+                submit(i, selected);
+                return;
+            }
+        }
+        app.notice("部分候选已不可用，请重新选择路径");
+    }
+
+    private void save(JSONArray active) {
+        String kind = policy.optString("mode");
+        StringBuilder text = new StringBuilder(title(peer)).append(" · ").append(mode(kind));
+        for (int i = 0; i < active.length(); i++) text.append("\n中继 · ").append(name(active.optString(i)));
+        text.append("\n\n预设在本机保留 30 天，不会自动应用。可以在设置里清除。");
+        try {
+            String payload = new JSONObject().put("Kind","savePath").put("Key",key).put("Name",kind)
+                    .put("Relays",active).put("Session",session).toString();
+            app.change("保存选路预设？",text.toString(),"保存",payload);
+        } catch (org.json.JSONException e) {
+            app.notice("请刷新后再保存");
+        }
     }
 
     private void choose() {

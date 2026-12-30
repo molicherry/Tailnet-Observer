@@ -18,6 +18,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/molicherry/Tailnet-Observer/internal/buildversion"
+	"github.com/molicherry/Tailnet-Observer/internal/linuxupdate"
 	"github.com/molicherry/Tailnet-Observer/scripts/internal/pinned"
 )
 
@@ -72,6 +74,9 @@ func TestBuiltFullKit(t *testing.T) {
 			t.Fatalf("read %s: %v, %v", f.Name, err, e)
 		}
 		if f.Name == "SHA256SUMS" {
+			if _, err := linuxupdate.Digests(data); err != nil {
+				t.Fatal("kit cannot be verified by the Linux update operator", err)
+			}
 			manifest = string(data)
 			continue
 		}
@@ -92,6 +97,10 @@ func TestBuiltFullKit(t *testing.T) {
 			}
 		case f.Name == "BUILD.txt":
 			info := string(data)
+			if len(data) > 128<<10 || !strings.HasPrefix(info, "Tailnet Observer Full, Linux amd64, development kit\nModified upstream tailscale.com@v"+linuxupdate.Current+"\nBase commit "+pinned.LinuxRevision+"\n") ||
+				strings.Count(info, "\nObserver release ") != 1 || !strings.Contains(info, "\nObserver release "+buildversion.Current+"\n") {
+				t.Fatal("unrecognized build identity")
+			}
 			for _, part := range []string{revision, moduleSum, upstream, toolchain,
 				"Original service template SHA-256 b975caad21103ab3086998b56e0003181e7473819921226bb22d243a4df7e7f6"} {
 				if !strings.Contains(info, part) {
@@ -236,6 +245,9 @@ func checkBinary(t *testing.T, name string, data []byte) {
 	}
 	if info.Path != paths[name] || info.GoVersion != toolchain {
 		t.Fatalf("wrong main or toolchain for %s", name)
+	}
+	if (name == "bin/tailnet-observer" || name == "bin/observer-agent-full") && !pinned.LinuxClientPins(info) {
+		t.Fatal("client built with a different upstream version", name)
 	}
 	settings := map[string]string{}
 	for _, s := range info.Settings {

@@ -16,21 +16,25 @@ import (
 // These are the sorted 15-file inventories from the independently verified
 // development x64 MSIs. The identical ProductVersion is not an identity.
 const (
-	CleanFirst              = "2590df48021a05ffad397e0f1cc7c19f048a7e3f97f5e995924ef845d5c131fa"
-	CleanDesktop            = "6663f28dbc8671ce35fdc1a048dc9a6696c9136e30d271adfc4fa70ef1fbcde9"
-	CleanQuality            = "a9dd0c9ad381fb1a9c7b538f4cbee4a18daf85a47d5f8735a254e19d43421987"
-	CleanQualityMSI         = "247f35703a4b49dd75ed27683d4d8b19f997654668893851202be0db811a8849"
-	CleanPath               = "b6f53e8a519ea20cf68ec1e346bb75d9e7d7e911f5374138d7a6ce920014a5a8"
-	CleanPathMSI            = "d73722d110fbac03dc9e631601de938dddd206aae9c43550985e8262d2acaaba"
-	ManagedPathFull         = release.ManagedPathFull
-	PathMaintenanceManifest = "31c892cc5802472169268c05eb68e44020b3f2242fbe83958e4c0306c4d3190e"
-	ManagedQualityFull      = release.ManagedQualityFull
-	MaintenanceService      = "TailnetObserverMaintenance"
-	MaintenancePending      = "managed-update.pending"
-	QualityCommitted        = "quality-update.committed"
-	PathCommitted           = "path-update.committed"
-	MaintenanceCommitted    = "25d-update.committed"
-	MaintenanceMark         = release.MaintenanceMark
+	CleanFirst                    = "2590df48021a05ffad397e0f1cc7c19f048a7e3f97f5e995924ef845d5c131fa"
+	CleanDesktop                  = "6663f28dbc8671ce35fdc1a048dc9a6696c9136e30d271adfc4fa70ef1fbcde9"
+	CleanQuality                  = "a9dd0c9ad381fb1a9c7b538f4cbee4a18daf85a47d5f8735a254e19d43421987"
+	CleanQualityMSI               = "247f35703a4b49dd75ed27683d4d8b19f997654668893851202be0db811a8849"
+	CleanPath                     = "b6f53e8a519ea20cf68ec1e346bb75d9e7d7e911f5374138d7a6ce920014a5a8"
+	CleanPathMSI                  = "d73722d110fbac03dc9e631601de938dddd206aae9c43550985e8262d2acaaba"
+	Clean25d                      = "5b6e1514398fe877fc43604f8f873e6dbac57352da4c262e1cc6e1d38815b25c"
+	Clean25dMSI                   = "91d0d9cb59076d30336e95d6dbf22e9238a486dccf7630f1a00bb65609b5b7c3"
+	Release25dMaintenanceManifest = "7179b481fbc4789350b334bd2976ac120e8002d2436fa1b7d3063497ffd94c90"
+	ManagedPathFull               = release.ManagedPathFull
+	PathMaintenanceManifest       = "31c892cc5802472169268c05eb68e44020b3f2242fbe83958e4c0306c4d3190e"
+	ManagedQualityFull            = release.ManagedQualityFull
+	MaintenanceService            = "TailnetObserverMaintenance"
+	MaintenancePending            = "managed-update.pending"
+	QualityCommitted              = "quality-update.committed"
+	PathCommitted                 = "path-update.committed"
+	Release25dCommitted           = "25d-update.committed"
+	MaintenanceCommitted          = "25h-update.committed"
+	MaintenanceMark               = release.MaintenanceMark
 )
 
 func (p TrialPaths) QualityMaintenance() TrialPaths {
@@ -48,18 +52,26 @@ func (p TrialPaths) PathMaintenanceVault() string {
 	return filepath.Join(filepath.Dir(p.Private), "Tailnet Observer Maintenance 25c")
 }
 
-func (p TrialPaths) Maintenance() TrialPaths {
+func (p TrialPaths) Release25dMaintenance() TrialPaths {
 	p.Recovery = filepath.Join(filepath.Dir(p.FullDir), "Tailnet Observer Maintenance 25d", "observer-migrate.exe")
 	return p
 }
-func (p TrialPaths) MaintenanceVault() string {
+func (p TrialPaths) Release25dMaintenanceVault() string {
 	return filepath.Join(filepath.Dir(p.Private), "Tailnet Observer Maintenance 25d")
+}
+
+func (p TrialPaths) Maintenance() TrialPaths {
+	p.Recovery = filepath.Join(filepath.Dir(p.FullDir), "Tailnet Observer Maintenance 25h", "observer-migrate.exe")
+	return p
+}
+func (p TrialPaths) MaintenanceVault() string {
+	return filepath.Join(filepath.Dir(p.Private), "Tailnet Observer Maintenance 25h")
 }
 
 func CleanFiles() []string { return slices.Clone(trialPayload) }
 
 func CleanSource(id string) bool {
-	return id == CleanPath || EarlierClean(id, CleanPath)
+	return id == Clean25d || EarlierClean(id, Clean25d)
 }
 
 func EarlierClean(source, target string) bool {
@@ -68,8 +80,21 @@ func EarlierClean(source, target string) bool {
 		return source == CleanFirst || source == CleanDesktop
 	case CleanPath:
 		return source == CleanQuality || EarlierClean(source, CleanQuality)
+	case Clean25d:
+		return source == CleanPath || EarlierClean(source, CleanPath)
 	}
 	return false
+}
+
+func validCleanToolchain(id, target, toolchain string) bool {
+	switch {
+	case EarlierClean(id, Clean25d):
+		return toolchain == release.WindowsLegacyGo
+	case id == Clean25d || (id != "" && id == target):
+		return toolchain == release.WindowsGo
+	default:
+		return false
+	}
 }
 
 // CleanInventory covers every file, including notices and BUILD.txt, with
@@ -122,14 +147,14 @@ func (l *TrialLock) VerifyClean(ctx context.Context, p TrialPaths, target string
 		return "", "", "", errTrial
 	}
 	// The inventory above includes BUILD.txt, held with the same no-write
-	// pins as the daemon. Old clients may only match the legacy toolchain.
+	// pins as the daemon. 25d is a source built with the current compiler.
 	digest, e := desktopDigest(ctx, os.DirFS(p.FullDir), "BUILD.txt")
 	if e != nil {
 		return "", "", "", errTrial
 	}
 	record, e := release.BuildRecord(ctx, p.FullDir, digest)
 	toolchain := release.WindowsBuildToolchain(record, release.WindowsDevelopment)
-	if e != nil || toolchain == "" || (CleanSource(id) && toolchain != release.WindowsLegacyGo) {
+	if e != nil || !validCleanToolchain(id, target, toolchain) {
 		return "", "", "", errTrial
 	}
 	info, e := buildinfo.ReadFile(p.Core(true))

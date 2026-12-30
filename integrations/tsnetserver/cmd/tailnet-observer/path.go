@@ -70,6 +70,7 @@ type transportPanel struct {
 	Stamp   string
 	Members []string
 	Paths   []fullpath.View
+	Presets *fullpath.Presets `json:",omitempty"`
 }
 
 // Bind the prompt to this profile and the exact device/address mapping.
@@ -216,6 +217,18 @@ func showPaths(out io.Writer, panel *transportPanel, devices []device) error {
 	for _, d := range devices {
 		names[d.IP] = d.Name
 	}
+	if panel.Presets != nil {
+		for _, p := range panel.Presets.Items {
+			if _, err := fmt.Fprintf(out, "本机预设 · %s · 仅供核对，未自动应用\n  tailnet-observer path %s %s %s\n", names[p.Peer], p.Peer, p.Mode, strings.Join(p.Relays, " ")); err != nil {
+				return err
+			}
+		}
+		if panel.Presets.Hidden > 0 {
+			if _, err := fmt.Fprintf(out, "另有 %d 条预设过期或设备不可用。\n", panel.Presets.Hidden); err != nil {
+				return err
+			}
+		}
+	}
 	if len(panel.Paths) == 0 {
 		_, err := fmt.Fprintln(out, "当前全部使用默认路径。未配置内网 DERP 选路。")
 		return err
@@ -243,6 +256,9 @@ func showPaths(out io.Writer, panel *transportPanel, devices []device) error {
 		}
 		if h != nil {
 			fmt.Fprintln(&b, "  近 10 轮选路探测，分数越低越好。超时率不代表业务丢包率。")
+		}
+		if p.Delta != nil {
+			fmt.Fprintln(&b, "  "+p.Delta.Summary())
 		}
 	}
 	_, err := io.WriteString(out, b.String())

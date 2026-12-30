@@ -102,7 +102,7 @@ npm --prefix web run build
 ```
 
 - **开发与测试** · [系统架构](../ARCHITECTURE.md) · [数据协议](../PROTOCOL.md) · [测试指南](../TESTING.md) · [CI](../CI.md)
-- **部署与运维** · [部署选型](../DEPLOYMENT.md) · [私网面板](../PRIVATE-RUNTIME.md) · [DERP 设计](../DERP.md)
+- **部署与运维** · [部署选型](../DEPLOYMENT.md) · [私网面板](../PRIVATE-RUNTIME.md) · [告警中心](ALERTS.md) · [DERP 设计](../DERP.md)
 - **规划与发布** · [产品需求](../../PRD.md) · [路线图](../ROADMAP.md) · [架构决策](../adr/README.md) · [版本规则](../VERSIONING.md) · [发版指南](../RELEASING.md)
 - **参与贡献** · [提交 PR](CONTRIBUTING.md) · [仓库规范](../../AGENTS.md) · [文档规范](../DOCS.md) · [反馈问题](https://github.com/molicherry/Tailnet-Observer/issues) · [安全政策](SECURITY.md)
 

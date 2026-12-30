@@ -394,17 +394,7 @@ func receiveLocal(ctx context.Context, folder string, entry apitype.WaitingFile,
 	if err != nil || info.Size() != entry.Size || !ready() || ctx.Err() != nil {
 		return "receive-failed"
 	}
-	// FILE_RENAME_INFO with ReplaceIfExists=false and a full local name.
-	type renameInfo struct {
-		flags uint32
-		root  windows.Handle
-		size  uint32
-		name  [260]uint16
-	}
-	var rename renameInfo
-	path := utf16.Encode([]rune(filepath.Join(folder, entry.Name)))
-	rename.size = uint32(copy(rename.name[:], path) * 2)
-	if len(path) > len(rename.name) || windows.SetFileInformationByHandle(h, windows.FileRenameInfo, (*byte)(unsafe.Pointer(&rename)), uint32(unsafe.Sizeof(rename))) != nil {
+	if !renameTransferFile(h, filepath.Join(folder, entry.Name)) {
 		if _, err := os.Lstat(filepath.Join(folder, entry.Name)); err == nil {
 			return "file-exists"
 		}
@@ -412,6 +402,20 @@ func receiveLocal(ctx context.Context, folder string, entry apitype.WaitingFile,
 	}
 	committed = true
 	return ""
+}
+
+// FILE_RENAME_INFO with ReplaceIfExists=false and a full local name.
+func renameTransferFile(h windows.Handle, dest string) bool {
+	type renameInfo struct {
+		flags uint32
+		root  windows.Handle
+		size  uint32
+		name  [260]uint16
+	}
+	var rename renameInfo
+	path := utf16.Encode([]rune(dest))
+	rename.size = uint32(copy(rename.name[:], path) * 2)
+	return len(path) > 0 && len(path) <= len(rename.name) && windows.SetFileInformationByHandle(h, windows.FileRenameInfo, (*byte)(unsafe.Pointer(&rename)), uint32(unsafe.Sizeof(rename))) == nil
 }
 
 func transferLimit(ctx context.Context) (context.Context, context.CancelFunc) {

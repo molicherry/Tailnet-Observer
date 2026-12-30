@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"crypto/rand"
+	"net/http"
 	"slices"
 	"strings"
 	"time"
@@ -166,6 +167,7 @@ type linkSample struct {
 	network     Network
 	links       []observedLink
 	frame       full.Frame
+	feed        bool
 	environment *full.CachedNetwork
 }
 type linkBaseline struct {
@@ -225,7 +227,15 @@ func statusLinks(st *ipnstate.Status, n Network, at time.Time) *linkSample {
 // evidence usable. A failed identity check invalidates the complete view.
 func (lc localCore) completeLinks(ctx context.Context, s *controlState) bool {
 	read, cancel := context.WithTimeout(ctx, 1200*time.Millisecond)
-	frame, environment, err := full.ReadLocalOverview(read, lc.DoLocalRequest, string(s.node), "windows")
+	feed := false
+	frame, environment, err := full.ReadLocalOverview(read, func(r *http.Request) (*http.Response, error) {
+		resp, err := lc.DoLocalRequest(r)
+		if err == nil && resp != nil {
+			v := resp.Header.Values("X-Observer-Background")
+			feed = len(v) == 1 && v[0] == "1"
+		}
+		return resp, err
+	}, string(s.node), "windows")
 	ok := err == nil
 	if ok && len(s.pathPeers) > 0 && !s.prefs.shields {
 		if paths, err := lc.readPaths(read, string(s.node)); err == nil {
@@ -240,6 +250,7 @@ func (lc localCore) completeLinks(ctx context.Context, s *controlState) bool {
 	}
 	if ok {
 		s.links.frame = frame
+		s.links.feed = feed
 		s.links.environment = environment
 		s.links.at = time.Now()
 	}

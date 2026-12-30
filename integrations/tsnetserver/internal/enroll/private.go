@@ -11,9 +11,12 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/netip"
 	"regexp"
+	"strconv"
+	"time"
 
 	"github.com/molicherry/Tailnet-Observer/internal/ingest"
 	"github.com/molicherry/Tailnet-Observer/pkg/protocol"
@@ -26,6 +29,38 @@ var (
 	ErrIdentity = errors.New("unable to confirm private peer")
 	digest      = regexp.MustCompile("^[0-9a-f]{64}$")
 )
+
+// Temporary is a bounded transport classification. Never preserve a remote
+// body, header or raw network error on the path to a UI or diagnostic.
+type Temporary struct{ After time.Duration }
+
+func (*Temporary) Error() string { return ErrJoin.Error() }
+func (*Temporary) Unwrap() error { return ErrJoin }
+
+func unavailable(code int, retry string, now time.Time) error {
+	switch code {
+	case http.StatusTooManyRequests, http.StatusServiceUnavailable, http.StatusBadGateway, http.StatusGatewayTimeout, http.StatusInternalServerError, http.StatusRequestTimeout:
+	default:
+		return ErrJoin
+	}
+	wait := time.Duration(0)
+	if code == http.StatusTooManyRequests {
+		wait = time.Minute
+	}
+	if retry != "" {
+		if seconds, err := strconv.ParseUint(retry, 10, 32); err == nil {
+			wait = time.Duration(seconds) * time.Second
+		} else if at, err := http.ParseTime(retry); err == nil {
+			wait = max(0, at.Sub(now))
+		} else {
+			return ErrJoin
+		}
+		if wait > 24*time.Hour {
+			return ErrJoin
+		}
+	}
+	return &Temporary{After: wait}
+}
 
 func WithProof(base sdk.DialPolicyConfig, ns protocol.NamespaceBinding, address netip.Addr, full bool) sdk.DialPolicyConfig {
 	policy := base
@@ -81,6 +116,10 @@ func postCollector(ctx context.Context, policy sdk.DialPolicyConfig, action, tok
 	if err != nil {
 		// Preserve temporary failure of the separate, anonymous request. An
 		// existing outbox may still buffer locally while the server is down.
+		var unavailable *Temporary
+		if errors.As(err, &unavailable) {
+			return unavailable
+		}
 		if errors.Is(err, ErrJoin) {
 			return ErrJoin
 		}
@@ -89,6 +128,10 @@ func postCollector(ctx context.Context, policy sdk.DialPolicyConfig, action, tok
 		}
 		if errors.Is(err, sdk.ErrPeerVerificationFailed) {
 			return ErrIdentity
+		}
+		var network net.Error
+		if errors.Is(err, sdk.ErrTailnetUnreachable) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.As(err, &network) && network.Timeout() {
+			return &Temporary{}
 		}
 		return ErrJoin
 	}
@@ -102,7 +145,7 @@ func postCollector(ctx context.Context, policy sdk.DialPolicyConfig, action, tok
 		return ErrDenied
 	case http.StatusOK:
 	default:
-		return ErrJoin
+		return unavailable(resp.StatusCode, resp.Header.Get("Retry-After"), time.Now())
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()

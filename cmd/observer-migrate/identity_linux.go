@@ -71,6 +71,10 @@ func connectLocal(ctx context.Context, path string, pid int) (net.Conn, error) {
 }
 
 func observe(parent context.Context, u unit, patched bool, port string, preserve bool) (identity, string, error) {
+	return observeRelease(parent, u, patched, port, preserve, fullVersion)
+}
+
+func observeRelease(parent context.Context, u unit, patched bool, port string, preserve bool, want string) (identity, string, error) {
 	ctx, cancel := context.WithTimeout(parent, 5*time.Second)
 	defer cancel()
 	if err := verifyProcess(u, patched, port); err != nil {
@@ -85,10 +89,10 @@ func observe(parent context.Context, u unit, patched bool, port string, preserve
 	if err := readLocal(ctx, rt, "status?peers=false", &st); err != nil {
 		return identity{}, "", err
 	}
-	if patched && st.Version != fullVersion || !patched && !nativeVersion(st.Version) {
+	if patched && (st.Version != want || want != fullVersion && want != legacyFullVersion) || !patched && !nativeVersion(st.Version) {
 		return identity{}, "", errVersion
 	}
-	if preserve && !patched && !sameLinuxRelease(st.Version) {
+	if preserve && !patched && !sameLinuxRelease(st.Version) && !currentLinuxRelease(st.Version) {
 		return identity{}, "", errPreserve
 	}
 	if patched {
@@ -121,7 +125,7 @@ func observe(parent context.Context, u unit, patched bool, port string, preserve
 	}
 	if patched {
 		var frame full.Frame
-		if readLocal(ctx, rt, "observer/full", &frame) != nil || !frame.Valid(st.Self.ID) {
+		if readLocal(ctx, rt, "observer/full", &frame) != nil || !frame.Valid(st.Self.ID) || (want == fullVersion) != (frame.LinuxProfile != "") {
 			return identity{}, "", errIdentity
 		}
 	}

@@ -65,6 +65,14 @@ jobs:
         run: |
           go test -count=1 -mod=readonly -covermode=set -coverprofile="$RUNNER_TEMP/coverage.out" ./...
           node scripts/ci/coverage.mjs "$RUNNER_TEMP/coverage.out"
+      - name: Check evidence continuity, private roles and alert destinations
+        run: |
+          node scripts/ci/go-test.mjs alerts ./internal/alerts
+          node scripts/ci/go-test.mjs privatealerts -run '^Test(PrivateAlert|AlertRelay|PrivateDelivery)' ./internal/server
+      - name: Check signed channel and Full upgrade recovery
+        run: |
+          node scripts/ci/go-test.mjs channel ./internal/clientupdate
+          node scripts/ci/go-test.mjs linuxupdate ./internal/linuxupdate
       - name: Check independent SQLite WAL, backup, retention and disk budget tests
         working-directory: test/phase0/g08-benchmarks
         run: |
@@ -111,7 +119,9 @@ jobs:
       - run: npm run build
       - run: npx --no-install playwright install --with-deps chromium
       - name: Run the private dashboard browser suites over loopback
-        run: node ../scripts/ci/go-test.mjs dashboard -tags=integration,observer_web -timeout=300s -run TestBrowser .
+        run: node ../scripts/ci/go-test.mjs dashboard -tags=integration,observer_web -timeout=300s -run '^TestBrowser(Preferences|LocalFull|HostCollector)?$' .
+      - name: Verify alert evidence, access controls and persisted acknowledgements over loopback
+        run: node ../scripts/ci/go-test.mjs alertbrowser -tags=integration,observer_web -timeout=90s -run '^TestBrowserAlerts$' .
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version-file: integrations/tsnetserver/go.mod
@@ -126,6 +136,9 @@ jobs:
           go vet -mod=readonly -tags=ts_omit_logtail,observer_web ./...
           go test -race -count=1 -mod=readonly -tags=ts_omit_logtail,observer_web ./...
           go mod verify
+      - name: Check standalone Android discovery and approval recovery
+        working-directory: integrations/tsnetserver
+        run: node ../../scripts/ci/go-test.mjs mobile -tags=ts_omit_logtail ./androidfull
       - name: Exercise manual relay, path quality and failback over a local Full tailnet
         working-directory: .
         timeout-minutes: 20
@@ -181,6 +194,8 @@ jobs:
           package-manager-cache: false
       - name: Check both upstream patches and build the development kit
         run: go run -mod=readonly ./scripts/build-linux-full -race
+      - name: Check all Linux kit members and the signed upgrade layout against the archived 22a inventory
+        run: node scripts/ci/go-test.mjs linuxarchive -tags=integration,linuxupgradekit -run '^TestLinuxUpgradeArchive$' ./scripts/prepare-linux-update -args -linux-upgrade-kit "$PWD/build/observer-full-linux-amd64.zip"
       - name: Reconcile Linux Go inventories with the packaged programs
         run: |
           go build -mod=readonly -o build/phase3-bom ./scripts/phase3-bom
@@ -200,14 +215,17 @@ jobs:
             --mount type=bind,src="$PWD/build/ci-lab",dst=/tests,readonly \
             --mount type=bind,src="$PWD/test/phase3a/offline.sh",dst=/offline.sh,readonly \
             alpine:3.20 /bin/sh -ec 'cd /lab && cp /tests/stock.test /tests/full.test /tests/replay.test . && chmod 0500 ./*.test && exec sh /offline.sh all'
-      - name: Exercise the migration journal and recovery in an offline container
+      - name: Exercise the migration journal, recovery and signed Linux upgrade in an offline container
+        shell: bash
         run: |
+          set -euo pipefail
           CGO_ENABLED=0 go test -c -mod=readonly -trimpath -buildvcs=false -tags=integration,migrationlab -o build/migration.test ./cmd/observer-migrate
           docker run --rm --network=none --read-only --cap-drop=ALL --security-opt=no-new-privileges:true \
             --pids-limit=64 --memory=192m --tmpfs /lab:rw,exec,nosuid,nodev,mode=0700,size=64m \
             --mount type=bind,src="$PWD/build/migration.test",dst=/fixture,readonly \
             --env TMPDIR=/lab debian:bookworm-slim /bin/sh -ec \
-            'cp /fixture /lab/run && chmod 0700 /lab/run && exec /lab/run -test.v -test.timeout=45s'
+            'cp /fixture /lab/run && chmod 0700 /lab/run && exec /lab/run -test.v=test2json -test.timeout=45s' |
+            node scripts/ci/go-test.mjs migrationlab --offline-container
       - name: Verify package layout and deployment examples without starting a VPN
         run: |
           python3 -I -B test/phase3a/passive_client_test.py
@@ -400,9 +418,21 @@ jobs:
       - name: Check paired Windows Lite receiver changes
         working-directory: integrations/tsnetserver
         run: node ../../scripts/ci/go-test.mjs rebind '-tags=ts_omit_logtail' -run '^TestReceiver' .
+      - name: Check background service cold starts, approval and recovery without installing it
+        run: node scripts/ci/go-test.mjs background -timeout=2m ./internal/wincollector
       - name: Check Windows Full entry points
         working-directory: integrations/tsnetserver
-        run: node ../../scripts/ci/go-test.mjs windows '-tags=ts_omit_logtail,observer_windows_full' -run '^Test(ReadFullCore|FullHistoryFilter|WindowsFullCLI|Packet|SystemDNS|Survey|DesktopFull|DesktopMonitor|DesktopReceiver|Receiver|DesktopEcho|DesktopPairedEcho|CollectorJoinAndPinnedReadback|CollectorProfileIsolation|AttendedPage|LiteAutoProtectsExistingProfile|LiteDPAPIAndWriterLock)' .
+        run: node ../../scripts/ci/go-test.mjs windows '-tags=ts_omit_logtail,observer_windows_full' -run '^Test(ReadFullCore|FullHistoryFilter|WindowsFullCLI|Packet|SystemDNS|Survey|DesktopFull|DesktopMonitor|DesktopReceiver|DesktopApproval|DesktopRetrySameApprovedApplication|DesktopPendingRestartAndExplicitRenewal|Receiver|DesktopEcho|DesktopPairedEcho|Background|CollectorJoinAndPinnedReadback|CollectorProfileIsolation|AttendedPage|LiteAutoProtectsExistingProfile|LiteDPAPIAndWriterLock)' .
+      - name: Validate the read-only Windows background evidence checker
+        run: |
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File test/phase3c/check-background.ps1 -SelfTest
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & ./test/phase3c/check-background.ps1 -SelfTest
+      - name: Check the Windows Full background pipe between independently built processes
+        run: node scripts/ci/go-test.mjs servicepipe '-tags=integration,observer_background_lab' -timeout=12m -run '^TestWindowsBackgroundFeedLab$' ./scripts/build-windows-full
+      - name: Require four fresh background reports and three uninterrupted 30-second intervals
+        working-directory: integrations/tsnetserver
+        run: node ../../scripts/ci/go-test.mjs heartbeat '-tags=ts_omit_logtail,observer_windows_full,integration' -timeout=160s -run '^TestBackgroundThreeIntervals$' .
       - name: Build and test desktop assets
         working-directory: desktop/frontend
         run: |

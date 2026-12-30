@@ -1,6 +1,8 @@
 import { observerVersion } from '../../../ui/observer.ts'
 
 export interface Report {
+  updates?: import('./updates').Updates
+  background?: import('./background').Background
   at: string
   localName?: string
   setup?: boolean
@@ -35,7 +37,7 @@ declare global {
     runtime?: { EventsOn?(name: string, callback: (value: unknown) => void): () => void }
     go?: { main?: { Desktop?: {
       Inspect(): Promise<Report>
-      Control(action: LocalAction | MonitorAction | import('./paths').PathAction | import('./packet').CheckAction | 'packet-cancel' | import('./survey').SurveyAction | 'survey-cancel', revision: string): Promise<string>
+      Control(action: LocalAction | MonitorAction | import('./updates').UpdateAction | import('./background').BackgroundAction | import('./paths').PathAction | import('./packet').CheckAction | 'packet-cancel' | import('./survey').SurveyAction | 'survey-cancel', revision: string): Promise<string>
       Directory?(revision: string, left: number, top: number, width: number, height: number,
         viewportWidth: number, viewportHeight: number): Promise<string>
     } } }
@@ -296,6 +298,9 @@ export function monitorView(data?: Report) {
 }
 
 const responses: Record<string, string> = {
+  'update-requested': '已提交请求。请在“客户端更新”中核对结果。',
+  'background-opened': '已请求打开管理员确认窗口。请完成确认，再核对服务状态和最近回执。',
+  'background-busy': '本机已有后台采集服务或暂时无法核实状态，请先在监控采集页检查。',
   'survey-complete': '本次中继测量已完成，可在本机查看结果。',
   'survey-partial': '部分站点未能完成验证，请查看各站结果。',
   'survey-expired': '测量时间已到。已预留的额度不会返还。',
@@ -357,6 +362,9 @@ const responses: Record<string, string> = {
   'key-invalid': '请填写完整的设备入网密钥。',
   'key-submitted': '已提交入网请求。请核对最新状态，部分网络还需要管理员批准。',
   'path-set': '已保存本次选路设置。请看当前路径和对端验证状态。',
+  'path-saved': '已在本机保存预设。下次填入后，请核对中继并点击应用设置。',
+  'path-cleared': '已清除本机当前账号和网络的预设。正在使用的连接保持不变。',
+  'path-store-error': '未能保存预设。请检查本机用户权限。最多保留 8 条预设。',
   'path-native': '已恢复默认选路。是否直连取决于当前网络。',
   requested: '本机服务已接收请求。实际连接状态以上方最近一次检查为准。',
   cancelled: '操作已取消。', refresh: '状态已变化或操作已过期，请核对刷新后的状态。',

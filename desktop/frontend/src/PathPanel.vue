@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
-import { ArrowRight, Check, ChevronDown, Route, Settings2 } from '@lucide/vue'
-import { metric, modes, pathHints, reasons, states, type Panel, type PathAction, type Mode } from './paths'
+import { ArrowRight, Bookmark, Check, ChevronDown, Route, Settings2 } from '@lucide/vue'
+import { metric, modes, pathHints, probeDelta, reasons, states, type Panel, type PathAction, type Mode } from './paths'
 
 const props = defineProps<{ panel: Panel; busy: boolean; feedback?: string }>()
 const emit = defineEmits<{ apply: [action: PathAction] }>()
@@ -34,6 +34,18 @@ const info: Record<Mode, string> = {
 const ordered: Mode[] = ['off', 'auto', 'manual', 'assist']
 const selected = computed(() => props.panel.devices.find(d => d.key === target.value))
 const hints = computed(() => saved.value && pathHints(saved.value))
+const delta = computed(() => saved.value && probeDelta(saved.value))
+const preset = computed(() => props.panel.presets?.items.find(p => p.peer === target.value))
+const canUse = computed(() => preset.value && preset.value.relays.every(id => sites.value.some(d => d.online && d.key === id)))
+const repeat = computed(() => mode.value === preset.value?.mode && choices.value.join() === preset.value.relays.join())
+const canSave = computed(() => saved.value && !changed.value && selected.value?.online && !repeat.value &&
+  (preset.value || ((props.panel.presets?.items.length ?? 0) + (props.panel.presets?.hidden ?? 0) < 8)) &&
+  saved.value.relays.every(r => sites.value.some(d => d.key === r.id && d.online)))
+function prefill() {
+  if (!preset.value || props.busy || !canUse.value) return
+  mode.value = preset.value.mode
+  choices.value = [...preset.value.relays]
+}
 const sampledAt = computed(() => {
   const d = new Date((saved.value?.updated ?? 0) * 1000)
   return [d.getHours(), d.getMinutes(), d.getSeconds()].map(t => String(t).padStart(2, '0')).join(':')
@@ -94,6 +106,10 @@ defineExpose({ edit })
     </button>
     <p v-if="feedback && (!opened || !peers.length)" class="path-feedback" role="status">{{ feedback }}</p>
     <div class="sheet" v-if="opened">
+      <div v-if="panel.presets && (panel.presets.items.length || panel.presets.hidden)" class="preset-top">
+        <span>本机预设 {{ panel.presets.items.length + panel.presets.hidden }} / 8<span v-if="panel.presets.hidden"> · {{ panel.presets.hidden }} 条过期或设备不可用</span></span>
+        <button :disabled="busy" @click="emit('apply', 'path:clear')">清除全部预设</button>
+      </div>
       <div v-if="!peers.length" class="help">暂时没有可选的在线对端。请确认两端都在同一个 Tailnet。</div>
       <template v-else>
         <div class="target">
@@ -125,6 +141,10 @@ defineExpose({ edit })
               </div>
             </div>
           </div>
+          <div class="delta" v-if="delta">
+            <span>中继相对直连 · {{ delta.rounds }} 轮探测</span>
+            <span v-for="row in delta.rows" :key="row.label">{{ row.label }} <b :class="row.tone">{{ row.value }}</b></span>
+          </div>
           <div class="details">
             <span>{{ hints ? '分数越低越好。' : '' }}探测超时不等于业务丢包。</span>
             <span>中继数据包 · 发 {{ saved.sent.toLocaleString() }} / 收 {{ saved.received.toLocaleString() }}</span>
@@ -135,6 +155,18 @@ defineExpose({ edit })
             <p>直连要持续劣化才会考虑改走中继。中继要有近期回应，往返不高于 180 ms、抖动不高于 30 ms、超时率不高于 5%。可比时要连续 3 轮同时领先至少 20 分和 20%。</p>
             <p>确认进度来自核心采样。直连地址或候选发生变化时会重新判断。默认路径仍可能经过普通中继。</p>
           </details>
+        </div>
+        <div class="preset" v-if="panel.presets && (preset || canSave)">
+          <Bookmark aria-hidden="true" />
+          <div>
+            <strong v-if="preset">{{ modes[preset.mode] }} · {{ preset.relays.map(id => names.get(id)).join('、') }}</strong>
+            <strong v-else>下次使用相同的中继</strong>
+            <small v-if="preset && !canUse">候选正在作为其他选路的对端，暂不可填入。</small>
+            <small v-else-if="repeat">{{ changed ? '已填入，请核对后应用。' : '当前设置与预设一致。' }}</small>
+            <small v-else>在本机保留 30 天。填入后需手动应用。</small>
+          </div>
+          <button v-if="preset && !repeat" :disabled="busy || !canUse" @click="prefill">填入预设</button>
+          <button v-if="canSave" :disabled="busy" @click="emit('apply', `path:save:${target}`)">{{ preset ? '更新预设' : '保存为预设' }}</button>
         </div>
         <div class="modes" role="group" aria-label="选路方式">
           <button v-for="m in ordered" :key="m" :aria-pressed="mode === m" :disabled="busy" @click="choose(m)">{{ modes[m] }}</button>
@@ -200,6 +232,18 @@ select { border:1px solid #c9dcdb; background:var(--paper); color:inherit; paddi
 .label { display:flex; align-items:center; gap:6px; flex-wrap:wrap; overflow-wrap:anywhere; min-width:0 }
 .selected,.selected small { color:var(--teal); font-weight:600 }
 .details { margin:7px 0; justify-content:space-between }
+.preset, .preset-top, .delta { display:flex; align-items:center; flex-wrap:wrap; gap:7px 12px; font-size:12px; color:var(--muted) }
+.preset-top { margin-bottom:9px; justify-content:space-between }
+.preset-top button { font-size:12px; min-height:24px; padding:0; border:none; color:var(--teal); background:none }
+.preset { background:#f6f9fa; border:1px solid var(--stroke); border-radius:10px; padding:10px 12px; margin-top:12px }
+.preset > svg { width:17px; height:17px; color:var(--teal) }
+.preset > div { display:grid; gap:3px; flex:1 1 180px; min-width:0; overflow-wrap:anywhere }
+.preset strong { color:#26464c; font-size:13px }
+.preset button { min-height:29px; padding:4px 9px; font-size:12px }
+.delta { padding:9px 0 4px; font-variant-numeric:tabular-nums }
+.delta b { font-weight:600 }
+.delta .lower { color:var(--teal) }
+.delta .higher { color:var(--amber) }
 .modes { background:#eff4f5; border-radius:10px; display:grid; grid-template-columns:repeat(4,1fr); margin:14px 0 8px; padding:3px; gap:3px }
 .modes button { border-color:transparent; background:none; padding:5px; color:#455e67; min-height:33px; border-radius:8px }
 .modes [aria-pressed=true] { color:var(--teal); background:#fff; border-color:#dbe8e5; box-shadow:0 1px 3px #0d463d0d }

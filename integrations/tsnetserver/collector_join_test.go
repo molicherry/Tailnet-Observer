@@ -184,6 +184,7 @@ func TestCollectorLegacyIdentityRequiresServerProof(t *testing.T) {
 type collectorTestServer struct {
 	ctx           context.Context
 	cfg           server.PrivateConfig
+	db            *storage.Store
 	reader        liteCredential
 	base          sdk.DialPolicyConfig
 	lies, offline atomic.Bool
@@ -192,7 +193,14 @@ type collectorTestServer struct {
 
 func newCollectorTestServer(t *testing.T) *collectorTestServer {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	return collectorTestServerAt(t, t.TempDir(), nil, 20*time.Second)
+}
+
+// A child and its replacement may open the same test databases in sequence.
+// The optional wrapper observes acknowledgements before delivery to the writer.
+func collectorTestServerAt(t *testing.T, dir string, wrap func(http.Handler) http.Handler, duration time.Duration) *collectorTestServer {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), duration)
 	t.Cleanup(cancel)
 	_, s := fixture()
 	ns := s.Namespace
@@ -208,7 +216,6 @@ func newCollectorTestServer(t *testing.T) *collectorTestServer {
 			}
 			return "", errIdentity
 		}}
-	dir := t.TempDir()
 	db, err := storage.Open(ctx, filepath.Join(dir, "private.sqlite"))
 	if err != nil {
 		t.Fatal(err)
@@ -231,7 +238,10 @@ func newCollectorTestServer(t *testing.T) *collectorTestServer {
 	if err != nil {
 		t.Fatal(err)
 	}
-	lab := &collectorTestServer{ctx: ctx, cfg: cfg, reader: reader}
+	if wrap != nil {
+		h = wrap(h)
+	}
+	lab := &collectorTestServer{ctx: ctx, cfg: cfg, db: db, reader: reader}
 	mem := new(inMemoryDialer)
 	listener := memnet.Listen("100.64.0.1:8080")
 	mem.current.Store(listener)

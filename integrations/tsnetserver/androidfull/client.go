@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/molicherry/Tailnet-Observer/internal/buildversion"
@@ -25,9 +26,11 @@ type View struct {
 	Online, Measured, LoginAvailable bool
 	Peers                            []Peer
 	Report                           Report
+	Receivers                        *ReceiverView `json:",omitempty"`
 	Transfer                         TransferView
 	Probes                           []Probe
-	Paths                            []fullpath.View `json:",omitempty"`
+	Paths                            []fullpath.View   `json:",omitempty"`
+	Presets                          *fullpath.Presets `json:",omitempty"`
 }
 
 type engine interface {
@@ -56,6 +59,9 @@ type Client struct {
 	plan             Plan
 	serial, attached uint64
 	monitor          *monitor
+	discovery        receiverLookup
+	lookupWorkers    sync.WaitGroup
+	nextLookup       time.Time
 	checked          bool
 	online           bool
 }
@@ -85,6 +91,8 @@ func (c *Client) Close() error {
 		return nil
 	}
 	c.cancel()
+	c.cancelDiscovery()
+	c.lookupWorkers.Wait()
 	c.stopPersonal()
 	c.cancel = nil
 	err := c.device.Close()
@@ -92,6 +100,7 @@ func (c *Client) Close() error {
 	return errors.Join(err, c.engine.close())
 }
 func (c *Client) reset() error {
+	c.cancelDiscovery()
 	c.stopPersonal()
 	c.monitor.stop()
 	c.monitor = nil
@@ -107,11 +116,16 @@ func (c *Client) reset() error {
 }
 
 func (c *Client) LinkChanged(available bool) {
+	c.cancelDiscovery()
+	reconnected := available && !c.online
 	if c.monitor != nil {
 		c.monitor.sampling.permit(false)
 	}
 	c.online = available
 	c.engine.changed()
+	if reconnected && c.monitor.view().State == "reconnecting" {
+		c.monitor.wakeAfterLink()
+	}
 }
 
 func (c *Client) Logout() error {
@@ -149,6 +163,7 @@ func (c *Client) StartReport(address string) error {
 	return nil
 }
 func (c *Client) StopReport() error {
+	c.cancelDiscovery()
 	c.monitor.stop()
 	c.monitor = nil
 	c.checked = true
@@ -248,6 +263,7 @@ func (c *Client) Refresh() View {
 	v.Network.AppliedDNS = len(p.DNS)
 	v.Network.AppliedSubnets = p.subnets
 	if !p.same(c.plan) {
+		c.cancelDiscovery()
 		if c.monitor != nil {
 			c.monitor.sampling.permit(false)
 		}
@@ -275,6 +291,7 @@ func (c *Client) Refresh() View {
 				c.monitor.current.Store(&Report{State: "mismatch"})
 			}
 		}
+		v.Receivers = c.receiverView(s, time.Now())
 		f, err := c.engine.frame(ctx, s.Self)
 		if err != nil {
 			f = full.Frame{}

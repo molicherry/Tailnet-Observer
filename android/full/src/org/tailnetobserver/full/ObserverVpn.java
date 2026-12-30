@@ -360,6 +360,7 @@ public final class ObserverVpn extends VpnService {
                                     ? " · 回执待核对" : " · 已收到上报回执";
                             break;
                         case "pending":message+=" · 等待审批";break;
+                        case "reconnecting":message+=" · 正在重连接收端";break;
                         case "denied":message+=" · 采集授权失效";break;
                         case "storageError":
                         case "rejected":message+=" · 采集已停止";break;

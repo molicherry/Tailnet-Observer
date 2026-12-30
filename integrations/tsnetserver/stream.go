@@ -56,12 +56,28 @@ func streamLite(ctx context.Context, root string, client *local.Client, c liteCr
 }
 
 func streamWriter(ctx context.Context, root string, client *local.Client, c liteCredential, policy sdk.DialPolicyConfig, proofTailnet, fallback string, match bool, notify func(string), target echoTarget) error {
+	cfg, err := writerConfig(root, client, c, policy, proofTailnet, fallback, match, notify, target, false)
+	if err != nil {
+		return err
+	}
+	defer cfg.Token.Clear()
+	err = lite.RunContinuous(ctx, cfg)
+	if ctx.Err() == context.Canceled && err == context.Canceled {
+		return nil
+	}
+	return err
+}
+
+func writerConfig(root string, client *local.Client, c liteCredential, policy sdk.DialPolicyConfig, proofTailnet, fallback string, match bool, notify func(string), target echoTarget, background bool) (lite.ContinuousConfig, error) {
+	if background && (!windowsFullBuild || notify == nil || !ingest.FullCollector(c.AgentID) || fallback != "" || match || target.peer != "" || target.second != "") {
+		return lite.ContinuousConfig{}, errProfile
+	}
 	if !target.valid(c, match, fallback, windowsFullBuild && notify != nil) {
-		return errProfile
+		return lite.ContinuousConfig{}, errProfile
 	}
 	if ingest.FullCollector(c.AgentID) || match {
 		if fallback != "" {
-			return errProfile
+			return lite.ContinuousConfig{}, errProfile
 		}
 		if match {
 			fmt.Println("Lite started. Matching the local core at the private reporting interval (default 30s).")
@@ -79,9 +95,10 @@ func streamWriter(ctx context.Context, root string, client *local.Client, c lite
 		notify = func(message string) { fmt.Println(message) }
 	}
 	cfg := lite.ContinuousConfig{
-		MatchCore:    match,
-		FallbackHost: fallback,
-		QueuePath:    filepath.Join(root, "pending.sqlite"), Namespace: c.Namespace, AgentID: c.AgentID,
+		StopOnRejection: background,
+		MatchCore:       match,
+		FallbackHost:    fallback,
+		QueuePath:       filepath.Join(root, "pending.sqlite"), Namespace: c.Namespace, AgentID: c.AgentID,
 		Token: protocol.NewSecretString(c.Token), Policy: policy,
 		Collect: func(ctx context.Context) (protocol.NodeSnapshot, error) {
 			return collectBound(ctx, client, c, proofTailnet, match)
@@ -102,10 +119,5 @@ func streamWriter(ctx context.Context, root string, client *local.Client, c lite
 			return readFullCore(ctx, client, c.Namespace.LocalNodeID)
 		}
 	}
-	defer cfg.Token.Clear()
-	err := lite.RunContinuous(ctx, cfg)
-	if ctx.Err() == context.Canceled && err == context.Canceled {
-		return nil
-	}
-	return err
+	return cfg, nil
 }

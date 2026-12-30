@@ -55,13 +55,30 @@ func buildGuard(parent context.Context, name, full, public string, managed bool)
 	if err != nil || !bytes.Equal(manifest, after) || release.Verify(ctx, full, release.Target{Version: release.WindowsPreserve, Arch: "amd64"}, pub) != nil {
 		return release.ErrInvalid
 	}
-	if !managed {
-		record, err := os.ReadFile(filepath.Join(root, "BUILD.txt"))
-		if err != nil || !bytes.Contains(record, []byte("\n"+windowsupdate.RestoredMark+"\n")) {
-			return release.ErrInvalid
-		}
+	record, err := os.ReadFile(filepath.Join(root, "BUILD.txt"))
+	if err != nil || !validGuardRole(record, managed, windowsupdate.Full) {
+		return release.ErrInvalid
 	}
 	return ctx.Err()
+}
+
+// ADR-0117 applies only to the original 25d core. A current migration
+// guard must not claim it can service a different core's restored journal.
+func validGuardRole(record []byte, managed bool, full string) bool {
+	if full != windowsupdate.Full || bytes.Count(record, []byte("\n"+release.WindowsWizard+"\n")) != 1 {
+		return false
+	}
+	wantRestored := !managed && full == windowsupdate.RestoredFull
+	count := func(label, mark string, want bool) bool {
+		n := bytes.Count(record, []byte("\n"+label))
+		if !want {
+			return n == 0
+		}
+		return n == 1 && bytes.Contains(record, []byte("\n"+mark+"\n"))
+	}
+	return count("Restored x64 predecessor:", windowsupdate.RestoredMark, wantRestored) &&
+		count("Managed Full update", release.MaintenanceMark, managed) &&
+		count("Managed Full inventories:", "Managed Full inventories: "+full+"/"+windowsupdate.Clean, managed)
 }
 
 func compileRecovery(ctx context.Context, dir, full, key string, env []string, managed bool) error {

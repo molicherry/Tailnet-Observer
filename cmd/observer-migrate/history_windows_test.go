@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/molicherry/Tailnet-Observer/internal/release"
 	"github.com/molicherry/Tailnet-Observer/internal/windowsfull"
 	"github.com/molicherry/Tailnet-Observer/internal/windowsupdate"
 )
@@ -18,6 +19,7 @@ func TestSuccessiveRetainedUpdate(t *testing.T) {
 	for _, source := range []struct{ name, id string }{
 		{"quality", windowsfull.ManagedQualityFull},
 		{"path", windowsfull.ManagedPathFull},
+		{"25d", release.Managed25dFull},
 	} {
 		t.Run(source.name, func(t *testing.T) { testRetainedHistory(t, source.id) })
 	}
@@ -67,15 +69,20 @@ func testRetainedHistory(t *testing.T, source string) {
 }
 
 func TestSuccessiveManagedUpdate(t *testing.T) {
-	t.Run("quality", func(t *testing.T) { testManagedHistory(t, false) })
-	t.Run("path", func(t *testing.T) { testManagedHistory(t, true) })
+	t.Run("quality", func(t *testing.T) { testManagedHistory(t, windowsfull.ManagedQualityFull, windowsfull.CleanQuality) })
+	t.Run("path", func(t *testing.T) { testManagedHistory(t, windowsfull.ManagedPathFull, windowsfull.CleanPath) })
+	t.Run("25d", func(t *testing.T) { testManagedHistory(t, release.Managed25dFull, windowsfull.Clean25d) })
 }
-func testManagedHistory(t *testing.T, path bool) {
+func testManagedHistory(t *testing.T, full, clean string) {
 	for _, kind := range []windowsfull.ManagedKind{windowsfull.ManagedClean, windowsfull.ManagedOwner} {
 		for _, finish := range []string{"confirm", "rollback", "bad-history"} {
 			t.Run(string(kind)+"/"+finish, func(t *testing.T) {
 				ctx := t.Context()
-				m := labForRelease(t, kind, false, !path, path)
+				source := full
+				if kind == windowsfull.ManagedClean {
+					source = clean
+				}
+				m := managedGeneration(t, kind, source)
 				if finish == "bad-history" {
 					m.previousErr = errState
 					if _, err := m.engine.prepareManaged(ctx, m.kind, m.id); !errors.Is(err, errState) || len(m.transitions) != 0 || m.moves != 0 {

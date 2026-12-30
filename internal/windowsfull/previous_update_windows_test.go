@@ -56,12 +56,12 @@ func TestPreviousUpdateCannotReuseNewPaths(t *testing.T) {
 		t.Fatal("mixed service or record generations")
 	}
 	ctx := t.Context()
-	if _, err := p.previousSlots()[1].history(ctx, CleanQuality); err != nil {
+	if _, err := p.previousSlots()[2].history(ctx, CleanQuality); err != nil {
 		t.Fatal(err)
 	}
 	cancelled, stop := context.WithCancel(ctx)
 	stop()
-	if _, err := p.previousSlots()[1].history(cancelled, CleanQuality); err == nil {
+	if _, err := p.previousSlots()[2].history(cancelled, CleanQuality); err == nil {
 		t.Fatal("ignored cancellation")
 	}
 	if err := os.MkdirAll(p.QualityMaintenanceVault(), 0700); err != nil {
@@ -71,7 +71,7 @@ func TestPreviousUpdateCannotReuseNewPaths(t *testing.T) {
 	if err := os.WriteFile(pending, []byte("pending"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := p.previousSlots()[1].history(ctx, CleanQuality); err == nil {
+	if _, err := p.previousSlots()[2].history(ctx, CleanQuality); err == nil {
 		t.Fatal("previous transaction still active")
 	}
 	if err := os.Remove(pending); err != nil {
@@ -80,7 +80,7 @@ func TestPreviousUpdateCannotReuseNewPaths(t *testing.T) {
 	if err := os.MkdirAll(p.QualityNext(), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := p.previousSlots()[1].history(ctx, CleanQuality); err == nil {
+	if _, err := p.previousSlots()[2].history(ctx, CleanQuality); err == nil {
 		t.Fatal("overlooked previous staging")
 	}
 }

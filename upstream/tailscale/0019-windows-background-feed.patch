@@ -1,0 +1,715 @@
+diff --git a/cmd/tailscaled/tailscaled.go b/cmd/tailscaled/tailscaled.go
+--- a/cmd/tailscaled/tailscaled.go
++++ b/cmd/tailscaled/tailscaled.go
+@@ -686,4 +686,7 @@ func startIPNServer(ctx context.Context, logf logger.Logf, logID logid.PublicID,
+ 			}
+ 			srv.SetLocalBackend(lb)
++			if observerCollector != nil {
++				go observerCollector(ctx, lb)
++			}
+ 			close(wgEngineCreated)
+ 			return
+@@ -809,4 +812,6 @@ func getLocalBackend(ctx context.Context, logf logger.Logf, logID logid.PublicID
+ }
+ 
++var observerCollector func(context.Context, *ipnlocal.LocalBackend)
++
+ var hookConfigureWebClient feature.Hook[func(*ipnlocal.LocalBackend)]
+ 
+diff --git a/ipn/localapi/observer_full.go b/ipn/localapi/observer_full.go
+--- a/ipn/localapi/observer_full.go
++++ b/ipn/localapi/observer_full.go
+@@ -14,4 +14,6 @@
+ )
+ 
++var observerFeedAvailable bool
++
+ func init() { Register("observer/full", (*Handler).serveObserverFull) }
+ 
+@@ -156,4 +158,7 @@ func (h *Handler) serveObserverFull(w http.ResponseWriter, r *http.Request) {
+ 		return
+ 	}
++	if observerFeedAvailable {
++		w.Header().Set("X-Observer-Background", "1")
++	}
+ 	w.Header().Set("Content-Type", "application/json")
+ 	if err := json.NewEncoder(w).Encode(result); err != nil {
+diff --git a/cmd/tailscaled/observer_feed_windows.go b/cmd/tailscaled/observer_feed_windows.go
+new file mode 100644
+--- /dev/null
++++ b/cmd/tailscaled/observer_feed_windows.go
+@@ -0,0 +1,9 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++//go:build windows && observer_full
++
++package main
++
++import "tailscale.com/ipn/localapi"
++
++func init() { observerCollector = localapi.RunObserverFeed }
+diff --git a/ipn/localapi/observer_feed_windows.go b/ipn/localapi/observer_feed_windows.go
+new file mode 100644
+--- /dev/null
++++ b/ipn/localapi/observer_feed_windows.go
+@@ -0,0 +1,219 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++//go:build windows && observer_full
++
++package localapi
++
++import (
++	"crypto/sha256"
++	"encoding/json"
++	"net/netip"
++	"strings"
++	"time"
++
++	"tailscale.com/ipn"
++	"tailscale.com/ipn/ipnlocal"
++	"tailscale.com/ipn/ipnstate"
++	"tailscale.com/tailcfg"
++	"tailscale.com/wgengine/magicsock"
++)
++
++const (
++	feedName    = "TailnetObserverCollector"
++	feedVersion = "OBG1"
++	feedLimit   = 4 << 20
++)
++
++type feedConfig struct {
++	IP         netip.Addr
++	Domain     string
++	Pin        [32]byte
++	Generation [16]byte
++}
++
++func (b feedConfig) valid() bool {
++	return b.IP.Is4() && netip.MustParsePrefix("100.64.0.0/10").Contains(b.IP) &&
++		b.Pin != [32]byte{} && b.Generation != [16]byte{} && len(b.Domain) <= 253
++}
++
++func init() { observerFeedAvailable = true }
++
++// There is intentionally no URL, profile selector, request body, dialer,
++// account handle, write method or access to general LocalAPI in this adapter.
++type feedSource interface {
++	Prefs() ipn.PrefsView
++	StatusWithoutPeers() *ipnstate.Status
++	Status() *ipnstate.Status
++	WhoIs(string, netip.AddrPort) (tailcfg.NodeView, tailcfg.UserProfile, bool)
++	MagicConn() *magicsock.Conn
++}
++
++var _ feedSource = (*ipnlocal.LocalBackend)(nil)
++
++// No LocalAPI actor is created by a read. Export is conditional on an
++// already running unattended profile and the administrator's receiver pin.
++type feedIdentity struct {
++	tailnet        tailcfg.StableTailnetID
++	self, receiver tailcfg.StableNodeID
++	expiry         time.Time
++	control        string
++}
++
++func feedCheck(src feedSource, b feedConfig, st *ipnstate.Status, now time.Time) (feedIdentity, bool) {
++	fail := feedIdentity{}
++	if !b.valid() || st == nil || st.BackendState != "Running" || st.Self == nil || !st.Self.InNetworkMap || st.Self.ID == "" ||
++		st.Self.Expired || (st.Self.KeyExpiry != nil && !now.Before(*st.Self.KeyExpiry)) ||
++		st.CurrentTailnet == nil || st.CurrentTailnet.StableID == "" {
++		return fail, false
++	}
++	p := src.Prefs()
++	if !p.Valid() || !p.ForceDaemon() || !p.WantRunning() || p.LoggedOut() ||
++		(p.ControlURL() != "" && !ipn.IsLoginServerSynonym(p.ControlURL())) {
++		return fail, false
++	}
++	n, u, ok := src.WhoIs("", netip.AddrPortFrom(b.IP, 8080))
++	if !ok || !n.Valid() || n.User() == 0 || u.ID != n.User() || n.StableID() == "" || n.StableID() == st.Self.ID ||
++		n.Sharer() != 0 || !n.Hostinfo().Valid() || n.Hostinfo().ShareeNode() || n.Expired() || n.IsJailed() || n.IsWireGuardOnly() ||
++		(!n.KeyExpiry().IsZero() && !now.Before(n.KeyExpiry())) || (n.StableTailnetID() != "" && n.StableTailnetID() != st.CurrentTailnet.StableID) {
++		return fail, false
++	}
++	id := feedIdentity{tailnet: st.CurrentTailnet.StableID, self: st.Self.ID, receiver: n.StableID(), expiry: n.KeyExpiry(), control: p.ControlURL()}
++	want := sha256.Sum256([]byte("observer-full/receiver-v1\x00" + string(id.tailnet) + "\x00" + string(id.self) + "\x00" + string(id.receiver) + "\x00" + b.IP.String()))
++	if want != b.Pin {
++		return fail, false
++	}
++	for _, a := range n.Addresses().All() {
++		if a.IsSingleIP() && a.Addr() == b.IP {
++			return id, true
++		}
++	}
++	return fail, false
++}
++
++// Names are reduced to a tailnet-relative label. No public endpoint, user,
++// public key, capability map, login URL, route list or raw preference leaves
++// the core. The Full frame, not these peer records, supplies selected paths.
++type feedPeer struct {
++	ID                           tailcfg.StableNodeID
++	HostName, DNSName, OS        string
++	InNetworkMap, Online, Active bool
++	TailscaleIPs                 []netip.Addr
++	Expired                      bool
++	KeyExpiry                    *time.Time
++}
++type feedStatus struct {
++	BackendState   string
++	CurrentTailnet struct{ StableID tailcfg.StableTailnetID }
++	TailscaleIPs   []netip.Addr
++	Self           feedPeer
++	Peer           map[string]feedPeer `json:",omitempty"`
++}
++
++func feedSummary(st *ipnstate.Status, peers bool) (feedStatus, bool) {
++	var out feedStatus
++	out.BackendState = st.BackendState
++	out.CurrentTailnet.StableID = st.CurrentTailnet.StableID
++	out.TailscaleIPs = st.TailscaleIPs
++	project := func(p *ipnstate.PeerStatus) feedPeer {
++		label, suffix, qualified := strings.Cut(strings.TrimSuffix(p.DNSName, "."), ".")
++		if qualified && (suffix == "" || !strings.EqualFold(suffix, strings.TrimSuffix(st.CurrentTailnet.MagicDNSSuffix, "."))) {
++			label = ""
++		}
++		return feedPeer{ID: p.ID, HostName: p.HostName, DNSName: label, OS: p.OS, InNetworkMap: p.InNetworkMap,
++			Online: p.Online, Active: p.Active, TailscaleIPs: p.TailscaleIPs, Expired: p.Expired, KeyExpiry: p.KeyExpiry}
++	}
++	out.Self = project(st.Self)
++	if !peers {
++		return out, true
++	}
++	out.Peer = make(map[string]feedPeer)
++	for _, p := range st.Peer {
++		if p == nil || p.ID == "" || p.ID == st.Self.ID || p.ShareeNode || p.AltSharerUserID != 0 {
++			continue
++		}
++		if _, found := out.Peer[string(p.ID)]; found {
++			return feedStatus{}, false
++		}
++		out.Peer[string(p.ID)] = project(p)
++	}
++	return out, true
++}
++
++type feedPeerProof struct {
++	Node struct {
++		StableID        tailcfg.StableNodeID
++		StableTailnetID tailcfg.StableTailnetID
++		KeyExpiry       time.Time
++		Addresses       []netip.Prefix
++		Hostinfo        struct{}
++	}
++	UserProfile struct{}
++}
++
++func feedRead(src feedSource, b feedConfig, op byte) ([]byte, bool) {
++	if op < 1 || op > 5 || !b.valid() {
++		return nil, false
++	}
++	st := src.StatusWithoutPeers()
++	id, ok := feedCheck(src, b, st, time.Now())
++	if !ok {
++		return nil, false
++	}
++	var projection any
++	switch op {
++	case 1:
++		projection = struct {
++			ControlURL               string
++			ForceDaemon, WantRunning bool
++		}{id.control, true, true}
++	case 2:
++		projection, ok = feedSummary(st, false)
++	case 3:
++		// The empty UserProfile is a presence assertion only. Profile ownership
++		// was checked above. Hostinfo is similarly separate from raw host data.
++		var p feedPeerProof
++		p.Node.StableID, p.Node.KeyExpiry = id.receiver, id.expiry
++		p.Node.StableTailnetID = id.tailnet
++		p.Node.Addresses = []netip.Prefix{netip.PrefixFrom(b.IP, 32)}
++		projection = p
++	case 4, 5:
++		var rows []magicsock.ObserverPeerTraffic
++		var changes []magicsock.ObserverChoice
++		var result observerFullSnapshot
++		if op == 5 {
++			mc := src.MagicConn()
++			if mc == nil {
++				return nil, false
++			}
++			result.Source, result.Cursor, result.Dropped, changes = mc.ObserverChoices()
++			rows = mc.SnapshotObserverPeerTraffic()
++		}
++		all := src.Status()
++		if current, yes := feedCheck(src, b, all, time.Now()); !yes || current != id {
++			return nil, false
++		}
++		if op == 4 {
++			projection, ok = feedSummary(all, true)
++		} else {
++			snap, yes := projectObserverFull(all, rows, changes)
++			if !yes {
++				return nil, false
++			}
++			snap.Source, snap.Cursor, snap.Dropped = result.Source, result.Cursor, result.Dropped
++			projection = snap
++		}
++	}
++	if !ok {
++		return nil, false
++	}
++	data, err := json.Marshal(projection)
++	if err != nil || len(data) == 0 || len(data) > feedLimit {
++		clear(data)
++		return nil, false
++	}
++	if after, valid := feedCheck(src, b, src.StatusWithoutPeers(), time.Now()); !valid || after != id {
++		clear(data)
++		return nil, false
++	}
++	return data, true
++}
+diff --git a/ipn/localapi/observer_feed_pipe_windows.go b/ipn/localapi/observer_feed_pipe_windows.go
+new file mode 100644
+--- /dev/null
++++ b/ipn/localapi/observer_feed_pipe_windows.go
+@@ -0,0 +1,223 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++//go:build windows && observer_full
++
++package localapi
++
++import (
++	"bytes"
++	"context"
++	"encoding/binary"
++	"encoding/json"
++	"errors"
++	"io"
++	"net"
++	"path/filepath"
++	"strings"
++	"syscall"
++	"time"
++
++	"github.com/tailscale/go-winio"
++	"golang.org/x/sys/windows"
++	"golang.org/x/sys/windows/registry"
++	"golang.org/x/sys/windows/svc"
++	"golang.org/x/sys/windows/svc/mgr"
++	"tailscale.com/ipn/ipnlocal"
++	"tailscale.com/paths"
++)
++
++const feedServiceAccount = `NT SERVICE\` + feedName
++const feedPipe = paths.WindowsProtectedPipePrefix + `TailnetObserver\Background-v1`
++const feedKey = `SYSTEM\CurrentControlSet\Services\` + feedName + `\Observer`
++
++func feedBinding() (feedConfig, bool) {
++	var b feedConfig
++	k, err := registry.OpenKey(registry.LOCAL_MACHINE, feedKey, registry.QUERY_VALUE|registry.WOW64_64KEY)
++	if err != nil {
++		return b, false
++	}
++	data, _, err := k.GetBinaryValue("Record")
++	if k.Close() != nil || err != nil || len(data) == 0 || len(data) > 1024 {
++		return b, false
++	}
++	d := json.NewDecoder(bytes.NewReader(data))
++	d.DisallowUnknownFields()
++	if d.Decode(&b) != nil || d.Decode(new(json.RawMessage)) != io.EOF || !b.valid() {
++		return feedConfig{}, false
++	}
++	return b, true
++}
++
++func feedServiceStatus(s mgr.Config, st svc.Status, pid uint32, root string) bool {
++	agent := filepath.Join(root, "Tailnet Observer Desktop", "observer-agent-full.exe")
++	return filepath.IsAbs(root) && pid != 0 && st.State == svc.Running && st.ProcessId == pid &&
++		s.ServiceType == windows.SERVICE_WIN32_OWN_PROCESS && s.StartType == mgr.StartAutomatic &&
++		strings.EqualFold(s.ServiceStartName, feedServiceAccount) && len(s.Dependencies) == 0 &&
++		s.LoadOrderGroup == "" && s.DisplayName == "Tailnet Observer Background Collector" && s.ErrorControl == mgr.ErrorNormal &&
++		strings.EqualFold(s.BinaryPathName, syscall.EscapeArg(agent)+" full-service run")
++}
++
++func feedOwner(pid uint32) (ok bool) {
++	root, err := windows.KnownFolderPath(windows.FOLDERID_ProgramFilesX64, 0)
++	if err != nil || pid == 0 {
++		return false
++	}
++	name, err := windows.UTF16PtrFromString(feedName)
++	if err != nil {
++		return false
++	}
++	scm, err := windows.OpenSCManager(nil, nil, windows.SC_MANAGER_CONNECT)
++	if err != nil {
++		return false
++	}
++	defer func() {
++		if windows.CloseServiceHandle(scm) != nil {
++			ok = false
++		}
++	}()
++	h, err := windows.OpenService(scm, name, windows.SERVICE_QUERY_CONFIG|windows.SERVICE_QUERY_STATUS)
++	if err != nil {
++		return false
++	}
++	s := mgr.Service{Name: feedName, Handle: h}
++	defer func() {
++		if s.Close() != nil {
++			ok = false
++		}
++	}()
++	cfg, err := s.Config()
++	if err != nil {
++		return false
++	}
++	st, err := s.Query()
++	return err == nil && feedServiceStatus(cfg, st, pid, root)
++}
++
++// File read and FILE_WRITE_DATA only. FILE_GENERIC_WRITE would include
++// FILE_CREATE_PIPE_INSTANCE. No general authenticated-user, network or
++// interactive grant. The server independently verifies the SCM process.
++func feedListener() (net.Listener, error) {
++	sid, domain, _, err := windows.LookupSID("", feedServiceAccount)
++	if err != nil || sid == nil || !strings.EqualFold(domain, "NT SERVICE") || !strings.HasPrefix(sid.String(), "S-1-5-80-") {
++		return nil, errors.New("collector account unavailable")
++	}
++	return winio.ListenPipe(feedPipe, &winio.PipeConfig{
++		SecurityDescriptor: "D:P(A;;GA;;;SY)(A;;0x12008b;;;" + sid.String() + ")",
++		InputBufferSize:    64, OutputBufferSize: 64 << 10,
++	})
++}
++
++type feedTransport struct {
++	source  feedSource
++	client  func(net.Conn) (uint32, bool)
++	binding func() (feedConfig, bool)
++}
++
++func feedClient(c net.Conn) (uint32, bool) {
++	h, ok := c.(interface{ Fd() uintptr })
++	if !ok {
++		return 0, false
++	}
++	var pid uint32
++	if windows.GetNamedPipeClientProcessId(windows.Handle(h.Fd()), &pid) != nil || !feedOwner(pid) {
++		return 0, false
++	}
++	return pid, true
++}
++
++// Exactly one bounded operation on a new, local, authenticated connection.
++// A rejected read closes without any response containing profile details.
++func (f feedTransport) reply(ctx context.Context, c net.Conn) (err error) {
++	defer func() { err = errors.Join(err, c.Close()) }()
++	if err := c.SetDeadline(time.Now().Add(4 * time.Second)); err != nil {
++		return err
++	}
++	pid, ok := f.client(c)
++	if !ok || pid == 0 || ctx.Err() != nil {
++		return errors.New("collector not running")
++	}
++	var req [21]byte
++	if _, err := io.ReadFull(c, req[:]); err != nil {
++		return err
++	}
++	b, ok := f.binding()
++	if !ok || !b.valid() || string(req[:4]) != feedVersion || [16]byte(req[5:]) != b.Generation || ctx.Err() != nil {
++		return errors.New("collector request unavailable")
++	}
++	data, ok := feedRead(f.source, b, req[4])
++	if !ok {
++		return errors.New("collector snapshot unavailable")
++	}
++	defer clear(data)
++	other, active := f.client(c)
++	latest, found := f.binding()
++	if !active || pid != other || !found || b != latest || ctx.Err() != nil {
++		return errors.New("collector changed")
++	}
++	var hdr [9]byte
++	copy(hdr[:5], req[:5])
++	binary.BigEndian.PutUint32(hdr[5:], uint32(len(data)))
++	if _, err := io.Copy(c, bytes.NewReader(hdr[:])); err != nil {
++		return err
++	}
++	_, err = io.Copy(c, bytes.NewReader(data))
++	return err
++}
++
++// The watcher never runs in a magicsock callback. No TCP listener, no
++// general localapi.Handler and no negative impact on startup when absent.
++func RunObserverFeed(ctx context.Context, lb *ipnlocal.LocalBackend) {
++	u, e := windows.GetCurrentProcessToken().GetTokenUser()
++	if e != nil || !u.User.Sid.IsWellKnown(windows.WinLocalSystemSid) || lb == nil {
++		return
++	}
++	f := feedTransport{lb, feedClient, feedBinding}
++	for ctx.Err() == nil {
++		if b, valid := feedBinding(); valid {
++			if l, err := feedListener(); err == nil {
++				if f.serve(ctx, l, b) != nil && ctx.Err() != nil {
++					return
++				}
++			}
++		}
++		select {
++		case <-ctx.Done():
++			return
++		case <-time.After(8 * time.Second):
++		}
++	}
++}
++func (f feedTransport) serve(parent context.Context, l net.Listener, b feedConfig) (err error) {
++	ctx, cancel := context.WithCancel(parent)
++	closed := make(chan error, 1)
++	go func() {
++		for {
++			select {
++			case <-ctx.Done():
++			case <-time.After(8 * time.Second):
++				if latest, valid := f.binding(); valid && latest == b {
++					continue
++				}
++			}
++			cancel()
++			closed <- l.Close()
++			return
++		}
++	}()
++	defer func() { cancel(); err = errors.Join(err, <-closed) }()
++	// Serial reads bound memory and pressure on backend snapshots.
++	for ctx.Err() == nil {
++		c, err := l.Accept()
++		if err != nil {
++			return err
++		}
++		if err := f.reply(ctx, c); err != nil {
++			select {
++			case <-ctx.Done():
++				return ctx.Err()
++			case <-time.After(100 * time.Millisecond):
++			}
++		}
++	}
++	return ctx.Err()
++}
+diff --git a/ipn/localapi/observer_feed_windows_test.go b/ipn/localapi/observer_feed_windows_test.go
+new file mode 100644
+--- /dev/null
++++ b/ipn/localapi/observer_feed_windows_test.go
+@@ -0,0 +1,208 @@
++// SPDX-License-Identifier: BSD-3-Clause
++
++//go:build windows && observer_full
++
++package localapi
++
++import (
++	"bytes"
++	"context"
++	"crypto/sha256"
++	"encoding/binary"
++	"io"
++	"net"
++	"net/netip"
++	"testing"
++	"time"
++
++	"golang.org/x/sys/windows"
++	"golang.org/x/sys/windows/svc"
++	"golang.org/x/sys/windows/svc/mgr"
++	"tailscale.com/ipn"
++	"tailscale.com/ipn/ipnstate"
++	"tailscale.com/tailcfg"
++	"tailscale.com/types/key"
++	"tailscale.com/wgengine/magicsock"
++)
++
++type observerFeedMock struct {
++	prefs    ipn.Prefs
++	status   *ipnstate.Status
++	node     *tailcfg.Node
++	mapOwner tailcfg.UserID
++	magic    *magicsock.Conn
++	onRead   func()
++}
++
++func (m *observerFeedMock) Prefs() ipn.PrefsView                 { return m.prefs.View() }
++func (m *observerFeedMock) StatusWithoutPeers() *ipnstate.Status { return m.status }
++func (m *observerFeedMock) Status() *ipnstate.Status {
++	if m.onRead != nil {
++		m.onRead()
++	}
++	return m.status
++}
++func (m *observerFeedMock) WhoIs(proto string, ap netip.AddrPort) (tailcfg.NodeView, tailcfg.UserProfile, bool) {
++	if proto != "" || ap.String() != "100.64.0.1:8080" {
++		return tailcfg.NodeView{}, tailcfg.UserProfile{}, false
++	}
++	return m.node.View(), tailcfg.UserProfile{ID: m.mapOwner, LoginName: "private-account"}, true
++}
++func (m *observerFeedMock) MagicConn() *magicsock.Conn { return m.magic }
++func observerFeedFixture() (*observerFeedMock, feedConfig) {
++	b := feedConfig{IP: netip.MustParseAddr("100.64.0.1"), Generation: [16]byte{1},
++		Pin: sha256.Sum256([]byte("observer-full/receiver-v1\x00network\x00source\x00receiver\x00" + "100.64.0.1"))}
++	addr := netip.MustParseAddr("100.64.0.2")
++	return &observerFeedMock{
++		prefs: ipn.Prefs{WantRunning: true, ForceDaemon: true, Hostname: "private-pref"},
++		status: &ipnstate.Status{BackendState: "Running", TailscaleIPs: []netip.Addr{addr}, AuthURL: "private-login",
++			CurrentTailnet: &ipnstate.TailnetStatus{StableID: "network", MagicDNSSuffix: "private.invalid"},
++			Self:           &ipnstate.PeerStatus{ID: "source", HostName: "lab", OS: "windows", InNetworkMap: true, TailscaleIPs: []netip.Addr{addr}},
++			Peer: map[key.NodePublic]*ipnstate.PeerStatus{
++				key.NewNode().Public(): {ID: "target", DNSName: "test.private.invalid.", Active: true, OS: "linux", CurAddr: "192.0.2.8:123", PeerRelay: "192.0.2.6:8:vni:6"},
++				key.NewNode().Public(): {ID: "shared", ShareeNode: true}}},
++		node: &tailcfg.Node{StableID: "receiver", User: 7, Hostinfo: (&tailcfg.Hostinfo{Hostname: "private-node"}).View(),
++			Addresses: []netip.Prefix{netip.PrefixFrom(b.IP, 32)}},
++		mapOwner: 7, magic: new(magicsock.Conn),
++	}, b
++}
++
++func TestObserverFeedProjection(t *testing.T) {
++	m, b := observerFeedFixture()
++	for _, op := range []byte{1, 2, 3, 4, 5} {
++		data, ok := feedRead(m, b, op)
++		if !ok || len(data) == 0 {
++			t.Fatalf("missing op %d", op)
++		}
++		for _, s := range []string{"private", "shared", "192.0.2.", "nodekey:", "login", "PublicKey", "UserID", "PeerRelay", "CurAddr", "Route", "Persist"} {
++			if bytes.Contains(data, []byte(s)) {
++				t.Fatalf("unexpected %s on op %d", s, op)
++			}
++		}
++		if (op == 4) != bytes.Contains(data, []byte("target")) {
++			t.Fatal("wrong visibility")
++		}
++	}
++	for _, op := range []byte{0, 6, 255} {
++		if _, ok := feedRead(m, b, op); ok {
++			t.Fatal("unexpected op")
++		}
++	}
++}
++
++func TestObserverFeedRequiresSameActiveUnattendedIdentity(t *testing.T) {
++	for i, edit := range []func(*observerFeedMock, *feedConfig){
++		func(m *observerFeedMock, b *feedConfig) { m.prefs.ForceDaemon = false },
++		func(m *observerFeedMock, b *feedConfig) { m.prefs.WantRunning = false },
++		func(m *observerFeedMock, b *feedConfig) { m.prefs.LoggedOut = true },
++		func(m *observerFeedMock, b *feedConfig) { m.prefs.ControlURL = "https://other.invalid" },
++		func(m *observerFeedMock, b *feedConfig) { m.status.CurrentTailnet.StableID = "other" },
++		func(m *observerFeedMock, b *feedConfig) { m.node.StableTailnetID = "other" },
++		func(m *observerFeedMock, b *feedConfig) { m.status.Self.ID = "other" },
++		func(m *observerFeedMock, b *feedConfig) { m.node.StableID = "other" },
++		func(m *observerFeedMock, b *feedConfig) { m.status.Self.Expired = true },
++		func(m *observerFeedMock, b *feedConfig) { m.node.Expired = true },
++		func(m *observerFeedMock, b *feedConfig) { m.node.KeyExpiry = time.Now().Add(-time.Second) },
++		func(m *observerFeedMock, b *feedConfig) { m.node.Sharer = 8 },
++		func(m *observerFeedMock, b *feedConfig) {
++			m.node.Hostinfo = (&tailcfg.Hostinfo{ShareeNode: true}).View()
++		},
++		func(m *observerFeedMock, b *feedConfig) { m.mapOwner++ },
++		func(m *observerFeedMock, b *feedConfig) {
++			m.node.Addresses = []netip.Prefix{netip.MustParsePrefix("100.64.0.0/24")}
++		},
++		func(m *observerFeedMock, b *feedConfig) {
++			m.node.Addresses = []netip.Prefix{netip.MustParsePrefix("100.64.0.5/32")}
++		},
++		func(m *observerFeedMock, b *feedConfig) { b.Pin[0]++ },
++		func(m *observerFeedMock, b *feedConfig) { b.Generation = [16]byte{} },
++		func(m *observerFeedMock, b *feedConfig) { b.IP = netip.MustParseAddr("192.0.2.1") },
++		func(m *observerFeedMock, b *feedConfig) { m.status.Self.InNetworkMap = false },
++	} {
++		m, b := observerFeedFixture()
++		edit(m, &b)
++		for op := byte(1); op <= 5; op++ {
++			if _, ok := feedRead(m, b, op); ok {
++				t.Fatalf("accepted case=%d op=%d", i, op)
++			}
++		}
++	}
++	for _, op := range []byte{4, 5} {
++		m, b := observerFeedFixture()
++		m.onRead = func() { m.prefs.ForceDaemon = false }
++		if _, ok := feedRead(m, b, op); ok {
++			t.Fatal("accepted changed scope during read")
++		}
++	}
++}
++
++func TestObserverFeedSCMStateAndGeneration(t *testing.T) {
++	s := mgr.Config{ServiceType: windows.SERVICE_WIN32_OWN_PROCESS, StartType: mgr.StartAutomatic, ServiceStartName: feedServiceAccount,
++		DisplayName: "Tailnet Observer Background Collector", ErrorControl: mgr.ErrorNormal,
++		BinaryPathName: `"C:\Program Files\Tailnet Observer Desktop\observer-agent-full.exe" full-service run`}
++	status := svc.Status{State: svc.Running, ProcessId: 42}
++	check := func() bool { return feedServiceStatus(s, status, 42, `C:\Program Files`) }
++	if !check() {
++		t.Fatal("fixture")
++	}
++	for _, test := range []func(){
++		func() { s.StartType = mgr.StartDisabled },
++		func() { s.ServiceStartName = "LocalSystem" },
++		func() { status.ProcessId = 43 },
++		func() { status.State = svc.StartPending },
++		func() { s.BinaryPathName += " extra" },
++	} {
++		old, prev := s, status
++		test()
++		if check() {
++			t.Fatal("invalid service")
++		}
++		s, status = old, prev
++	}
++	for i := 0; i < 6; i++ {
++		m, b := observerFeedFixture()
++		server, client := net.Pipe()
++		peer := uint32(42)
++		m.onRead = func() {
++			if i == 1 {
++				peer++
++			}
++			if i == 2 {
++				b.Generation[0]++
++			}
++		}
++		f := feedTransport{source: m, client: func(c net.Conn) (uint32, bool) { return peer, i != 5 }, binding: func() (feedConfig, bool) { return b, true }}
++		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
++		done := make(chan error, 1)
++		go func() { done <- f.reply(ctx, server) }()
++		var req [21]byte
++		copy(req[:4], feedVersion)
++		req[4] = 4
++		req[5] = 1
++		if i == 3 {
++			req[5]++
++		}
++		if i == 4 {
++			req[4] = 77
++		}
++		if err := client.SetDeadline(time.Now().Add(4 * time.Second)); err != nil {
++			t.Fatal(err)
++		}
++		if _, err := client.Write(req[:]); err != nil && i != 5 {
++			t.Fatal(err)
++		}
++		data, err := io.ReadAll(client)
++		if client.Close() != nil || err != nil {
++			t.Fatal("pipe did not close")
++		}
++		result := <-done
++		cancel()
++		if i == 0 {
++			if result != nil || len(data) < 10 || int(binary.BigEndian.Uint32(data[5:])) != len(data)-9 || !bytes.Equal(data[:5], req[:5]) {
++				t.Fatal("framing")
++			}
++		} else if len(data) != 0 || result == nil {
++			t.Fatal("response after scope change")
++		}
++	}
++}

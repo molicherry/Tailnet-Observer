@@ -50,6 +50,10 @@ func (l *TrialLock) VerifyBaseRecovery(ctx context.Context, p TrialPaths, full s
 	dir := filepath.Dir(p.RecoverySlot(false).Recovery)
 	id := ManifestDigest(ctx, dir)
 	switch {
+	case full == release.Managed25dFull && release.Recovery25d(id):
+		if l.VerifyWizard(ctx, dir, key) != nil {
+			return errTrial
+		}
 	case full == ManagedPathFull && id == release.ManagedPathRecovery:
 		if l.VerifyWizard(ctx, dir, key) != nil {
 			return errTrial
@@ -74,11 +78,19 @@ func (l *TrialLock) VerifyBaseRecovery(ctx context.Context, p TrialPaths, full s
 	}
 	if p.UsesUpdatedRecovery() {
 		v2 := filepath.Dir(p.Recovery)
-		if !release.ApprovedWindowsPair(full, id) || l.VerifyWizard(ctx, v2, key) != nil || ManifestDigest(ctx, v2) != release.RevisionRecoveryManifest {
+		updated := ManifestDigest(ctx, v2)
+		if !verifiedSupplement(full, id, updated) || l.VerifyWizard(ctx, v2, key) != nil || ManifestDigest(ctx, v2) != updated {
 			return errTrial
 		}
 	}
 	return ctx.Err()
+}
+
+// The 25d restored transaction exception never authorizes mixing an
+// older original pair and a newer recovery binary across product families.
+func verifiedSupplement(full, base, next string) bool {
+	return release.ApprovedWindowsPair(full, base) && next == release.RevisionRecoveryManifest ||
+		full == release.Managed25dFull && base == release.Managed25dRecovery && release.Updated25d(next)
 }
 
 func GuardAbsent(name string) (absent bool) {

@@ -4,7 +4,7 @@
 
 Check the [compatibility matrix](COMPATIBILITY.md) for the target build. This guide describes the development workflow. Use an independently verified installer and release manifest for the exact platform and channel. A working preview, a matching file name or a checksum from the same download does not establish release approval.
 
-> **Hold new Windows Full 25c installations.** [Field tests](test/phase4/FULL-PATH-FIELD.md) confirmed two specific switching scenarios. Later checks found [dependency advisories](docs/adr/0106-security-builder-pins.md) and [early failback when different criteria shared a counter](docs/adr/0112-path-failback.md). Leave automatic selection off until the replacement is signed and tested on the target platform. A local 25d preview cannot upgrade a working VPN.
+> **Hold new Windows Full 25c installations.** [Field tests](test/phase4/FULL-PATH-FIELD.md) confirmed two specific switching scenarios. Later checks found [dependency advisories](docs/adr/0106-security-builder-pins.md) and [early failback when different criteria shared a counter](docs/adr/0112-path-failback.md). Leave automatic selection off until the replacement is signed and tested on the target platform. Local reviews of the 25h source tree do not authorize a production rollout.
 
 ## Before changing anything
 
@@ -32,10 +32,15 @@ Do not initialize a paired instance again. A [receiver identity change](docs/SER
 | Clean Windows x64 | Use the full setup wizard and sign in after installation. The separate development MSI is for clean systems only. |
 | Windows with stock Tailscale | Use the wizard’s migration checks. An identity-preserving trial requires a compatible same-machine state. A fresh login may create a different node. Never replace an EXE by hand. |
 | Windows with Full | Reopen the signed installer under the usual account. Use maintenance for the detected clean, migrated or independent installation. Preserve the stock software and recovery records wherever the verified migration still depends on them. |
-| Linux with stock Tailscale | Follow the [systemd migration guide](deploy/full/MIGRATION.md). The current trial signs in again. If the node ID must stay unchanged, keep the stock client. |
+| Linux with stock Tailscale | Follow the [systemd migration guide](deploy/full/MIGRATION.md). The same-device identity-preserving path still needs field qualification. A new login can create a different node. |
+| Linux with Full | Use the [signed update trial](deploy/full/README.md#试用升级) only after updating the receiver. Preserve the original installation and evidence. Verify both manifests and use an independent console to check recovery. |
 | Standalone Android Full | Use the same package name and signing identity with an increased version code. Check the correct existing account and VPN permission. Do not uninstall or clear data to simulate an upgrade. |
 
 **Windows core trials.** The [wizard](deploy/full/WINDOWS-MIGRATION.md) requests a normal desktop exit. A desktop-only update keeps the VPN running. A core switch can interrupt remote access. During the 15-minute trial, verify node identity, expected addresses, DNS, routes and a real application from the original access path before selecting **Keep new version**. An unconfirmed timeout or reboot triggers rollback. If the desktop update fails after core confirmation, repeat desktop maintenance with the same installer. Do not delete earlier rollback folders or uninstall the stock client manually.
+
+**Background collection on Windows.** [The development service](test/phase3c/BACKGROUND-25H.md) uses a separate local identity. Keep the old collector's profile. Stop that writer before the handover. On the Collectors page, match the pending request to the local comparison, then review the old grant for the same node and mode. Stopping a process keeps its grant active. An administrator must separately revoke that grant before approving the verified request. Revocation preserves history. Returning to the old writer requires new authorization. Confirm fresh batches after closing the desktop. Changing the server requires a new approval. [Update channels](docs/VERSIONING.md#Windows-Full-更新渠道) require a separately signed feed and explicit local consent.
+
+**Linux Full 22a.** A verified [22a installation](docs/adr/0128-linux-legacy-collector-unit.md) can be a source for an individually signed trial. The installer checks the entire 24-file inventory and both collector units. It restores the previous unit on rollback. Custom units and incomplete targets are unsupported. A Linux host trial is still pending.
 
 **Making a migrated Windows installation independent.** On a supported machine, **Migrate and make independent** authorizes a second service handoff after you confirm the new Full instance. Remote access can drop again. Have a restorable snapshot and an independent console ready. **Migrate only** keeps the official installation and the original recovery option. For a previously confirmed migration, open [independent installation](deploy/full/WINDOWS-MIGRATION.md#转为独立安装) in maintenance. Updating the desktop does not remove the official client.
 

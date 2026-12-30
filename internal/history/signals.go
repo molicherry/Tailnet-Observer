@@ -10,6 +10,7 @@ import (
 // Signals are intentionally not a wire format. Only the diagnostic layer
 // projects times and closed-vocabulary evidence for the current direction.
 type Signals struct {
+	Alert    *AlertEvidence
 	Fallback *SustainedFallback
 	Inbound  *IncomingProof
 }

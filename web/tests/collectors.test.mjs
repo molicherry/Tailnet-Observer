@@ -1,12 +1,28 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { joinCommand } from '../src/collectors.ts'
+import { activeGrant, joinCommand } from '../src/collectors.ts'
 import { caches, deliveryEvidence, filterNodes, project, sourceState } from '../src/model.ts'
 import { sourceRoute } from '../src/api.ts'
 
 const now = Date.UTC(2026, 11, 1)
 const at = ms => new Date(now + ms).toISOString()
 const target = { server_ip: '100.64.0.3', server_url: 'http://100.64.0.3:8080', server_node_id: 'server', tailnet_id: 'network' }
+
+test('same-device replacement is tied to an active grant and exact mode, not names or recent samples', () => {
+  const id = (mode, letter) => mode + '-' + letter.repeat(32)
+  for (const prefix of ['fc', 'lc', 'ec']) {
+    const request = { agent_id: id(prefix, 'a'), node_id: 'paired', expires_at: at(60000) }
+    const existing = { agent_id: id(prefix, 'b'), node_id: 'paired', registered: false, primary: false, machine_name: 'lab' }
+    const other = { ...existing, agent_id: id(prefix === 'fc' ? 'lc' : 'fc', 'c') }
+    const ignored = [other, { ...existing, node_id: 'other' }, { ...existing, primary: true },
+      { ...existing, agent_id: request.agent_id }, { ...existing, agent_id: prefix + '-broken' }]
+    assert.equal(activeGrant(request, ignored), undefined)
+    assert.equal(activeGrant(request, [...ignored, existing]), existing)
+    assert.equal(activeGrant({ ...request, node_id: '' }, [existing]), undefined)
+    assert.equal(activeGrant({ ...request, agent_id: 'unknown' }, [existing]), undefined)
+    assert.equal(activeGrant(request, []), undefined)
+  }
+})
 
 test('collector queue evidence has a distinct receipt time and no invented live backlog', () => {
   const s = { registered: true, sampled_at: at(-3600000), reporting_until: at(90000), fresh_until: at(-3550000) }

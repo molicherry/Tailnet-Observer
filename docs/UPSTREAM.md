@@ -12,9 +12,9 @@
 
 | 补丁轨 | 上游仓库 | 用途 | 固定 Commit（Phase 0 冻结） |
 |---|---|---|---|
-| `upstream/tailscale` | `github.com/tailscale/tailscale` | Linux Full 系统核心与 `derper`/同 revision 验证 `tailscaled` | `v1.106.4` (`495fc46e0376ace00c2c941cafd9d43a7be01e73`) |
+| `upstream/tailscale` | `github.com/tailscale/tailscale` | 旧 Linux Full、共享模块与 `derper`/同 revision 验证 `tailscaled` | `v1.106.4` (`495fc46e0376ace00c2c941cafd9d43a7be01e73`) |
 | `upstream/wireguard-go` | `github.com/tailscale/wireguard-go` | 仅 Full，现有认证和重放检查通过后的被动计数 | `v0.0.0-20261204003109-5d2f71d36889` |
-| `upstream/tailscale` | [官方 v1.106.6](https://github.com/tailscale/tailscale/releases/tag/v1.106.6) | Windows Full 核心、CLI、桌面及采集器 | `v1.106.6` (`bd219a1824803eebe7d61aa7454d94c684f2d22d`) |
+| `upstream/tailscale` | [官方 v1.106.6](https://github.com/tailscale/tailscale/releases/tag/v1.106.6) | Windows、Linux、Android Full 核心及配套客户端 | `v1.106.6` (`bd219a1824803eebe7d61aa7454d94c684f2d22d`) |
 | `upstream/metacubex-tailscale` | `github.com/metacubex/tailscale` | Mihomo 内置 `tsnet` 的最小路径与流量计数钩子 | `v0.0.0-20260821153257-ff0ecd818181` (`ff0ecd81818198276db45f60d6912b4ef518fac4`) |
 | `upstream/mihomo` | `github.com/MetaCubeX/mihomo` | `Agent Embedded` 订阅配置、生命周期、受限 Tailscale TCP 回环入站、引导、上报、探测及临时出站重载（`0001` 至 `0009`，见 [ADR-0002](adr/0002-tailscale-inbound-forwarding.md)、[ADR-0023](adr/0023-embedded-private-writer.md) 和 [ADR-0043](adr/0043-ephemeral-outbound-reload.md)） | `v1.19.34` (`0455d0d28c4526937380505153e65a843d8612e8`) |
 | `upstream/flclash` | `github.com/chen08209/FlClash` | 仅必要非 UI 构建与内核配置传递集成（**严禁改动 Flutter UI**） | `v0.9.5` (`deba70d80d2af509171f9c6465de9d14719f0399`; `core/Clash.Meta` @ `fea29264f541cba170bb8b7dda84697aa1dbcc3b`) |
@@ -24,14 +24,17 @@
 
 ### 1.1 Linux Full 补丁顺序（G01、T18、T23、T24、T26、T27）
 
-[构建器](../scripts/build-linux-full/main.go) 核对 `tailscale.com@v1.106.4` 的 Go 模块内容摘要，
+[构建器](../scripts/build-linux-full/main.go) 核对 `tailscale.com@v1.106.6` 的 Go 模块内容摘要，
 在一次性目录依次检查并应用 [0001](../upstream/tailscale/0001-magicsock-observer-hooks.patch) 和
 [0002](../upstream/tailscale/0002-linux-full-localapi.patch)，再应用
 [0003](../upstream/tailscale/0003-windows-isolated-migration.patch)。0001 计数 MagicSock 收发，
 0002 增加按实例隔离的选路日志，只有 `observer_full` 构建才注册本机只读投影。
 0003 的独立状态路径仅由 Windows 重登候选启用，普通安装与 Linux 保持原行为。
+Linux 继续重放共用的质量、中继、接收、选路和安全补丁，最后添加 [0018 的 Linux 版本标记](../upstream/tailscale/0018-linux-full-revision.patch)。构建时核对六份经比对的身份、存储、服务模板与持久写入源码，详见 [ADR-0122](adr/0122-linux-full-upgrade.md)。采集器和控制客户端使用临时模块清单，Server 和原有的验证对照继续使用旧依赖。
 
-[Android Full](ANDROID-FULL.md) 按 T29、T55 与 [ADR-0083](adr/0083-android-full-parity.md) 复用 Windows Full 的 v1.106.6 固定源码和完整观测补丁链。
+Windows 的常规安装、重登入网和保留身份构建在 0017 后追加 [0019 本机服务只读通道](../upstream/tailscale/0019-windows-background-feed.patch)。仅在 Windows Full 中构建，不能改变普通 LocalAPI 的用户选择或验证规则。按 [ADR-0126](adr/0126-windows-collector-feed.md) 核对服务账号、进程和已启用无人值守的当前网络。不进入其他平台的补丁列表。
+
+[Android Full](ANDROID-FULL.md) 按 T29、T55 与 [ADR-0083](adr/0083-android-full-parity.md) 复用 Windows Full 的 v1.106.6 固定源码和共用观测补丁链。
 [暂存命令](../scripts/stage-android-full/main.go) 在独立目录重放 0001–0003、0005–0007 与传输层接收窗口补丁。
 随后应用 [0008 平台适配](../upstream/tailscale/0008-android-platform.patch)、[0009 探测适配](../upstream/tailscale/0009-android-echo.patch) 和 [0010 私有收件箱](../upstream/tailscale/0010-android-private-inbox.patch)。
 0008 接入系统 VPN、DNS 和应用内目录授权。0009 在核对回包的源、目的和标识后通知等待方，注入队列繁忙时直接拒绝。

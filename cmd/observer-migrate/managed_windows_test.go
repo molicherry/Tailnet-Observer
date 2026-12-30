@@ -38,6 +38,24 @@ func labForRelease(t *testing.T, kind windowsfull.ManagedKind, first, quality, p
 	if first && (quality || path) || quality && path {
 		t.Fatal("ambiguous source")
 	}
+	source := ""
+	switch {
+	case first && kind == windowsfull.ManagedClean:
+		source = windowsfull.CleanFirst
+	case quality && kind == windowsfull.ManagedClean:
+		source = windowsfull.CleanQuality
+	case quality:
+		source = windowsfull.ManagedQualityFull
+	case path && kind == windowsfull.ManagedClean:
+		source = windowsfull.CleanPath
+	case path:
+		source = windowsfull.ManagedPathFull
+	}
+	return managedGeneration(t, kind, source)
+}
+
+func managedGeneration(t *testing.T, kind windowsfull.ManagedKind, source string) *managedLab {
+	t.Helper()
 	var l *refreshLab
 	if kind == windowsfull.ManagedClean {
 		h := syntheticWindows(t, true)
@@ -45,23 +63,16 @@ func labForRelease(t *testing.T, kind windowsfull.ManagedKind, first, quality, p
 		h.u.full = true
 		h.preserve = false
 		l = &refreshLab{mockWindows: h}
-		source := windowsfull.CleanDesktop
-		if first {
-			source = windowsfull.CleanFirst
-		} else if quality {
-			source = windowsfull.CleanQuality
-		} else if path {
-			source = windowsfull.CleanPath
+		if source == "" {
+			source = windowsfull.CleanDesktop
 		}
 		l.set[0] = refreshImage{source, hash([]byte("prior MSI")), hash([]byte("prior executable"))}
 		l.set[1] = refreshImage{windowsupdate.Clean, hash([]byte("new MSI")), hash([]byte("new executable"))}
 		l.e = refreshEngine{m: &winMachine{host: h, vault: h.vault, preserve: true}, disk: l, target: l.set[1].Manifest}
 	} else {
 		l = newRefreshLab(t)
-		if quality {
-			l.set[liveImage].Manifest = windowsfull.ManagedQualityFull
-		} else if path {
-			l.set[liveImage].Manifest = windowsfull.ManagedPathFull
+		if source != "" {
+			l.set[liveImage].Manifest = source
 		}
 		l.set[1].Manifest = windowsupdate.Full
 		l.e.target = l.set[1].Manifest

@@ -14,12 +14,14 @@ usage() {
     'sh ./setup.sh prepare             全新安装，准备程序、账号和单元' \
     'sh ./setup.sh prepare-migration   已有同版原版，准备保留配置的迁移' \
     'sh ./setup.sh prepare-relogin     已有兼容原版，明确选择新身份' \
-    '以上操作均不启停 VPN。切换与恢复见 MIGRATION.md。'
+    'sh ./setup.sh check-update        只读核实已安装版本、配对签名与服务' \
+    'sh ./setup.sh prepare-update      从独立控制台准备私有试用副本与恢复程序' \
+    '以上操作均不启停 VPN。升级见 README.md，迁移见 MIGRATION.md。'
 }
 [ "$#" -le 1 ] || { usage >&2; exit 2; }
 action=${1-check}
 case "$action" in
-  check|check-clean|prepare|prepare-migration|prepare-relogin) ;;
+  check|check-clean|prepare|prepare-migration|prepare-relogin|check-update|prepare-update) ;;
   -h|--help) usage; exit 0 ;;
   *) usage >&2; exit 2 ;;
 esac
@@ -68,6 +70,14 @@ verify_files() {
 }
 verify_files
 for d in /opt /var /var/lib /etc /etc/systemd "$units" /usr /usr/local /usr/local/bin; do trusted_dir "$d"; done
+case "$action" in
+  check-update) exec ./bin/observer-migrate update check ;;
+  prepare-update) exec ./bin/observer-migrate update prepare --recovery-console ;;
+esac
+if [ "$action" = check ] && ! missing "$dest"; then
+  printf '%s\n' '已发现现有安装。请先核实服务与历史记录。已取得本机版本对应的升级签名时，可用 sh ./setup.sh check-update 做只读预检。'
+  exit 1
+fi
 missing /usr/local/bin/tailnet-observer || fail '客户端入口已存在。请核对来源，不会覆盖。'
 launcher=/usr/local/share/applications/tailnet-observer.desktop
 for d in /usr/local/share /usr/local/share/applications; do
@@ -75,7 +85,7 @@ for d in /usr/local/share /usr/local/share/applications; do
 done
 missing "$launcher" || fail '已有同名桌面入口。请核对来源，不会覆盖。'
 missing /run/tailnet-observer-echo-v1 || fail '已有其他采集会话或遗留记录。请先核对。'
-for p in "$dest" "$vpn" "$agent" /var/lib/observer-migrate; do
+for p in "$dest" "$vpn" "$agent" /var/lib/observer-migrate /opt/observer-full-updates; do
   missing "$p" || fail '检测到 Full 程序或历史目录。请保留现场，不能重复准备。'
 done
 check_unit() {

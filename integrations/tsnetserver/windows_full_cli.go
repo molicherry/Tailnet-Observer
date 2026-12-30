@@ -9,7 +9,7 @@ import (
 // A Windows Full build exposes no server initialization, public origin,
 // pairing helper, reader or VPN control commands.
 func windowsFullCLI(ctx context.Context, args []string) error {
-	const usage = "observer-agent-full full-inspect NODE_ID TAILNET_ID | full-join ABSOLUTE_DIR SERVER_IP SERVER_NODE_ID TAILNET_ID [--https DOMAIN] | full-rebind ABSOLUTE_DIR status|stage|apply|cancel|rollback | full-check ABSOLUTE_DIR | full-run ABSOLUTE_DIR [--probe-peer STABLE_NODE_ID]"
+	const usage = "observer-agent-full full-inspect NODE_ID TAILNET_ID | full-join ABSOLUTE_DIR SERVER_IP SERVER_NODE_ID TAILNET_ID [--https DOMAIN] | full-rebind ABSOLUTE_DIR status|stage|apply|cancel|rollback | full-check ABSOLUTE_DIR | full-run ABSOLUTE_DIR [--probe-peer STABLE_NODE_ID] | full-service enable [ADDRESS [PRIVATE_IP]]|compare|pause|resume|remove"
 	if !windowsFullBuild {
 		return errProfile
 	}
@@ -28,6 +28,8 @@ func windowsFullCLI(ctx context.Context, args []string) error {
 	}
 	if len(args) >= 2 {
 		switch args[0] {
+		case "full-service":
+			return backgroundCommand(ctx, args[1:])
 		case "full-rebind":
 			return receiverCommand(ctx, args[1], args[2:], true)
 		case "full-inspect", "full-join", "full-check", "full-run":

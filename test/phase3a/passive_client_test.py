@@ -41,6 +41,41 @@ class PassiveTests(unittest.TestCase):
         panel = {"Members": ["A", "B", "R", "gone"], "Paths": [report]}
         self.assertEqual(self.client["path_choices"](panel, peers, "A"), [peers[2]])
 
+    def test_path_presets_keep_order_and_never_elevate(self):
+        peers = [{"IP": n, "State": "online"} for n in ("A", "B", "C")]
+        item = {"peer": "A", "mode": "assist", "relays": ["C", "B"]}
+        panel = {"Members": ["A", "B", "C"], "Paths": [], "Presets": {"items": [item], "hidden": 0}}
+        resolve = self.client["path_preset"]
+        self.assertEqual(resolve(panel, peers, "A"), ("assist", ["C", "B"]))
+        self.assertIsNone(resolve(panel, peers, "C"))
+        for choice in (["A"], ["B", "B"], [], ["B", "X"]):
+            item["relays"] = choice
+            self.assertIsNone(resolve(panel, peers, "A"))
+        item["relays"] = ["B"]
+        peers[1]["State"] = "offline"
+        self.assertIsNone(resolve(panel, peers, "A"))
+        peers[1]["State"] = "online"
+        panel["Paths"] = [{"peer": "B"}]
+        self.assertIsNone(resolve(panel, peers, "A"))
+        for cmd in (["preset-window", "a" * 32, "clear"], ["preset-window", "a" * 32, "A", "manual", "B"]):
+            with patch.object(subprocess, "run", return_value=SimpleNamespace(stdout=b"", returncode=0)) as call:
+                ok, _ = self.client["run"](cmd)
+                self.assertTrue(ok)
+                self.assertEqual(call.call_args.args[0], [self.client["CLIENT"], *cmd])
+
+    def test_probe_difference_is_local_and_distinguishes_small_changes(self):
+        item = {"mode": "auto", "reason": "relaying", "relay": "R", "sent": 6, "received": 5,
+                "direct": {"sent": 10, "replies": 9, "loss_pct": 10, "rtt_ms": 72, "jitter_ms": 2.5},
+                "relays": [{"id": "R", "state": "ready", "quality": {
+                    "sent": 10, "replies": 10, "loss_pct": 0, "rtt_ms": 58, "jitter_ms": 2.51}}],
+                "hints": {"wait": 0, "direct": "117.0 分", "relays": ["63.0 分"]},
+                "delta": {"rounds": 10, "rtt_ms": -14, "loss_points": -10, "jitter_ms": 0.01}}
+        text = self.client["path_text"](item, {"R": "demo"})
+        for value in ("10 轮探测", "↓ 14.0 ms", "↓ 10.0 个百分点", "↑ <0.1 ms"):
+            self.assertIn(value, text)
+        del item["delta"]
+        self.assertNotIn("相对直连", self.client["path_text"](item, {"R": "demo"}))
+
     def test_credential_stays_in_pipe(self):
         for mode in ("submit", "cancel", "timeout", "too-long"):
             with self.subTest(mode=mode):

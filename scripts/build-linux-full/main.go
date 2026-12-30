@@ -19,13 +19,13 @@ import (
 
 const (
 	integration = pinned.Integration
-	upstream    = pinned.OfficialModule
-	revision    = pinned.OfficialRevision
-	moduleSum   = pinned.OfficialSum
+	upstream    = pinned.LinuxModule
+	revision    = pinned.LinuxRevision
+	moduleSum   = pinned.LinuxSum
 	toolchain   = pinned.OfficialGo
 )
 
-var patches = pinned.OfficialPatches()
+var patches = pinned.LinuxPatches()
 
 func main() {
 	race := flag.Bool("race", false, "also run the patched packages' Observer tests under the native race detector")
@@ -82,10 +82,10 @@ func build(parent context.Context, race bool, transfer, images string) (err erro
 	defer func() { err = errors.Join(err, os.RemoveAll(work)) }()
 	src := filepath.Join(work, "core")
 	fmt.Println("Verifying", upstream, "and applying", len(patches), "patches")
-	if err := pinned.StageOfficial(ctx, src); err != nil {
+	if err := pinned.StageLinux(ctx, src); err != nil {
 		return err
 	}
-	if err := pinned.PatchOfficial(ctx, src); err != nil {
+	if err := pinned.PatchLinux(ctx, src); err != nil {
 		return err
 	}
 	args := []string{"test", "-mod=readonly", "-count=1", "-tags=ts_omit_logtail,observer_full", "-run", "^TestObserver"}
@@ -120,6 +120,10 @@ func buildPrograms(ctx context.Context, src, bin, arch string, images bool) erro
 		return errors.New("unsupported Linux architecture")
 	}
 	linux := []string{"GOOS=linux", "GOARCH=" + arch, "GOAMD64=v1", "GOARM64=v8.0", "CGO_ENABLED=0"}
+	mod, err := pinned.LinuxAgentModule(filepath.Dir(src))
+	if err != nil {
+		return err
+	}
 	programs := []program{
 		{"tailscaled", src, "./cmd/tailscaled", "ts_omit_logtail,observer_full"},
 		{"tailscale", src, "./cmd/tailscale", "ts_omit_logtail"},
@@ -141,10 +145,14 @@ func buildPrograms(ctx context.Context, src, bin, arch string, images bool) erro
 	for _, b := range programs {
 		ld := "-s -w"
 		if b.dir == src {
-			ld += " -X tailscale.com/version.shortStamp=1.106.4 -X tailscale.com/version.longStamp=1.106.4-observer-full -X tailscale.com/version.gitCommitStamp=" + revision
+			ld += " -X tailscale.com/version.shortStamp=1.106.6 -X tailscale.com/version.longStamp=1.106.6-observer-full -X tailscale.com/version.gitCommitStamp=" + revision
 		}
 		fmt.Println("Building Linux", arch, b.name)
-		if err := pinned.Run(ctx, b.dir, linux, nil, os.Stdout, "go", "build", "-mod=readonly", "-trimpath", "-buildvcs=false", "-tags="+b.tags, "-ldflags="+ld, "-o", filepath.Join(bin, b.name), b.pkg); err != nil {
+		args := []string{"build", "-mod=readonly", "-trimpath", "-buildvcs=false", "-tags=" + b.tags, "-ldflags=" + ld, "-o", filepath.Join(bin, b.name)}
+		if b.name == "observer-agent-full" || b.name == "tailnet-observer" {
+			args = append(args, "-modfile="+mod)
+		}
+		if err := pinned.Run(ctx, b.dir, linux, nil, os.Stdout, "go", append(args, b.pkg)...); err != nil {
 			return err
 		}
 	}

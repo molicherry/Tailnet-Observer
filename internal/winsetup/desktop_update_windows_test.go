@@ -7,15 +7,17 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
+	"github.com/molicherry/Tailnet-Observer/internal/wincollector"
 	"github.com/molicherry/Tailnet-Observer/internal/windowsfull"
 )
 
 func TestDesktopExchangeRetainsOldRelease(t *testing.T) {
-	revisions := []string{"21h", "22b", "22d", "22e", "23a", "23b", "23c", "23d", "23e", "23f", "24a", "24b", "24c", "24d", "25c", "25d", "25e", "25f"}
+	revisions := []string{"21h", "22b", "22d", "22e", "23a", "23b", "23c", "23d", "23e", "23f", "24a", "24b", "24c", "24d", "25c", "25d", "25e", "25f", "25g"}
 	for i, revision := range revisions {
-		for _, state := range []string{"success", "existing", "wrong-old", "after-archive", "after-publish", "cancel", "hijack"} {
+		for _, state := range []string{"success", "existing", "wrong-old", "after-archive", "after-publish", "cancel", "hijack", "service-failed", "service-changing", "service-modified"} {
 			t.Run(revision+"/"+state, func(t *testing.T) {
 				ctx, cancel := context.WithCancel(t.Context())
 				defer cancel()
@@ -40,9 +42,15 @@ func TestDesktopExchangeRetainsOldRelease(t *testing.T) {
 				if state == "existing" {
 					create(old, "unrelated")
 				}
+				type checkStep struct {
+					path  string
+					prior bool
+				}
+				var checks []checkStep
 				checked := 0
 				check := func(ctx context.Context, path string, previous bool) error {
 					checked++
+					checks = append(checks, checkStep{path, previous})
 					b, err := os.ReadFile(filepath.Join(path, "data"))
 					if err != nil || previous != (string(b) == "old") {
 						return errDesktop
@@ -64,7 +72,34 @@ func TestDesktopExchangeRetainsOldRelease(t *testing.T) {
 					}
 					return ctx.Err()
 				}
-				err := exchangeDesktop(ctx, src, live, revision, check)
+				if state == "service-failed" || state == "service-modified" {
+					for _, name := range []string{desktopExe, "observer-agent-full.exe"} {
+						if err := os.WriteFile(filepath.Join(src, name), []byte("development fixture"), 0600); err != nil {
+							t.Fatal(err)
+						}
+					}
+				}
+				activated := false
+				err := exchangeDesktop(ctx, src, live, revision, func(c context.Context) error {
+					want := []checkStep{{src, false}, {live, true}, {old, true}, {live, false}}
+					if activated || !slices.Equal(checks, want) || c.Err() != nil {
+						t.Fatal("activation before verification or repeated")
+					}
+					activated = true
+					switch state {
+					case "service-failed":
+						return wincollector.ErrSetup
+					case "service-changing":
+						return errors.Join(wincollector.ErrSetup, wincollector.ErrInUse)
+					case "service-modified":
+						create(live, "old")
+						return wincollector.ErrSetup
+					}
+					return nil
+				}, check)
+				if activated != (state == "service-failed" || state == "service-changing" || state == "service-modified" || state == "success") {
+					t.Fatal("unexpected activation")
+				}
 				if (state == "success") != (err == nil) {
 					t.Fatalf("unexpected outcome %v", err)
 				}
@@ -85,7 +120,15 @@ func TestDesktopExchangeRetainsOldRelease(t *testing.T) {
 				case "hijack":
 					expect(live, "unrelated")
 					expect(old, "old")
-				case "success":
+				case "service-modified":
+					expect(live, "old")
+					expect(old, "old")
+				case "service-failed":
+					expect(live, "old")
+					expect(old, "")
+					expect(src, "new")
+					expect(live+".unverified", "")
+				case "success", "service-changing":
 					expect(live, "new")
 					expect(old, "old")
 				case "existing":
@@ -108,7 +151,7 @@ func TestDesktopExchangeRejectsUnrecognizedRevision(t *testing.T) {
 	live := filepath.Join(root, windowsfull.DesktopDirectory)
 	src := filepath.Join(root, "stage", "Desktop")
 	for _, revision := range []string{"", "24z", "../bad", "21h/../22b"} {
-		err := exchangeDesktop(t.Context(), src, live, revision, func(context.Context, string, bool) error {
+		err := exchangeDesktop(t.Context(), src, live, revision, func(context.Context) error { t.Fatal("activation"); return nil }, func(context.Context, string, bool) error {
 			t.Fatalf("untrusted revision %q reached file validation", revision)
 			return errDesktop
 		})

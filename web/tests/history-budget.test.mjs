@@ -24,6 +24,8 @@ test('the history wait covers other views without suppressing snapshots or revoc
   await assert.rejects(request(full), limited)
   assert.equal(historyWaitSeconds(), 60)
   await assert.rejects(request(embedded), limited)
+  await assert.rejects(request('receipts'), limited)
+  await assert.rejects(request(sourceRoute('fc-' + 'b'.repeat(32), 'receipts')), limited)
   await assert.rejects(request('links/peer/history/range/1/2'), limited)
   await request('snapshot')
   await request('collectors/revoke', undefined, { agent_id: 'synthetic' })

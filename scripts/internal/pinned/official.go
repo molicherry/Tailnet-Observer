@@ -1,5 +1,5 @@
-// Full builds use explicit platform pins. Keep the Linux and lab baseline
-// independent of a Windows-only upgrade.
+// Full builds use explicit platform pins. The shared Server and earlier
+// reference experiments keep their own dependency list.
 package pinned
 
 import (
@@ -25,6 +25,10 @@ const (
 	WindowsRevision      = "bd219a1824803eebe7d61aa7454d94c684f2d22d"
 	WindowsSum           = "h1:B74p2QKw74hoeP8ZMTW33+xxdfD81ZA6IQrC5pWStM4="
 	WindowsModSum        = "h1:08g+sbSF/Fp0Ax7W+vbaiuGBdoy9U8V+9v3ipvgUodU="
+	LinuxModule          = WindowsModule
+	LinuxRevision        = WindowsRevision
+	LinuxSum             = WindowsSum
+	LinuxRevisionPatch   = "0018-linux-full-revision.patch"
 	WindowsPreservePatch = "0004-windows-preserve-identity.patch"
 	WindowsRevisionPatch = "0005-windows-full-revision.patch"
 	AndroidPlatformPatch = "0008-android-platform.patch"
@@ -38,6 +42,7 @@ const (
 	ProgressPatch        = "0015-path-progress.patch"
 	SecurityPatch        = "0016-security-deps.patch"
 	FailbackPatch        = "0017-path-failback.patch"
+	WindowsFeedPatch     = "0019-windows-background-feed.patch"
 	RelayPatch           = "0007-observed-relays.patch"
 	ReceivePatch         = "wireguard-go/0001-passive-receive.patch"
 	TransportModule      = "github.com/tailscale/wireguard-go@v0.0.0-20261204003109-5d2f71d36889"
@@ -79,6 +84,21 @@ func StageWindows(ctx context.Context, dest string) error {
 	return stageCore(ctx, dest, "desktop", WindowsModule, WindowsSum)
 }
 
+func StageLinux(ctx context.Context, dest string) error {
+	return stageCore(ctx, dest, "desktop", LinuxModule, LinuxSum)
+}
+
+func LinuxPatches() []string {
+	return append(OfficialPatches(), LinuxRevisionPatch)
+}
+
+func PatchLinux(ctx context.Context, src string) error {
+	if err := patchOfficial(ctx, src, LinuxPatches(), nil); err != nil {
+		return err
+	}
+	return checkLinuxStorage(ctx, src)
+}
+
 func stageCore(ctx context.Context, dest, moduleDir, module, sum string) error {
 	var meta struct{ Path, Version, Sum, Zip string }
 	var output bytes.Buffer
@@ -99,6 +119,10 @@ func PatchOfficial(ctx context.Context, src string) error {
 }
 
 func WindowsPatches(preserve bool) []string {
+	return append(windowsBase(preserve), WindowsFeedPatch)
+}
+
+func windowsBase(preserve bool) []string {
 	patches := basePatches()
 	if preserve {
 		patches = append(patches, WindowsPreservePatch)
@@ -113,7 +137,7 @@ func PatchWindows(ctx context.Context, src string) error {
 // Android has the same upstream revision as Windows, but never the Windows
 // service-state migration provider. Its VpnService owns the device handles.
 func PatchAndroid(ctx context.Context, src string) error {
-	return patchOfficial(ctx, src, append(WindowsPatches(false), AndroidPlatformPatch, AndroidEchoPatch, AndroidInboxPatch, AndroidLoginPatch, AndroidHealthPatch),
+	return patchOfficial(ctx, src, append(windowsBase(false), AndroidPlatformPatch, AndroidEchoPatch, AndroidInboxPatch, AndroidLoginPatch, AndroidHealthPatch),
 		[]string{"tsnet/tsnet.go", "wgengine/userspace.go", "wgengine/observer_echo.go", "wgengine/observer_echo_test.go",
 			"feature/taildrop/ext.go", "feature/taildrop/fileops_fs.go",
 			"control/controlclient/auto.go", "control/controlclient/direct.go",
@@ -135,6 +159,10 @@ func PatchWindowsPreserve(ctx context.Context, src string) error {
 
 func patchOfficial(ctx context.Context, src string, patches, extraFiles []string) error {
 	for _, name := range patches {
+		if name == WindowsFeedPatch {
+			extraFiles = append(extraFiles, "cmd/tailscaled/observer_feed_windows.go", "ipn/localapi/observer_feed_windows.go",
+				"ipn/localapi/observer_feed_pipe_windows.go", "ipn/localapi/observer_feed_windows_test.go")
+		}
 		dest := src
 		if name == ReceivePatch {
 			// Only the disposable Full tree uses this verified copy. Neither

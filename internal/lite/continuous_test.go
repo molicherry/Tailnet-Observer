@@ -212,8 +212,8 @@ func testRestartAfterLostACK(t *testing.T, cfg ContinuousConfig, withPresence bo
 		h.ServeHTTP(w, r)
 	}))
 	defer ts.Close()
-	dials := &testDialStats{dialer: loopDial(ts.Listener.Addr().String())}
-	cfg.Policy.TailnetDialer = dials
+	cfg.Policy.TailnetDialer = loopDial(ts.Listener.Addr().String())
+	dials := trackTestDials(t, &cfg)
 	var receipt time.Time
 	var diagnostic protocol.DiagnosticSnapshot
 	for round := 0; round < 2; round++ {
@@ -225,13 +225,13 @@ func testRestartAfterLostACK(t *testing.T, cfg ContinuousConfig, withPresence bo
 			}
 			if round == 0 {
 				if !strings.Contains(msg, "delayed") {
-					t.Errorf("unexpected initial result %q", msg)
+					t.Errorf("unexpected initial result (registrations=%d uploads=%d)", registrations.Load(), uploads.Load())
 				}
 				cancel()
 				return
 			}
 			if !strings.Contains(msg, "acknowledged") {
-				t.Errorf("unexpected retry result %q", msg)
+				t.Errorf("unexpected retry result (acks=%d registrations=%d uploads=%d)", acks, registrations.Load(), uploads.Load())
 				cancel()
 				return
 			}
@@ -353,15 +353,27 @@ func (d *testDialStats) DialContext(ctx context.Context, network, addr string) (
 		if errors.As(err, &netErr) && netErr.Timeout() {
 			d.timeout.Add(1)
 		}
-		var errno syscall.Errno
-		if errors.As(err, &errno) {
-			d.lastErrno.Store(uint32(errno))
+		if code := TransportErrnoForTest(err); code != 0 {
+			d.lastErrno.Store(code)
 		}
 	}
 	return conn, err
 }
 
+// TransportErrnoForTest reports only the numeric cause, never a URL, a
+// transport error string or a token. Zero means no OS error was available.
+func TransportErrnoForTest(err error) uint32 {
+	var errno syscall.Errno
+	if errors.As(err, &errno) {
+		return uint32(errno)
+	}
+	return 0
+}
+
 func TestTrackDialsPreservesSystemFailure(t *testing.T) {
+	if TransportErrnoForTest(nil) != 0 || TransportErrnoForTest(errors.New("10060")) != 0 {
+		t.Fatal("a missing error or a message must not be treated as an OS code")
+	}
 	want := &net.OpError{Op: "dial", Net: "tcp", Err: &os.SyscallError{Syscall: "connect", Err: syscall.Errno(10060)}}
 	refused := &unreachableTestDialer{cause: want}
 	var cfg ContinuousConfig
@@ -430,13 +442,14 @@ func TestContinuousOptInStopOnRejection(t *testing.T) {
 			}))
 			defer ts.Close()
 			cfg.Policy.TailnetDialer = loopDial(ts.Listener.Addr().String())
+			trackTestDials(t, &cfg)
 			cfg.StopOnRejection = true
 			var notice string
 			cfg.Notify = func(msg string) { notice = msg; cancel() }
 			cfg.Acknowledged = func(string) { t.Error("rejected batch acknowledged") }
 			err := RunContinuous(ctx, cfg)
 			if !errors.Is(err, tc.want) || registrations.Load() != 1 || strings.Contains(err.Error()+notice, "not-for-ui") {
-				t.Fatalf("wrong rejection: %v, registrations=%d", err, registrations.Load())
+				t.Fatalf("wrong rejection (status=%d error=%T canceled=%t registrations=%d)", tc.status, err, errors.Is(err, context.Canceled), registrations.Load())
 			}
 			if tc.want == context.Canceled && !strings.Contains(notice, "delayed") || tc.want != context.Canceled && notice != "" {
 				t.Fatal("terminal and transient errors conflated")
@@ -464,8 +477,8 @@ func TestContinuousRejectionAndBackoff(t *testing.T) {
 				http.Error(w, "synthetic-private-marker", status)
 			}))
 			defer ts.Close()
-			dials := &testDialStats{dialer: loopDial(ts.Listener.Addr().String())}
-			cfg.Policy.TailnetDialer = dials
+			cfg.Policy.TailnetDialer = loopDial(ts.Listener.Addr().String())
+			dials := trackTestDials(t, &cfg)
 			var notice string
 			cfg.Notify = func(msg string) { notice = msg; cancel() }
 			if err := RunContinuous(ctx, cfg); err != context.Canceled || registrations.Load() != 1 ||

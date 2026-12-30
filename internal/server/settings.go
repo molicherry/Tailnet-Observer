@@ -61,6 +61,10 @@ func (a *dashboardAPI) settings(w http.ResponseWriter, r *http.Request, now time
 		http.Error(w, "admin required", http.StatusForbidden)
 		return
 	}
+	if r.URL.Path == webPrefix+"alerts" {
+		a.privateAlerts(w, r, s, now)
+		return
+	}
 	if r.URL.Path == webPrefix+"derp-usage" {
 		a.setRelayBudget(w, r, s)
 		return

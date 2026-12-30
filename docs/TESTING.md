@@ -3,6 +3,20 @@
 [CI 验收与发布预检](CI.md)列出自动检查、覆盖率摘要、主干验收回执和两条版本流程。
 AT01–AT35 的矩阵校验只验证编号、完整性和优先级。真实环境、长测、签名与分发证据仍按本文件逐项核对。
 
+[25h 开发验证](../test/phase3/DEVELOPMENT-25H.md)按功能区分本机回归、候选制品核对与待实机验收的项目。
+
+## 私网告警与诊断（T14、T50、T67、AT22）
+
+按 [ADR-0125](adr/0125-private-alert-center.md) 与[告警中心说明](zh-CN/ALERTS.md)分别检查诊断证据、授权过滤与通知。根模块运行 `go test -race ./internal/alerts ./internal/history ./internal/storage ./internal/server`。在 `web` 运行 `npm run build`、`npm test` 和 `npm run test:browser`。Linux 私网接收端还要验证服务连续评估和重启后的持久化。
+
+- 首次协商、空闲、过期、计数重置、缺失路径事件和监控流量不能充当业务故障。恢复要有更新的相反证据。新采集会话和切换直连地址族后，检查历史状态和新延迟基准。
+- 核实授权撤销、只读账号、公网入口、来源变更和并发操作。确认和静默后重载并检查持久化。不得仅通过模拟网页数据代替接口验收。
+- 仅用合成受信端点检验 TLS、拒绝跳转、聚合字段和变更目标后默认关闭。任何外部通知、真实中继故障或现网告警均另行验收。
+
+## Windows 开机后台采集
+
+按 [25h 本机和实机清单](../test/phase3c/BACKGROUND-25H.md)分别记录进程异常退出、服务管理器自动恢复、开机上报、拒绝与撤权。依据 D03、T28、T40、T67、AT14，退出桌面后的批次回执不能代替无人登录后采样的证据。
+
 ## Windows 连续更新和构建复核
 
 依据 [ADR-0106](adr/0106-security-builder-pins.md)、[ADR-0107](adr/0107-windows-release-history.md) 验证 D04、T26、T40、T55、T56 和 AT14。使用 Windows x64 上的 Go 1.27.5、已准备的本地依赖和支持竞态检测的编译器。
@@ -28,6 +42,8 @@ Windows CI 核对两个架构的核心、命令行、采集器、诊断和桌面
 按 T64、T77、AT06、AT14 与第 12.1 节运行 [Full 回执与流量短测](../test/phase5/FULL-FEEDBACK.md)。用 10 个独立采集器并发提交，每条回执只能完成本采集器的上一次交换。分别核对首次上报、后续请求、队列、服务端入库结果和各方向计数。Windows CI 要求 `TestFullFeedbackBudget` 有明确通过记录。短测的 HTTP 流量折算不能替代真机 G08 验收。
 
 ## Full 私有路径切换
+
+按 [ADR-0124](adr/0124-full-path-presets.md) 另测 `go test -race ./internal/fullpath`、桌面模块的 `go test -race -tags=ts_omit_logtail ./...`、集成模块的 `go test -race -tags=ts_omit_logtail ./androidfull ./cmd/tailnet-observer` 和 `python3 -I -B test/phase3a/passive_client_test.py`。验证账号和设备变更、停用候选、重复填入、不足六轮、探测差值与失效快照。Linux 原生另验私有目录、并发、硬链接与替换。桌面浏览器核对填入时没有核心写请求，需人工确认后才应用。真机保存、重启和双端实流须另验。
 
 按 [ADR-0103](adr/0103-path-decision-evidence.md) 和 [ADR-0112](adr/0112-path-failback.md) 核对 T26、T40、T45、T67。应用完整补丁链后，在上游目录运行 `go test -race -tags=ts_omit_logtail,observer_full -run '^TestObserver' ./net/observerpath ./ipn/localapi ./wgengine/magicsock`。核对确认轮次、候选改变、窗口重置、旧接口不带新字段、过期和重复读取。三个 `TestObserverFailback` 用例应覆盖回切条件双向改变、连续达标、交替波动与中继失效。仓库根模块运行 `go test -race ./internal/fullpath`，三端用合成路径验证未发、超时、门槛和待确认的区别。Windows 浏览器检查 350、670、1080 三种宽度，Linux 桌面绑定使用模拟 GTK，Android 单测不代表真机确认。
 
@@ -96,6 +112,7 @@ go test -race -mod=readonly -count=1 -tags ts_omit_logtail,integration,observer_
 
 依据 T26、T29、T40、T55、T56、T67、AT28 和 [ADR-0083](adr/0083-android-full-parity.md) 执行[独立应用验收](ANDROID-FULL.md)。
 在 `integrations/tsnetserver` 下运行 `go test -race -count=1 ./androidfull`，核对路由、被动样本、旧隧道句柄、目标身份和换账号隔离。
+按 [ADR-0123](adr/0123-android-discovery-recovery.md) 另跑根目录 `go test ./internal/receivers ./internal/windowsfull` 和集成模块 `go test -race ./androidfull ./internal/enroll`，核对只向当前网络中的有限候选匿名验证、离线地址冲突、切网与选择失效、退出时拨号回收、限流、旧授权和待批申请的不同重连期限。实机另测强停后手动重开、后台长时断报、真实解除授权及设备重启。
 `TestFullAndroidPrivateReceiver` 在内存网络中区分匿名证明、审批、注册和批次。让第一次上传返回 503，比较重发内容摘要，再核对入库版本和撤销。按 [ADR-0084](adr/0084-android-collector-rejection.md) 检查终止拒绝后停采，用户重新申请须产生独立授权和队列，VPN 保持运行。
 APK 另验 ARM64、包名、许可、签名、系统 VPN 授权及重启。真机登录、路由和流量须独立验收，禁止用源代码测试或系统授权结果代替。
 在同一集成模块用构建生成的 `-modfile` 和 `-tags=observer_full,ts_omit_logtail` 重跑竞态测试，并单独运行
@@ -288,8 +305,8 @@ go -C desktop test -race -count=100 -run '^Test(DriveCloseDuringConnect|DriveAcc
 使用模拟时钟、临时预算库和私有管道，分别核对追加授权、取消、采集进程重启、两台设备共享预算、被动回退和不同目标的独立入库。保留旧协议的单目标限制，不得用两台设备合并后的统计替代逐方向核对。
 在下面两套界面测试中复查无样本、超时、混合路径、无效结果、窄屏和键盘时间选择。真实 ICMP 发送和生产升级另行记录。
 
-- 在 `web` 运行 `npm run build`、`npm test`，回仓库根运行 `go test -count=1 -tags=integration,observer_web -timeout=240s -run TestBrowser ./web`。使用独立浏览器与回环 SQLite 实例。检查私网首页不显示采集视角、单机选择不改变全网计数、切回首页时的并发请求、同向冲突、失联和过期。公网只读页不得取得全网数据。
-- CI 的 `dashboard` 组按 T40 只报告失败用例和可识别的第一个阶段。首次导航到合成站点超时或被拒绝、页面断言失败、浏览器单项超时和进程超时分别记录。导航超时不能证明应用已收到请求。未识别的消息不回显原文，四个用例缺少任一通过回执都视为失败。
+- 在 `web` 运行 `npm run build`、`npm test` 和 `npm run test:browser`。使用独立浏览器与回环 SQLite 实例。检查私网首页不显示采集视角、单机选择不改变全网计数、切回首页时的并发请求、同向冲突、失联和过期。公网只读页不得取得全网数据。
+- CI 将首页、偏好、本机 Full 和宿主采集分到 `dashboard` 组，告警权限与持久化确认单独运行 `alertbrowser` 组。两个步骤都开启竞态检测，五个用例缺少任一通过回执都视为失败。按 T40 只报告失败用例和可识别的第一个阶段。首次导航到合成站点超时或被拒绝、页面断言失败、浏览器单项超时和进程超时分别记录。导航超时不能证明应用已收到请求。未识别的消息不回显原文。
 - 在 `desktop/frontend` 运行 `npm run build`、`npm test` 和 `npx --no-install playwright test`。在 `desktop` 分别运行 `go test -race -count=1 -tags=integration,observer_setup_ui,desktoplab .` 与 `go test -count=1 -tags=desktop,production,ts_omit_logtail,integration,wailslab -run TestWailsLocalBinding .`。前者使用本机合成窗口与内存复制接收器，后者只读核对本机服务与真实 WebView2 的字段边界和图标加载。按 [ADR-0067](adr/0067-inline-device-directory.md) 另开测试进程运行下文的 `TestWailsInlineDirectory`。它在屏幕外将合成数据绑定到测试进程自己的窗口，检查子控件层级、首屏滚动到最后一台、折叠侧栏、切页销毁和清单仍可见时直接退出。另行确认后台窗口无法通过前台核验。重复测试需每轮单独启动进程，覆盖初次创建和关闭。
 - 若更改 `web/public/observer.svg`，先安装 `web` 的锁定依赖和测试浏览器，在根目录运行 `node web/icons.mjs`、`go test ./internal/branding`。同步提交生成的 ICO 和校验文件。图形入口打包时会核验生产前端的 SVG 及桌面和安装器两份 PE 资源中 16 至 256 像素的图标。
 - 在已验签的 21h、22b、22d、22e、23a、23b、23c 和 23d 成品上分别运行 `TestPriorDesktopInventory`，指定 `-previous-desktop-version`、`-delivery`、`-delivery-pub` 和 `-customer-setup`。使用构建标签 `integration,observer_setup_release,observer_previous_desktop`。该用例核对签名、成品和完整桌面清单。另在仓库根运行 `go test -race -count=1 -run '^TestDesktop(Exchange|Release)' ./internal/windowsfull ./internal/winsetup`，核对混装拒绝、已有备份保护和目录换入中断恢复。不得在生产安装目录制作故障。
@@ -765,6 +782,10 @@ go test -mod=readonly -count=1 -timeout=12m -v '-tags=integration,observer_setup
 if ($LASTEXITCODE) { throw 'Offline x64 assembly failed.' }
 ```
 
+对 [ADR-0127](adr/0127-windows-collector-upgrade.md) 所列的当前 Full 清单，在上述 `-args` 后追加 `-measured-guards`。
+测试另建仅供本轮使用的签名身份。核对独立恢复程序与成对构建结果相同、维护程序绑定当前两套清单，
+以及非发行恢复组件不能满足完整安装包的固定摘要。不能把测试签名用于发布或外部机器。
+
 单元测试用合成状态、替身文件和临时目录核对权限不足、目标冲突、移交中断、旧弹窗、恢复中再次打开及拒绝确认。
 `TestSetupOffline` 只在临时副本签署内层，创建外层公钥后立即清除对应私钥。核对三种内层的验签、
 图形入口的 `asInvoker` 声明、外层缺签以及逐个改动文件均被拒绝。正式安装阶段由已验签入口请求 UAC，
@@ -995,7 +1016,7 @@ go test -race -count=1 -timeout=3m -mod=readonly '-tags=observer_migration,integ
 ```powershell
 go test -race -mod=readonly ./internal/full ./internal/lite ./internal/winsetup ./internal/windowsfull ./internal/release ./cmd/observer-verify ./cmd/observer-agent-full ./scripts/...
 Set-Location integrations/tsnetserver
-go test -race -count=1 -mod=readonly '-tags=ts_omit_logtail,observer_windows_full' -run '^Test(ReadFullCore|FullHistoryFilter|WindowsFullCLI|DesktopFull|DesktopMonitor|CollectorJoinAndPinnedReadback)' .
+go test -race -count=1 -mod=readonly '-tags=ts_omit_logtail,observer_windows_full' -run '^Test(ReadFullCore|FullHistoryFilter|WindowsFullCLI|DesktopFull|DesktopMonitor|DesktopApproval|DesktopRetrySameApprovedApplication|DesktopPendingRestartAndExplicitRenewal|CollectorJoinAndPinnedReadback)' .
 Set-Location ../../desktop
 go vet -mod=readonly '-tags=desktop,production,ts_omit_logtail' ./...
 go test -race -count=1 -mod=readonly '-tags=desktop,production,ts_omit_logtail' ./...
@@ -1635,5 +1656,13 @@ T15 按 [ADR-0015](adr/0015-lite-link-views.md) 检查单采集端到多个对�
 | `pkg/sdk`、`internal/server`、`internal/storage` | **≥ 70%** | 非阻塞队列、拨号隔离、Tunnel Origin 路由过滤、SQLite WAL 热备与分批清理 |
 
 > 覆盖率指标用于发现未覆盖分支，严禁通过无断言占位测试或跳过/放宽断言来刷高覆盖率（`AGENTS.md` 第 1 节）。
+
+## Linux Full 原地升级
+
+按 T18、T30、T40、T42、AT06、AT12 与 [ADR-0122](adr/0122-linux-full-upgrade.md)，先验收双版本投影、旧队列和精确升级清单。
+`go test -race ./internal/linuxupdate ./scripts/prepare-linux-update ./cmd/observer-migrate` 覆盖跨阶段中断、不可用的时钟、重复恢复、错误身份、签名、混合版本和持续后台检查。
+使用既有 `integration,migrationlab` 隔离容器复测 Linux 真实硬链接、文件权限和目录交换。新装和保留原版的已确认迁移各需按[试用升级](../deploy/full/README.md#试用升级)在一次性客机分别核对未确认重启、自然超时、批准和首报。交叉编译或模拟服务无法替代真实停服、身份和业务验证。
+
+在独立环境核对来源后，用 `go run ./scripts/prepare-linux-update -from OLD/SHA256SUMS -to NEW/SHA256SUMS -from-core 1.106.4 -sequence N -issued START -expires END -out UPDATE.json` 生成待审材料。用实际源核心版本、递增正整数和 UTC Unix 秒替换参数，授权不超过 30 天。审核人需先验证两份完整发行物和所有摘要，离线签署包含末尾换行的原始字节。准备命令不持有签名密钥，不生成可信签名。
 
 

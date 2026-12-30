@@ -43,6 +43,12 @@ func networkPins(info *debug.BuildInfo) bool {
 	)
 }
 
+// The Linux desktop client and collector use a dedicated build list, while
+// the Server and Lite keep the old integration pin. Check linked bytes.
+func LinuxClientPins(info *debug.BuildInfo) bool {
+	return networkPins(info) && hasPins(info, modulePin{"tailscale.com", "v1.106.6", LinuxSum})
+}
+
 // AndroidInventoryPins accepts the prior development build for read-only
 // inventory. Never use this function to approve a newly compiled executable.
 func AndroidInventoryPins(info *debug.BuildInfo) bool {

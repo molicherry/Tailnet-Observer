@@ -157,6 +157,17 @@ func (s Snapshot) valid(self string, now time.Time) bool {
 	return true
 }
 
+// Choice copies the active local setting without the moving sample data.
+func (s Snapshot) Choice(peer string) (Change, bool) {
+	for _, p := range s.Paths {
+		if p.Peer == peer {
+			c := p.config(s.Self)
+			return c, c.Valid() && c.Mode != "off"
+		}
+	}
+	return Change{}, false
+}
+
 func (s Snapshot) Matches(c Change) bool {
 	if c.Self != s.Self || !c.Valid() {
 		return false
@@ -205,8 +216,9 @@ func (s Snapshot) Refs(refs map[string]string) ([]View, bool) {
 			}
 		}
 		hints := p.hints()
+		delta := p.difference(time.Now())
 		p.Progress = nil
-		out = append(out, View{Path: p, Hints: hints})
+		out = append(out, View{Path: p, Hints: hints, Delta: delta})
 	}
 	return out, true
 }

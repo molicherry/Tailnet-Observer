@@ -27,8 +27,9 @@ type PathDevice struct {
 	Slot   string `json:"slot,omitempty"`
 }
 type PathPanel struct {
-	Devices []PathDevice    `json:"devices"`
-	Paths   []fullpath.View `json:"paths"`
+	Devices []PathDevice      `json:"devices"`
+	Paths   []fullpath.View   `json:"paths"`
+	Presets *fullpath.Presets `json:"presets,omitempty"`
 }
 type pathMember struct {
 	id, name string
@@ -103,6 +104,7 @@ func (d *Desktop) pathPanel(o *observation, slots map[string]string) *PathPanel 
 	if !ok {
 		return nil
 	}
+	panel.Presets = d.listPresets(s, refs)
 	o.path = sel
 	return panel
 }
@@ -122,6 +124,9 @@ func (lc localCore) setPath(ctx context.Context, c fullpath.Change) (fullpath.Sn
 func (d *Desktop) controlPath(ctx context.Context, o *observation, raw string) string {
 	if len(raw) > 180 || o.path == nil || d.actions.confirm == nil || d.actions.read == nil || o.state.state != "Running" || o.state.prefs.shields || !o.state.prefs.want {
 		return "unavailable"
+	}
+	if raw == "path:clear" || strings.HasPrefix(raw, "path:save:") {
+		return d.editPresets(ctx, o, raw)
 	}
 	parts := strings.Split(raw, ":")
 	if len(parts) < 3 || len(parts) > 3+fullpath.MaxRelays || parts[0] != "path" {

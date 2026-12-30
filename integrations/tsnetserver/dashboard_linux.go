@@ -49,14 +49,26 @@ func serviceHandler(ctx context.Context, root string, cfg *listenerConfig, db *s
 	if root == "/var/lib/observer-server" || root == "/var/lib/observer-server/host" {
 		private.LocalFull = linuxFullInstaller{}
 		private.DERP = server.LocalDERP
+		resources.source = private.DERP
 		meter, openErr := openRelayMeter(ctx, root, server.WebScope(private))
 		if openErr != nil {
 			log.Print("private relay usage store unavailable")
 		} else {
 			private.RelayUsage = meter
 			resources.usage = meter
-			resources.source = private.DERP
 		}
+	}
+	journal, openErr := openAlertLog(ctx, root, server.WebScope(private))
+	if openErr != nil {
+		log.Print("private alert log unavailable")
+	} else {
+		resources.alerts = journal
+		hook, e := loadAlertEndpoint(root)
+		if e != nil {
+			log.Print("outbound alerts unavailable")
+		}
+		private.Alerts = server.NewAlertCenter(journal, hook)
+		resources.center = private.Alerts
 	}
 	h, err := server.NewPrivateDashboard(db, private, accounts, assets)
 	if err != nil {

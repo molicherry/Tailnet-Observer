@@ -41,6 +41,8 @@ func (r managedRecord) validGeneration(record string) bool {
 	switch record {
 	case windowsfull.MaintenanceCommitted:
 		full, clean = windowsupdate.Full, windowsupdate.Clean
+	case windowsfull.Release25dCommitted:
+		full, clean = release.Managed25dFull, windowsfull.Clean25d
 	case windowsfull.PathCommitted:
 		full, clean = windowsfull.ManagedPathFull, windowsfull.CleanPath
 	case windowsfull.QualityCommitted:
@@ -49,7 +51,7 @@ func (r managedRecord) validGeneration(record string) bool {
 		return false
 	}
 	current := record == windowsfull.MaintenanceCommitted
-	if current && r.owned() {
+	if (current || record == windowsfull.Release25dCommitted) && r.owned() {
 		if !digest.MatchString(r.OwnerGuard) {
 			return false
 		}
@@ -94,7 +96,7 @@ func (v winVault) readManaged(name string) (managedRecord, bool, error) {
 func (v winVault) readManagedGeneration(name string, previous bool) (managedRecord, bool, error) {
 	record := name
 	if previous {
-		if name != windowsfull.QualityCommitted && name != windowsfull.PathCommitted {
+		if name != windowsfull.QualityCommitted && name != windowsfull.PathCommitted && name != windowsfull.Release25dCommitted {
 			return managedRecord{}, false, errInvalid
 		}
 	} else {

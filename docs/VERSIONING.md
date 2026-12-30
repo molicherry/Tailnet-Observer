@@ -9,8 +9,8 @@
 
 依据 [ADR-0071](adr/0071-server-full-install.md)，私有 x86_64 套件内含同一源码构建的 Full 包和本机安装单元，ARM64 套件仅含原有接收端与 Lite 组件。面板加装必须匹配已部署的程序和单元。私有开发包没有发行签名，不得替代公开发行制品。此变更不改遥测协议、存储版本或已有配对。
 
-[Phase 3A 开发构建](PHASE3A-FULL.md) 使用 v1 私网封装，Full 写入配置为 `full-1`，只兼容
-[ADR-0021](adr/0021-linux-full-telemetry.md) 对应的固定核心和新版 Server。旧 Lite 可继续上报。
+[Phase 3A 早期构建](PHASE3A-FULL.md) 采用 v1 私网封装和 [ADR-0021](adr/0021-linux-full-telemetry.md) 的 `full-1` Linux 写入配置。
+按 [ADR-0122](adr/0122-linux-full-upgrade.md)，新 Linux Full 使用 `full-linux-2`。先升级接收端。新旧配置各自绑定[对应提交](zh-CN/COMPATIBILITY.md)，不转换旧记录。旧 Lite 可继续上报。
 监控库 v5、采集授权库 v3 和私网 Web 账户库 v2（独立公网仍为 v1）的[停服备份与回退](SYSTEMD.md#更新停止和恢复)须一起核对。
 
 按 [ADR-0075](adr/0075-passive-link-quality.md)，先升级接收端，再升级 Full 内核、桌面和采集器。v1 私网回执可选 `passive_v1`，旧服务端未声明时使用旧上报格式，旧核心不会产生新指标。已入队的批次不会为回退重写。回退前暂停写入、备份新库与队列，核对未确认的扩展批次，再恢复同一时点的旧程序、数据库与授权。旧安装包只更新桌面无法增加核心观测能力。
@@ -59,7 +59,7 @@
 
 - 构建前统一更新 [Observer 版本](../internal/buildversion/version.go)。私有迭代使用短编号，例如 `24e`。发行时应与项目标签完全一致。桌面、采集器和接收端均从这里取值。上游核心号、安装清单格式、协议配置标识各自保留。
 - 先更新服务端，旧采集器可继续上报，列表显示「未上报」。再成套更新 Full 核心、采集器和桌面。仅更新桌面无法获得实际转发服务器的证据。Linux 还须同步更新套件内和系统安装的采集服务单元，重新加载后按原配置重启采集器。
-- Windows 含新核心的包必须按 [ADR-0076](adr/0076-windows-full-core-refresh.md) 与 [ADR-0077](adr/0077-windows-managed-refresh.md) 独立签发，核对新旧清单与回退目录。[ADR-0090](adr/0090-windows-full-successive-updates.md) 和 [ADR-0107](adr/0107-windows-release-history.md) 区分已确认的旧核心、桌面和待签发目标。25d 本机候选可以核对旧版升级链，尚未独立签发及完成实机升级。发版前同步[兼容矩阵](zh-CN/COMPATIBILITY.md)与[升级说明](zh-CN/UPGRADE.md)。
+- Windows 含新核心的包必须按 [ADR-0076](adr/0076-windows-full-core-refresh.md) 与 [ADR-0077](adr/0077-windows-managed-refresh.md) 独立签发，核对新旧清单与回退目录。[ADR-0090](adr/0090-windows-full-successive-updates.md) 和 [ADR-0107](adr/0107-windows-release-history.md) 区分已确认的旧核心、桌面和待签发目标。25h 的[后台采集服务](adr/0120-windows-background-collector.md)与[更新渠道](adr/0121-windows-signed-update-channel.md)仍需独立验签和对应实机复核。发版前同步[兼容矩阵](zh-CN/COMPATIBILITY.md)与[升级说明](zh-CN/UPGRADE.md)。
 - 版本从有效私网回执和最新快照取得。新版 Full 在协商成功后的新采样中才发送名称。旧记录不回填。监控库仍为 v5。回退前核对队列中是否已有携带扩展字段的批次，保留新程序、队列和数据库的配套备份，禁止改写已入队内容。
 
 ### 2.1 组件版本协同与协议窗口（`PROTOCOL.md`, `T30`）
@@ -102,6 +102,15 @@
 | 合规文档与源码 | `SBOM`、`LICENSE`、`NOTICE`、第三方声明、版本兼容矩阵（`T57`）、对应上游补丁与 **GPL 衍生制品（`mihomo-observer` / `FlClash-Observer`）完整对应源码及构建脚本** |
 
 ---
+
+## Windows Full 更新渠道
+
+[ADR-0121](adr/0121-windows-signed-update-channel.md) 对应 T30、T56、T63。以下约定适用于开发中的可选渠道。两条 GitHub 发布工作流不自动建立站点，不保管私钥或发布渠道清单。
+
+1. 组装同时包含首次安装与迁移的安装入口时，可额外传入 `-updates-root`（结尾带斜杠的 HTTPS 目录）、`-updates-channel`、`-updates-pub`（单个 Ed25519 公钥 PEM）。渠道身份须与安装入口、首次安装和迁移身份各自独立。未指定这组三个参数时不联网。签署前核对两次构建的内嵌内容、桌面构建标记、渠道信息及 `BUILD.txt` 中的版本。打包阶段沿用原有 `-pack-signed` 流程。
+2. 仅对已独立验签的 `Observer-Setup-x64.exe` 使用 `go run ./scripts/prepare-windows-channel -setup <成品> -setup-pub <安装入口公钥> -channel <渠道> -version <版本> -sequence <递增正整数> -issued <UTC秒> -expires <UTC秒> -out <新文件>`。工具核对成品内签署版本、长度和摘要，只写未签名的规范 JSON，保留末尾换行。有效期不超过 30 天。旧版未记录精确版本的文件只能按原方式离线使用。
+3. `preview` 仅使用内部迭代名，`beta` 使用 `vX.Y.Z-beta.N`，`stable` 使用 `vX.Y.Z`。渠道内版本不得降低，替换记录必须提高序号。同版本的修订必须另发新版本才会收到升级提示。撤回时先停止提供对应成品，撤回信息和恢复步骤仍按下节执行，不能把旧版本标成新版本。
+4. 复核发布日期、过期时间及上一条记录后，独立渠道签名机对原始 JSON 字节签名。由发布者将成品放到根目录下 `sha256/<64位小写摘要>/Observer-Setup-x64.exe`，再原子发布 `windows-amd64/<渠道>.json` 及同名加 `.sig` 的 64 字节原始签名。不得使用重定向、内容改写、自动压缩或登录跳转。客户端在下载及打开前重新验签，仍由向导执行备份、确认及回退。
 
 ## 4. 安全热修复与发布撤回（Yank / Rollback）
 

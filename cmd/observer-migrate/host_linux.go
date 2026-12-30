@@ -38,6 +38,10 @@ func runLocal(ctx context.Context, cmd command, w io.Writer) (err error) {
 		return errHost
 	}
 	m := linuxHost{services: services{run: systemctl}, journal: journal{dir: migrationDir}, preserve: cmd.preserve}
+	if strings.HasPrefix(cmd.action, "update-") {
+		unix.Umask(0077)
+		return runUpdate(ctx, m, cmd, w)
+	}
 	if cmd.action == "check-original" {
 		old, err := m.checkOriginal(ctx)
 		if err != nil {
@@ -56,6 +60,9 @@ func runLocal(ctx context.Context, cmd command, w io.Writer) (err error) {
 	}
 	unix.Umask(0077)
 	if cmd.action == "guard-start" {
+		if err := upgradeBoot(ctx, m); err != nil {
+			return err
+		}
 		return m.guardStart(ctx)
 	}
 	lock, err := m.lock()
@@ -66,6 +73,12 @@ func runLocal(ctx context.Context, cmd command, w io.Writer) (err error) {
 		return err
 	}
 	defer func() { err = errors.Join(err, closeFile(lock)) }()
+	if cmd.action != "status" && cmd.action != "watch" {
+		r, e := readUpdate()
+		if e != nil || r.ID != "" && !r.Finished() {
+			return errBusy
+		}
+	}
 	t, err := m.load()
 	if err != nil {
 		return err
@@ -207,7 +220,7 @@ func (m linuxHost) checkOriginal(ctx context.Context) (baseline, error) {
 	base := baseline{Identity: id, Version: version, Enabled: old.enabled == "enabled", Installation: b.installation, Invocation: old.invocation}
 	if m.preserve {
 		base.Daemon, err = fileHash(ctx, oldBinary, true)
-		if err != nil || !base.canPreserveLinux() {
+		if err != nil || !currentLinuxRelease(base.Version) || !base.canPreserveLinux() {
 			return baseline{}, errPreserve
 		}
 	}

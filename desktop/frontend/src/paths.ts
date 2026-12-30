@@ -3,7 +3,7 @@ import type { Report } from './model'
 
 export const modes = { off: '默认路径', auto: '自动择优', manual: '手动指定', assist: '配合对端' }
 export type Mode = keyof typeof modes
-export type PathAction = `path:${Mode}:${string}`
+export type PathAction = `path:${Mode | 'save'}:${string}` | 'path:clear'
 export const reasons: Record<string, string> = {
   connecting: '正在连接内网中继', session_changed: '会话已变化，重新测量中',
   checking_direct: '正在确认直连恢复', checking_relay: '正在确认中继优势',
@@ -24,11 +24,13 @@ export interface Hints {
 }
 export interface Path {
   hints?: Hints
+  delta?: { rounds: number; rtt_ms: number; loss_points: number; jitter_ms: number }
   peer: string; mode: Exclude<Mode, 'off'>; relay?: string; reason: string; direct: Quality; updated: number
   sent: number; received: number
   relays: { id: string; state: keyof typeof states; quality: Quality }[]
 }
-export interface Panel { devices: Device[]; paths: Path[] }
+export interface Preset { peer: string; mode: Exclude<Mode, 'off'>; relays: string[] }
+export interface Panel { devices: Device[]; paths: Path[]; presets?: { items: Preset[]; hidden: number } }
 
 const count = (n: number) => Number.isSafeInteger(n) && n >= 0
 // Native labels come from the shared formatter. Never render raw responses
@@ -90,7 +92,44 @@ export function pathPanel(report: Report | undefined, links: Connections | undef
         p.relays.some(r => !r || !keys.has(r.id) || targets.has(r.id) || !Object.hasOwn(states, r.state) || !quality(r.quality)) ||
         (p.relay !== undefined && !p.relays.some(r => r.id === p.relay && r.state === 'ready' && r.quality.replies))) return
   }
+  if (v.presets !== undefined && !validPresets(v)) {
+    // A storage problem must not suppress live connection information.
+    return { devices: v.devices, paths: v.paths }
+  }
   return v
+}
+
+function validPresets(v: Panel): boolean {
+  const saved = v.presets
+  if (!saved || !Array.isArray(saved.items) || !count(saved.hidden) || saved.items.length + saved.hidden > 8) return false
+  const online = new Set(v.devices.filter(d => d.online).map(d => d.key))
+  const seen = new Set<string>()
+  for (const p of saved.items) {
+    if (!p || !online.has(p.peer) || seen.has(p.peer) || !['auto', 'manual', 'assist'].includes(p.mode) ||
+        !Array.isArray(p.relays) || !p.relays.length || p.relays.length > (p.mode === 'manual' ? 1 : 3) ||
+        new Set(p.relays).size !== p.relays.length || p.relays.some(id => !online.has(id) || id === p.peer)) return false
+    seen.add(p.peer)
+  }
+  return true
+}
+
+// Only show deltas explicitly attested by the native snapshot and matching
+// both of its visible sample windows. The comparison is not a new score.
+export function probeDelta(p: Path) {
+  const d = p.delta
+  const r = p.relays.find(row => row.id === p.relay && row.state === 'ready')?.quality
+  if (!d || !r || !pathHints(p) || !quality(p.direct) || !quality(r) || d.rounds < 6 ||
+      p.direct.sent !== d.rounds || r.sent !== d.rounds) return
+  const metrics = [
+    ['往返', d.rtt_ms, r.rtt_ms, p.direct.rtt_ms, ' ms'],
+    ['超时率', d.loss_points, r.loss_pct, p.direct.loss_pct, ' 个百分点'],
+    ['抖动', d.jitter_ms, r.jitter_ms, p.direct.jitter_ms, ' ms'],
+  ] as const
+  if (metrics.some(([, diff, a, b]) => a === undefined || b === undefined || !Number.isFinite(diff) || Math.abs(a - b - diff) > 0.000001)) return
+  return { rounds: d.rounds, rows: metrics.map(([label, n, , , unit]) => ({
+    label, value: (n === 0 ? '持平' : (n > 0 ? '↑ ' : '↓ ') + metric(Math.abs(n), unit)),
+    tone: n > 0 ? 'higher' : n < 0 ? 'lower' : 'same',
+  })) }
 }
 
 export function metric(n?: number, unit = ' ms') {

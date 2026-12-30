@@ -26,17 +26,18 @@ type previousSlot struct {
 // operator already has a sealed owner record. The caller additionally
 // compares the exact slot and manifest against that protected record.
 func (l *TrialLock) PinRecordedGuard(ctx context.Context, p TrialPaths, key ed25519.PublicKey) error {
-	if p.FullDir == "" || (p != p.RecoverySlot(false) && p != p.RecoverySlot(true) && p != p.QualitySlot() && p != p.PathSlot()) {
+	if p.FullDir == "" || (p != p.RecoverySlot(false) && p != p.RecoverySlot(true) && p != p.QualitySlot() && p != p.PathSlot() && p != p.Release25dSlot()) {
 		return errTrial
 	}
 	dir := filepath.Dir(p.Recovery)
 	id := ManifestDigest(ctx, dir)
 	switch {
-	case p.UsesUpdatedRecovery() && id != release.RevisionRecoveryManifest,
+	case p.UsesUpdatedRecovery() && id != release.RevisionRecoveryManifest && !release.Updated25d(id),
+		p.Uses25dRecovery() && !release.Recovery25d(id),
 		p.UsesQualityRecovery() && id != ManagedQualityRecovery,
 		p.UsesPathRecovery() && id != release.ManagedPathRecovery:
 		return errTrial
-	case id == release.ManagedPathRecovery || id == ManagedQualityRecovery || id == release.RevisionRecoveryManifest:
+	case id == release.ManagedPathRecovery || id == ManagedQualityRecovery || id == release.RevisionRecoveryManifest || release.Recovery25d(id):
 		if l.VerifyWizard(ctx, dir, key) != nil {
 			return errTrial
 		}
@@ -91,8 +92,17 @@ func (s previousSlot) classify(source, archive, committed string) (historyKind, 
 	return noHistory, errTrial
 }
 
-func (p TrialPaths) previousSlots() [2]previousSlot {
-	return [2]previousSlot{
+// HistoricalGenerations bounds the archived directories and retained
+// receipts considered at preflight. There can be at most one per slot.
+const HistoricalGenerations = 3
+
+func (p TrialPaths) previousSlots() [HistoricalGenerations]previousSlot {
+	return [HistoricalGenerations]previousSlot{
+		{
+			backup: p.Release25dBackup(), incoming: p.Release25dNext(), vault: p.Release25dMaintenanceVault(),
+			operator: filepath.Dir(p.Release25dMaintenance().Recovery), committed: Release25dCommitted,
+			operatorManifest: Release25dMaintenanceManifest, full: release.Managed25dFull, clean: Clean25d,
+		},
 		{
 			backup: p.PathBackup(), incoming: p.PathNext(), vault: p.PathMaintenanceVault(),
 			operator: filepath.Dir(p.PathMaintenance().Recovery), committed: PathCommitted,
@@ -124,7 +134,7 @@ func (p TrialPaths) PreviousUpdates(ctx context.Context, source string, inspect 
 			continue
 		}
 		managed := kind == managedHistory
-		if managed && len(steps) > 0 && !steps[0].Managed {
+		if managed && len(steps) > 0 && !steps[len(steps)-1].Managed {
 			return nil, errTrial
 		}
 		older, err := inspect(ctx, slot.backup)
@@ -189,10 +199,11 @@ func (p TrialPaths) supportsHistory(steps []PastUpdate) bool {
 		if p.UsesRefreshRecovery() {
 			return true
 		}
-		return (step.Next == ManagedPathFull && p.UsesPathRecovery()) ||
+		return (step.Next == release.Managed25dFull && p.Uses25dRecovery()) ||
+			(step.Next == ManagedPathFull && p.UsesPathRecovery()) ||
 			(step.Next == ManagedQualityFull && p.UsesQualityRecovery())
 	}
-	return !p.UsesPathRecovery() && !p.UsesQualityRecovery()
+	return !p.Uses25dRecovery() && !p.UsesPathRecovery() && !p.UsesQualityRecovery()
 }
 
 func (l *TrialLock) pinHistoricalGuards(ctx context.Context, p TrialPaths, steps []PastUpdate, key ed25519.PublicKey) error {
@@ -205,6 +216,12 @@ func (l *TrialLock) pinHistoricalGuards(ctx context.Context, p TrialPaths, steps
 		}
 		var path, want string
 		switch step.Next {
+		case release.Managed25dFull:
+			path = p.Release25dSlot().Recovery
+			want = ManifestDigest(ctx, filepath.Dir(path))
+			if !release.Recovery25d(want) {
+				return errTrial
+			}
 		case ManagedPathFull:
 			path, want = p.PathSlot().Recovery, release.ManagedPathRecovery
 		case ManagedQualityFull:

@@ -232,7 +232,7 @@ func exerciseDeliverySwitch(t *testing.T, embedded bool) {
 	health := &protocol.QueueHealth{Pending: 2, Discarded: 5, SampleFailures: 7}
 	sender.queue = health
 	if r := sender.deliver(ctx, &cfg, first, send); r.err != nil || !sender.matches(&cfg) || grants.Load() != 1 {
-		t.Fatalf("private delivery did not establish authorization (registration=%d grants=%d matched=%t error=%v)", registrations.Load(), grants.Load(), sender.matches(&cfg), r.err)
+		t.Fatalf("private delivery did not establish authorization (registration=%d grants=%d matched=%t failed=%t errno=%d)", registrations.Load(), grants.Load(), sender.matches(&cfg), r.err != nil, TransportErrnoForTest(r.err))
 	}
 	if sender.previous == nil {
 		t.Fatal("no clock receipt after private authorization")
@@ -272,7 +272,7 @@ func exerciseDeliverySwitch(t *testing.T, embedded bool) {
 		cfg.Policy.TailnetDialer = down
 		for range 2 {
 			if d := sender.deliver(ctx, &cfg, next, send); !errors.Is(d.err, sdk.ErrTailnetUnreachable) {
-				t.Fatal("early fallback", d.err)
+				t.Fatalf("early fallback (failed=%t errno=%d)", d.err != nil, TransportErrnoForTest(d.err))
 			}
 		}
 	}
@@ -304,7 +304,7 @@ func exerciseDeliverySwitch(t *testing.T, embedded bool) {
 	recovered := sender.deliver(ctx, &cfg, last, send)
 	if recovered.err != nil || !strings.Contains(recovered.notice, "recovered") || registrations.Load() != 2 ||
 		grants.Load() != 2 || uploads.Load() != 2 || sender.controller.ActiveChannel() != sdk.ChannelVerifiedTailnet {
-		t.Fatal("did not restore the private route")
+		t.Fatalf("did not restore the private route (registrations=%d grants=%d uploads=%d failed=%t errno=%d)", registrations.Load(), grants.Load(), uploads.Load(), recovered.err != nil, TransportErrnoForTest(recovered.err))
 	}
 	if sender.previous == nil {
 		t.Fatal("private clock receipts did not resume")

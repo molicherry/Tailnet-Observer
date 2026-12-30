@@ -8,6 +8,7 @@ import (
 
 	"github.com/molicherry/Tailnet-Observer/internal/full"
 	"github.com/molicherry/Tailnet-Observer/internal/statuspath"
+	wc "github.com/molicherry/Tailnet-Observer/internal/wincollector"
 	"github.com/molicherry/Tailnet-Observer/internal/windowsfull"
 	"github.com/molicherry/Tailnet-Observer/pkg/protocol"
 	"tailscale.com/client/local"
@@ -15,6 +16,7 @@ import (
 )
 
 type Desktop struct {
+	updates         *updateController
 	measurementKind string             // mu
 	surveyLast      *surveyResult      // serialized foreground tasks
 	packetCancel    context.CancelFunc // mu, bound to one foreground request
@@ -33,6 +35,7 @@ type Desktop struct {
 	panel           *devicePanel // d.mu guards attachment. Its message loop owns all native controls.
 	actions         *localActions
 	pathSalt        string        // renderer handles scoped to this desktop lifetime
+	pathPresets     presetStore   // local-only, serialized with foreground reads
 	last            *observation  // accessed exclusively while busy
 	previous        *linkBaseline // local counters only, never sent across the bridge
 	trail           linkHistory   // foreground while busy, otherwise under mu
@@ -41,6 +44,8 @@ type Desktop struct {
 }
 
 type Overview struct {
+	Updates     *UpdatePanel                `json:"updates,omitempty"`
+	Background  *BackgroundPanel            `json:"background,omitempty"`
 	Survey      *SurveyPanel                `json:"survey,omitempty"`
 	Environment *full.CachedNetwork         `json:"environment,omitempty"`
 	Packet      *PacketPanel                `json:"packet,omitempty"`
@@ -149,6 +154,9 @@ func (d *Desktop) start(ctx context.Context) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.ctx, d.cancel = context.WithCancel(ctx)
+	if d.updates != nil && d.updates.client != nil {
+		go d.updates.periodic(d.ctx)
+	}
 	if d.startup != nil && !d.setup && d.monitor != nil && d.actions != nil {
 		d.startup.pending.Store(true)
 		done := make(chan struct{})
@@ -174,6 +182,13 @@ func (d *Desktop) stop(context.Context) {
 	d.stopSharing()
 	deadline := time.NewTimer(10 * time.Second)
 	defer deadline.Stop()
+	if done := d.updates.stopping(); done != nil {
+		select {
+		case <-done:
+		case <-deadline.C:
+			return
+		}
+	}
 	if startupDone != nil {
 		select {
 		case <-startupDone:
@@ -245,12 +260,18 @@ func (d *Desktop) Inspect() (Overview, error) {
 		return d.withoutService("local check timed out")
 	}
 	out.Monitor = d.monitorSnapshot(out.Connections)
+	bg := wc.Inspect()
+	out.Background = d.backgroundPanel(bg)
+	if !desktopAllowed(bg) && out.Monitor != nil && out.Monitor.Action == "monitor-start" {
+		out.Monitor = nil
+	}
 	out.Packet = d.packetPanel(d.last, out.Monitor)
 	out.Survey = d.surveyPanel(d.last, out.Packet)
 	d.showStartup(ctx, out.Monitor)
 	out.Setup = d.setup
 	out.Tray = d.attached.Load()
 	out.At = time.Now().UTC()
+	out.Updates = d.updates.view(out.At)
 	d.tray.Store(&trayView{out.At, out.Network.State, out.Controls})
 	return out, nil
 }

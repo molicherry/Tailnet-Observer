@@ -149,8 +149,9 @@ func (s *sampler) capture(ctx context.Context, q *outbox, cfg *ContinuousConfig)
 	var frame full.Frame
 	if valid && cfg.ReadCore != nil {
 		frame, err = cfg.ReadCore(attempt)
-		valid = err == nil && attempt.Err() == nil && (node.OS == "linux" || ingest.FullCollector(q.agent) && ingest.FullRevisionFor(node.OS, frame.Revision) || ingest.EmbeddedCollector(q.agent)) &&
-			frame.ValidFor(q.ns.LocalNodeID, q.agent) && frame.Source == before.Source && frame.Revision == before.Revision &&
+		valid = err == nil && attempt.Err() == nil && ((ingest.FullCollector(q.agent) || cfg.MatchCore && node.OS == "linux") && frame.ValidOn(node.Binding.NodeID, node.OS) ||
+			ingest.EmbeddedCollector(q.agent) && frame.ValidFor(q.ns.LocalNodeID, q.agent)) &&
+			frame.Source == before.Source && frame.Revision == before.Revision && frame.LinuxProfile == before.LinuxProfile &&
 			frame.Cursor >= before.Cursor && frame.Dropped >= before.Dropped
 	}
 	stop()

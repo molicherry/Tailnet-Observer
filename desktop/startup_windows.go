@@ -6,6 +6,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	wc "github.com/molicherry/Tailnet-Observer/internal/wincollector"
 	"github.com/molicherry/Tailnet-Observer/internal/windowsfull"
 )
 
@@ -219,7 +220,7 @@ func (d *Desktop) resumeOnStart(parent context.Context) {
 
 func (d *Desktop) startupAttempt(ctx, parent context.Context) bool {
 	a := d.startup
-	if a.manual.Load() || ctx.Err() != nil {
+	if a.manual.Load() || ctx.Err() != nil || !desktopAllowed(wc.Inspect()) {
 		return true
 	}
 	check, done := context.WithTimeout(ctx, 12*time.Second)

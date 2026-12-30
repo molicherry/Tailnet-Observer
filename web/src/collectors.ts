@@ -1,4 +1,14 @@
-import type { JoinTarget } from './model'
+import type { Application, JoinTarget, Source } from './model'
+
+// Match the unique active grant in storage. A signed-in device can have
+// different modes. Machine names and freshness cannot identify a grant.
+export function activeGrant(request: Application, sources: readonly Source[]): Source | undefined {
+  if (!request.node_id || !/^(lc|fc|ec)-[a-f0-9]{32}$/.test(request.agent_id)) return
+  const prefix = request.agent_id.slice(0, 3)
+  return sources.find(s => !s.primary && s.node_id === request.node_id &&
+    s.agent_id !== request.agent_id && s.agent_id.startsWith(prefix) &&
+    /^(lc|fc|ec)-[a-f0-9]{32}$/.test(s.agent_id))
+}
 
 const stableID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
 const dns = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/

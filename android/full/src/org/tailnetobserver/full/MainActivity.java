@@ -67,6 +67,8 @@ public final class MainActivity extends Activity {
                 boolean prefsChanged = !view.optString("Network").equals(next.optString("Network"))
                         || !view.optString("Report").equals(next.optString("Report"))
                         || !view.optString("Transport").equals(next.optString("Transport"));
+                boolean reportChanged = prefsChanged || !view.optString("Receivers").equals(next.optString("Receivers"))
+                        || !view.optString("Probes").equals(next.optString("Probes"));
                 boolean toolsChanged = !view.optString("Tools").equals(next.optString("Tools"))
                         || !view.optString("Transfer").equals(next.optString("Transfer"));
                 if (!view.optString("Session").equals(next.optString("Session"))) {
@@ -85,7 +87,7 @@ public final class MainActivity extends Activity {
                     deviceList();
                 } else if (changed || screen == 0 || screen == 1 || (screen == 4 && prefsChanged) ||
                         (screen == 3 && (toolsChanged || prefsChanged)) ||
-                        (screen == 2 && (address == null || !address.hasFocus()))) {
+                        (screen == 2 && reportChanged && (address == null || !address.hasFocus()))) {
                     render(false);
                 }
             }
@@ -344,6 +346,12 @@ public final class MainActivity extends Activity {
             }
             if (!"ok".equals(result)) {
                 pendingMessage = "report".equals(action) ? "请填写当前网络中可见的接收端 IPv4 地址" : "操作未完成，请重新检查连接和授权";
+                if ("control".equals(action) && value.contains("\"findReceivers\""))
+                    pendingMessage="暂时无法查找。请确认连接稳定，至少间隔 10 秒再试。";
+                if ("control".equals(action) && value.contains("\"useReceiver\""))
+                    pendingMessage="选择已失效。请重新查找并核对设备。";
+                if ("control".equals(action) && (value.contains("\"savePath\"") || value.contains("\"clearPaths\"")))
+                    pendingMessage="预设未更新，请核对设备、当前设置和本机存储。";
                 notice(pendingMessage);
             } else pendingMessage = "";
             render(false);
@@ -837,6 +845,7 @@ public final class MainActivity extends Activity {
         switch(state) {
             case "verifying":return "正在核验接收端";
             case "pending":return "等待管理员批准";
+            case "reconnecting":return "正在重连接收端";
             case "approved":return "已批准，等待首次回执";
             case "reporting":return ReceiptGap.stale(report.optLong("LastAck"),System.currentTimeMillis())
                     ? "上次回执已超过 90 秒或时钟异常，请核对" : "已收到上报回执";
@@ -865,6 +874,45 @@ public final class MainActivity extends Activity {
         ui.line(card,after+"接收端故障或网络变化也可能影响上报，不能由此判断 VPN 中断。请对照服务端历史和手机后台限制。",12,ui.hint,false,6);
     }
 
+    private void searchReceivers() {
+        hideInput();
+        if(address!=null)address.clearFocus();
+        command("control",request("findReceivers","","",false));
+    }
+    private void receiverPanel(JSONObject search) {
+        if(search==null)return;
+        String stage=search.optString("State");
+        LinearLayout card=ui.panel(body,14);
+        ui.line(card,"同网接收端",16,ui.text,true,0);
+        if("checking".equals(stage)){
+            ui.line(card,"正在核对在线的 Observer 接收端…",14,ui.teal,false,10);
+            ui.add(card,ui.button("取消查找",ui.tinted,ui.teal,
+                    v -> command("control",request("cancelDiscovery","","",false))),12);
+            return;
+        }
+        JSONArray choices=search.optJSONArray("Choices");
+        if("choose".equals(stage)&&choices!=null&&choices.length()>0){
+            ui.line(card,"已核验服务，点选设备申请采集。结果保留 1 分钟。",13,ui.hint,false,8);
+            for(int i=0;i<choices.length();i++){
+                JSONObject choice=choices.optJSONObject(i);
+                if(choice==null)continue;
+                String key=choice.optString("Key");
+                String name=choice.optString("Name"), ip=choice.optString("Address");
+                if(key.isEmpty()||ip.isEmpty()||name.isEmpty())continue;
+                String payload=request("useReceiver",key,"",false);
+                item(card,"activity",name,ip+"  ·  已核验",v -> change("申请监控采集？",
+                        name+"  ·  "+ip+"\n\n管理员批准后，上报此手机可见的设备状态、连接路径、收发统计和质量，不含通信内容。下次会在同一身份下恢复。","申请并开启",payload));
+            }
+        }else{
+            String text="首次配置可直接查找，无需记住地址。只核对当前网络中使用默认名称或服务标签的在线设备。";
+            if("empty".equals(stage))text="未找到能核验的接收端。可检查服务和网络权限，或在下方手动填写地址。";
+            if("expired".equals(stage))text="连接或候选已变化，请重新查找。";
+            ui.line(card,text,13,ui.hint,false,9);
+        }
+        boolean ready="ready".equals(stage);
+        ui.add(card,ui.button(ready ? "查找接收端" : "重新查找",
+                ready ? INK : ui.tinted, ready ? LIME : ui.teal,v -> searchReceivers()),12);
+    }
     private void monitor() {
         title("监控采集","可选开启，关闭后仍可使用 VPN。");
         JSONObject report=view.optJSONObject("Report");
@@ -891,6 +939,11 @@ public final class MainActivity extends Activity {
         ui.line(card,"回执只代表对应批次已送达。",12,ui.hint,false,9);
         receiptEvidence(card);
         String status=report.optString("State","off");
+        if("reconnecting".equals(status)) {
+            long retry=report.optLong("RetryAt");
+            if(retry>0)value(card,"预计下次核对",clock(retry),12);
+            ui.line(card,"只重试当前接收端。关闭采集可取消重试，VPN 保持连接。",13,ui.hint,false,8);
+        }
         boolean denied="denied".equals(status);
         boolean started=!"off".equals(status);
         if(denied) ui.line(card,"采集和主动测量已停止。VPN 仍可使用。重新申请需管理员批准，不会补传旧授权下的数据。",13,ui.hint,false,12);
@@ -898,8 +951,10 @@ public final class MainActivity extends Activity {
         if("storageError".equals(status)) ui.line(card,"请检查本机可用空间，再点关闭采集，避免下次连接时重试。",13,ui.hint,false,12);
         if(started && !denied) ui.add(card,ui.button("关闭采集",ui.tinted,ui.teal,v -> command("pause","")),14);
         probes(null);
+        JSONObject discover=view.optJSONObject("Receivers");
+        if(!started)receiverPanel(discover);
         LinearLayout form=ui.panel(body,14);
-        ui.line(form,"接收端地址",15,ui.text,true,0);
+        ui.line(form,discover==null ? "接收端地址" : "手动填写地址",15,ui.text,true,0);
         address=field("Tailnet IPv4 地址",draft.isEmpty() ? dest : draft);
         address.addTextChangedListener(new Watch(){
             @Override public void afterTextChanged(Editable e){draft=e.toString();}
@@ -910,7 +965,14 @@ public final class MainActivity extends Activity {
         if(!pendingMessage.isEmpty())ui.line(form,pendingMessage,13,ui.bad,false,10);
         ui.add(form,ui.button(denied ? "重新申请采集" : started ? "核对并重新申请" : "申请并开启采集",INK,LIME,v -> {
             String target=address.getText().toString().trim();
-            if(target.isEmpty()) {notice("请填写接收端地址");return;}
+            if(target.isEmpty()) {
+                if(!started && discover!=null) {
+                    String stage=discover.optString("State");
+                    if("choose".equals(stage)) notice("请从上方选择已核验的接收端");
+                    else if(!"checking".equals(stage))searchReceivers();
+                } else notice("请填写接收端地址");
+                return;
+            }
             hideInput();
             address.clearFocus();
             if(denied) confirm("重新申请采集？","请核对接收端地址。新的申请需要管理员重新批准，原采集队列不会发送。","提交申请",() -> command("report",target));
@@ -972,6 +1034,15 @@ public final class MainActivity extends Activity {
         item(card,"account","账号与文件","切换账号、Taildrop 与 Taildrive",v -> route(3));
         ui.rule(card,0);
         item(card,"activity","监控采集",connected() ? reportTitle(view.optJSONObject("Report")) : "连接后可配置",v -> route(2));
+        JSONObject presets=view.optJSONObject("Presets");
+        JSONArray drafts=presets==null ? null : presets.optJSONArray("items");
+        if (connected() && drafts!=null && drafts.length()+presets.optInt("hidden")>0) {
+            int hidden=presets.optInt("hidden");
+            String clear=request("clearPaths","","",false);
+            ui.rule(card,0);
+            item(card,"activity","清除选路预设","可用 "+drafts.length()+" 条 · 过期或设备不可用 "+hidden+" 条",
+                    v -> change("清除全部预设？","只清除当前账号和网络保存在本机的选路预设。正在使用的连接保持不变。","清除",clear));
+        }
         if(connected()){
             ui.rule(card,0);
             item(card,"phone","退出本机账号","关闭采集并注销此设备",v ->

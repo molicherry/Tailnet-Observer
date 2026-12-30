@@ -1,11 +1,17 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
+import ReceiptHistory from './ReceiptHistory.vue'
 import { ChevronRight } from '@lucide/vue'
 import { ui } from './locale'
 import { deliveryEvidence, timeText, type Source } from './model'
 import { display } from './preferences'
 
 const props = defineProps<{ source: Source, now: number }>()
+const emit = defineEmits<{ unauthorized: [] }>()
+const opened = ref(false)
+function onToggle(event: Event) {
+  opened.value = (event.currentTarget as HTMLDetailsElement).open
+}
 const detail = computed(() => deliveryEvidence(props.source, props.now))
 const count = (value: number) => value.toLocaleString(display.locale)
 function duration(ms?: number, signed = false) {
@@ -20,7 +26,7 @@ function duration(ms?: number, signed = false) {
 </script>
 
 <template>
-  <details v-if="detail" class="delivery">
+  <details v-if="detail" class="delivery" @toggle="onToggle">
     <summary>
       <span class="delivery-title"><ChevronRight aria-hidden="true"/>{{ detail.stale ? ui('上次上报详情') : ui('上报详情') }}</span>
       <span class="delivery-preview">{{ ui('服务端接收') }} <time :datetime="detail.received">{{ timeText(detail.received, true) }}</time></span>
@@ -59,6 +65,7 @@ function duration(ms?: number, signed = false) {
         <p>{{ ui('批次丢弃不代表网络丢包，已发出的批次仍可能送达。') }}</p>
       </template>
       <p v-else>{{ ui('该次上报未提供队列计数。') }}</p>
+      <ReceiptHistory v-if="opened" :source="source" @unauthorized="emit('unauthorized')"/>
     </div>
   </details>
 </template>

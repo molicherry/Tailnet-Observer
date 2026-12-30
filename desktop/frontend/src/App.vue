@@ -9,6 +9,8 @@ import {
 } from '@lucide/vue'
 import { controlView, monitorView, responseText, summarize, type LocalAction, type MonitorAction, type Report } from './model'
 import ConnectionPanel from './ConnectionPanel.vue'
+import { backgroundView, serviceLabels, type BackgroundAction } from './background'
+import { updateView, type UpdateAction } from './updates'
 import { pathPanel, type PathAction } from './paths'
 import PacketCheck from './PacketCheck.vue'
 import RelayCheck from './RelayCheck.vue'
@@ -31,6 +33,8 @@ const controls = computed(() => controlView(data.value))
 const localName = computed(() => machineLabel(data.value, !!controls.value))
 const localStatus = computed(() => controls.value ? '本机控制' : '只读检查')
 const monitor = computed(() => monitorView(data.value))
+const boot = computed(() => backgroundView(data.value?.background, data.value?.at))
+const updates = computed(() => updateView(data.value?.updates, data.value?.at))
 // Only the visibility of a generic introduction is stored in the WebView.
 // Credentials, server selection and consent belong exclusively to the native client.
 const introKey = 'observer.monitor.intro-dismissed'
@@ -110,7 +114,7 @@ const transfers = [
   { key: 'sent', label: '发送', icon: ArrowUp },
   { key: 'received', label: '接收', icon: ArrowDown },
 ] as const
-const pending = ref<LocalAction | MonitorAction | PathAction | CheckAction | SurveyAction>()
+const pending = ref<LocalAction | MonitorAction | BackgroundAction | UpdateAction | PathAction | CheckAction | SurveyAction>()
 const checkingReceiver = computed(() =>
   (pending.value === 'monitor-start' && monitor.value?.configure &&
     (monitor.value.startup === 'setup' || data.value?.monitor?.state === 'unconfigured')) ||
@@ -226,6 +230,7 @@ async function inspect(feedback = '', silent = false) {
         navigate('monitor')
         void control('monitor-configure')
       }
+      else if (section.value === 'diagnostics' && updates.value?.busy) followUp = window.setTimeout(poll, 2000)
       else if (monitor.value && (monitor.value.startup === 'checking' || ['starting', 'stopping'].includes(data.value?.monitor?.state ?? ''))) {
         // A brief, bounded follow-up for slow process creation/teardown.
         // Never repeat a command or overlap a manual inspection.
@@ -240,8 +245,8 @@ async function inspect(feedback = '', silent = false) {
     }
   }
 }
-async function control(action: LocalAction | MonitorAction | PathAction | CheckAction | SurveyAction) {
-  const c = action.startsWith('monitor-') ? monitor.value : controls.value
+async function control(action: LocalAction | MonitorAction | BackgroundAction | UpdateAction | PathAction | CheckAction | SurveyAction) {
+  const c = action.startsWith('update-') ? updates.value : action.startsWith('background-') ? boot.value : action.startsWith('monitor-') ? monitor.value : controls.value
   const api = window.go?.main?.Desktop
   if (!current || document.hidden || busy.value || !c?.revision || !api) return
   pathAction.value = action.startsWith('path:')
@@ -375,7 +380,7 @@ function exportReport() {
       <button v-if="!pending" aria-label="关闭提示" @click="message = ''"><X/></button>
     </p>
     <div class="page" :data-page="section">
-      <p v-if="data?.setup && !monitor && (section === 'overview' || section === 'monitor')" class="notice" role="status">
+      <p v-if="data?.setup && !monitor && !boot?.installed && (section === 'overview' || section === 'monitor')" class="notice" role="status">
         安装向导 · 配置监控<br>
         {{ view.connected ? '等待核实 Full 服务和当前登录用户。' : '请先登录并连接 Tailscale。连接成功后将打开接收端选择窗口。' }}
       </p>
@@ -477,7 +482,7 @@ function exportReport() {
         <div class="shortcuts">
           <button v-if="view.connected" @click="navigate('connections')"><Network/>查看对端连接<ChevronRight/></button>
           <button v-else @click="navigate('diagnostics')"><Stethoscope/>查看本机诊断<ChevronRight/></button>
-          <button @click="navigate('monitor')"><Radio/>监控采集<span class="tag" :class="{ good: monitor?.approved }">{{ monitor?.status || '未核验' }}</span><ChevronRight/></button>
+          <button @click="navigate('monitor')"><Radio/>监控采集<span class="tag" :class="{ good: boot?.installed ? boot.reporting : monitor?.approved }">{{ boot?.installed ? '后台 · ' + boot.status : monitor?.status || '未核验' }}</span><ChevronRight/></button>
         </div>
       </template>
       <section v-else-if="section === 'connections'" class="connections" aria-label="本机对端连接">
@@ -522,7 +527,24 @@ function exportReport() {
           </div>
         </section>
       </template>
-      <section v-else-if="section === 'monitor' && monitor" class="monitor" aria-label="本窗口监控采集">
+      <template v-else-if="section === 'monitor' && (monitor || boot)">
+      <section v-if="boot" class="monitor" aria-label="开机后台采集">
+        <div class="card-head">
+          <h3><Cpu/>开机后台采集<span class="tag" :class="{ good: boot.reporting, waiting: boot.pending }">{{ boot.status }}</span></h3>
+          <div class="inline-actions">
+            <button v-for="a in boot.actions" :key="a" :class="{ primary: a === 'background-compare' || a === 'background-resume' }" :disabled="busy" @click="control(a)">{{ serviceLabels[a] }}</button>
+          </div>
+        </div>
+        <div v-if="boot.installed && !boot.unavailable" class="receipt-strip">
+          <div><Power/>随系统启动 <strong>{{ boot.automatic ? '开启' : '关闭' }}</strong></div>
+          <div><Clock3/>最近批次回执 <strong>{{ boot.receipt || '未确认' }}</strong></div>
+          <div v-if="boot.delay">重试间隔 <strong>{{ boot.delay }} 秒</strong></div>
+        </div>
+        <p>{{ boot.info }}</p>
+        <p v-if="!boot.installed && monitor?.action === 'monitor-stop'">请先停止本窗口采集，再启用后台服务。</p>
+        <p v-else-if="!boot.installed && !boot.actions.length">请先确认 Full 已安装、联网且当前用户可管理。</p>
+      </section>
+      <section v-if="monitor" class="monitor" aria-label="本窗口监控采集">
         <div class="card-head">
           <div aria-live="polite">
             <h3><Radio/>采集状态<span class="tag" :class="{ good: monitor.approved, waiting: monitor.waiting }">{{ monitor.status }}</span></h3>
@@ -599,6 +621,7 @@ function exportReport() {
           </div>
         </template>
       </section>
+      </template>
       <section v-else-if="section === 'files' && (controls?.files || controls?.drive)" class="tools" aria-label="文件与共享">
         <div v-if="controls.files" class="tool">
           <div><h3><Send/>Taildrop 文件传输</h3><p>在同一账号的个人设备之间发送文件。选择文件、核对设备和保存位置都在本机完成。</p></div>
@@ -647,6 +670,34 @@ function exportReport() {
         </div>
       </section>
       <div v-else-if="section === 'diagnostics'" class="panels">
+        <section v-if="updates" aria-labelledby="client-updates" class="release-panel">
+          <div class="card-head">
+            <h3 id="client-updates"><ArrowDownToLine/>客户端更新<span class="tag" :class="{ good: updates.open || updates.current }">{{ updates.label }}</span></h3>
+            <div v-if="!updates.offline" class="inline-actions">
+              <button v-if="updates.canCancel" :disabled="busy" @click="control('update-cancel')">取消操作</button>
+              <button v-if="!updates.busy" :disabled="busy" @click="control('update-check')"><RefreshCw/>检查更新</button>
+              <button v-if="updates.download" class="primary" :disabled="busy" @click="control('update-download')"><ArrowDownToLine/>下载并验签</button>
+              <button v-if="updates.open" class="primary" :disabled="busy" @click="control('update-open')"><FileCheck2/>打开安装向导</button>
+            </div>
+          </div>
+          <div class="release-info">
+            <strong>本机 {{ view.desktop }}</strong>
+            <span v-if="updates.channel">{{ updates.channel }}</span>
+            <strong v-if="updates.latest">目标 {{ updates.latest }} · {{ updates.size }}</strong>
+            <span v-if="updates.checked">上次核验 {{ updates.checked }}</span>
+          </div>
+          <div v-if="updates.percent != null" class="release-progress">
+            <progress aria-label="下载进度" max="100" :value="updates.percent"/>{{ updates.percent }}%
+          </div>
+          <p role="status">{{ updates.info }}</p>
+          <div v-if="!updates.offline" class="preference startup-setting">
+            <p id="auto-check">桌面运行时每天检查一次，不自动下载安装。</p>
+            <button role="switch" aria-label="每天检查更新" aria-describedby="auto-check" :aria-checked="updates.automatic"
+              :disabled="busy || updates.busy" @click="control(updates.automatic ? 'update-off' : 'update-on')">
+              <span aria-hidden="true"/>{{ updates.automatic ? '开启' : '关闭' }}
+            </button>
+          </div>
+        </section>
         <div v-if="survey" class="diagnostic-tools" role="group" aria-label="单次测量工具">
           <button type="button" :disabled="busy" :aria-pressed="!relayTab" @click="relayTab = false; message = ''"><Activity/>对端体检</button>
           <button type="button" :disabled="busy" :aria-pressed="relayTab" @click="relayTab = true; message = ''"><Server/>私有中继测量</button>

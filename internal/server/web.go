@@ -70,6 +70,11 @@ func NewPrivateDashboard(db *storage.Store, cfg PrivateConfig, accounts *storage
 	if stat, err := fs.Stat(assets, "index.html"); err != nil || !stat.Mode().IsRegular() || stat.Size() == 0 {
 		return nil, errors.New("missing dashboard entry point")
 	}
+	if cfg.Alerts != nil {
+		if err := cfg.Alerts.bind(db, cfg); err != nil {
+			return nil, err
+		}
+	}
 	target := ingest.Target(cfg.Namespace)
 	a := &dashboardAPI{cfg: cfg, db: db, accounts: accounts, assets: assets,
 		host: target.Host, origin: target.Scheme + "://" + target.Host, cookie: cookieHTTP,
@@ -144,6 +149,7 @@ func (a *dashboardAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.Method + " " + r.URL.Path {
 	case "GET " + webPrefix + "settings", "POST " + webPrefix + "settings", "POST " + webPrefix + "accounts",
+		"GET " + webPrefix + "alerts", "POST " + webPrefix + "alerts",
 		"GET " + webPrefix + "derp", "POST " + webPrefix + "derp", "POST " + webPrefix + "derp-usage",
 		"GET " + webPrefix + "local-full", "POST " + webPrefix + "local-full",
 		"GET " + webPrefix + "host-collector", "POST " + webPrefix + "host-collector":

@@ -102,7 +102,7 @@ npm --prefix web run build
 ```
 
 - **Build and test** · [Architecture](docs/ARCHITECTURE.md) · [Protocol](docs/PROTOCOL.md) · [Testing](docs/TESTING.md) · [CI](docs/CI.md)
-- **Operations** · [Deployment options](docs/DEPLOYMENT.md) · [Private dashboard](docs/PRIVATE-RUNTIME.md) · [DERP design](docs/DERP.md)
+- **Operations** · [Deployment options](docs/DEPLOYMENT.md) · [Private dashboard](docs/PRIVATE-RUNTIME.md) · [Alert center](docs/ALERTS.md) · [DERP design](docs/DERP.md)
 - **Plan and release** · [Product requirements](PRD.md) · [Roadmap](docs/ROADMAP.md) · [Decisions](docs/adr/README.md) · [Versioning](docs/VERSIONING.md) · [Release process](docs/RELEASING.md)
 - **Contribute** · [Pull request guide](CONTRIBUTING.md) · [Repository rules](AGENTS.md) · [Docs guide](docs/DOCS.md) · [Report a bug](https://github.com/molicherry/Tailnet-Observer/issues) · [Security policy](SECURITY.md)
 

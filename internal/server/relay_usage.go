@@ -14,11 +14,11 @@ const relayObservationPeriod = 20 * time.Second
 // MonitorRelayUsage reads the existing local manager view, without a draft.
 // An optional manager being offline is ordinary in server-only installations.
 // The next valid sample must pass the same continuity tests as any other.
-func MonitorRelayUsage(ctx context.Context, source DERPConsole, store *storage.RelayUsage, failed func()) {
+func MonitorRelayUsage(ctx context.Context, source DERPConsole, store *storage.RelayUsage, failed func(), center ...*AlertCenter) {
 	ticker := time.NewTicker(relayObservationPeriod)
 	defer ticker.Stop()
 	for ctx.Err() == nil {
-		if err := observeRelayUsage(ctx, source, store); err != nil && ctx.Err() == nil && failed != nil {
+		if err := observeRelayUsage(ctx, source, store, center...); err != nil && ctx.Err() == nil && failed != nil {
 			failed()
 		}
 		select {
@@ -29,7 +29,7 @@ func MonitorRelayUsage(ctx context.Context, source DERPConsole, store *storage.R
 	}
 }
 
-func observeRelayUsage(parent context.Context, source DERPConsole, store *storage.RelayUsage) error {
+func observeRelayUsage(parent context.Context, source DERPConsole, store *storage.RelayUsage, center ...*AlertCenter) error {
 	ctx, stop := context.WithTimeout(parent, 3*time.Second)
 	defer stop()
 	o, err := source(ctx, nil)
@@ -41,7 +41,20 @@ func observeRelayUsage(parent context.Context, source DERPConsole, store *storag
 	if !o.Valid() {
 		return storage.ErrInvalid
 	}
-	return store.Observe(ctx, o)
+	var months []storage.RelayMonth
+	if store != nil {
+		err = store.Observe(ctx, o)
+		if err == nil && len(center) == 1 && center[0] != nil {
+			months, err = store.Months(ctx, o)
+		}
+	}
+	if len(center) == 1 && center[0] != nil {
+		if err != nil {
+			months = nil
+		}
+		center[0].observeRelays(o, months, time.Now().UTC())
+	}
+	return err
 }
 
 // Only the private settings route calls this method. Zero is a valid budget

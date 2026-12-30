@@ -23,7 +23,7 @@ func (h nativeWindows) previousUpdate(ctx context.Context, source string, live r
 	if kind != "" && kind != windowsfull.ManagedClean && kind != windowsfull.ManagedOwner {
 		return errRegistration
 	}
-	media := make(map[string]refreshImage, 2)
+	media := make(map[string]refreshImage, windowsfull.HistoricalGenerations)
 	steps, err := p.PreviousUpdates(ctx, live.Manifest, func(ctx context.Context, path string) (string, error) {
 		archive := h
 		archive.paths.FullDir = path
@@ -99,10 +99,15 @@ func (h nativeWindows) previousManaged(ctx context.Context, kind windowsfull.Man
 		(r.owned() && r.record(true, saved.Trial.Invocation) != saved) {
 		return prior, errState
 	}
+	if r.owned() && step.Committed == windowsfull.Release25dCommitted {
+		if _, err = h.originalGuard(ctx, old, r.OwnerGuard); err != nil {
+			return prior, err
+		}
+	}
 	return r.Source, (managedEngine{private: v}).backups(ctx, r)
 }
 
-// Only the two historical releases can be targets here. Index by the
+// Only the three historical releases can be targets here. Index by the
 // authenticated destination, never by modification time or directory order.
 type coreHistory map[string]coreRefresh
 
@@ -129,7 +134,7 @@ func (v winVault) coreReceipts(ctx context.Context) (history coreHistory, err er
 		return nil, errPrivate
 	}
 	defer func() { err = errors.Join(err, d.Close()) }()
-	history = make(coreHistory, 2)
+	history = make(coreHistory, windowsfull.HistoricalGenerations)
 	for n := 0; n < 4096 && ctx.Err() == nil; {
 		names, e := d.Readdirnames(64)
 		if e == io.EOF {
@@ -145,7 +150,7 @@ func (v winVault) coreReceipts(ctx context.Context) (history coreHistory, err er
 				continue
 			}
 			sum := strings.TrimSuffix(strings.TrimPrefix(candidate, "core-update-"), ".committed")
-			if candidate != lower || len(history) >= 2 || !digest.MatchString(sum) {
+			if candidate != lower || len(history) >= windowsfull.HistoricalGenerations || !digest.MatchString(sum) {
 				return nil, errState
 			}
 			r, e := v.readCoreReceipt(ctx, candidate)

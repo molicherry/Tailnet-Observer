@@ -16,6 +16,16 @@ import (
 // SQL work does not grow with the number of links. A hidden target never
 // contributes to the size of a cluster or even to the returned key set.
 func (s *Store) DiagnosticSignals(ctx context.Context, ns protocol.NamespaceBinding, agent string, peers []string, at, now time.Time) (map[string]history.Signals, error) {
+	return s.directionWindow(ctx, ns, agent, peers, at, now, false)
+}
+
+// AlertSignals uses the same authorized, bounded snapshot and independent
+// event journal, with interval evidence for an administrator's local rules.
+func (s *Store) AlertSignals(ctx context.Context, ns protocol.NamespaceBinding, agent string, peers []string, at, now time.Time) (map[string]history.Signals, error) {
+	return s.directionWindow(ctx, ns, agent, peers, at, now, true)
+}
+
+func (s *Store) directionWindow(ctx context.Context, ns protocol.NamespaceBinding, agent string, peers []string, at, now time.Time, alert bool) (map[string]history.Signals, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -75,7 +85,7 @@ func (s *Store) DiagnosticSignals(ctx context.Context, ns protocol.NamespaceBind
 		var counters map[string]json.RawMessage
 		var proofs map[string]protocol.PassiveInterval
 		if json.Unmarshal(state, &kinds) != nil || json.Unmarshal(observed, &seen) != nil || json.Unmarshal(data, &counters) != nil ||
-			count == 1 && len(passive) > 0 && json.Unmarshal(passive, &proofs) != nil {
+			(alert || count == 1) && len(passive) > 0 && json.Unmarshal(passive, &proofs) != nil {
 			return nil, ErrInvalid
 		}
 		// A counter for one change alone doesn't prove which transition
@@ -139,7 +149,18 @@ func (s *Store) DiagnosticSignals(ctx context.Context, ns protocol.NamespaceBind
 				d.Fallback = nil
 			}
 		}
-		if d.Fallback != nil || d.Inbound != nil {
+		if alert {
+			d.Alert, e = history.AlertWindow(ctx, samples, at, now, func(a, b history.Sample) bool {
+				event := switches[transition{b.At.UnixNano(), id}]
+				return event.Path != nil && history.Kind(event.Path.Previous) == a.Kind && history.Kind(event.Path.Current) == b.Kind &&
+					event.ObservedAt.After(a.At) && !event.ObservedAt.After(b.At) &&
+					event.MonotonicOffsetNS > a.OffsetNS && event.MonotonicOffsetNS <= b.OffsetNS
+			})
+			if e != nil {
+				return nil, e
+			}
+		}
+		if d.Fallback != nil || d.Inbound != nil || d.Alert != nil {
 			out[id] = d
 		}
 	}

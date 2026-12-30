@@ -62,6 +62,7 @@ func (c *Client) pathView(ctx context.Context, s status, v *View) {
 		v.Peers[i].PathKey = refs[v.Peers[i].id]
 	}
 	v.Paths = paths
+	v.Presets = c.readPresets(s, refs)
 }
 
 func (c *Client) setPath(ctx context.Context, s status, a action) error {

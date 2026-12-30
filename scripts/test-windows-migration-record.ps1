@@ -17,6 +17,13 @@ if ($compiler -cne 'go1.27.5') { throw 'Use the current build generation.' }
 $isolated = $original.Replace($label, 'v0.0.0-dev.migration').Replace('observer_preserve', 'observer_migration') -creplace '(?m)^Patch [0-9a-f]{64}  0004-windows-preserve-identity\.patch\n', ''
 if ((Get-FullBuildToolchain $isolated 'v0.0.0-dev.migration' $false) -cne $compiler) { throw 'Isolated build rejected.' }
 
+$hasFeed = $original -cmatch '(?m)^Patch [0-9a-f]{64}  0019-windows-background-feed\.patch$'
+if ($hasFeed) {
+    # The intact pre-feed generation remains valid for rollback.
+    $older = $original -creplace '(?m)^Patch [0-9a-f]{64}  0019-windows-background-feed\.patch\n', ''
+    if ((Get-FullBuildToolchain $older $label $true) -cne $compiler) { throw 'Previous complete generation rejected.' }
+}
+
 $errors = [ordered]@{
     'mixed versions'  = $original.Replace("tailscale.exe`ngo`t$compiler", "tailscale.exe`ngo`tgo1.27.4")
     'legacy compiler' = $original.Replace($compiler, 'go1.27.4')
@@ -37,11 +44,12 @@ $errors = [ordered]@{
     'other CLI tags'  = $original.Replace("-tags=ts_omit_logtail`n", "-tags=ts_omit_logtail,observer_full`n")
     'missing flag'    = $original.Replace("build`t-trimpath=true`n", '')
 }
-# Check the rejection stage as well as the verdict. An incomplete pair of
-# terminal patches has no released generation, even with the older compiler.
+# A nine-patch record missing one member now has the same length as
+# its predecessor. The ordered sequence must catch that substitution.
+$missing = if ($hasFeed) { 'Unexpected Full patch sequence.' } else { 'Unknown Full generation.' }
 $expected = @{
-    'missing patch'   = 'Unknown Full generation.'
-    'missing fix'     = 'Unknown Full generation.'
+    'missing patch'   = $missing
+    'missing fix'     = $missing
     'legacy compiler' = 'Unexpected Full build header.'
     'second header'   = 'Unexpected Full build header.'
     'reordered fixes' = 'Unexpected Full patch sequence.'
@@ -58,6 +66,12 @@ $expected = @{
     'extra tags'      = 'Unexpected Windows build settings.'
     'other CLI tags'  = 'Unexpected Windows build settings.'
     'missing flag'    = 'Unexpected Windows build settings.'
+}
+if ($hasFeed) {
+    $errors['wrong feed'] = $original.Replace('0019-windows-background-feed.patch','0019-other.patch')
+    $expected['wrong feed'] = 'Unexpected Full patch sequence.'
+    $errors['feed order'] = $original.Replace('0019-windows-background-feed.patch','SWAPPED').Replace('0017-path-failback.patch','0019-windows-background-feed.patch').Replace('SWAPPED','0017-path-failback.patch')
+    $expected['feed order'] = 'Unexpected Full patch sequence.'
 }
 if ($errors.Count -ne $expected.Count) { throw 'Missing mutation or rejection stage.' }
 foreach ($test in $errors.Keys) {

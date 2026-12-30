@@ -24,6 +24,8 @@ import (
 	"time"
 
 	"github.com/molicherry/Tailnet-Observer/internal/branding"
+	"github.com/molicherry/Tailnet-Observer/internal/buildversion"
+	"github.com/molicherry/Tailnet-Observer/internal/clientupdate"
 	"github.com/molicherry/Tailnet-Observer/internal/release"
 	"github.com/molicherry/Tailnet-Observer/internal/windowsfull"
 	"github.com/molicherry/Tailnet-Observer/internal/winsetup"
@@ -47,12 +49,16 @@ type options struct {
 	previous, stable           string
 	signed                     string
 	keys                       winsetup.Keys
+	updates                    clientupdate.Trust
 	readOnly                   bool
 }
 
 func main() {
 	var o options
-	var outer, clean, trial string
+	var outer, clean, trial, feed string
+	flag.StringVar(&o.updates.Root, "updates-root", "", "optional HTTPS directory for signed updates")
+	flag.StringVar(&o.updates.Channel, "updates-channel", "", "stable, beta or preview (must match the build version)")
+	flag.StringVar(&feed, "updates-pub", "", "independent Ed25519 channel public PEM")
 	flag.StringVar(&o.name, "out", "", "new output directory under build")
 	flag.StringVar(&o.signed, "pack-signed", "", "produce a single installer from an independently signed setup directory")
 	flag.BoolVar(&o.readOnly, "preview", false, "build only the non-elevated read-only compatibility viewer")
@@ -69,13 +75,16 @@ func main() {
 		flag.Usage()
 		os.Exit(2)
 	}
-	for path, dest := range map[*string]*string{&outer: &o.keys.Setup, &clean: &o.keys.Installer, &trial: &o.keys.Migration} {
+	for path, dest := range map[*string]*string{&outer: &o.keys.Setup, &clean: &o.keys.Installer, &trial: &o.keys.Migration, &feed: &o.updates.FeedKey} {
 		var err error
 		*dest, err = pinned.ReadReleasePublicKey(*path)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(2)
 		}
+	}
+	if o.updates != (clientupdate.Trust{}) {
+		o.updates.SetupKey = o.keys.Setup
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	err := build(ctx, o)
@@ -93,6 +102,10 @@ func main() {
 }
 
 func (o options) valid() bool {
+	if o.updates != (clientupdate.Trust{}) && (o.signed != "" || o.readOnly || o.migration == "" || o.installer == "" ||
+		!o.updates.Valid(buildversion.Current) || o.updates.SetupKey != o.keys.Setup || o.updates.FeedKey == o.keys.Installer || o.updates.FeedKey == o.keys.Migration) {
+		return false
+	}
 	if o.maintenance != "" && (o.signed != "" || o.readOnly || o.installer == "" || o.migration == "") {
 		return false
 	}
@@ -153,7 +166,7 @@ func (o options) materialize(ctx context.Context, work string) (string, error) {
 		if err := winmsi.BuildOwnership(ctx, filepath.Join(base, "Full"), filepath.Join(base, "Ownership")); err != nil {
 			return "", fmt.Errorf("build independent ownership: %w", err)
 		}
-		if err := embedDesktop(ctx, work); err != nil {
+		if err := embedDesktop(ctx, work, o.updates); err != nil {
 			return "", err
 		}
 	}
@@ -370,8 +383,12 @@ func build(parent context.Context, o options) (err error) {
 		if err := winsetup.CheckPayload(ctx, base, o.keys); err != nil {
 			return err
 		}
-		notes.WriteString("Elevation: pinned setup via runas. Enrollment: interactive desktop user only.\n")
+		notes.WriteString("Elevation: pinned setup via runas. Background enrollment requires a separate approval.\n")
 		if o.installer != "" && o.migration != "" {
+			notes.WriteString(release.UpdateVersionLine + buildversion.Current + "\n")
+			if o.updates != (clientupdate.Trust{}) {
+				fmt.Fprintf(&notes, "Update channel %s %s public key %s\n", o.updates.Channel, o.updates.Root, o.updates.FeedKey)
+			}
 			if err := desktopRecord(ctx, work, &notes); err != nil {
 				return err
 			}

@@ -27,6 +27,8 @@ const help = `Tailnet Observer · Linux Full
   tailnet-observer dns | routes | shields | exit-lan | advertise-exit  on|off
   tailnet-observer exit-node 可用出口的网络地址|off
   tailnet-observer paths
+  tailnet-observer preset save 对端IPv4 | preset clear
+预设只保存当前用户已核对的设置。paths 显示可用预设，不自动应用。
   tailnet-observer path 对端IPv4 off
   tailnet-observer path 对端IPv4 manual 中继IPv4
   tailnet-observer path 对端IPv4 auto|assist 中继IPv4 [第二台IPv4 第三台IPv4]
@@ -40,7 +42,7 @@ const help = `Tailnet Observer · Linux Full
 每小时与回显共用 12 次额度，每站点占一次，同一目标间隔至少 5 分钟。
 选路只在本次核心运行有效。两端都需允许同一个内网 DERP。auto 按质量择优，assist 配合另一端。
 回显仅限本次开机内的一个对端，约五分钟一次。停采时清除选择。
-更改操作须使用本机管理员权限。断开、退出和更换出口可能影响远程连接。
+更改 VPN 或采集须使用本机管理员权限。断开、退出和更换出口可能影响远程连接。
 申请后请在已配对面板批准。停用采集不会登出 VPN。
 首次运行和迁移请先读 /opt/observer-full/README.md`
 
@@ -87,20 +89,29 @@ func process(ctx context.Context, a action) error {
 		}
 		return nil
 	}
-	if !a.readonly() && os.Geteuid() != 0 {
+	localPreset := a.name == "preset" || a.name == "preset-window"
+	privileged := !a.readonly() && !localPreset
+	if privileged && os.Geteuid() != 0 {
 		return errAuth
 	}
 	if (a.name == "monitor" || a.name == "probe") && a.value == "off" {
 		return controlCollector(ctx, a, nil)
 	}
-	pid, e := installed(ctx, !a.readonly())
+	pid, e := installed(ctx, privileged)
 	if e != nil {
 		return e
 	}
 	lc := localClient(dial(pid))
-	s, st, p, e := view(ctx, lc, !a.readonly())
+	s, st, p, e := view(ctx, lc, privileged)
 	if e != nil {
 		return e
+	}
+	if localPreset {
+		if err := editPreset(ctx, lc, st, a); err != nil {
+			return err
+		}
+		fmt.Println("已更新当前用户的本机预设，未改动当前连接。")
+		return nil
 	}
 	if a.readonly() {
 		if (a.name == "snapshot" || a.name == "devices" || a.name == "status") && s.State == "Running" && os.Geteuid() != 0 {
@@ -111,6 +122,11 @@ func process(ctx context.Context, a action) error {
 		}
 		if a.name == "snapshot" || a.name == "paths" {
 			s.Transport = readPaths(ctx, lc, st)
+			// The settings dialog obtains a root snapshot through pkexec.
+			// Never surface root's presets in an ordinary user's desktop.
+			if s.Transport != nil && (a.name == "paths" || os.Geteuid() != 0) {
+				s.Transport.Presets = listPresets(ctx, st, s.Transport.Stamp)
+			}
 			if a.name == "paths" {
 				return showPaths(os.Stdout, s.Transport, s.Devices)
 			}

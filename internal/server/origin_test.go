@@ -191,6 +191,8 @@ func TestPublicDashboardAccountSessionAndReadOnly(t *testing.T) {
 	originCall(t, h, e, webPrefix+"local-full", nil, 404, useSession)
 	originCall(t, h, e, webPrefix+"derp", nil, 404, useSession)
 	originCall(t, h, e, webPrefix+"derp", []byte("{}"), 404, useSession)
+	originCall(t, h, e, webPrefix+"alerts", nil, 404, useSession)
+	originCall(t, h, e, webPrefix+"alerts", []byte("{}"), 404, useSession)
 	originCall(t, h, e, webPrefix+"derp-usage", nil, 404, useSession)
 	originCall(t, h, e, webPrefix+"derp-usage", []byte("{}"), 404, useSession)
 	cut := strconv.FormatInt(time.Now().Add(-2*time.Hour).Truncate(time.Minute).Unix(), 10)

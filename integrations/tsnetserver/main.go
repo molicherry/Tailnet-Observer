@@ -350,13 +350,18 @@ func serveProfile(ctx context.Context, root string, cfg *listenerConfig, withOri
 	if err := ready(); err != nil {
 		return err
 	}
-	if dashboard != nil && dashboard.usage != nil {
+	if dashboard != nil && dashboard.center != nil {
+		done := make(chan struct{})
+		go func() { defer close(done); dashboard.center.Run(worker) }()
+		defer func() { stopWorker(); <-done }()
+	}
+	if dashboard != nil && dashboard.source != nil && (dashboard.usage != nil || dashboard.center != nil) {
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
 			server.MonitorRelayUsage(worker, dashboard.source, dashboard.usage, func() {
 				log.Print("private relay usage sample unavailable")
-			})
+			}, dashboard.center)
 		}()
 		defer func() { stopWorker(); <-done }()
 	}

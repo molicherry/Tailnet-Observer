@@ -13,6 +13,8 @@ const (
 	FullRevision         = "495fc46e0376ace00c2c941cafd9d43a7be01e73"
 	WindowsFullRevision  = "bd219a1824803eebe7d61aa7454d94c684f2d22d"
 	FullVersion          = "full-1"
+	LinuxFullVersion     = "full-linux-2"
+	LinuxFullRevision    = WindowsFullRevision
 	WindowsFullVersion   = "full-windows-1"
 	AndroidLegacyVersion = "full-android-1"
 	AndroidFullVersion   = "full-android-2"
@@ -56,14 +58,14 @@ func ValidFullSnapshot(n protocol.NodeSnapshot) bool {
 	return n.AgentMode == protocol.AgentModeFull && validCoreSnapshot(n)
 }
 
-// Preserve the old Windows/Android core while its queued batches drain.
-// validCoreSnapshot also verifies the exact Android writer version.
+// All three systems retain old queued batches. Require the corresponding
+// OS and writer profile as well when accepting a sample.
 func FullRevisionFor(platform, revision string) bool {
 	switch platform {
 	case "windows", "android":
 		return revision == WindowsFullRevision || revision == FullRevision
 	case "linux":
-		return revision == FullRevision
+		return revision == FullRevision || revision == LinuxFullRevision
 	}
 	return false
 }
@@ -81,7 +83,8 @@ func validCoreSnapshot(n protocol.NodeSnapshot) bool {
 	}
 	switch n.AgentMode {
 	case protocol.AgentModeFull:
-		linux := n.OS == "linux" && n.AgentVersion == FullVersion
+		linux := n.OS == "linux" && ((n.AgentVersion == FullVersion && n.UpstreamCommit == FullRevision) ||
+			(n.AgentVersion == LinuxFullVersion && n.UpstreamCommit == LinuxFullRevision))
 		windows := n.OS == "windows" && n.AgentVersion == WindowsFullVersion
 		android := n.OS == "android" && ((n.AgentVersion == AndroidFullVersion && n.UpstreamCommit == AndroidFullRevision) ||
 			(n.AgentVersion == AndroidLegacyVersion && n.UpstreamCommit == FullRevision))

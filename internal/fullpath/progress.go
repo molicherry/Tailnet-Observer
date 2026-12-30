@@ -97,6 +97,48 @@ func (q Quality) inRange() bool {
 type View struct {
 	Path
 	Hints *Hints `json:"hints,omitempty"`
+	Delta *Delta `json:"delta,omitempty"`
+}
+
+// Delta compares the selected relay against direct probes from this same
+// snapshot. Loss is a percentage-point difference, not a relative change.
+type Delta struct {
+	Rounds int     `json:"rounds"`
+	RTT    float64 `json:"rtt_ms"`
+	Loss   float64 `json:"loss_points"`
+	Jitter float64 `json:"jitter_ms"`
+}
+
+func (p Path) difference(now time.Time) *Delta {
+	if p.Relay == "" || p.Mode != "auto" || !p.fresh(now) || p.Progress == nil || !p.Progress.valid(p) ||
+		!p.Direct.valid() || !p.Direct.comparable() {
+		return nil
+	}
+	for _, r := range p.Relays {
+		q := r.Quality
+		if r.ID == p.Relay && r.State == "ready" && q.valid() && q.comparable() && p.Direct.Sent == q.Sent {
+			return &Delta{Rounds: q.Sent, RTT: *q.RTT - *p.Direct.RTT, Loss: *q.Loss - *p.Direct.Loss, Jitter: *q.Jitter - *p.Direct.Jitter}
+		}
+	}
+	return nil
+}
+
+func (d *Delta) Summary() string {
+	if d == nil {
+		return ""
+	}
+	value := func(n float64) string {
+		switch {
+		case n == 0:
+			return "0"
+		case n < 0 && n > -0.1:
+			return "降低不足 0.1"
+		case n > 0 && n < 0.1:
+			return "增加不足 0.1"
+		}
+		return fmt.Sprintf("%+.1f", n)
+	}
+	return fmt.Sprintf("中继相对直连 · %d 轮探测 · 往返 %s ms · 超时率 %s 个百分点 · 抖动 %s ms", d.Rounds, value(d.RTT), value(d.Loss), value(d.Jitter))
 }
 
 type Hints struct {

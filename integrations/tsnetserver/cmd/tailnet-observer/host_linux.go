@@ -200,6 +200,17 @@ func installed(ctx context.Context, writable bool) (int, error) {
 var errTrial = errors.New("迁移仍未确认或记录不可核对。请先用独立控制台完成迁移或回退")
 
 func confirmed(ctx context.Context) bool {
+	// Migration and in-place update have separate, root-only journals.
+	// A clean installation may have only the latter.
+	if _, err := os.Lstat("/opt/observer-full-updates"); !errors.Is(err, os.ErrNotExist) {
+		if err != nil || !checked(ctx, "bin/observer-migrate") {
+			return false
+		}
+		reply, err := run(ctx, root+"/bin/observer-migrate", "update-idle")
+		if err != nil || strings.TrimSpace(reply) != "idle" {
+			return false
+		}
+	}
 	const dir = "/var/lib/observer-migrate"
 	if _, e := os.Lstat(dir); errors.Is(e, os.ErrNotExist) {
 		_, old := os.Lstat("/var/lib/tailscale")

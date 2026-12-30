@@ -2,7 +2,7 @@
 
 # Compatibility
 
-**Observer `25d` is a development candidate.** Use the [upgrade guide](UPGRADE.md) before changing a working VPN. Build checks, isolated tests and earlier field results cover different risks. This matrix describes the source tree. A release must supply its own signed inventory, test evidence and known limitations.
+**Observer `25h` is a development candidate.** Use the [upgrade guide](UPGRADE.md) before changing a working VPN. Build checks, isolated tests and earlier field results cover different risks. This matrix describes the source tree. A release must supply its own signed inventory, test evidence and known limitations.
 
 ## Choose a component
 
@@ -25,11 +25,11 @@ The Observer build, upstream core and telemetry profile have separate version nu
 
 | Full client | Tailscale source | Pinned commit | Writer profile |
 | --- | --- | --- | --- |
-| Linux | `v1.106.4` | `495fc46e0376ace00c2c941cafd9d43a7be01e73` | `full-1` |
+| Linux | `v1.106.6` | `bd219a1824803eebe7d61aa7454d94c684f2d22d` | `full-linux-2` |
 | Windows | `v1.106.6` | `bd219a1824803eebe7d61aa7454d94c684f2d22d` | `full-windows-1` |
 | Android | `v1.106.6` | `bd219a1824803eebe7d61aa7454d94c684f2d22d` | `full-android-2` |
 
-- **Receiver first.** The receiver also accepts `full-android-1` from older phones. Upgrade the receiver before switching the phone to the new profile. Keep each client’s reported profile intact.
+- **Receiver first.** Update the receiver before deploying a Linux or Android Full client with a newer profile. Older `full-1` Linux clients and `full-android-1` phones remain readable on their original `v1.106.4` core (`495fc46e0376ace00c2c941cafd9d43a7be01e73`). Keep the original profile and revision on every record.
 - **Data.** Telemetry schema `1`, receiver history schema `5`. The latter applies only to the history database. Accounts, grants, relay usage and Manager state have separate stores. See [versioning](docs/VERSIONING.md) and the [protocol](docs/PROTOCOL.md).
 - **Mixed versions.** A client version needs a private report. A server version needs a verified private acknowledgement. Queue status is optional. A clock estimate requires a later report to complete an exchange. Missing values mean unknown. A stale collector alone cannot establish a VPN outage.
 - **Build and test.** Use Go `1.27.5` for the new runtime builds. See [CI](docs/CI.md), [Phase 3 evidence](docs/PHASE3-EXIT-REVIEW.md) and [release checks](docs/RELEASING.md). Full installer signing, physical-device tests, image verification and public distribution each need their own evidence.

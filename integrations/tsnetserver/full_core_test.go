@@ -53,6 +53,20 @@ func TestReadFullCore(t *testing.T) {
 	if f, err := readFullCore(t.Context(), lc, "host"); (err == nil) != windowsFullBuild || (err == nil && f.Revision != ingest.WindowsFullRevision) {
 		t.Fatal("platform-specific local projection", err)
 	}
+	current := frame
+	current.Revision, current.LinuxProfile = ingest.LinuxFullRevision, ingest.LinuxFullVersion
+	raw, err = json.Marshal(current)
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload = string(raw)
+	if f, err := readFullCore(t.Context(), lc, "host"); (err == nil) == windowsFullBuild || (err == nil && f.LinuxProfile != ingest.LinuxFullVersion) {
+		t.Fatal("platform-specific Linux projection", err)
+	}
+	payload = strings.Replace(payload, ingest.LinuxFullVersion, "unexpected", 1)
+	if _, err := readFullCore(t.Context(), lc, "host"); err != full.ErrCore {
+		t.Fatal("unrecognized Linux projection")
+	}
 	payload = good
 	if _, err := readFullCore(t.Context(), lc, "another"); !errors.Is(err, full.ErrCore) {
 		t.Fatal("wrong identity")
