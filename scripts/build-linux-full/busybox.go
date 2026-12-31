@@ -1,11 +1,14 @@
 package main
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"crypto/sha256"
 	"debug/buildinfo"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -68,6 +71,9 @@ func stageBusyBox(ctx context.Context, work, src, bin, output string) error {
 	if err := archive(ctx, filepath.Join(work, "kit.zip"), filepath.Join(dir, busyboxfull.Archive), files, false); err != nil {
 		return err
 	}
+	if err := stageBusyBoxRuntime(ctx, work, dir); err != nil {
+		return err
+	}
 	if _, err := transferTarget(filepath.Dir(output), filepath.Base(output)); err != nil {
 		return err
 	}
@@ -78,5 +84,59 @@ func stageBusyBox(ctx context.Context, work, src, bin, output string) error {
 		return err
 	}
 	fmt.Println("ARM64 BusyBox offline kit:", filepath.Join(output, busyboxfull.Archive))
+	fmt.Println("ARM64 BusyBox managed kit:", filepath.Join(output, busyBoxManaged))
 	return nil
+}
+
+const busyBoxManaged = "observer-full-linux-arm64-busybox-managed.zip"
+
+// Keep the offline kit byte-for-byte usable. The outer archive also binds
+// the independently runnable operator to that specific inner manifest.
+func busyBoxPin(ctx context.Context, archivePath string) (pin string, err error) {
+	z, err := zip.OpenReader(archivePath)
+	if err != nil {
+		return "", err
+	}
+	defer func() { err = errors.Join(err, z.Close()) }()
+	names := append(busyboxfull.Files(), busyboxfull.Manifest)
+	if len(z.File) != len(names) {
+		return "", busyboxfull.ErrInvalid
+	}
+	for i, name := range names {
+		if z.File[i].Name != name || !z.File[i].Mode().IsRegular() {
+			return "", busyboxfull.ErrInvalid
+		}
+	}
+	if err = busyboxfull.Verify(ctx, z, func(name string, st fs.FileInfo) bool {
+		return st.IsDir() || (st.Mode().Perm()&0111 != 0) == strings.HasPrefix(name, "bin/")
+	}); err != nil {
+		return "", err
+	}
+	data, err := fs.ReadFile(z, busyboxfull.Manifest)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%x", sha256.Sum256(data)), nil
+}
+
+func stageBusyBoxRuntime(ctx context.Context, work, dir string) error {
+	base := filepath.Join(dir, busyboxfull.Archive)
+	pin, err := busyBoxPin(ctx, base)
+	if err != nil {
+		return err
+	}
+	operator := filepath.Join(work, "observer-migrate-arm64")
+	env := []string{"GOOS=linux", "GOARCH=arm64", "GOARM64=v8.0", "CGO_ENABLED=0"}
+	if err = pinned.Run(ctx, ".", env, nil, os.Stdout, "go", "build", "-mod=readonly", "-trimpath", "-buildvcs=false", "-tags=ts_omit_logtail", "-ldflags=-s -w -X main.busyBoxManifest="+pin, "-o", operator, "./cmd/observer-migrate"); err != nil {
+		return err
+	}
+	if err = checkLinuxProgram(operator, "observer-migrate", "arm64", busyBoxKit); err != nil {
+		return err
+	}
+	files := []member{
+		{name: busyboxfull.Archive, path: base, mode: 0644},
+		{name: "observer-migrate", path: operator, mode: 0755},
+		{name: "BUSYBOX.md", path: filepath.Join("deploy", "full", "busybox", "BUSYBOX.md"), mode: 0644},
+	}
+	return archive(ctx, filepath.Join(work, "busybox-runtime.zip"), filepath.Join(dir, busyBoxManaged), files, false)
 }

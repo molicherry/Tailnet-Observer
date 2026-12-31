@@ -356,6 +356,49 @@ go test -count=1 -mod=readonly '-tags=integration,busybox_kit' -run '^TestBuiltB
 复查原进程的启动时间、节点一致性、启动脚本和连接。记录中只保留是否匹配。
 离线安装验收不涵盖启动新核心、迁移身份、故障回退或实际采集上报。
 
+## ARM64 BusyBox 管理和恢复
+
+依据 [ADR-0136](adr/0136-linux-busybox-takeover.md) 验证 T18–T22、T26、T40、T42、T54、T66 和 T78。
+同一次构建还会生成 `observer-full-linux-arm64-busybox-managed.zip`。上面的成品测试比对内嵌离线包的全部字节、管理程序的 ARM64 静态链接、清单摘要和操作说明。重复构建应使用两个空目录，分别核对两个 ZIP 的 SHA-256。
+
+```sh
+go test -race -count=1 -run '^TestBusyBox' ./cmd/observer-migrate ./scripts/build-linux-full
+GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go vet -tags=integration,busybox_field ./cmd/observer-migrate
+```
+
+设备验收使用单独编译的 ARM64 测试程序。先从可信渠道核对本机构建的离线包摘要。仅从该包取出 `SHA256SUMS`，
+不得从待验设备反推预期值。编译测试时 Go 通过完整导入路径链接被测包，正式管理程序的 `main.busyBoxManifest` 写法不适用。
+
+```sh
+set -eu
+out=build/arm64-review
+kit="$out/observer-full-linux-arm64-busybox.zip"
+set -C
+test ! -e "$out/operator.test" && test ! -L "$out/operator.test" || exit 1
+test ! -e "$out/verified-inner-manifest" && test ! -L "$out/verified-inner-manifest" || exit 1
+unzip -p "$kit" SHA256SUMS > "$out/verified-inner-manifest"
+test -s "$out/verified-inner-manifest"
+manifest=$(sha256sum "$out/verified-inner-manifest" | awk '{print $1}')
+pkg=$(go list -f '{{.ImportPath}}' ./cmd/observer-migrate)
+GOOS=linux GOARCH=arm64 GOARM64=v8.0 CGO_ENABLED=0 go test -c -trimpath -buildvcs=false \
+  -tags=integration,busybox_field -ldflags="-s -w -X $pkg.busyBoxManifest=$manifest" \
+  -o "$out/operator.test" ./cmd/observer-migrate
+LC_ALL=C grep -aFq "$manifest" "$out/operator.test"
+sha256sum "$out/operator.test"
+```
+
+仅在一次性的 Docker 断网容器内运行 `-test.run '^TestBusyBox' -test.parallel=1`。
+容器使用只读根、空能力集、禁止提权、仅回环网卡和独立的 `/observer-lab` 内存盘（0700，允许执行，设为 `TMPDIR`）。
+旧版 Docker 可能忽略所指定的内存盘权限。必须先在容器内确认挂载类型为 tmpfs、所有者为 root，再将该内存盘根目录设为 0700 并回读确认。
+不要修改宿主的任何挂载。核对每个套件的退出码和测试名称，禁止仅按日志末行判断成功。
+只读挂入测试程序和离线程序树 `/opt/observer-full`。不得挂入宿主启动目录、状态、套接字、TUN 或网络。缺少隔离条件即失败。
+在两次身份核验之间、核心异常退避期间检查状态，不能把未执行的新检查视为成功。
+采集回执还需覆盖旧进程、错事务、时间在未来及截断的记录。以上情况都不得计为当前进程的有效回执。
+
+记录各中断点的退出状态、重新读盘后的启动决策、双备份、原启动链接是否还原，以及内存状态核心的登录前检查。
+另用接收端和队列用例检查审批、SQLite 入库、重复发送、丢失回执和断报恢复。分别记录通过数和失败项。
+退出后核实容器、临时文件和原 VPN。隔离结果不能替代[独立控制台](../deploy/full/busybox/BUSYBOX.md)下的真实迁移、开机、业务和生产上报验收。
+
 ## Phase 3A Linux Full 定向回归
 
 依 [ADR-0021](adr/0021-linux-full-telemetry.md) 和 [验证方案](PHASE3A-FULL.md)，分别执行根模块、

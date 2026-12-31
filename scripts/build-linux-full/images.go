@@ -140,7 +140,7 @@ func checkDockerBuild(info *buildinfo.BuildInfo, name, arch string) error {
 
 func checkLinuxBuild(info *buildinfo.BuildInfo, name, arch string, kit linuxKit) error {
 	if kit == busyBoxKit {
-		if arch != "arm64" || name != "tailscaled" && name != "tailscale" && name != "observer-agent-full" && name != "tailnet-observer" {
+		if arch != "arm64" || name != "tailscaled" && name != "tailscale" && name != "observer-agent-full" && name != "tailnet-observer" && name != "observer-migrate" {
 			return errors.New("unexpected BusyBox target")
 		}
 	} else if kit != dockerKit {
@@ -157,6 +157,11 @@ func checkLinuxBuild(info *buildinfo.BuildInfo, name, arch string, kit linuxKit)
 	case "observer-server":
 		tags += ",observer_web"
 	case "observer-agent-full":
+	case "observer-migrate":
+		if kit != busyBoxKit {
+			return errors.New("unexpected migration operator in image")
+		}
+		want = "github.com/molicherry/Tailnet-Observer/cmd/observer-migrate"
 	case "tailnet-observer":
 		if kit == busyBoxKit {
 			want = "github.com/molicherry/Tailnet-Observer/cmd/observer-busybox"

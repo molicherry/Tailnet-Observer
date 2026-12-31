@@ -32,7 +32,7 @@ func main() {
 	transfer := flag.String("transfer-dir", "", "stage the kit and 2 MiB transport volumes in a new named directory under build")
 	lab := flag.String("lab-dir", "", "only build offline Linux test binaries in a new directory under build")
 	images := flag.String("docker-dir", "", "stage a new isolated amd64 and arm64 Docker build context under build")
-	busybox := flag.String("busybox-dir", "", "stage a new ARM64 BusyBox offline Full ZIP directory under build")
+	busybox := flag.String("busybox-dir", "", "build the ARM64 BusyBox Full offline and managed archives under build")
 	flag.Parse()
 	if flag.NArg() != 0 || !validOutputs(*race, *transfer, *lab, *images, *busybox) {
 		flag.Usage()

@@ -146,3 +146,4 @@
 - [0133-windows-25i-inventory.md](0133-windows-25i-inventory.md) — Windows 25i 的安装清单与旧版恢复
 - [0134-windows-update-readiness.md](0134-windows-update-readiness.md) — Windows 原地更新的启动等待与恢复结果
 - [0135-linux-arm64-busybox.md](0135-linux-arm64-busybox.md) — Linux ARM64 BusyBox 主机的 Full 离线安装
+- [0136-linux-busybox-takeover.md](0136-linux-busybox-takeover.md) — ARM64 BusyBox 接管、启动恢复与独立采集

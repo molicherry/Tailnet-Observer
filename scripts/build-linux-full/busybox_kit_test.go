@@ -10,6 +10,7 @@ import (
 	"debug/elf"
 	"flag"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -35,6 +36,7 @@ func TestBuiltBusyBoxKit(t *testing.T) {
 		t.Fatal("expected a real package directory")
 	}
 	file := filepath.Join(dir, busyboxfull.Archive)
+	t.Run("managed", func(t *testing.T) { verifyManagedBusyBox(t, dir, file) })
 	info, err = os.Lstat(file)
 	if err != nil || !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > 256<<20 {
 		t.Fatal("missing or invalid BusyBox ZIP")
@@ -136,5 +138,91 @@ func TestBuiltBusyBoxKit(t *testing.T) {
 				t.Fatal("metadata does not describe payload")
 			}
 		})
+	}
+}
+
+func verifyManagedBusyBox(t *testing.T, dir, base string) {
+	t.Helper()
+	pin, err := busyBoxPin(t.Context(), base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	outer := filepath.Join(dir, busyBoxManaged)
+	st, err := os.Lstat(outer)
+	if err != nil || !st.Mode().IsRegular() || st.Size() <= 0 || st.Size() > 256<<20 {
+		t.Fatal("invalid outer archive")
+	}
+	z, err := zip.OpenReader(outer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := z.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	names := []string{busyboxfull.Archive, "observer-migrate", "BUSYBOX.md", busyboxfull.Manifest}
+	if len(z.File) != len(names) {
+		t.Fatal("unexpected outer archive inventory")
+	}
+	var manifest strings.Builder
+	for i, name := range names {
+		item := z.File[i]
+		want := fs.FileMode(0644)
+		if i == 1 {
+			want = 0755
+		}
+		if item.Name != name || item.Mode() != want || item.Method != zip.Deflate || item.UncompressedSize64 == 0 || item.UncompressedSize64 > 128<<20 {
+			t.Fatalf("unexpected managed entry %d", i)
+		}
+		r, e := item.Open()
+		if e != nil {
+			t.Fatal(e)
+		}
+		data, e := io.ReadAll(io.LimitReader(r, 128<<20+1))
+		if closeErr := r.Close(); e != nil || closeErr != nil || uint64(len(data)) != item.UncompressedSize64 {
+			t.Fatal("invalid managed entry")
+		}
+		if name != busyboxfull.Manifest {
+			fmt.Fprintf(&manifest, "%x  %s\n", sha256.Sum256(data), name)
+		}
+		switch name {
+		case busyboxfull.Archive:
+			original, e := os.ReadFile(base)
+			if e != nil || !bytes.Equal(data, original) {
+				t.Fatal("offline archive changed inside managed package")
+			}
+		case "observer-migrate":
+			reader := bytes.NewReader(data)
+			obj, e := elf.NewFile(reader)
+			if e != nil {
+				t.Fatal(e)
+			}
+			if e = checkDockerELF(obj, "arm64"); e != nil {
+				t.Fatal(e)
+			}
+			if e = obj.Close(); e != nil {
+				t.Fatal(e)
+			}
+			info, e := buildinfo.Read(reader)
+			if e != nil {
+				t.Fatal(e)
+			}
+			if e = checkLinuxBuild(info, name, "arm64", busyBoxKit); e != nil {
+				t.Fatal(e)
+			}
+			if !bytes.Contains(data, []byte(pin)) || bytes.Contains(data, []byte("OBSERVER_SYNTHETIC_ROOT")) {
+				t.Fatal("missing offline manifest pin or included test operator")
+			}
+		case "BUSYBOX.md":
+			doc, e := os.ReadFile(filepath.Join("..", "..", "deploy", "full", "busybox", "BUSYBOX.md"))
+			if e != nil || !bytes.Equal(data, doc) {
+				t.Fatal("stale administration instructions")
+			}
+		case busyboxfull.Manifest:
+			if string(data) != manifest.String() {
+				t.Fatal("outer manifest mismatch")
+			}
+		}
 	}
 }

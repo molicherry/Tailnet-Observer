@@ -57,6 +57,7 @@ func TestBusyBoxBuildIdentity(t *testing.T) {
 		{"tailscale", "tailscale.com/cmd/tailscale", base},
 		{"tailnet-observer", repo + "cmd/observer-busybox", base},
 		{"observer-agent-full", repo + "integrations/tsnetserver", base},
+		{"observer-migrate", repo + "cmd/observer-migrate", base},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			info := debug.BuildInfo{GoVersion: toolchain, Path: test.path, Settings: []debug.BuildSetting{

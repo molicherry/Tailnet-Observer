@@ -26,6 +26,10 @@ var errWizardExplained = errors.New("migration outcome displayed by the local op
 
 var windowsTrialEntry func([]string, io.Writer) error
 
+// Registered only by the ARM64 Linux appliance build. It has a different
+// service manager and must never dispatch systemd update commands.
+var applianceEntry func([]string, io.Writer) error
+
 const usage = `observer-migrate (Linux amd64, local administrator only)
   check-original [--preserve]  (read-only, before staging)
   plan [--preserve]
@@ -134,6 +138,13 @@ func parseLinuxUpdate(args []string) (command, bool) {
 }
 
 func main() {
+	if applianceEntry != nil {
+		if err := applianceEntry(os.Args[1:], os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, "observer-migrate:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if windowsTrialEntry != nil && len(os.Args) > 1 && os.Args[1] == "windows" {
 		if err := windowsTrialEntry(os.Args[2:], os.Stdout); err != nil {
 			if errors.Is(err, errWizardExplained) {

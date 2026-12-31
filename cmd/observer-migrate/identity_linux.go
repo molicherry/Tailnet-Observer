@@ -1,4 +1,4 @@
-//go:build linux && amd64
+//go:build linux && (amd64 || arm64)
 
 package main
 
@@ -75,14 +75,20 @@ func observe(parent context.Context, u unit, patched bool, port string, preserve
 }
 
 func observeRelease(parent context.Context, u unit, patched bool, port string, preserve bool, want string) (identity, string, error) {
+	return observeProcess(parent, u.pid, patched, preserve, want, func() error { return verifyProcess(u, patched, port) })
+}
+
+// Both service managers pin the actual process on each side of the two
+// LocalAPI reads. Process ownership and argv have platform-specific rules.
+func observeProcess(parent context.Context, pid int, patched, preserve bool, want string, verify func() error) (identity, string, error) {
 	ctx, cancel := context.WithTimeout(parent, 5*time.Second)
 	defer cancel()
-	if err := verifyProcess(u, patched, port); err != nil {
+	if err := verify(); err != nil {
 		return identity{}, "", err
 	}
 	rt := &http.Transport{
 		DisableCompression: true, DisableKeepAlives: true, MaxResponseHeaderBytes: 16 << 10,
-		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) { return daemonSocket(ctx, u.pid) },
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) { return daemonSocket(ctx, pid) },
 	}
 	defer rt.CloseIdleConnections()
 	var st localStatus
@@ -138,7 +144,7 @@ func observeRelease(parent context.Context, u unit, patched bool, port string, p
 		return identity{}, "", errIdentity
 	}
 	check, err := identify(after, again, kernel, time.Now())
-	if err != nil || id != check || ctx.Err() != nil || verifyProcess(u, patched, port) != nil {
+	if err != nil || id != check || ctx.Err() != nil || verify() != nil {
 		return identity{}, "", errIdentity
 	}
 	if preserve {

@@ -6,31 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"os"
-	"path/filepath"
-
-	"golang.org/x/sys/unix"
 )
-
-// Neither path is an argument to the public operator. This is the only write
-// of an original snapshot into an empty, separate, same-host VPN directory.
-// A partial file remains private for inspection and is never overwritten.
-func materializeInitialState(ctx context.Context, dir string, b snapshot, stopped string) error {
-	if ctx.Err() != nil || !fileStore(b.state) || b.sum() != stopped || safeDir(dir, true) != nil {
-		return errChanged
-	}
-	target := filepath.Join(dir, "tailscaled.state")
-	f, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL|unix.O_NOFOLLOW, 0600)
-	if err != nil || writeSync(f, b.state) != nil || syncDir(dir) != nil {
-		return errBackup
-	}
-	got, err := readFile(target, true, stateLimit)
-	defer clear(got)
-	if err != nil || !bytes.Equal(got, b.state) {
-		return errBackup
-	}
-	return ctx.Err()
-}
 
 func (m linuxHost) stageSameDevice(ctx context.Context, t transaction) error {
 	if !t.valid() || t.Schema != linuxPreserveSchema || t.Phase != switching || t.Stopped == "" ||
