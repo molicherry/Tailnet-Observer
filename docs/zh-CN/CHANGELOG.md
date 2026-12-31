@@ -11,6 +11,8 @@
 
 ### 安装与监控同步
 
+- Linux Full 新增独立的 [ARM64 BusyBox 离线包](../../deploy/full/busybox/README.md)。管理员可以在保留现有 VPN 的情况下安装并核验程序，不会触发登录或开始采集。
+
 - Windows Full 25j 私有试用版识别已签发的 25i 桌面组件。[原地更新](../adr/0134-windows-update-readiness.md)时，同一已核实服务持续报告正在启动，向导会等待最多 60 秒。切换失败后，向导单独复核旧版程序和连接，分开说明更新停止的原因和当前连接状态。
 - [25i 私有试用包](../adr/0133-windows-25i-inventory.md)分别识别 25h 和 25h R4 桌面文件，保留原有恢复程序与记录，沿用原网络核心。
 - [Windows 安装向导](../adr/0132-guided-setup-sync.md)根据现有安装推荐下一步。桌面安装、网络切换和可选的监控同步独立处理，需要时可查看诊断日志。

@@ -11,6 +11,8 @@ Format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Setup and monitoring
 
+- Added a separate [offline ARM64 BusyBox kit](deploy/full/busybox/README.md) for Linux Full. An administrator can install and verify the programs without switching the existing VPN, signing in or enabling collection.
+
 - The Windows Full 25j private candidate recognizes the signed 25i desktop. [In-place updates](docs/adr/0134-windows-update-readiness.md) allow up to 60 seconds while the same verified service reports startup progress. After a failed switch, setup checks the previous installation and connection independently and reports the reason for stopping separately.
 - The [25i private candidate](docs/adr/0133-windows-25i-inventory.md) recognizes both 25h desktop inventories and keeps existing recovery records with their original signed program. The VPN core remains unchanged.
 - A [guided Windows setup](docs/adr/0132-guided-setup-sync.md) recommends an action based on the existing installation. Desktop setup, network service changes and optional data sync are separate decisions. Diagnostics stay available on demand.

@@ -340,6 +340,22 @@ go -C desktop test -race -count=100 -run '^Test(DriveCloseDuringConnect|DriveAcc
 - 在 `desktop` 运行 `go test -race -count=1 -tags=desktop,production,ts_omit_logtail,integration,observer_setup_ui,clientcontract .`。仅使用测试进程的原生窗口、独立文件和当前用户临时命名管道。检查窗口取消、传输中止、保留原文件、硬链接、目录搜索、管道权限、真实上游代理与共享读写、撤权以及换账号的身份隔离。对照结果见[本机验收](../test/phase3c/DESKTOP-CONNECTIONS-2026-12-22.md)。
 - 实际账号与文件操作需要单独批准。只准使用自有测试设备、合成文件、专用目录和预设授权。不能用代理对照代替真实双端收发、策略、持续挂载或切换后连通的验收。
 
+## ARM64 BusyBox 离线安装验证
+
+按 [ADR-0135](adr/0135-linux-arm64-busybox.md) 验证 D02、D04、T26、T40、T42 和 T78。以下命令在仓库根目录运行，
+每次构建使用新的输出目录。核验直接读取成品 ZIP，检查 4 个静态程序的目标平台、依赖和编译标记，以及补丁指纹、许可、清单顺序和每个文件的 SHA-256。
+
+```sh
+go test -race -count=1 ./internal/busyboxfull ./scripts/build-linux-full
+go run -mod=readonly ./scripts/build-linux-full -busybox-dir arm64-review
+go test -count=1 -mod=readonly '-tags=integration,busybox_kit' -run '^TestBuiltBusyBoxKit$' ./scripts/build-linux-full -args -busybox-dir arm64-review
+```
+
+在 Linux 另运行 `go test -count=1 ./cmd/observer-busybox` 检查目录权限、硬链接和命令边界。跨平台仅编译测试程序时单独记录。
+在目标机按[离线安装说明](../deploy/full/busybox/README.md)核对整包来源、目录空闲和权限，验证安装入口、核心、命令行与采集器的版本。
+复查原进程的启动时间、节点一致性、启动脚本和连接。记录中只保留是否匹配。
+离线安装验收不涵盖启动新核心、迁移身份、故障回退或实际采集上报。
+
 ## Phase 3A Linux Full 定向回归
 
 依 [ADR-0021](adr/0021-linux-full-telemetry.md) 和 [验证方案](PHASE3A-FULL.md)，分别执行根模块、

@@ -57,7 +57,7 @@ func stageDocker(ctx context.Context, work, src, dest string) error {
 		if err := os.Mkdir(dir, 0755); err != nil {
 			return err
 		}
-		if err := buildPrograms(ctx, src, dir, arch, true); err != nil {
+		if err := buildPrograms(ctx, src, dir, arch, dockerKit); err != nil {
 			return err
 		}
 		var sums strings.Builder
@@ -94,6 +94,10 @@ func stageDocker(ctx context.Context, work, src, dest string) error {
 }
 
 func checkDockerProgram(path, name, arch string) (err error) {
+	return checkLinuxProgram(path, name, arch, dockerKit)
+}
+
+func checkLinuxProgram(path, name, arch string, kit linuxKit) (err error) {
 	f, err := elf.Open(path)
 	if err != nil {
 		return err
@@ -111,10 +115,10 @@ func checkDockerProgram(path, name, arch string) (err error) {
 			return err
 		}
 	}
-	if (name == "tailnet-observer" || name == "observer-agent-full") && !pinned.LinuxClientPins(info) {
+	if (name == "tailnet-observer" && kit == dockerKit || name == "observer-agent-full") && !pinned.LinuxClientPins(info) {
 		return errors.New("unexpected Linux Full client dependencies")
 	}
-	return checkDockerBuild(info, name, arch)
+	return checkLinuxBuild(info, name, arch, kit)
 }
 
 func checkDockerELF(f *elf.File, arch string) error {
@@ -131,6 +135,17 @@ func checkDockerELF(f *elf.File, arch string) error {
 }
 
 func checkDockerBuild(info *buildinfo.BuildInfo, name, arch string) error {
+	return checkLinuxBuild(info, name, arch, dockerKit)
+}
+
+func checkLinuxBuild(info *buildinfo.BuildInfo, name, arch string, kit linuxKit) error {
+	if kit == busyBoxKit {
+		if arch != "arm64" || name != "tailscaled" && name != "tailscale" && name != "observer-agent-full" && name != "tailnet-observer" {
+			return errors.New("unexpected BusyBox target")
+		}
+	} else if kit != dockerKit {
+		return errors.New("unsupported build inventory")
+	}
 	want := "github.com/molicherry/Tailnet-Observer/" + integration
 	tags := "ts_omit_logtail"
 	switch name {
@@ -143,8 +158,12 @@ func checkDockerBuild(info *buildinfo.BuildInfo, name, arch string) error {
 		tags += ",observer_web"
 	case "observer-agent-full":
 	case "tailnet-observer":
-		tags += ",observer_container"
-		want += "/cmd/" + name
+		if kit == busyBoxKit {
+			want = "github.com/molicherry/Tailnet-Observer/cmd/observer-busybox"
+		} else {
+			tags += ",observer_container"
+			want += "/cmd/" + name
+		}
 	case "observer-derp":
 		want += "/cmd/" + name
 	case "observer-derp-manager", "observer-derp-runner":
