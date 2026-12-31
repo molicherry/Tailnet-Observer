@@ -19,7 +19,10 @@ func TestBusyBoxAllowlistedModes(t *testing.T) {
 		{"1.106.6-tbd219a18", true, true}, {"1.106.6-tabcdef99", false, false},
 		{"1.106.5", false, false}, {"1.106.4-extra", false, false}, {"1.104.7", false, false}, {"1.108.0", false, false},
 	} {
-		if bbSupports(tc.v, false) != tc.relogin || bbSupports(tc.v, true) != tc.keep {
+		// Only a version string is supplied here. Cross-release preservation
+		// also needs the verified daemon and installation digests.
+		b := baseline{Version: tc.v}
+		if b.bbSupports(false) != tc.relogin || b.bbSupports(true) != tc.keep {
 			t.Errorf("version %q", tc.v)
 		}
 	}
@@ -31,6 +34,74 @@ func TestBusyBoxAllowlistedModes(t *testing.T) {
 	for _, x := range []string{"tailscale", "../init.d/tailscale", "/etc/init.d/tailscale"} {
 		if !bbStockTarget(x) {
 			t.Errorf("wrong link %q", x)
+		}
+	}
+}
+
+// Independent vectors for the ADR-0136 installation format. Both component
+// hashes came from the reviewed static archive, never the target filesystem.
+func testBB1064Baseline() baseline {
+	b := newLab().base
+	b.Version = "1.106.4-t88274021a-g0d21e28df"
+	b.Daemon = "809ee38942ec903502357dc664d34c62258c5589456cbb939aa715b0a08203c3"
+	b.Installation = "a96ae7957531ce2a214a2e46750e5455deed5d4ee391f7d4a3dd1bd5dd52e881"
+	b.Identity.Addresses = hash([]byte("synthetic dual stack"))
+	b.Identity.Device = hash([]byte("synthetic device"))
+	return b
+}
+
+func TestBusyBox1064BoundRelease(t *testing.T) {
+	b := testBB1064Baseline()
+	if !b.bbSupports(true) || !b.hasLinuxProof() || b.canPreserveLinux() || currentLinuxRelease(b.Version) {
+		t.Fatal("BusyBox exception missing or leaked into systemd")
+	}
+	for target, want := range map[string]string{
+		"tailscale":             "c7b4ea2d4075bde5df619e08c230c5a92c21527c4479df4afb61eebe8a5dff31",
+		"../init.d/tailscale":   "a96ae7957531ce2a214a2e46750e5455deed5d4ee391f7d4a3dd1bd5dd52e881",
+		"/etc/init.d/tailscale": "006e88f18458b6f08dcc3822a0c4aabb8874c365f4da255cf1bd118252e48174",
+	} {
+		c := b
+		c.Installation = bbInstallation(b.Daemon, bb1064CLI, target)
+		if c.Installation != want || !c.bbSupports(true) {
+			t.Fatal("incompatible recorded installation")
+		}
+	}
+	for label, alter := range map[string]func(*baseline){
+		"missing signature":  func(v *baseline) { v.Installation = "" },
+		"wrong cli":          func(v *baseline) { v.Installation = bbInstallation(v.Daemon, hash([]byte("other")), "tailscale") },
+		"wrong launcher":     func(v *baseline) { v.Installation = bbInstallation(v.Daemon, bb1064CLI, "./tailscale") },
+		"wrong daemon":       func(v *baseline) { v.Daemon = hash([]byte("other")) },
+		"inactive boot":      func(v *baseline) { v.Enabled = false },
+		"missing stamp":      func(v *baseline) { v.Version = "1.106.4" },
+		"truncated stamp":    func(v *baseline) { v.Version = "1.106.4-t88274021a" },
+		"wrong stamp":        func(v *baseline) { v.Version = "1.106.4-t88274021a-g0d21e28de" },
+		"stale stamp":        func(v *baseline) { v.Version = "1.106.4-t495fc46e0" },
+		"false same-release": func(v *baseline) { v.Version = "1.106.6" },
+		"future":             func(v *baseline) { v.Version = "1.106.8" },
+		"missing addresses":  func(v *baseline) { v.Identity.Addresses = "" },
+		"missing device":     func(v *baseline) { v.Identity.Device = "" },
+	} {
+		m := b
+		alter(&m)
+		if m.bbSupports(true) && m.hasLinuxProof() {
+			t.Errorf("admitted %s", label)
+		}
+	}
+}
+
+func TestBusyBox1064RequiresProfiles(t *testing.T) {
+	b := testBB1064Baseline()
+	if b.bbCheckProfile([]byte(`{"_machinekey":"opaque","_profiles":"opaque"}`)) != nil {
+		t.Fatal("unexpected payload decoding")
+	}
+	for _, data := range []string{
+		`{"_machinekey":"x"}`, `{"_profiles":"x"}`, `{"_machinekey":"x","_profiles":""}`,
+		`{"_machinekey":"x","_profiles":"x","_profiles":"x"}`,
+		`{"_machinekey":"x","_profiles":"x","nonce":"x"}`,
+		`{"_machinekey":"x","_profiles":{}}`, `{"_machinekey":"x","_profiles":"x"}{}`,
+	} {
+		if !errors.Is(b.bbCheckProfile([]byte(data)), errFormat) {
+			t.Fatal("unregistered, ambiguous or sealed store")
 		}
 	}
 }

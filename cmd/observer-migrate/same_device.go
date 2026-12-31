@@ -25,13 +25,17 @@ func sameLinuxRelease(v string) bool {
 }
 
 func (b baseline) canPreserveLinux() bool {
-	return (sameLinuxRelease(b.Version) || currentLinuxRelease(b.Version)) && !b.Identity.Policy.Unattended &&
+	return (sameLinuxRelease(b.Version) || currentLinuxRelease(b.Version)) && b.hasLinuxProof()
+}
+
+func (b baseline) hasLinuxProof() bool {
+	return !b.Identity.Policy.Unattended &&
 		digest.MatchString(b.Identity.Addresses) && digest.MatchString(b.Identity.Device) &&
 		digest.MatchString(b.Daemon)
 }
 
-// New transfers use only the matching current release. Accept exactly the
-// upstream base or its pinned commit prefix and an optional build stamp.
+// Same-release transfers accept exactly the upstream base or its pinned
+// commit prefix and an optional build stamp.
 func currentLinuxRelease(v string) bool {
 	const base = "1.106.6"
 	if v == base {

@@ -13,6 +13,7 @@
 
 - Linux Full 新增独立的 [ARM64 BusyBox 离线包](../../deploy/full/busybox/README.md)。管理员可以在保留现有 VPN 的情况下安装并核验程序，不会触发登录或开始采集。
 - 新增适用于已核对 ARM64 固件的 [BusyBox 管理包](../../deploy/full/busybox/BUSYBOX.md)。可复用匹配的离线安装，提供限时试用、开机恢复和专用账号后台上报。准备阶段保留当前 VPN 和启动项。
+- BusyBox 管理包支持从[指定 ARM64 原版 1.106.4](../adr/0137-busybox-preserve-1064.md)保留原节点试用 Full 1.106.6。可先用 `plan --preserve` 检查。试用期间出现登录要求或身份变化会触发回退。新建节点仍须主动选择。
 
 - Windows Full 25j 私有试用版识别已签发的 25i 桌面组件。[原地更新](../adr/0134-windows-update-readiness.md)时，同一已核实服务持续报告正在启动，向导会等待最多 60 秒。切换失败后，向导单独复核旧版程序和连接，分开说明更新停止的原因和当前连接状态。
 - [25i 私有试用包](../adr/0133-windows-25i-inventory.md)分别识别 25h 和 25h R4 桌面文件，保留原有恢复程序与记录，沿用原网络核心。

@@ -35,7 +35,7 @@ func bbPrepare(ctx context.Context, out io.Writer) error {
 	if e = p.prepare(ctx); e != nil {
 		return e
 	}
-	_, e = fmt.Fprintln(out, "BusyBox Full prepared. No VPN, startup or reporting changes. Read BUSYBOX.md and run", bbOperator, "plan")
+	_, e = fmt.Fprintln(out, "BusyBox Full prepared. No VPN, startup or reporting changes. Read BUSYBOX.md and run", bbOperator, "plan --preserve")
 	return e
 }
 

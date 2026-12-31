@@ -110,7 +110,7 @@ func (b baseline) validMode(preserve bool) bool {
 		return b.canPreserveLinux()
 	}
 	if runtime.GOOS == "linux" && runtime.GOARCH == "arm64" {
-		return currentLinuxRelease(b.Version) && b.canPreserveLinux()
+		return b.bbSupports(true) && b.hasLinuxProof()
 	}
 	return runtime.GOOS == "windows" && runtime.GOARCH == "amd64" &&
 		kitrelease.CanPreserveWindows(b.Version) && b.Identity.Policy.Unattended &&

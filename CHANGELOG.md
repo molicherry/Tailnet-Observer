@@ -13,6 +13,7 @@ Format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - Added a separate [offline ARM64 BusyBox kit](deploy/full/busybox/README.md) for Linux Full. An administrator can install and verify the programs without switching the existing VPN, signing in or enabling collection.
 - Added a [managed BusyBox kit](deploy/full/busybox/BUSYBOX.md) for reviewed ARM64 appliances. It reuses a matching offline installation and provides a timed trial, boot recovery and optional background reporting under a dedicated account. Preparation leaves the VPN and boot entry alone.
+- The managed kit can now try Full 1.106.6 with the same node on the [verified ARM64 1.106.4 build](docs/adr/0137-busybox-preserve-1064.md). Check eligibility with `plan --preserve`. A sign-in request or an identity mismatch during the trial triggers rollback. Creating another node still requires an explicit choice.
 
 - The Windows Full 25j private candidate recognizes the signed 25i desktop. [In-place updates](docs/adr/0134-windows-update-readiness.md) allow up to 60 seconds while the same verified service reports startup progress. After a failed switch, setup checks the previous installation and connection independently and reports the reason for stopping separately.
 - The [25i private candidate](docs/adr/0133-windows-25i-inventory.md) recognizes both 25h desktop inventories and keeps existing recovery records with their original signed program. The VPN core remains unchanged.

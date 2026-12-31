@@ -1,7 +1,7 @@
 # BusyBox 上的 Observer Full
 
 适用于 Linux ARM64 的私有开发包。只支持已经审查的 BusyBox rcS、rcK 和 S98tailscale 布局。无需 systemd。
-依据 PRD 的 U02、D02、T18–T22、T26、T40、T42、T54、T66、T78 和 ADR-0136。
+依据 PRD 的 U02、D02、D04、T18–T22、T26、T30、T40、T42、T54、T66、T78 和 ADR-0136、ADR-0137。
 
 **远程管理依赖当前 Tailscale 时，只做准备和检查。** 真正接管会短暂中断 VPN。
 请先验证独立串口或物理控制台、系统备份和恢复办法，保存工作并安排维护窗口。
@@ -26,14 +26,23 @@ unzip -q "$file" -d /opt/.observer-busybox.stage
 cd /opt/.observer-busybox.stage
 chmod 700 observer-migrate
 ./observer-migrate prepare
-/opt/observer-busybox/observer-migrate plan
+/opt/observer-busybox/observer-migrate plan --preserve
 ```
 
 `prepare` 只放置程序和私有事务目录，保留已核对相符的离线安装。
 若该机尚无离线目录，会从嵌入的同一份 ZIP 放置程序。要求目录位于持久本地文件系统并支持不覆盖改名和原子交换。
 旧目录不匹配、安装中断或有旧事务时，保留现场并先检查。不要用覆盖解压来修复。
-`plan` 只读检查正在运行的原版、启动设置、节点和策略，不发送登录申请。
+`plan --preserve` 只读检查原版、启动设置、节点和策略，确认本机是否支持保留身份，不发送登录申请。
 使用原版的普通终端角色，固定端口 41641 和标准文件状态。自定义角色、密封状态或启动脚本不兼容时保持原 VPN。
+
+原版 **1.106.4** 可以保留原节点直接试用 Full 1.106.6。要求下列三项同时匹配，且两次备份都包含原登录档案。
+只有版本号相同不足以确认兼容。检查不通过时保留原版，不要手工复制或转换状态文件。
+
+| 原版 Linux ARM64 | 核对值 |
+| --- | --- |
+| 运行版本 | `1.106.4-t88274021a-g0d21e28df` |
+| tailscaled SHA-256 | `809ee38942ec903502357dc664d34c62258c5589456cbb939aa715b0a08203c3` |
+| tailscale SHA-256 | `701dfbd9be1a5170423bd5b01a6e8d21d27cfc692915b5bc28d0557dc8320629` |
 
 ## 2. 在独立控制台试用
 
@@ -44,18 +53,19 @@ op=/opt/observer-busybox/observer-migrate
 "$op" status
 ```
 
-根据原版版本只选一行。先独立确认现有业务可以使用。启动时限为 15 分钟，包含登录和业务复查。
+先独立确认现有业务可以使用。试用时限为 15 分钟，包含身份和业务复查。
 
-| 原版 | 开始试用 |
-| --- | --- |
-| 受支持的 1.106.4 | `"$op" begin --recovery-console --baseline-verified --relogin` |
-| 与 Full 匹配的 1.106.6 | 先运行 `"$op" plan --preserve`，通过后运行 `"$op" begin --recovery-console --baseline-verified --preserve` |
+**保留当前节点**适用于上述官方 1.106.4 和已匹配的 1.106.6。试用前重新运行 `"$op" plan --preserve`。
+通过后才运行 `"$op" begin --recovery-console --baseline-verified --preserve`。原版停稳后，工具从第二份备份一次性初始化 Full 的私有状态。
+原版仍使用自己的状态目录。Full 要求登录、设备审批或身份不一致时会进入恢复流程。不要登录，也不要改用新节点重试。
 
-- 独立登录时，按本机打印的命令使用私密终端登录同一 Tailnet。不要把授权信息写入日志。以管理台确认的新设备标识执行 `"$op" verify RUN_ID EXPECTED_NEW_NODE_ID`。
-- 保留身份时，不要登录。核对节点和地址没有变化，执行 `"$op" verify RUN_ID --same-node`。
+- 核对节点和地址没有变化，执行 `"$op" verify RUN_ID --same-node`。
 - `RUN_ID` 为当前 `status` 显示的事务号。确认日常入口、双向通信、DNS 和路由都正常后再执行 `"$op" confirm RUN_ID --business-verified`。
 - 未确认重启、超过期限、关键步骤失败会触发恢复。确认后由原有引导顺序启动 Full。保留文件和日志，后续人工回退使用 `"$op" rollback RUN_ID --recovery-console`。如果原文件被改动、看到 `console-required` 或核验失败，停止重试，在独立控制台检查原始环境和备份。不要强行覆盖状态或同时启动两套核心。
-- 回退到原版不会注销独立登录产生的新节点。独立核对连接恢复后，在管理台处理不再需要的测试身份和采集授权。不要退出原节点。
+
+**仅在计划新建节点时**选择独立登录。用 `"$op" plan` 检查原版，通过后执行 `"$op" begin --recovery-console --baseline-verified --relogin`。
+按本机打印的命令在私密终端登录同一 Tailnet。不要把授权信息写入日志。用管理台核实的新设备标识执行 `"$op" verify RUN_ID EXPECTED_NEW_NODE_ID`，再按上述要求复查业务和确认。
+回退到原版不会注销新节点。独立核对连接恢复后，在管理台处理不再需要的测试身份和采集授权。不要退出原节点。
 
 ## 3. 开启监控
 

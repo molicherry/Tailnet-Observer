@@ -21,6 +21,10 @@ func bbNative(preserve bool) bbMachine {
 
 func (bbMachine) now() (stamp, error) { return bbNow() }
 
+func bbProbe(b baseline, patched, preserve bool) linuxProbe {
+	return linuxProbe{patched: patched, preserve: preserve, want: fullVersion, busyBox: &b}
+}
+
 func (m bbMachine) preflight(ctx context.Context) (baseline, error) {
 	var empty baseline
 	if persistentDir(m.dir) != nil || bbBootPolicy(ctx) != nil || !bbMissing("/run/systemd/system") {
@@ -42,20 +46,16 @@ func (m bbMachine) preflight(ctx context.Context) (baseline, error) {
 		return empty, e
 	}
 	defer b.clear()
-	id, version, e := observeProcess(ctx, p.pid, false, m.preserve, fullVersion, p.verify)
+	base := baseline{Enabled: true, Installation: b.installation, Invocation: p.instance}
+	if m.preserve {
+		base.Daemon = b.daemon
+	}
+	base.Identity, base.Version, e = bbProbe(base, false, m.preserve).observe(ctx, p.pid, p.verify)
 	if e != nil {
 		return empty, e
 	}
-	if !bbSupports(version, m.preserve) {
-		if m.preserve {
-			return empty, errPreserve
-		}
-		return empty, errVersion
-	}
-	base := baseline{Identity: id, Version: version, Enabled: true, Installation: b.installation, Invocation: p.instance}
 	if m.preserve {
-		base.Daemon, e = fileHash(ctx, bbStock, true)
-		if e != nil {
+		if e = base.bbCheckProfile(b.state); e != nil {
 			return empty, e
 		}
 	}
@@ -77,6 +77,11 @@ func (m bbMachine) backup(ctx context.Context, t transaction, stopped bool) (str
 	defer b.clear()
 	if t.Original.Installation != b.installation {
 		return "", errChanged
+	}
+	if t.preserves() {
+		if e = t.Original.bbCheckProfile(b.state); e != nil {
+			return "", e
+		}
 	}
 	dir := filepath.Join(m.dir, t.ID)
 	if !stopped {
@@ -103,7 +108,7 @@ func (m bbMachine) backup(ctx context.Context, t transaction, stopped bool) (str
 // Do not arm a stop until a different process has locked the watchdog
 // directory, acknowledged readiness and verified the switching intent.
 func (m bbMachine) stopOriginal(ctx context.Context, t transaction) error {
-	link, e := bbBackups(ctx, m.dir, t)
+	link, e := m.intact(ctx, t, false, false)
 	if e != nil {
 		return e
 	}
@@ -148,10 +153,32 @@ func (m bbMachine) intact(ctx context.Context, t transaction, expectOn bool, req
 	}
 	b, e := bbOriginal(ctx, link)
 	defer b.clear()
-	if e != nil || b.installation != t.Original.Installation || requireStopped && t.Stopped != "" && b.sum() != t.Stopped {
+	if e != nil || b.installation != t.Original.Installation || t.preserves() && b.daemon != t.Original.Daemon ||
+		requireStopped && t.Stopped != "" && b.sum() != t.Stopped {
 		return "", errChanged
 	}
 	return link, nil
+}
+
+// Only the first launch can consume a snapshot. Never open the stock store
+// for writes or replay it over a Full profile that has since been updated.
+func bbInitializeFull(ctx context.Context, root string, t transaction) error {
+	if !t.valid() || t.Stopped == "" || t.Phase != switching || t.Invocation != "" || ctx.Err() != nil {
+		return errState
+	}
+	dir := filepath.Join(root, t.ID, "full")
+	if e := bbPrivateDir(dir); e != nil {
+		return e
+	}
+	if !t.preserves() {
+		return nil
+	}
+	s, e := bbLoadSnapshot(ctx, filepath.Join(root, t.ID, "stopped"), t.Stopped)
+	defer s.clear()
+	if e != nil || t.Original.bbCheckProfile(s.state) != nil || materializeInitialState(ctx, dir, s, t.Stopped) != nil {
+		return errBackup
+	}
+	return nil
 }
 
 func (m bbMachine) launchCore(ctx context.Context, t transaction, initial bool) (bbProcess, error) {
@@ -168,28 +195,35 @@ func (m bbMachine) launchCore(ctx context.Context, t transaction, initial bool) 
 	if bbReleaseFor(ctx, t, t.Invocation) != nil {
 		return none, errConflict
 	}
-	dir := bbFullDir(t)
 	if initial {
-		if bbPrivateDir(dir) != nil {
-			return none, errFile
-		}
-		if t.preserves() {
-			s, e := bbLoadSnapshot(ctx, filepath.Join(m.dir, t.ID, "stopped"), t.Stopped)
-			defer s.clear()
-			if e != nil || materializeInitialState(ctx, dir, s, t.Stopped) != nil {
-				return none, errBackup
-			}
+		if e := bbInitializeFull(ctx, m.dir, t); e != nil {
+			return none, e
 		}
 		if e := checkTrial(ctx, m, t); e != nil {
 			return none, e
 		}
-	} else if privateFullState(dir) != nil {
+	} else if privateFullState(bbFullDir(t)) != nil {
 		return none, errPersistent
 	}
 	if !bbGuardLive(t) || bbReleased(ctx) != nil {
 		return none, errBBGuard
 	}
 	return bbCoreSpec(t).launch(ctx, nil)
+}
+
+// An explicit login request has already been mapped to errIdentity in a
+// preserving probe. Only transient startup and local API errors may wait.
+func bbTrialReady(t transaction, id identity, err error) (bool, error) {
+	switch {
+	case errors.Is(err, errPending):
+		return !t.preserves(), nil
+	case errors.Is(err, errLocal):
+		return false, nil
+	case err == nil && t.preserves() && id == t.Original.Identity:
+		return true, nil
+	default:
+		return false, errIdentity
+	}
 }
 
 func (m bbMachine) startFull(ctx context.Context, t transaction) (string, error) {
@@ -207,14 +241,24 @@ func (m bbMachine) startFull(ctx context.Context, t transaction) (string, error)
 			return "", errBBStart
 		}
 		if !bbMissing(socketPath) {
-			id, _, err := observeProcess(ready, p.pid, true, t.preserves(), fullVersion, p.verify)
-			switch {
-			case errors.Is(err, errPending) && !t.preserves():
+			// Record the new listener before deciding whether the trial is
+			// acceptable. A rejected core may also leave a stale socket.
+			if err := bbPinSocket(ready, t, p); err != nil {
+				if !errors.Is(err, errLocal) {
+					return "", err
+				}
+				if bbSleep(ready, 300*time.Millisecond) != nil {
+					break
+				}
+				continue
+			}
+			id, _, err := bbProbe(t.Original, true, t.preserves()).observe(ready, p.pid, p.verify)
+			ok, err := bbTrialReady(t, id, err)
+			if err != nil {
+				return "", err
+			}
+			if ok {
 				return p.instance, bbPinSocket(ready, t, p)
-			case err == nil && t.preserves() && id == t.Original.Identity:
-				return p.instance, bbPinSocket(ready, t, p)
-			case err == nil || !errors.Is(err, errPending) && !errors.Is(err, errLocal):
-				return "", errIdentity
 			}
 		}
 		if bbSleep(ready, 300*time.Millisecond) != nil {
@@ -232,7 +276,7 @@ func (m bbMachine) inspect(ctx context.Context, t transaction) (identity, error)
 	if e != nil || p.pid == 0 || p.instance != t.Invocation {
 		return identity{}, errConflict
 	}
-	id, _, e := observeProcess(ctx, p.pid, true, t.preserves(), fullVersion, p.verify)
+	id, _, e := bbProbe(t.Original, true, t.preserves()).observe(ctx, p.pid, p.verify)
 	if e == nil {
 		e = bbPinSocket(ctx, t, p)
 	}
@@ -314,12 +358,20 @@ func (m bbMachine) restore(ctx context.Context, t transaction) error {
 			return e
 		}
 		if p.pid > 0 && bbCheckPID(p) {
-			id, v, err := observeProcess(ready, p.pid, false, t.preserves(), fullVersion, p.verify)
+			id, v, err := bbProbe(t.Original, false, t.preserves()).observe(ready, p.pid, p.verify)
 			if err == nil {
 				if v != t.Original.Version || id != t.Original.Identity {
 					return errIdentity
 				}
+				// The launch script has run since the last installation check.
+				// Bind the live pair again before releasing the recovery hook.
+				if _, err = m.intact(ready, t, on, false); err != nil || p.verify() != nil || !bbCheckPID(p) {
+					return errChanged
+				}
 				return m.boot.exchange(t.ID, link, false)
+			}
+			if errors.Is(err, errVersion) || errors.Is(err, errPreserve) {
+				return errChanged
 			}
 		}
 		if bbSleep(ready, time.Second) != nil {

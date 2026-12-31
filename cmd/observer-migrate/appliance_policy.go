@@ -26,6 +26,18 @@ const (
 	bbService  = "S98tailscale"
 	bbPort     = "--port=41641"
 	bbWatch    = "supervise"
+
+	// Reviewed rcS/rcK pair and launcher. Other firmware must be reviewed
+	// separately, even when the name of the service appears identical.
+	bbSHash      = "bd9e475783e809d5b4b0295a80cfeb9a20f210611f089035abaafb1e2979f3db"
+	bbKHash      = "29f26aa195e47ceaf9b505961f47227675127ce9837ff1b0139a5b49ba43e266"
+	bbScriptHash = "e4380dc11aebcf3d34e2b6ab02365b6e50a52622fba7eb05c0fd59efad213330"
+
+	// ADR-0137. The official static linux/arm64 binaries report the build
+	// stamp below, not the source tag prefix used by the systemd operator.
+	bb1064Version = "1.106.4-t88274021a-g0d21e28df"
+	bb1064Daemon  = "809ee38942ec903502357dc664d34c62258c5589456cbb939aa715b0a08203c3"
+	bb1064CLI     = "701dfbd9be1a5170423bd5b01a6e8d21d27cfc692915b5bc28d0557dc8320629"
 )
 
 var (
@@ -37,18 +49,51 @@ var (
 	errBBStart    = errors.New("the expected Full daemon did not start with its private state")
 )
 
-func bbSupports(version string, preserve bool) bool {
-	if currentLinuxRelease(version) {
-		return true
+// Preserve the original installation digest format. It already covers both
+// executables, the exact symlink spelling and the reviewed startup scripts.
+func bbInstallation(daemon, cli, target string) string {
+	return hash([]byte(daemon + cli + hash([]byte(target)) + bbScriptHash + bbSHash + bbKHash))
+}
+
+func bbStockTargets() [3]string {
+	return [...]string{"tailscale", "../init.d/tailscale", bbInit + "/tailscale"}
+}
+
+// The same predicate is used for the live preflight, journal re-open and
+// recovery. A version string alone can never authorize a cross-version copy.
+func (b baseline) bbSupports(preserve bool) bool {
+	if currentLinuxRelease(b.Version) {
+		return !preserve || b.Daemon != bb1064Daemon
 	}
-	return !preserve && nativeVersionFor("linux", version) &&
-		(version == "1.106.4" || strings.HasPrefix(version, "1.106.4-t"))
+	if !preserve {
+		return nativeVersionFor("linux", b.Version) &&
+			(b.Version == "1.106.4" || strings.HasPrefix(b.Version, "1.106.4-t"))
+	}
+	if b.Version != bb1064Version || b.Daemon != bb1064Daemon || !b.Enabled || fullVersion != "1.106.6-observer-full" {
+		return false
+	}
+	for _, target := range bbStockTargets() {
+		if b.Installation == bbInstallation(bb1064Daemon, bb1064CLI, target) {
+			return true
+		}
+	}
+	return false
+}
+
+// Do not turn a bare machine key into a cross-release login. Inspect only
+// the outer envelope. Authentication is proven by the running cores.
+func (b baseline) bbCheckProfile(raw []byte) error {
+	if b.Version == bb1064Version && !validFileStore(raw, true) {
+		return errFormat
+	}
+	return nil
 }
 
 func bbStockTarget(link string) bool {
-	switch link {
-	case "tailscale", "../init.d/tailscale", bbInit + "/tailscale":
-		return true
+	for _, target := range bbStockTargets() {
+		if link == target {
+			return true
+		}
 	}
 	return false
 }

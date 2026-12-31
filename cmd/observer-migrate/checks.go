@@ -67,6 +67,10 @@ func (o *opaque) UnmarshalJSON(b []byte) error {
 }
 
 func fileStore(data []byte) bool {
+	return validFileStore(data, false)
+}
+
+func validFileStore(data []byte, requireProfiles bool) bool {
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	tok, e := decoder.Token()
 	if e != nil || tok != json.Delim('{') {
@@ -96,7 +100,7 @@ func fileStore(data []byte) bool {
 	_, key := keys["key"]
 	_, nonce := keys["nonce"]
 	_, sealed := keys["data"]
-	return machine && !key && !nonce && !sealed
+	return machine && !key && !nonce && !sealed && (!requireProfiles || bool(keys["_profiles"]))
 }
 
 type localStatus = migrationcheck.Status

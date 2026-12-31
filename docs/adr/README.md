@@ -147,3 +147,4 @@
 - [0134-windows-update-readiness.md](0134-windows-update-readiness.md) — Windows 原地更新的启动等待与恢复结果
 - [0135-linux-arm64-busybox.md](0135-linux-arm64-busybox.md) — Linux ARM64 BusyBox 主机的 Full 离线安装
 - [0136-linux-busybox-takeover.md](0136-linux-busybox-takeover.md) — ARM64 BusyBox 接管、启动恢复与独立采集
+- [0137-busybox-preserve-1064.md](0137-busybox-preserve-1064.md) — ARM64 BusyBox 从官方 1.106.4 保留身份接管

@@ -229,6 +229,7 @@ func (j journal) save(t transaction) error {
 type snapshot struct {
 	state, defaults, unit []byte
 	port, installation    string
+	daemon                string // live binary digest, never taken from a saved state file
 }
 
 func (b *snapshot) clear() {

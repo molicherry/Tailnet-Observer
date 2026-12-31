@@ -75,49 +75,76 @@ func observe(parent context.Context, u unit, patched bool, port string, preserve
 }
 
 func observeRelease(parent context.Context, u unit, patched bool, port string, preserve bool, want string) (identity, string, error) {
-	return observeProcess(parent, u.pid, patched, preserve, want, func() error { return verifyProcess(u, patched, port) })
+	probe := linuxProbe{patched: patched, preserve: preserve, want: want}
+	return probe.observe(parent, u.pid, func() error { return verifyProcess(u, patched, port) })
+}
+
+// Only the appliance operator supplies BusyBox installation evidence. Never
+// widen the systemd release policy based on a stock LocalAPI version string.
+type linuxProbe struct {
+	patched, preserve bool
+	want              string
+	busyBox           *baseline
+}
+
+func (p linuxProbe) checkRelease(st localStatus) error {
+	if p.patched {
+		if st.Version != p.want || p.want != fullVersion && (p.busyBox != nil || p.want != legacyFullVersion) {
+			return errVersion
+		}
+		switch st.BackendState {
+		case "NeedsLogin", "NeedsMachineAuth":
+			if p.busyBox != nil && p.preserve {
+				return errIdentity
+			}
+			return errPending
+		case "NoState", "Starting":
+			return errPending
+		}
+		return nil
+	}
+	if !nativeVersion(st.Version) {
+		return errVersion
+	}
+	if p.busyBox != nil {
+		b := *p.busyBox
+		if b.Version != "" && b.Version != st.Version {
+			return errVersion
+		}
+		b.Version = st.Version
+		if !b.bbSupports(p.preserve) {
+			if p.preserve {
+				return errPreserve
+			}
+			return errVersion
+		}
+	} else if p.preserve && !sameLinuxRelease(st.Version) && !currentLinuxRelease(st.Version) {
+		return errPreserve
+	}
+	return nil
 }
 
 // Both service managers pin the actual process on each side of the two
 // LocalAPI reads. Process ownership and argv have platform-specific rules.
-func observeProcess(parent context.Context, pid int, patched, preserve bool, want string, verify func() error) (identity, string, error) {
+func (p linuxProbe) observe(parent context.Context, pid int, verify func() error) (identity, string, error) {
 	ctx, cancel := context.WithTimeout(parent, 5*time.Second)
 	defer cancel()
-	if err := verify(); err != nil {
-		return identity{}, "", err
-	}
 	rt := &http.Transport{
 		DisableCompression: true, DisableKeepAlives: true, MaxResponseHeaderBytes: 16 << 10,
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) { return daemonSocket(ctx, pid) },
 	}
 	defer rt.CloseIdleConnections()
-	var st localStatus
-	if err := readLocal(ctx, rt, "status?peers=false", &st); err != nil {
-		return identity{}, "", err
-	}
-	if patched && (st.Version != want || want != fullVersion && want != legacyFullVersion) || !patched && !nativeVersion(st.Version) {
-		return identity{}, "", errVersion
-	}
-	if preserve && !patched && !sameLinuxRelease(st.Version) && !currentLinuxRelease(st.Version) {
-		return identity{}, "", errPreserve
-	}
-	if patched {
-		switch st.BackendState {
-		case "NoState", "Starting", "NeedsLogin", "NeedsMachineAuth":
-			return identity{}, "", errPending
-		}
-	}
-	var prefs preferences
-	if err := readLocal(ctx, rt, "prefs", &prefs); err != nil {
-		return identity{}, "", err
-	}
+	return p.read(ctx, rt, verify, linuxAddresses)
+}
+
+func linuxAddresses() ([]netip.Addr, error) {
 	iface, err := net.InterfaceByName("tailscale0")
 	if err != nil || iface.Flags&net.FlagUp == 0 {
-		return identity{}, "", errIdentity
+		return nil, errIdentity
 	}
 	addrs, err := iface.Addrs()
 	if err != nil {
-		return identity{}, "", errIdentity
+		return nil, errIdentity
 	}
 	var kernel []netip.Addr
 	for _, addr := range addrs {
@@ -125,13 +152,35 @@ func observeProcess(parent context.Context, pid int, patched, preserve bool, wan
 			kernel = append(kernel, ip.Addr())
 		}
 	}
+	return kernel, nil
+}
+
+func (p linuxProbe) read(ctx context.Context, rt http.RoundTripper, verify func() error, addresses func() ([]netip.Addr, error)) (identity, string, error) {
+	if err := verify(); err != nil {
+		return identity{}, "", err
+	}
+	var st localStatus
+	if err := readLocal(ctx, rt, "status?peers=false", &st); err != nil {
+		return identity{}, "", err
+	}
+	if err := p.checkRelease(st); err != nil {
+		return identity{}, "", err
+	}
+	var prefs preferences
+	if err := readLocal(ctx, rt, "prefs", &prefs); err != nil {
+		return identity{}, "", err
+	}
+	kernel, err := addresses()
+	if err != nil {
+		return identity{}, "", errIdentity
+	}
 	id, err := identify(st, prefs, kernel, time.Now())
 	if err != nil {
 		return identity{}, "", err
 	}
-	if patched {
+	if p.patched {
 		var frame full.Frame
-		if readLocal(ctx, rt, "observer/full", &frame) != nil || !frame.Valid(st.Self.ID) || (want == fullVersion) != (frame.LinuxProfile != "") {
+		if readLocal(ctx, rt, "observer/full", &frame) != nil || !frame.Valid(st.Self.ID) || (p.want == fullVersion) != (frame.LinuxProfile != "") {
 			return identity{}, "", errIdentity
 		}
 	}
@@ -147,7 +196,7 @@ func observeProcess(parent context.Context, pid int, patched, preserve bool, wan
 	if err != nil || id != check || ctx.Err() != nil || verify() != nil {
 		return identity{}, "", errIdentity
 	}
-	if preserve {
+	if p.preserve {
 		id.Device = deviceDigest(st)
 		id.Addresses, err = addressSet(st.TailscaleIPs)
 		last, e := addressSet(after.TailscaleIPs)

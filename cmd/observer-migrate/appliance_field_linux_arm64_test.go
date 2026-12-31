@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -387,6 +388,25 @@ func TestBusyBoxNativePrelogin(t *testing.T) {
 			if e != nil || second.instance != p.instance {
 				t.Fatal("lost invocation")
 			}
+			t.Run("preserve-1064-refuses-real-login", func(t *testing.T) {
+				l := newBBTransferLab(t)
+				called := false
+				l.realPrelogin = func(probe linuxProbe) error {
+					called = true
+					_, _, err := probe.read(ready, rt, p.verify, func() ([]netip.Addr, error) {
+						t.Fatal("checked an interface for an unauthenticated core")
+						return nil, errIdentity
+					})
+					if !errors.Is(err, errIdentity) || errors.Is(err, errPending) {
+						t.Fatal("real login request was not rejected immediately", err)
+					}
+					return err
+				}
+				if e := l.runStep(t.Context(), "begin"); !called || !errors.Is(e, errIdentity) {
+					t.Fatal("accepted a logged-out core", e)
+				}
+				l.assertRestored(t)
+			})
 			t.Log(fmt.Sprint("isolated core ", fullVersion, " · NeedsLogin · TUN=false"))
 			return
 		}

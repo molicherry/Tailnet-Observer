@@ -25,6 +25,8 @@ const bbUsage = `Tailnet Observer Full · Linux ARM64 BusyBox
   monitor join SERVER_IP SERVER_NODE_ID TAILNET_ID [--https DOMAIN]
   monitor status | monitor off | monitor on
 Read BUSYBOX.md first. Use an independent console for all changes.
+Run plan --preserve to check the original identity without changing the VPN.
+Never sign in during a same-node trial. --relogin explicitly creates a different node.
 Only a confirmed run starts Full on reboot. Do not pass keys or login URLs.`
 
 func init() { applianceEntry = bbMain }
@@ -161,6 +163,14 @@ func (m bbMachine) run(ctx context.Context, cmd command, extra []string, out io.
 }
 
 func bbReport(out io.Writer, cmd command, t transaction, cause error) error {
+	if cmd.action == "plan" && cause == nil && !cmd.preserve {
+		_, err := fmt.Fprintln(out, "Original preflight passed. No changes. To keep this node, run", bbOperator, "plan --preserve. Use --relogin only if you want a different node.")
+		return err
+	}
+	if cmd.action == "plan" && cmd.preserve && errors.Is(cause, errPreserve) {
+		_, err := fmt.Fprintln(out, "Cannot verify this build for same-node takeover. No changes. Keep the original running and check both programs against BUSYBOX.md.")
+		return errors.Join(cause, err)
+	}
 	var buf bytes.Buffer
 	err := report(&buf, cmd, t, cause)
 	if t.Phase == committed {

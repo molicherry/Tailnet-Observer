@@ -23,14 +23,6 @@ var (
 	busyBoxManifest string
 )
 
-const (
-	// Reviewed rcS/rcK pair and launcher. Other firmware must be reviewed
-	// separately, even when the name of the service appears identical.
-	bbSHash      = "bd9e475783e809d5b4b0295a80cfeb9a20f210611f089035abaafb1e2979f3db"
-	bbKHash      = "29f26aa195e47ceaf9b505961f47227675127ce9837ff1b0139a5b49ba43e266"
-	bbScriptHash = "e4380dc11aebcf3d34e2b6ab02365b6e50a52622fba7eb05c0fd59efad213330"
-)
-
 func bbMissing(path string) bool {
 	_, err := os.Lstat(path)
 	return errors.Is(err, fs.ErrNotExist)
@@ -270,7 +262,8 @@ func bbOriginal(ctx context.Context, stock string) (snapshot, error) {
 		return snapshot{}, errFile
 	}
 	b.defaults = []byte(stock)
-	b.installation = hash([]byte(d + c + hash(b.defaults) + hash(b.unit) + bbSHash + bbKHash))
+	b.installation = bbInstallation(d, c, stock)
+	b.daemon = d
 	return b, nil
 }
 
@@ -334,6 +327,10 @@ func bbBackups(ctx context.Context, root string, t transaction) (string, error) 
 		return "", errBackup
 	}
 	defer before.clear()
+	if t.preserves() && t.Original.Version == bb1064Version &&
+		bbInstallation(bb1064Daemon, bb1064CLI, string(before.defaults)) != t.Original.Installation {
+		return "", errBackup
+	}
 	if t.Stopped != "" {
 		stopped, e := bbLoadSnapshot(ctx, filepath.Join(root, t.ID, "stopped"), t.Stopped)
 		defer stopped.clear()
