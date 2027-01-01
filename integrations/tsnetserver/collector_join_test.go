@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"errors"
+	"net"
 	"net/http"
 	"net/netip"
 	"os"
@@ -75,6 +76,63 @@ func TestCollectorJoinTarget(t *testing.T) {
 		if validWriter(bad) {
 			t.Fatal("credential detached from identity")
 		}
+	}
+}
+
+func TestCollectorApplianceDialIsRestrictedToProvenFull(t *testing.T) {
+	target, err := parseJoin([]string{"100.64.0.1", "receiver", "test-net"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	target.full = true
+	full, err := newWriter(target, liveNode{id: "appliance", tailnet: "test-net", ip: netip.MustParseAddr("100.64.0.2")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	called := 0
+	sentinel := errors.New("test opener")
+	open := applianceDial(func(_ context.Context, src netip.Addr, dst netip.AddrPort) (net.Conn, error) {
+		called++
+		if src != full.LocalIP || dst != netip.AddrPortFrom(full.ServerIP, fieldPort) {
+			t.Fatal("wrong address pair")
+		}
+		return nil, sentinel
+	})
+	guarded := context.WithValue(t.Context(), applianceOpener{}, open)
+	lc := installedCollector(true)
+	if _, err := collectorPolicy(guarded, lc, testWriter(t)); !errors.Is(err, errProfile) {
+		t.Fatal("accepted Lite on the guard channel")
+	}
+	if _, err := collectorPolicy(context.WithValue(t.Context(), applianceOpener{}, applianceDial(nil)), lc, full); !errors.Is(err, errProfile) {
+		t.Fatal("a missing channel enabled implicit dialing")
+	}
+	plain, err := collectorPolicy(t.Context(), lc, full)
+	if err != nil || plain.TailnetDialer == nil || plain.VerifyTailnetPeer == nil {
+		t.Fatal("regular policy was lost")
+	}
+	policy, err := collectorPolicy(guarded, lc, full)
+	if called != 0 {
+		t.Fatal("unexpected connection during policy setup")
+	}
+	if runtime.GOOS != "linux" {
+		if !errors.Is(err, errProfile) || busyBoxWriter != nil {
+			t.Fatal("accepted a guard on an unsupported platform")
+		}
+		return
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, ok := policy.TailnetDialer.(*pinnedDialer)
+	if !ok || !d.requireServerProof || d.wantID != target.ns.ServerNodeID || policy.VerifyTailnetPeer == nil ||
+		d.target != netip.AddrPortFrom(target.ip, fieldPort) || policy.ExpectedServerNodeID != target.ns.ServerNodeID {
+		t.Fatal("guard lost the receiver binding or proof")
+	}
+	if _, err := d.DialContext(t.Context(), "tcp", "127.0.0.1:8080"); !errors.Is(err, sdk.ErrUntrustedTransport) || called != 0 {
+		t.Fatal("guard was invoked before destination checks")
+	}
+	if _, err := d.open(t.Context(), d.self.serverIP, d.target); !errors.Is(err, sentinel) || called != 1 {
+		t.Fatal("guarded path did not use the injected opener")
 	}
 }
 

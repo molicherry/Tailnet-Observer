@@ -24,6 +24,8 @@ const bbUsage = `Tailnet Observer Full · Linux ARM64 BusyBox
   rollback RUN_ID --recovery-console
   monitor join SERVER_IP SERVER_NODE_ID TAILNET_ID [--https DOMAIN]
   monitor status | monitor off | monitor on
+  check-monitor-update [SERVER_IP SERVER_NODE_ID TAILNET_ID [--https DOMAIN]]
+  install-monitor-update SERVER_IP SERVER_NODE_ID TAILNET_ID [--https DOMAIN]
 Read BUSYBOX.md first. Use an independent console for all changes.
 Run plan --preserve to check the original identity without changing the VPN.
 Never sign in during a same-node trial. --relogin explicitly creates a different node.
@@ -46,7 +48,13 @@ func bbMain(args []string, out io.Writer) error {
 	ctx, cancel := context.WithTimeout(parent, 3*time.Minute)
 	defer cancel()
 	if args[0] == "prepare" && len(args) == 1 {
+		if busyBoxPrevious != "" || busyBoxWriterPin != "" {
+			return errBBUpdate
+		}
 		return bbPrepare(ctx, out)
+	}
+	if args[0] == "check-monitor-update" || args[0] == "install-monitor-update" {
+		return bbUpdateMonitor(ctx, args, out)
 	}
 	if bbHost() != nil {
 		return errBBPlatform
@@ -79,11 +87,19 @@ func bbMain(args []string, out io.Writer) error {
 }
 
 func bbHost() error {
+	return bbHostAt(bbRoot)
+}
+
+func bbHostAt(root string) error {
+	if root != bbRoot && root != bbUpdateStage {
+		return errBBPlatform
+	}
+	operator := root + "/observer-migrate"
 	exe, e := os.Executable()
 	pid1, err := os.Readlink("/proc/1/exe")
-	if e != nil || exe != bbOperator || err != nil || pid1 != "/bin/busybox" || !bbMissing("/.dockerenv") ||
+	if e != nil || exe != operator || err != nil || pid1 != "/bin/busybox" || !bbMissing("/.dockerenv") ||
 		!bbMissing("/run/.containerenv") || !bbMissing("/run/systemd/system") ||
-		safeDir(bbRoot, false) != nil || persistentDir(bbControl) != nil || !digest.MatchString(busyBoxManifest) {
+		safeDir(root, false) != nil || persistentDir(bbControl) != nil || !digest.MatchString(busyBoxManifest) {
 		return errBBPlatform
 	}
 	for _, name := range []string{"net", "mnt", "pid"} {
@@ -93,7 +109,7 @@ func bbHost() error {
 			return errBBPlatform
 		}
 	}
-	f, e1 := os.Lstat(bbOperator)
+	f, e1 := os.Lstat(operator)
 	running, e2 := os.Stat("/proc/self/exe")
 	if e1 != nil || e2 != nil || !trusted(f, false) || !os.SameFile(f, running) || f.Mode().Perm() != 0700 {
 		return errBBPlatform

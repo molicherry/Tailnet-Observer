@@ -3,6 +3,7 @@ import test from 'node:test'
 import { activeGrant, joinCommand, replacementFor } from '../src/collectors.ts'
 import { caches, deliveryEvidence, filterNodes, project, sourceState } from '../src/model.ts'
 import { sourceRoute } from '../src/api.ts'
+import { sourceLink, topologyRoute } from '../src/source.ts'
 
 const now = Date.UTC(2026, 11, 1)
 const at = ms => new Date(now + ms).toISOString()
@@ -12,9 +13,9 @@ test('same-device replacement is tied to an active grant and exact mode, not nam
   const id = (mode, letter) => mode + '-' + letter.repeat(32)
   for (const prefix of ['fc', 'lc', 'ec']) {
     const request = { agent_id: id(prefix, 'a'), node_id: 'paired', expires_at: at(60000) }
-    const existing = { agent_id: id(prefix, 'b'), node_id: 'paired', registered: false, primary: false, machine_name: 'lab' }
+    const existing = { agent_id: id(prefix, 'b'), node_id: 'paired', registered: false, machine_name: 'lab' }
     const other = { ...existing, agent_id: id(prefix === 'fc' ? 'lc' : 'fc', 'c') }
-    const ignored = [other, { ...existing, node_id: 'other' }, { ...existing, primary: true },
+    const ignored = [other, { ...existing, node_id: 'other' },
       { ...existing, agent_id: request.agent_id }, { ...existing, agent_id: prefix + '-broken' }]
     assert.equal(activeGrant(request, ignored), undefined)
     assert.equal(activeGrant(request, [...ignored, existing]), existing)
@@ -26,17 +27,37 @@ test('same-device replacement is tied to an active grant and exact mode, not nam
 
 test('replacement binds to exactly one existing grant with an explicit private capability', () => {
   const item = { node_id: 'same-device', agent_id: 'fc-' + '1'.repeat(32) }
-  const old = { ...item, agent_id: 'fc-' + '2'.repeat(32), primary: false }
+  const old = { ...item, agent_id: 'fc-' + '2'.repeat(32) }
   const other = { ...old, agent_id: 'lc-' + '3'.repeat(32) }
   const roster = { can_replace: true, sources: [other, old] }
   assert.deepEqual(replacementFor(item, roster), { node_id: item.node_id, previous_agent_id: old.agent_id })
   for (const overrides of [
     { can_replace: false }, { can_replace: undefined }, { can_replace: 'yes' },
     { target: { server_node_id: item.node_id } },
-    { sources: [other, { ...old, primary: true }] }, { sources: [{ ...old, local: true }] },
+    { sources: [other, { ...old, agent_id: '../invalid' }] }, { sources: [{ ...old, local: true }] },
     { sources: [{ ...old, node_id: 'other-device' }] }, { sources: [item] },
     { sources: [old, { ...old, agent_id: 'fc-' + '4'.repeat(32) }] },
   ]) assert.equal(replacementFor(item, { ...roster, ...overrides }), undefined)
+})
+
+test('pairing IDs are ordinary Lite grants, never aliases for another mode or node', () => {
+  const item = { node_id: 'same', agent_id: 'lc-' + '2'.repeat(32) }
+  const old = { node_id: 'same', agent_id: 'paired.A', instance_id: 'first', registered: true, primary: true }
+  const full = { ...old, agent_id: 'fc-' + '4'.repeat(32) }
+  const roster = { can_replace: true, sources: [full, old] }
+  assert.deepEqual(replacementFor(item, roster), { node_id: item.node_id, previous_agent_id: old.agent_id })
+  assert.equal(replacementFor({ ...item, node_id: 'other' }, roster), undefined)
+  assert.equal(replacementFor(item, { ...roster, sources: [...roster.sources, { ...old, agent_id: 'extra' }] }), undefined)
+  assert.equal(replacementFor(item, { ...roster, sources: [full] }), undefined)
+  assert.equal(sourceRoute(old.agent_id, 'receipts'), 'collectors/paired.A/receipts')
+  for (const id of ['paired.A', 'node', 'primary', item.agent_id]) {
+    assert.deepEqual(topologyRoute(sourceLink(id, 'node-b')), { agent: id, peer: 'node-b', node: '' })
+  }
+  assert.equal(topologyRoute('#topology/primary/node-b').node, 'node-b')
+  for (const id of ['.', '..', 'a/b', 'a?b', '%2e', 'a#b', 'x'.repeat(129)]) {
+    assert.throws(() => sourceRoute(id, 'snapshot'))
+    assert.equal(topologyRoute('#topology/source/' + id + '/node-b'), null)
+  }
 })
 
 test('collector queue evidence has a distinct receipt time and no invented live backlog', () => {
@@ -139,9 +160,9 @@ test('collector time separates late samples from clock skew and ages only the re
 })
 
 function fixture() {
-  const source = { node_id: 'a', agent_id: 'first', machine_name: 'same-name', primary: true, registered: true,
+  const source = { node_id: 'a', agent_id: 'first', machine_name: 'same-name', registered: true,
     sampled_at: at(0), fresh_until: at(60000), reporting_until: at(90000), received_at: at(0), ips: [] }
-  const second = { ...source, node_id: 'b', agent_id: 'lc-' + '1'.repeat(32), primary: false, fresh_until: at(30000) }
+  const second = { ...source, node_id: 'b', agent_id: 'lc-' + '1'.repeat(32), fresh_until: at(30000) }
   const edge = { target: 'b', activity: 'active', path: 'direct_ipv4', observed_at: at(-1000), path_until: at(50000),
     confidence: 'medium', source: 'observed', ips: [], machine_name: 'same-name' }
   edge.reverse = { ...edge, target: 'a', path: 'peer_relay', evidence: 'observed', path_until: at(20000) }

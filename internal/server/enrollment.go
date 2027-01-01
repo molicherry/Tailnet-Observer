@@ -99,23 +99,30 @@ func (a *privateAPI) writer(w http.ResponseWriter, r *http.Request) (privateWrit
 		return denied, false
 	}
 	hash, ok, formatOK := bearer(r)
-	primary := subtle.ConstantTimeCompare(hash[:], a.cfg.AgentDigest[:]) == 1
-	if !ok || (!primary && (!formatOK || a.cfg.Collectors == nil || hash == a.cfg.ReaderDigest)) {
+	paired := subtle.ConstantTimeCompare(hash[:], a.cfg.AgentDigest[:]) == 1
+	if !ok || (!paired && (!formatOK || a.cfg.Collectors == nil || hash == a.cfg.ReaderDigest)) {
 		unauthorized(w)
 		return denied, false
 	}
 	node, err := a.cfg.WhoIs(r.Context(), r.RemoteAddr)
-	if err != nil || !ingest.ValidID(node) || node == a.cfg.Namespace.ServerNodeID || (primary && node != a.cfg.Namespace.LocalNodeID) {
+	if err != nil || !ingest.ValidID(node) || node == a.cfg.Namespace.ServerNodeID || (paired && node != a.cfg.Namespace.LocalNodeID) {
 		http.Error(w, "peer rejected", http.StatusForbidden)
 		return denied, false
 	}
-	if primary {
-		return privateWriter{ns: a.cfg.Namespace, agent: a.cfg.AgentID}, true
+	if paired {
+		ns := a.cfg.Namespace
+		if a.cfg.Collectors != nil {
+			if err := a.cfg.Collectors.Check(r.Context(), a.cfg.AgentID, ns.InstanceID, node, hash); err != nil {
+				writeError(w, err)
+				return denied, false
+			}
+		}
+		return privateWriter{ns: ns, agent: a.cfg.AgentID, digest: hash, access: a.cfg.Collectors}, true
 	}
 	// A request body can never choose the grant type. Each candidate must
 	// match the approved identity, instance, digest and WhoIs node.
 	for _, mode := range []protocol.AgentMode{protocol.AgentModeLite, protocol.AgentModeFull, protocol.AgentModeEmbedded} {
-		if mode == protocol.AgentModeLite && (node == a.cfg.Namespace.LocalNodeID || node == a.cfg.ReaderNodeID) {
+		if mode == protocol.AgentModeLite && a.cfg.readerOnly(node) {
 			continue
 		}
 		agent, ns := ingest.IdentityForMode(a.cfg.Namespace, node, hash, mode)
@@ -210,7 +217,7 @@ func (a *privateAPI) enroll(w http.ResponseWriter, r *http.Request) {
 	}
 	node, err := a.cfg.WhoIs(r.Context(), r.RemoteAddr)
 	ns := a.cfg.Namespace
-	if err != nil || !ingest.ValidID(node) || node == ns.ServerNodeID || (mode == protocol.AgentModeLite && (node == ns.LocalNodeID || node == a.cfg.ReaderNodeID)) {
+	if err != nil || !ingest.ValidID(node) || node == ns.ServerNodeID || (mode == protocol.AgentModeLite && a.cfg.readerOnly(node)) {
 		http.Error(w, "peer rejected", http.StatusForbidden)
 		return
 	}

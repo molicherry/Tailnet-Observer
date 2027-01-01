@@ -1,15 +1,15 @@
 <script setup lang="ts">
 import { ui } from './locale'
 import { computed, ref } from 'vue'
-import { ArrowRight, Check, Clock3, Download, Laptop, Monitor, Plus, Radio, ShieldCheck, X } from '@lucide/vue'
+import { ArrowRight, Check, Clock3, Download, Monitor, Plus, Radio, ShieldCheck, X } from '@lucide/vue'
 import { age, clientVersion, current, deliveryEvidence, modeName, samplingPeriod, sourceState, timeText, type Source, type View } from './model'
 import { observerVersion } from '../../ui/observer'
 import ReportDelivery from './ReportDelivery.vue'
 import { activeGrant, joinCommand, replacementFor, type Replacement } from './collectors'
 import type { Decision } from './api'
 
-const props = defineProps<{ view: View; selected?: string; busy: boolean; message: string }>()
-const emit = defineEmits<{ unauthorized: []; choose: [source: Source]; decide: [action: Decision, agent: string, previous?: Replacement] }>()
+const props = defineProps<{ view: View; busy: boolean; message: string }>()
+const emit = defineEmits<{ unauthorized: []; dismiss: []; choose: [source: Source]; decide: [action: Decision, agent: string, previous?: Replacement] }>()
 const platform = ref<'windows' | 'linux' | 'linux-full' | 'windows-full' | 'embedded'>('windows')
 const windows = computed(() => platform.value === 'windows' || platform.value === 'windows-full')
 const full = computed(() => platform.value === 'linux-full' || platform.value === 'windows-full')
@@ -103,12 +103,13 @@ function minutes(iso: string) {
     <section class="panel enroll">
       <div class="enroll-intro">
         <span class="icon-tile large"><Radio/></span>
-        <div><h2>{{ ui('接入其他设备') }}</h2><p>{{ ui('Lite 复用已有客户端，Full 读取配套核心，Embedded 随对应出站运行。每个采集器只写入自己的数据。') }}</p></div>
+        <div><h2>{{ ui('接入设备') }}</h2><p>{{ ui('在设备上申请监控，在这里核对并批准。') }}</p></div>
         <button class="primary" :aria-expanded="guide" aria-controls="join-guide" @click="guide = !guide">
           <X v-if="guide"/><Plus v-else/>{{ guide ? ui('收起步骤') : ui('添加采集器') }}
         </button>
       </div>
       <div v-if="guide" id="join-guide">
+        <p class="hint">{{ ui('Lite 复用已有客户端，Full 读取配套核心，Embedded 随对应出站运行。每个采集器只写入自己的数据。') }}</p>
         <div class="platform" role="group" :aria-label="ui('新设备系统')">
           <button :aria-pressed="platform === 'windows'" @click="platform = 'windows'">Windows</button>
           <button :aria-pressed="platform === 'linux'" @click="platform = 'linux'">Linux</button>
@@ -160,7 +161,7 @@ function minutes(iso: string) {
             {{ windows ? ui('在程序目录打开 PowerShell。') : ui('用独立的非 root 账号，在程序目录打开终端。需有可写的私有主目录和 tailscale0 接口。') }}</li>
         </ol>
         <template v-else>
-          <p v-if="platform === 'windows'" class="hint">{{ ui('主读取端需要和服务器重新配对，不能用写入申请替代。以下命令仅供额外采集器使用。') }}</p>
+          <p v-if="platform === 'windows'" class="hint">{{ ui('以下命令只申请上报权限。面板访问需要单独配对。') }}</p>
           <div v-if="platform === 'windows-full' && desktop" class="desktop-target">
             <p>{{ ui('仅在使用客户端时同步的设备，先暂停同步，在「同步设置 → 手动填写服务器地址」填写新地址。旧版请打开「配置监控」。核对并批准申请，新服务器确认注册后自动切换。切回时填原地址，不勾选「重新申请」。') }}</p>
             <label>{{ ui('Observer 服务器地址') }}<textarea readonly rows="1" :value="desktop.url"></textarea></label>
@@ -207,22 +208,21 @@ function minutes(iso: string) {
       <div class="panel-head">
         <h2>{{ ui('已授权 ·') }} {{ sources.length }}</h2>
         <span class="caption server-version">{{ ui('服务端版本') }} <b>{{ observerVersion(roster?.server_version) || ui('未提供') }}</b></span>
-        <span class="caption"><Radio/>{{ ui('新鲜采样') }} · {{ fresh }} / {{ sources.length }}</span>
+        <span v-if="sources.length" class="caption"><Radio/>{{ ui('新鲜采样') }} · {{ fresh }} / {{ sources.length }}</span>
       </div>
+      <p v-if="!sources.length" class="empty">{{ ui('暂无已授权的采集器。') }} {{ ui('新设备提交申请后，可在此页审批。') }}</p>
       <div v-for="s in sources" :key="s.agent_id" :id="'authorized-' + s.agent_id" tabindex="-1" class="source-row">
-        <span :class="['icon-tile', { blue: !s.primary }]"><Laptop v-if="s.primary"/><Monitor v-else/></span>
+        <span class="icon-tile blue"><Monitor/></span>
         <div class="source-identity">
           <div><b>{{ s.machine_name || names.get(s.node_id) || s.node_id }}</b>
             <span :class="['badge', modeName(s) !== 'Lite' ? 'green' : 'gray']">{{ modeName(s) }}</span>
-            <span v-if="s.primary" class="badge gray">{{ ui('主采集器') }}</span>
             <span v-if="s.local" class="badge green">{{ ui('接收端本机采集') }}</span>
-            <span v-if="s.agent_id === selected" class="current-source">{{ ui('当前视角') }}</span>
           </div>
           <span class="client-version">{{ ui('客户端版本') }} <b>{{ clientVersion(s, view.now) }}</b></span>
-          <span>{{ ui('节点 ID') }} <code>{{ s.node_id }}</code></span>
           <details>
             <summary>{{ ui('查看标识') }}</summary>
             <span>Agent ID <code>{{ s.agent_id }}</code></span>
+            <span>{{ ui('节点 ID') }} <code>{{ s.node_id }}</code></span>
             <span>{{ ui('实例 ID') }} <code>{{ s.instance_id }}</code></span>
           </details>
         </div>
@@ -235,17 +235,19 @@ function minutes(iso: string) {
           </span>
         </div>
         <div class="source-actions">
-          <button class="text-link" :disabled="busy" @click="emit('choose', s)">{{ ui('查看视角') }}<ArrowRight/></button>
-          <button v-if="!s.primary" class="revoke" :disabled="busy" @click="confirmID = s.agent_id">{{ ui('撤销') }}</button>
+          <button class="text-link" :disabled="busy" @click="emit('choose', s)">{{ ui('查看详情') }}<ArrowRight/></button>
+          <button v-if="confirmID !== s.agent_id" class="revoke" :disabled="busy" @click="emit('dismiss'); confirmID = s.agent_id">{{ ui('移除') }}</button>
         </div>
         <ReportDelivery :source="s" :now="view.now" @unauthorized="emit('unauthorized')"/>
-        <div v-if="!s.primary && confirmID === s.agent_id" class="revoke-confirm">
-          <p>{{ ui('撤销后该凭据将永久失效，已有历史保留。') }}<template v-if="modeName(s) === 'Full'">{{ ui('在 Windows 客户端打开「监控同步」重新申请。启用开机同步的设备需由管理员先移除开机同步设置。旧版请打开「配置监控」。命令行接入请使用新目录。') }}</template><template v-else>{{ ui('重新接入需用新目录申请。') }}</template></p>
+        <div v-if="confirmID === s.agent_id" class="revoke-confirm">
+          <p><strong>{{ ui('移除') }} {{ s.machine_name || names.get(s.node_id) || s.node_id }} · {{ modeName(s) }}?</strong>
+            <span v-if="s.machine_name || names.get(s.node_id)">{{ ui('节点 ID') }} <code>{{ s.node_id }}</code></span>
+            {{ ui('仅撤销这项上报授权。保留历史数据，不影响 VPN、面板登录或其他采集器。') }}</p>
           <button class="text-link" @click="confirmID = ''">{{ ui('取消') }}</button>
-          <button class="outline revoke" :disabled="busy" @click="publish('revoke', s.agent_id)">{{ ui('确认撤销') }}</button>
+          <button class="outline revoke" :disabled="busy" @click="publish('revoke', s.agent_id)">{{ ui('确认移除') }}</button>
         </div>
       </div>
     </section>
-    <p class="hint">{{ ui('各采集模式分别授权和撤销。采集器失联仅表示未收到上报，设备的 VPN 状态需查看节点列表。') }}</p>
+    <p v-if="sources.length" class="hint">{{ ui('各采集模式分别授权和撤销。采集器失联仅表示未收到上报，设备的 VPN 状态需查看节点列表。') }}</p>
   </template>
 </template>

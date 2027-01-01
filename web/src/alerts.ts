@@ -1,5 +1,6 @@
 import { ui } from './locale.ts'
 import { display } from './preferences.ts'
+import { sourceLink } from './source.ts'
 
 export type Rule = 'sustained_derp' | 'path_changes' | 'heartbeat_rtt' | 'inbound_gaps' | 'key_expiry' | 'report_silent' | 'relay_health' | 'relay_usage'
 export type Decision = 'ack' | 'mute_hour' | 'mute_day' | 'unmute'
@@ -102,6 +103,5 @@ export const confidence = (e: Incident) => e.rule==='key_expiry'||e.rule==='repo
 export function alertLink(e: Incident) {
   if (e.rule==='relay_health'||e.rule==='relay_usage') return '#derp'
   if (!e.name.target) return '#collectors'
-  const agent=/^[lfe]c-[0-9a-f]{32}$/.test(e.name.agent || '') ? e.name.agent : 'primary'
-  return '#topology/'+agent+'/'+encodeURIComponent(e.name.target)
+  return sourceLink(e.name.agent || '', e.name.target)
 }

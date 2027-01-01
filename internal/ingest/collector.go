@@ -9,7 +9,7 @@ import (
 	"github.com/molicherry/Tailnet-Observer/pkg/protocol"
 )
 
-// Additional Lite clients never choose an existing collector or instance ID.
+// Enrolling clients never choose an existing collector or instance ID.
 // Independent, domain-separated identifiers are scoped to the verified target,
 // WhoIs source and a new per-profile random credential.
 func CollectorIdentity(target protocol.NamespaceBinding, node string, digest [32]byte) (string, protocol.NamespaceBinding) {
@@ -66,7 +66,7 @@ func EmbeddedCollector(id string) bool {
 	return ValidCollectorID(id) && id[0] == 'e'
 }
 
-// CoreCollector rejects Lite and the primary writer. Both core modes
+// CoreCollector rejects Lite, including legacy pairing IDs. Both core modes
 // require independent grants. Neither appears in the public Web view.
 func CoreCollector(id string) bool {
 	return ValidCollectorID(id) && (id[0] == 'f' || id[0] == 'e')

@@ -124,7 +124,7 @@ func desktopPreference(ctx context.Context, s desktopStore, instance windowsfull
 // same writer lock used by the CLI. No offline resume before a fresh public
 // decision and no focus, enrollment, key generation or fallback address.
 func resumeDesktop(ctx context.Context, s desktopStore, lc *local.Client, selected desktopChoice, c liteCredential, opt windowsfull.MonitorStartup, notify func(string)) error {
-	policy, err := collectorPolicy(lc, c)
+	policy, err := collectorPolicy(ctx, lc, c)
 	if err != nil {
 		return err
 	}

@@ -23,6 +23,7 @@ test('private HTTP dashboard with real auth, SQLite and embedded assets', async 
   }
   const button = name => page.getByRole('button', { name, exact: true })
   const link = name => page.getByRole('link', { name })
+  const initialSnapshot = /\/api\/web\/v1\/(?:collectors\/agent-test\/)?snapshot$/
   const secret = randomBytes(24).toString('hex')
   await page.clock.install()
   await page.goto(origin)
@@ -88,7 +89,7 @@ test('private HTTP dashboard with real auth, SQLite and embedded assets', async 
   expect(await page.evaluate(() => [localStorage.length, sessionStorage.length])).toEqual([0, 0])
   await page.getByRole('switch').click()
   await expect(page.getByRole('switch')).toHaveAttribute('aria-checked', 'false')
-  await page.route('**/api/web/v1/snapshot', route => route.fulfill({ status: 503, body: 'unavailable' }), { times: 1 })
+  await page.route(initialSnapshot, route => route.fulfill({ status: 503, body: 'unavailable' }), { times: 1 })
   await button('刷新').click()
   await expect(page.getByRole('alert')).toContainText('上次取得的快照')
   await expect(page.locator('.collector')).toContainText('读取失败')
@@ -96,7 +97,7 @@ test('private HTTP dashboard with real auth, SQLite and embedded assets', async 
   await expect(page.getByRole('alert')).toHaveCount(0)
   const snapshots = []
   const trackSnapshot = req => {
-    if (req.url().startsWith(origin + '/api/web/v1/snapshot')) snapshots.push(req.method())
+    if (initialSnapshot.test(req.url())) snapshots.push(req.method())
   }
   page.on('request', trackSnapshot)
   await single.click()
@@ -174,7 +175,7 @@ test('private HTTP dashboard with real auth, SQLite and embedded assets', async 
   await expect(page.getByRole('heading', { name: '链路详情' })).toBeVisible()
   await expect(page.locator('.link-history')).toContainText('design-mac')
   await expect(page.locator('.directions > div').last()).toContainText('未观测')
-  expect(linkReads.filter(read => read !== favicon)).toEqual(['GET ' + origin + '/api/web/v1/links/node-02/history'])
+  expect(linkReads.filter(read => read !== favicon)).toEqual(['GET ' + origin + '/api/web/v1/collectors/agent-test/links/node-02/history'])
   page.off('request', observe)
   await link('方向矩阵').click()
   await expect(query).toHaveValue('100.64.0.3')
@@ -263,7 +264,7 @@ test('private HTTP dashboard with real auth, SQLite and embedded assets', async 
   await history.getByText('统计口径与时间质量').click()
   await capture('small-history')
   await page.setViewportSize({ width: 1440, height: 1000 })
-  await page.route('**/api/web/v1/links/node-02/history', route => route.fulfill({ status: 503 }), { times: 1 })
+  await page.route('**/api/web/v1/collectors/agent-test/links/node-02/history', route => route.fulfill({ status: 503 }), { times: 1 })
   await button('刷新').click()
   await expect(history.getByRole('alert')).toContainText('上次读取')
   await button('重新读取').click()
@@ -343,7 +344,7 @@ test('private HTTP dashboard with real auth, SQLite and embedded assets', async 
   // only the public install parameters so the export uses a valid A target.
   const install = await (await reloaded).json()
   install.roster.target.server_url = 'http://100.64.0.2:8080'
-  await page.route('**/api/web/v1/snapshot', route => route.fulfill({ json: install }), { times: 1 })
+  await page.route(initialSnapshot, route => route.fulfill({ json: install }), { times: 1 })
   const collectors = page.getByRole('navigation').getByRole('link', { name: /采集器/ })
   await collectors.click()
   await button('刷新').click()
@@ -416,7 +417,7 @@ test('private HTTP dashboard with real auth, SQLite and embedded assets', async 
   await button('收起 PowerShell 步骤').click()
   const replaceURL = async server_url => {
     install.roster.target.server_url = server_url
-    await page.route('**/api/web/v1/snapshot', route => route.fulfill({ json: install }), { times: 1 })
+    await page.route(initialSnapshot, route => route.fulfill({ json: install }), { times: 1 })
     await button('刷新').click()
   }
   await replaceURL('https://observer.example.org:8080')
@@ -534,7 +535,7 @@ test('private HTTP dashboard with real auth, SQLite and embedded assets', async 
   await expect(failure).not.toContainText('上次取得的快照')
   await expect(page.locator('.metric, .link-history')).toHaveCount(0)
   await expect(selector).toHaveCount(0)
-  await expect(button('返回主采集器')).toBeVisible()
+  await expect(button('重新选择采集器')).toBeVisible()
   const retried = page.waitForResponse(r => r.url() === targetSnapshot && r.status() === 200)
   await button('重试').click()
   await retried
@@ -580,7 +581,7 @@ test('private HTTP dashboard with real auth, SQLite and embedded assets', async 
   await expect(delivery.getByRole('button', {name: '最近四次采样'})).toBeVisible()
   await expect(delivery.locator('.receipts table')).toHaveCount(0)
   await page.setViewportSize({width:1280,height:900})
-  await fullRow.getByRole('button', { name: '查看视角' }).click()
+  await fullRow.getByRole('button', { name: '查看详情' }).click()
   await expect(selector).toHaveValue(fullID)
   await expect(page.locator('.metric strong').first()).toHaveText('2')
   await expect(page.locator('.preview')).toContainText('DERP')
@@ -637,7 +638,7 @@ test('private HTTP dashboard with real auth, SQLite and embedded assets', async 
     return await embeddedRow.locator('.state').innerText()
   }).toContain('上报正常')
   await expect(page.locator('.source-row')).toHaveCount(4)
-  await embeddedRow.getByRole('button', { name: '查看视角' }).click()
+  await embeddedRow.getByRole('button', { name: '查看详情' }).click()
   await expect(selector).toHaveValue(embeddedID)
   const status = page.locator('.collector')
   await expect(status).toContainText('出站累计 14 次 · 失败 3 次')
@@ -977,8 +978,8 @@ test('private HTTP dashboard with real auth, SQLite and embedded assets', async 
   await expect(page).toHaveURL(origin + '/#topology/'+embeddedID+'/node-win')
   await expect(probes).toContainText('Tailscale Disco Ping')
   await collectors.click()
-  await embeddedRow.getByRole('button', { name: '撤销', exact: true }).click()
-  await button('确认撤销').click()
+  await embeddedRow.getByRole('button', { name: '移除', exact: true }).click()
+  await button('确认移除').click()
   await expect(page.locator('.source-row')).toHaveCount(3)
   await expect(embeddedRow).toHaveCount(0)
   await expect(fullRow.locator('.state')).toHaveText('采样已过期')
@@ -1021,8 +1022,8 @@ test('private HTTP dashboard with real auth, SQLite and embedded assets', async 
   await expect(delivery.getByRole('button', {name: '最近四次采样'})).toBeVisible()
   await expect(records).toHaveCount(0)
   await page.setViewportSize({width:1280,height:900})
-  await fullRow.getByRole('button', { name: '撤销', exact: true }).click()
-  await expect(fullRow.locator('.revoke-confirm')).toContainText('在 Windows 客户端打开「监控同步」重新申请')
+  await fullRow.getByRole('button', { name: '移除', exact: true }).click()
+  await expect(fullRow.locator('.revoke-confirm')).toContainText('保留历史数据，不影响 VPN、面板登录或其他采集器')
   // Switch to the graph while the real decision is still in flight.
   // No stale graph should be rendered or the new page left waiting.
   let releaseDecision
@@ -1032,7 +1033,7 @@ test('private HTTP dashboard with real auth, SQLite and embedded assets', async 
     await route.continue()
   }, { times: 1 })
   const revoke = page.waitForRequest(r => r.url().endsWith('/collectors/revoke'))
-  await button('确认撤销').click()
+  await button('确认移除').click()
   await revoke
   try {
     await networkTab.click()
@@ -1042,7 +1043,7 @@ test('private HTTP dashboard with real auth, SQLite and embedded assets', async 
     releaseDecision()
   }
   await expect(map.locator('.net-node')).toHaveCount(21)
-  // The fixture resumed the primary and Full only. After revoking Full,
+  // The fixture resumed the paired Lite and Full only. After revoking Full,
   // the original reverse Lite sample must still be expired.
   await expect(page.locator('.net-summary')).toContainText('1 / 2')
   await page.getByLabel('查找拓扑节点').fill('node-02')
@@ -1052,19 +1053,20 @@ test('private HTTP dashboard with real auth, SQLite and embedded assets', async 
   await collectors.click()
   await expect(page.locator('.source-row')).toHaveCount(2)
   await expect(fullRow).toHaveCount(0)
-  await page.locator('.source-row').filter({ hasText: 'design-mac' }).getByRole('button', { name: '查看视角' }).click()
+  await page.locator('.source-row').filter({ hasText: 'design-mac' }).getByRole('button', { name: '查看详情' }).click()
   await expect(selector).toHaveValue(applicant)
   await collectors.click()
-  await button('撤销').click()
-  await button('确认撤销').click()
-  await expect(page.locator('.decision-message')).toContainText('已撤销')
+  await page.locator('.source-row').filter({ hasText: 'design-mac' }).getByRole('button', { name: '移除', exact: true }).click()
+  await button('确认移除').click()
+  await expect(page.locator('.decision-message')).toContainText('已移除采集器')
   await expect(page.locator('.source-row')).toHaveCount(1)
   await page.getByRole('navigation').getByRole('link', { name: '网络概览' }).click()
   await expect(selector).toHaveCount(0)
   await expect(page.locator('.metric strong')).toHaveText(['21', '8', '75%', '4.8%'])
   expect(await page.evaluate(() => [localStorage.length, sessionStorage.length])).toEqual([0, 0])
-  await page.route('**/api/web/v1/snapshot', route => route.fulfill({ status: 200, json: {
-    server_time: new Date().toISOString(), collector: null, links: [],
+  const emptyRoster = { sources: [{ agent_id: 'agent-test', node_id: 'node-win', instance_id: 'lite-desktop', registered: false }] }
+  await page.route(initialSnapshot, route => route.fulfill({ status: 200, json: {
+    server_time: new Date().toISOString(), collector: null, links: [], roster: emptyRoster,
   } }), { times: 1 })
   await button('刷新').click()
   await expect(page.locator('.metric strong')).toHaveText(['—', '—', '—', '—'])
@@ -1077,14 +1079,14 @@ test('private HTTP dashboard with real auth, SQLite and embedded assets', async 
   const projections = []
   let releaseLocalRead
   const localRead = new Promise(resolve => { releaseLocalRead = resolve })
-  const snapshotPath = '**/api/web/v1/snapshot'
+  const snapshotPath = initialSnapshot
   const mockPoll = async route => {
     const global = route.request().headers()['x-observer-overview'] === '1'
     projections.push(global)
     if (!global) await localRead
     const server_time = new Date().toISOString()
     const overview = global ? { server_time, sources: [], managed: true } : undefined
-    await route.fulfill({ status: 200, json: { server_time, collector: null, links: [], overview } })
+    await route.fulfill({ status: 200, json: { server_time, collector: null, links: [], overview, roster: emptyRoster } })
   }
   await page.route(snapshotPath, mockPoll)
   await button('刷新').click()
@@ -1102,6 +1104,40 @@ test('private HTTP dashboard with real auth, SQLite and embedded assets', async 
   await link('链路视图').click()
   await expect(page.locator('.link-view')).toContainText('等待首份链路快照')
   await expect(page.locator('.link-source, .link-monitor, .link-target')).toHaveCount(0)
+  // The pairing still owns a browser login, not an immortal writer.
+  await collectors.click()
+  await button('刷新').click()
+  const paired = page.locator('#authorized-agent-test')
+  await expect(paired).toContainText('node-win')
+  await expect(paired).not.toContainText(/主采集器|当前视角/)
+  await paired.getByRole('button', { name: '移除', exact: true }).click()
+  await expect(paired.locator('.revoke-confirm')).toContainText('Lite')
+  await expect(paired.locator('.revoke-confirm')).toContainText('node-win')
+  await expect(page.locator('.decision-message')).toHaveCount(0)
+  await expect(paired.getByRole('button', { name: '移除', exact: true })).toHaveCount(0)
+  await capture('review-remove-collector')
+  await paired.getByRole('button', { name: '取消', exact: true }).click()
+  await expect(paired.locator('.revoke-confirm')).toHaveCount(0)
+  await paired.getByRole('button', { name: '移除', exact: true }).click()
+  const removed = page.waitForResponse(r => r.url().endsWith('/collectors/revoke') && r.status() === 204)
+  await button('确认移除').click()
+  expect((await removed).request().postDataJSON()).toEqual({ agent_id: 'agent-test' })
+  await expect(page.locator('.source-row')).toHaveCount(0)
+  await expect(page.locator('.source-list')).toContainText('暂无已授权的采集器')
+  await page.reload()
+  await expect(page.locator('.source-list')).toContainText('已授权 · 0')
+  await expect(page.locator('.source-list')).not.toContainText('0 / 0')
+  await expect(button('添加采集器')).toBeEnabled()
+  await capture('no-authorized-collectors')
+  await single.click()
+  const empty = page.locator('.empty.panel').filter({ hasText: '暂无已授权的采集器' })
+  await expect(empty).toBeVisible()
+  await expect(page.locator('footer').last()).not.toContainText('Lite')
+  await empty.getByRole('link', { name: '管理采集器' }).click()
+  await expect(button('添加采集器')).toBeEnabled()
+  await link('网络概览').click()
+  await expect(page.locator('.overview-map')).toContainText('暂无可展示的节点')
+  await expect(page.locator('.fleet')).toContainText('暂无已授权的采集器')
   await page.route('**/api/web/v1/logout', route => route.fulfill({ status: 503, body: 'unavailable' }), { times: 1 })
   await button('退出登录').click()
   await expect(page.getByRole('alert')).toContainText('未能确认服务器注销')

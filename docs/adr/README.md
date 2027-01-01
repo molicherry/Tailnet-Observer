@@ -148,3 +148,5 @@
 - [0135-linux-arm64-busybox.md](0135-linux-arm64-busybox.md) — Linux ARM64 BusyBox 主机的 Full 离线安装
 - [0136-linux-busybox-takeover.md](0136-linux-busybox-takeover.md) — ARM64 BusyBox 接管、启动恢复与独立采集
 - [0137-busybox-preserve-1064.md](0137-busybox-preserve-1064.md) — ARM64 BusyBox 从官方 1.106.4 保留身份接管
+- [0138-busybox-collector-socket.md](0138-busybox-collector-socket.md) — BusyBox 旧内核上的低权限 Full 上报
+- [0139-peer-collector-grants.md](0139-peer-collector-grants.md) — 采集授权平级，面板访问与查看视角独立

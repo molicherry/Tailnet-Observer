@@ -16,14 +16,15 @@ import (
 // CollectorAccess is separate from telemetry, the original pairing, and
 // browser accounts. It is only opened by the private service or its local CLI.
 type CollectorAccess struct {
-	db    *sql.DB
-	scope string
+	db        *sql.DB
+	scope     string
+	canImport bool
 }
 
 const (
-	CollectorRequestTTL     = 10 * time.Minute
-	MaxAdditionalCollectors = 49
-	maxPendingCollectors    = 50
+	CollectorRequestTTL  = 10 * time.Minute
+	MaxCollectors        = 50
+	maxPendingCollectors = 50
 )
 
 var (
@@ -55,6 +56,9 @@ var collectorsV2 string
 //go:embed collectors_v3.sql
 var collectorsV3 string
 
+//go:embed collectors_v4.sql
+var collectorsV4 string
+
 // CollectorGrant deliberately has no credential, digest or IP address.
 type CollectorGrant struct {
 	AgentID     string     `json:"agent_id"`
@@ -71,8 +75,8 @@ func OpenCollectorAccess(ctx context.Context, path, scope string) (*CollectorAcc
 	return openCollectorAccess(ctx, path, scope, true)
 }
 
-// OpenExistingCollectorAccess is for the local administration CLI. Opening
-// a roster for inspection must not migrate an older running service's grants.
+// OpenExistingCollectorAccess is for the local CLI and already initialized
+// service profiles. It never creates, migrates or reseeds an authorization.
 func OpenExistingCollectorAccess(ctx context.Context, path, scope string) (*CollectorAccess, error) {
 	return openCollectorAccess(ctx, path, scope, false)
 }
@@ -97,10 +101,10 @@ func openCollectorAccess(ctx context.Context, path, scope string, migrate bool) 
 	if err := db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&prior); err != nil {
 		return nil, errors.Join(err, db.Close())
 	}
-	if !migrate && prior != 3 {
+	if !migrate && prior != 4 {
 		return nil, errors.Join(errors.New("start the current Server to initialize or upgrade the collector store first"), db.Close())
 	}
-	if prior == 1 || prior == 2 {
+	if prior >= 1 && prior <= 3 {
 		verify := func(conn *sql.DB) error {
 			var app int
 			if err := conn.QueryRowContext(ctx, "PRAGMA application_id").Scan(&app); err != nil {
@@ -116,7 +120,12 @@ func openCollectorAccess(ctx context.Context, path, scope string, migrate bool) 
 			if actual != scope {
 				return ErrConflict
 			}
-			if prior == 2 {
+			if prior >= 2 {
+				if prior == 3 {
+					if err := checkInvitations(ctx, conn); err != nil {
+						return err
+					}
+				}
 				return checkCollectorV2(ctx, conn)
 			}
 			var malformed bool
@@ -151,14 +160,14 @@ func openCollectorAccess(ctx context.Context, path, scope string, migrate bool) 
 			if n != 0 {
 				return ErrInvalid
 			}
-			if _, err := tx.ExecContext(ctx, collectorSchema+collectorsV2+collectorsV3); err != nil {
+			if _, err := tx.ExecContext(ctx, collectorSchema+collectorsV2+collectorsV3+collectorsV4); err != nil {
 				return err
 			}
 			_, err := tx.ExecContext(ctx, "INSERT INTO target(id,scope) VALUES(1,?)", scope)
 			return err
 		}
-		if version > 3 {
-			return fmt.Errorf("collector schema %d is newer than version 3. Upgrade or restore a compatible backup", version)
+		if version > 4 {
+			return fmt.Errorf("collector schema %d is newer than version 4. Upgrade or restore a compatible backup", version)
 		}
 		if app != 0x544F4341 || version != prior || version < 1 {
 			return ErrInvalid
@@ -183,15 +192,35 @@ func openCollectorAccess(ctx context.Context, path, scope string, migrate bool) 
 				return fmt.Errorf("create embedded invitation ledger: %w", err)
 			}
 		}
-		if _, err := tx.ExecContext(ctx, "SELECT id,node,proof,issued,expires,cancelled,claimed,agent FROM embedded_invitations LIMIT 0"); err != nil {
+		if err := checkInvitations(ctx, tx); err != nil {
 			return err
 		}
-		return nil
+		if version < 4 {
+			if _, err := tx.ExecContext(ctx, collectorsV4); err != nil {
+				return fmt.Errorf("upgrade collector authorization slots: %w", err)
+			}
+		}
+		var slots int
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM pragma_index_list('grants') AS idx
+			WHERE name IN ('active_node','pending_node') AND
+			EXISTS(SELECT 1 FROM pragma_index_info(idx.name) WHERE seqno=1 AND name='mode_slot')`).Scan(&slots); err != nil {
+			return err
+		}
+		if slots != 2 {
+			return ErrInvalid
+		}
+		var paired sql.NullString
+		return tx.QueryRowContext(ctx, "SELECT paired_agent FROM target WHERE id=1").Scan(&paired)
 	})
 	if err != nil {
 		return nil, errors.Join(fmt.Errorf("open collector authorization store: %w", err), db.Close())
 	}
-	return &CollectorAccess{db: db, scope: scope}, nil
+	return &CollectorAccess{db: db, scope: scope, canImport: migrate}, nil
+}
+
+func checkInvitations(ctx context.Context, db collectorQuerier) error {
+	var n int
+	return db.QueryRowContext(ctx, "SELECT count(*) FROM (SELECT id,node,proof,issued,expires,cancelled,claimed,agent FROM embedded_invitations LIMIT 0)").Scan(&n)
 }
 
 func checkCollectorV2(ctx context.Context, db collectorQuerier) error {
@@ -213,6 +242,66 @@ func (s *CollectorAccess) BoundTo(scope string) bool {
 	return s != nil && scope != "" && s.scope == scope
 }
 
+// ImportPairedLite moves the existing pairing's write authority into the
+// grant ledger once. A revoked grant remains the binding on every restart.
+// There is no original request timestamp in the pairing file.
+func (s *CollectorAccess) ImportPairedLite(ctx context.Context, scope string, ns protocol.NamespaceBinding, agent string, digest [32]byte) error {
+	if !s.BoundTo(scope) || !ingest.ValidID(agent) || ingest.ValidCollectorID(agent) ||
+		ingest.Target(ns) == nil || ns.LocalNodeID == ns.ServerNodeID || digest == [32]byte{} || digest == sha256.Sum256(nil) {
+		return ErrInvalid
+	}
+	return transact(ctx, s.db, func(tx *sql.Tx) error {
+		var imported sql.NullString
+		if err := tx.QueryRowContext(ctx, "SELECT paired_agent FROM target WHERE id=1 AND scope=?", scope).Scan(&imported); err != nil {
+			return err
+		}
+		if imported.Valid {
+			var matches bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM grants WHERE agent=? AND instance=?
+				AND node=? AND digest=? AND state IN ('active','revoked'))`, agent, ns.InstanceID, ns.LocalNodeID, digest[:]).Scan(&matches); err != nil {
+				return err
+			}
+			if imported.String != agent || !matches {
+				return ErrConflict
+			}
+			return nil
+		}
+		if !s.canImport {
+			return ErrConflict
+		}
+		var conflict bool
+		if err := tx.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM grants WHERE state='active')>=? OR
+			EXISTS(SELECT 1 FROM embedded_invitations WHERE proof=?)`, MaxCollectors, digest[:]).Scan(&conflict); err != nil {
+			return err
+		}
+		if conflict {
+			return ErrConflict
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO grants(agent,instance,node,digest,state,requested,deadline)
+			VALUES(?,?,?,?,'active',0,0)`, agent, ns.InstanceID, ns.LocalNodeID, digest[:]); err != nil {
+			return fmt.Errorf("import paired Lite grant: %w", err)
+		}
+		_, err := tx.ExecContext(ctx, "UPDATE target SET paired_agent=? WHERE id=1", agent)
+		return err
+	})
+}
+
+// The pairing file predates derived IDs. Never treat an arbitrary legacy
+// string as an authority, even if supplied by the administration CLI.
+func checkExistingID(ctx context.Context, tx *sql.Tx, agent string) error {
+	if ingest.ValidCollectorID(agent) {
+		return nil
+	}
+	var ok bool
+	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM target WHERE id=1 AND paired_agent=?)", agent).Scan(&ok); err != nil {
+		return err
+	}
+	if !ok {
+		return ErrInvalid
+	}
+	return nil
+}
+
 // Request is idempotent for the same verified node and credential. A retry
 // cannot extend its lifetime or reopen a rejected, expired or revoked request.
 func (s *CollectorAccess) Request(ctx context.Context, target protocol.NamespaceBinding, node string, digest [32]byte, now time.Time) (string, error) {
@@ -229,7 +318,7 @@ func (s *CollectorAccess) RequestWriter(ctx context.Context, target protocol.Nam
 
 func (s *CollectorAccess) RequestMode(ctx context.Context, target protocol.NamespaceBinding, node string, digest [32]byte, now time.Time, mode protocol.AgentMode) (string, error) {
 	agent, ns := ingest.IdentityForMode(target, node, digest, mode)
-	if agent == "" || !ingest.ValidID(node) || (mode == protocol.AgentModeLite && node == target.LocalNodeID) || node == target.ServerNodeID || ingest.Target(target) == nil ||
+	if agent == "" || !ingest.ValidID(node) || node == target.ServerNodeID || ingest.Target(target) == nil ||
 		digest == [32]byte{} || digest == sha256.Sum256(nil) || now.IsZero() {
 		return "", ErrInvalid
 	}
@@ -271,7 +360,7 @@ func insertCollector(ctx context.Context, tx *sql.Tx, ns protocol.NamespaceBindi
 	}
 	var count int
 	var exists bool
-	if err := tx.QueryRowContext(ctx, "SELECT count(*),count(*) FILTER (WHERE node=? AND substr(agent,1,3)=?)>0 FROM grants WHERE state='pending'", node, agent[:3]).Scan(&count, &exists); err != nil {
+	if err := tx.QueryRowContext(ctx, "SELECT count(*),count(*) FILTER (WHERE node=? AND mode_slot=?)>0 FROM grants WHERE state='pending'", node, agent[:3]).Scan(&count, &exists); err != nil {
 		return err
 	}
 	if exists {
@@ -288,7 +377,7 @@ func insertCollector(ctx context.Context, tx *sql.Tx, ns protocol.NamespaceBindi
 // Decide never replaces a live instance implicitly. A stale page or a
 // repeated approval cannot change another request, even on the same device.
 func (s *CollectorAccess) Decide(ctx context.Context, agent, decision string, now time.Time) error {
-	if !ingest.ValidCollectorID(agent) || now.IsZero() {
+	if !ingest.ValidCollectorID(agent) && (decision != "revoke" || !ingest.ValidID(agent)) || now.IsZero() {
 		return ErrInvalid
 	}
 	start := time.Now()
@@ -298,20 +387,23 @@ func (s *CollectorAccess) Decide(ctx context.Context, agent, decision string, no
 		case "approve":
 			var count int
 			var duplicate bool
-			if err := tx.QueryRowContext(ctx, `SELECT count(*),count(*) FILTER (WHERE node=(SELECT node FROM grants WHERE agent=?) AND substr(agent,1,3)=?)>0
+			if err := tx.QueryRowContext(ctx, `SELECT count(*),count(*) FILTER (WHERE node=(SELECT node FROM grants WHERE agent=?) AND mode_slot=?)>0
 				FROM grants WHERE state='active'`, agent, agent[:3]).Scan(&count, &duplicate); err != nil {
 				return err
 			}
 			if duplicate {
 				return ErrConflict
 			}
-			if count >= MaxAdditionalCollectors {
+			if count >= MaxCollectors {
 				return ErrCollectorLimit
 			}
 			query = "UPDATE grants SET state='active',decided=?1 WHERE agent=?2 AND state='pending' AND requested<=?1 AND deadline>?1"
 		case "deny":
 			query = "UPDATE grants SET state='denied',decided=?1 WHERE agent=?2 AND state='pending' AND requested<=?1 AND deadline>?1"
 		case "revoke":
+			if err := checkExistingID(ctx, tx, agent); err != nil {
+				return err
+			}
 			query = "UPDATE grants SET state='revoked',revoked=?1 WHERE agent=?2 AND state='active'"
 		default:
 			return ErrInvalid
@@ -336,12 +428,15 @@ func (s *CollectorAccess) Decide(ctx context.Context, agent, decision string, no
 // WithWriter and the administration CLI take the same immediate write lock.
 // No other writer can observe the gap, and errors restore the previous grant.
 func (s *CollectorAccess) Replace(ctx context.Context, node, previous, next string, now time.Time) error {
-	if !ingest.ValidID(node) || !ingest.ValidCollectorID(previous) || !ingest.ValidCollectorID(next) ||
+	if !ingest.ValidID(node) || !ingest.ValidID(previous) || !ingest.ValidCollectorID(next) ||
 		previous == next || ingest.WriterMode(previous) != ingest.WriterMode(next) || now.IsZero() {
 		return ErrInvalid
 	}
 	start := time.Now()
 	return transact(ctx, s.db, func(tx *sql.Tx) error {
+		if err := checkExistingID(ctx, tx, previous); err != nil {
+			return err
+		}
 		// The clock includes the time spent waiting for the transaction lock.
 		change := func(query, agent string) error {
 			result, err := tx.ExecContext(ctx, query, now.Add(time.Since(start)).Unix(), agent, node)
@@ -358,7 +453,7 @@ func (s *CollectorAccess) Replace(ctx context.Context, node, previous, next stri
 			return nil
 		}
 		// The second change can consume only the slot released by the first,
-		// even at MaxAdditionalCollectors. Neither grant can be resurrected.
+		// even at MaxCollectors. Neither grant can be resurrected.
 		if err := change("UPDATE grants SET state='revoked',revoked=?1 WHERE agent=?2 AND node=?3 AND state='active'", previous); err != nil {
 			return err
 		}
@@ -386,7 +481,9 @@ func (s *CollectorAccess) List(ctx context.Context, now time.Time, audit bool) (
 		if err := rows.Scan(&g.AgentID, &g.InstanceID, &g.NodeID, &g.State, &at, &deadline, &decided, &revoked); err != nil {
 			return nil, fmt.Errorf("read collector: %w", err)
 		}
-		g.RequestedAt = time.Unix(at, 0).UTC()
+		if at != 0 {
+			g.RequestedAt = time.Unix(at, 0).UTC()
+		}
 		if g.State == "pending" && deadline <= now.Unix() {
 			g.State = "expired"
 		}

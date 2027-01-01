@@ -51,7 +51,7 @@ func (f historyFilter) parameters() (string, time.Duration) {
 // Read with the pinned reader route, never the upload credential. Print only
 // aggregate counts and timestamps so a check need not expose node identities.
 func showLiteHistory(ctx context.Context, policy sdk.DialPolicyConfig, c liteCredential, peer string) error {
-	return selectedHistory(ctx, policy, c, primarySelection(c), peer)
+	return selectedHistory(ctx, policy, c, pairedSelection(c), peer)
 }
 
 func selectedHistory(ctx context.Context, policy sdk.DialPolicyConfig, c liteCredential, sel readSelection, peer string) error {

@@ -251,6 +251,41 @@ func TestReceiverRebindAndRollback(t *testing.T) {
 	}
 }
 
+func TestReceiverRosterWithoutPairedWriter(t *testing.T) {
+	c := testWriter(t)
+	c.AgentID, c.Namespace.InstanceID = "paired", "original"
+	c.Role = "reader"
+	newWriter := testWriter(t)
+	next := server.CollectorSummary{AgentID: newWriter.AgentID, InstanceID: newWriter.Namespace.InstanceID,
+		NodeID: c.Namespace.LocalNodeID, Mode: protocol.AgentModeLite}
+	r := server.CollectorRoster{ServerTime: time.Now(), Sources: []server.CollectorSummary{}}
+	if !validRoster(r, c) {
+		t.Fatal("empty authorized list rejected")
+	}
+	r.Sources = []server.CollectorSummary{next}
+	if !validRoster(r, c) {
+		t.Fatal("replacement on original device rejected")
+	}
+	for _, mutate := range []func(*server.CollectorSummary){
+		func(s *server.CollectorSummary) { s.Primary = true },
+		func(s *server.CollectorSummary) { s.AgentID = c.AgentID },
+		func(s *server.CollectorSummary) { s.AgentID = "unknown-legacy" },
+		func(s *server.CollectorSummary) {
+			s.AgentID, s.InstanceID, s.NodeID = c.AgentID, c.Namespace.InstanceID, "wrong"
+		},
+	} {
+		r.Sources[0] = next
+		mutate(&r.Sources[0])
+		if validRoster(r, c) {
+			t.Fatal("accepted an unbound legacy source")
+		}
+	}
+	r.Sources = nil
+	if validRoster(r, c) {
+		t.Fatal("missing sources accepted as an empty list")
+	}
+}
+
 func TestReceiverHostRoster(t *testing.T) {
 	c := testWriter(t)
 	ns := c.Namespace

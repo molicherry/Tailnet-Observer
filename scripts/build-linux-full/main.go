@@ -33,14 +33,19 @@ func main() {
 	lab := flag.String("lab-dir", "", "only build offline Linux test binaries in a new directory under build")
 	images := flag.String("docker-dir", "", "stage a new isolated amd64 and arm64 Docker build context under build")
 	busybox := flag.String("busybox-dir", "", "build the ARM64 BusyBox Full offline and managed archives under build")
+	base := flag.String("busybox-monitor-from", "", "verified installed managed archive for a monitor-only BusyBox update")
+	baseHash := flag.String("busybox-monitor-sha256", "", "independent SHA-256 of the installed managed archive")
 	flag.Parse()
-	if flag.NArg() != 0 || !validOutputs(*race, *transfer, *lab, *images, *busybox) {
+	if flag.NArg() != 0 || !validOutputs(*race, *transfer, *lab, *images, *busybox) ||
+		!validMonitorBuild(*busybox, *base, *baseHash, *race) {
 		flag.Usage()
 		os.Exit(2)
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 	var err error
-	if *lab != "" {
+	if *base != "" {
+		err = buildMonitorUpdate(ctx, *busybox, *base, *baseHash)
+	} else if *lab != "" {
 		err = buildLab(ctx, *lab)
 	} else {
 		err = build(ctx, *race, *transfer, *images, *busybox)

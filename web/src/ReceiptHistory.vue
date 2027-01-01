@@ -25,7 +25,7 @@ function clear() {
   warning.value = ''
 }
 watch(() => [props.source.agent_id, props.source.instance_id, props.source.node_id,
-  props.source.primary, props.source.mode, props.source.registered], (next, previous) => {
+  props.source.mode, props.source.registered], (next, previous) => {
   if (next.some((value, i) => value !== previous[i])) clear()
 }, { flush: 'sync' })
 onBeforeUnmount(clear)
@@ -37,7 +37,7 @@ async function load() {
   controller = current
   pending.value = true
   try {
-    const path = sourceRoute(props.source.primary ? '' : props.source.agent_id, 'receipts')
+    const path = sourceRoute(props.source.agent_id, 'receipts')
     const view = await request<unknown>(path, undefined, undefined, current.signal)
     if (current.signal.aborted) return
     if (!validReceipts(view)) throw new ApiError(502)

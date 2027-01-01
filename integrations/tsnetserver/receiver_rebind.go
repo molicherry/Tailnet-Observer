@@ -74,7 +74,7 @@ func proveReceiver(ctx context.Context, p receiverProfile) error {
 			return err
 		}
 	} else {
-		policy, err = collectorPolicy(lc, c)
+		policy, err = collectorPolicy(ctx, lc, c)
 		if err != nil {
 			return err
 		}

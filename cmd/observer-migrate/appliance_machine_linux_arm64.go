@@ -30,7 +30,7 @@ func (m bbMachine) preflight(ctx context.Context) (baseline, error) {
 	if persistentDir(m.dir) != nil || bbBootPolicy(ctx) != nil || !bbMissing("/run/systemd/system") {
 		return empty, errBBBoot
 	}
-	if bbCheckKit(ctx, kitDir, bbAgent, busyBoxManifest) != nil {
+	if bbCheckRuntime(ctx) != nil {
 		return empty, errKit
 	}
 	stock, on, e := m.boot.read("")
@@ -189,7 +189,7 @@ func (m bbMachine) launchCore(ctx context.Context, t transaction, initial bool) 
 	if _, e := m.intact(ctx, t, true, true); e != nil {
 		return none, e
 	}
-	if bbCheckKit(ctx, kitDir, bbAgent, busyBoxManifest) != nil {
+	if bbCheckRuntime(ctx) != nil {
 		return none, errKit
 	}
 	if bbReleaseFor(ctx, t, t.Invocation) != nil {
@@ -290,7 +290,7 @@ func (m bbMachine) enableFull(ctx context.Context, t transaction) error {
 	if t.Phase != committing || !bbGuardLive(t) || privateFullState(bbFullDir(t)) != nil {
 		return errState
 	}
-	if bbCheckKit(ctx, kitDir, bbAgent, busyBoxManifest) != nil {
+	if bbCheckRuntime(ctx) != nil {
 		return errKit
 	}
 	_, e := m.intact(ctx, t, true, true)

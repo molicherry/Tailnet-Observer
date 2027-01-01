@@ -20,7 +20,7 @@ var errLinks = errors.New("cannot verify paired links. Check the server version,
 // Summary requests do not fetch labels. Display them only on explicit request
 // and after validating the whole response, including every target and label.
 func showLiteLinks(ctx context.Context, policy sdk.DialPolicyConfig, c liteCredential, list bool, out io.Writer) error {
-	return selectedLinks(ctx, policy, c, primarySelection(c), list, out)
+	return selectedLinks(ctx, policy, c, pairedSelection(c), list, out)
 }
 
 func selectedLinks(ctx context.Context, policy sdk.DialPolicyConfig, c liteCredential, sel readSelection, list bool, out io.Writer) error {

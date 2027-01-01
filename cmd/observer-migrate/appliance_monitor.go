@@ -3,12 +3,15 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"net/netip"
 	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
 
+	"github.com/molicherry/Tailnet-Observer/internal/guardtcp"
 	"github.com/molicherry/Tailnet-Observer/internal/ingest"
+	"github.com/molicherry/Tailnet-Observer/pkg/protocol"
 )
 
 // Root owns only the activation decision. The secret and queue remain in
@@ -17,11 +20,47 @@ type bbBinding struct {
 	Run, Target, Collector string
 	UID, GID               uint32
 	Enabled                bool
+	SocketPin              string `json:",omitempty"`
 }
 
 func (b bbBinding) valid(id string) bool {
 	return b.Run == id && runID.MatchString(id) && digest.MatchString(b.Target) &&
+		(b.SocketPin == "" || digest.MatchString(b.SocketPin)) &&
 		ingest.FullCollector(b.Collector) && b.UID > 0 && b.UID < 65534 && b.GID > 0 && b.GID < 65534
+}
+
+// Bind the private route at the attended join. Do not infer a route from
+// an old writer record, or let the child supply a fresh destination later.
+func bbSocketPin(addresses []netip.Addr, expected, server string) (string, error) {
+	dst, err := netip.ParseAddr(server)
+	if err != nil || dst.String() != server {
+		return "", errBBWriter
+	}
+	var src netip.Addr
+	var local []netip.Addr
+	for _, ip := range addresses {
+		if !protocol.IsTailnetIP(ip) {
+			continue
+		}
+		local = append(local, ip)
+		if ip.BitLen() == dst.BitLen() {
+			if src.IsValid() {
+				return "", errBBWriter
+			}
+			src = ip
+		}
+	}
+	actual, err := addressSet(local)
+	// A fresh login has no saved stock address set. Its current Full
+	// identity and own addresses are verified again by the child.
+	if err != nil || expected != "" && actual != expected {
+		return "", errBBWriter
+	}
+	pin, err := guardtcp.Pin(src, dst)
+	if err != nil {
+		return "", errBBWriter
+	}
+	return pin, nil
 }
 
 func bbDecodeBinding(data []byte, id string) (bbBinding, error) {

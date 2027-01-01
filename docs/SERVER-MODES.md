@@ -35,7 +35,7 @@ runuser -u observer-server -- "$bin" server-mode "$state" check
 
 宿主检查要求官方控制面、已登录且运行的内核模式、未过期的节点密钥、允许入站和可访问的本机 LocalAPI。固定入口为受保护的 `/run/tailscale/tailscaled.sock`。服务账号须可读自己的状态、偏好及 WhoIs，无需加入管理组或成为 VPN 操作员。要求 `tailscale0` 已启用且配置所选的单主机地址，内核允许非特权套接字绑定并读回网卡。地址、网卡和端口均固定，不支持通配监听、回环代理、共享节点或子网转发地址冒充来访者。
 
-如果显示 `network=requires-paired-reader`，旧版宿主未报告稳定网络 ID。接收端仍需与支持稳定网络 ID 的 Windows 主读取端可信配对。后续会持续使用本机网络映射复核该读取节点的 ID 与原分配地址。读取端可以离线，但从映射移除、密钥过期、被共享或地址改变都会阻止认证。显式网络 ID 冲突必须处理，不能手填网络名称代替。已使用完整网络 ID 配对的宿主不能静默退回旧版校验。
+如果显示 `network=requires-paired-reader`，旧版宿主未报告稳定网络 ID。接收端仍需与支持稳定网络 ID 的 Windows 配对读取端可信配对。后续会持续使用本机网络映射复核该读取节点的 ID 与原分配地址。读取端可以离线，但从映射移除、密钥过期、被共享或地址改变都会阻止认证。显式网络 ID 冲突必须处理，不能手填网络名称代替。已使用完整网络 ID 配对的宿主不能静默退回旧版校验。
 
 ## 2. 准备所需身份
 
@@ -45,7 +45,7 @@ runuser -u observer-server -- "$bin" server-mode "$state" check
 runuser -u observer-server -- "$bin" server-init "$state" --mode host
 ```
 
-改为 `--mode standalone` 可准备独立节点。首次自动选择可省略 `--mode`。按[双终端首次绑定](PRIVATE-RUNTIME.md#双终端首次绑定)使用新的 Windows Lite 目录。已有主读取端需要保留原目录时，请用下文的 `lite-rebind … pair` 代替 `lite-init`。宿主模式无须额外 Tailscale 登录，但仍要完成 Observer 读写配对。首次使用独立身份需在官方页面批准该设备。自动配对工具只用于它支持的全新未配对场景。不要向已有服务反复提交原配对请求。
+改为 `--mode standalone` 可准备独立节点。首次自动选择可省略 `--mode`。按[双终端首次绑定](PRIVATE-RUNTIME.md#双终端首次绑定)使用新的 Windows Lite 目录。已有配对读取端需要保留原目录时，请用下文的 `lite-rebind … pair` 代替 `lite-init`。宿主模式无须额外 Tailscale 登录，但仍要完成 Observer 读写配对。首次使用独立身份需在官方页面批准该设备。自动配对工具只用于它支持的全新未配对场景。不要向已有服务反复提交原配对请求。
 
 两种模式都支持默认的 A 和可选的 C。需要 C 时，在对应模式的状态目录预置符合[方案 C 要求](PRIVATE-RUNTIME.md)的证书和私钥。宿主模式可预先创建 `$state/host`，归专用账号所有且权限为 0700。初始化的模式参数之后追加 `--https DOMAIN`，必要时再追加 `--ipv6`。两端的域名与地址族必须一致。切换时不会自动拷贝证书，C 失败不会降级成 HTTP。
 
@@ -83,7 +83,7 @@ runuser -u observer-server -- "$bin" server-mode "$state" status
 
 按 [ADR-0072](adr/0072-local-collection-and-rebind.md)，限定同一 Tailnet、同一本地节点与采集角色。先备份客户端的整个私有目录和原服务端状态。升级有此功能的**两端**后再操作。每个客户端保留一个上次选择用于直接切回。原服务端的身份、授权和队列可用性决定能否切回。
 
-### 主读取端
+### 配对读取端
 
 仅用于已通过双端配对的 Windows Lite。新接收身份尚未配对时，在第 2 步执行 `server-init` 的同时，在原 Windows 用户的私密终端运行下面的命令。`$dir` 使用平时 `lite-run` 的绝对目录。按提示完成一次新的双端配对，勿把配对内容写入脚本、聊天或日志。方案 C 在 `pair` 后添加 `--https DOMAIN`，按需加 `--ipv6`。
 
@@ -109,7 +109,7 @@ runuser -u observer-server -- "$bin" server-mode "$state" status
 
 | 操作 | 命令参数 |
 |---|---|
-| 查看选择指纹、是否原目录、是否主读取端、待处理与可回退状态 | `lite-rebind DIR status` |
+| 查看选择指纹、是否原目录、是否配对读取端、待处理与可回退状态 | `lite-rebind DIR status` |
 | 仅追加采集器申请 | `lite-rebind DIR stage SERVER_IP SERVER_NODE_ID TAILNET_ID [--https DOMAIN]` |
 | 已获准，暂停采集后应用 | `lite-rebind DIR apply` |
 | 放弃尚未应用的候选 | `lite-rebind DIR cancel` |

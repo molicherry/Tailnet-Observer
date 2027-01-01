@@ -94,7 +94,7 @@ func TestReportMeterConcurrentAndBounded(t *testing.T) {
 	for i := range 200 {
 		m.record(fmt.Sprint(i), 3, at.Add(time.Duration(i+1)*time.Second))
 	}
-	if len(m.byAgent) > storage.MaxAdditionalCollectors+1 || m.volume("writer", at) != nil {
+	if len(m.byAgent) > storage.MaxCollectors || m.volume("writer", at) != nil {
 		t.Fatal("unbounded report meter")
 	}
 }

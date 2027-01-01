@@ -63,8 +63,12 @@ func bbGuardSpec(t transaction) bbSpec {
 	return bbSpec{path: bbOperator, args: []string{bbWatch, t.ID}}
 }
 
-func bbWriterSpec(t transaction, u bbAccount) bbSpec {
-	return bbSpec{path: bbAgent, args: []string{"full-run", bbWriters + "/" + t.ID}, user: u}
+func bbWriterSpec(t transaction, u bbAccount, pin string) bbSpec {
+	mode := "full-run"
+	if pin != "" {
+		mode = "busybox-run"
+	}
+	return bbSpec{path: bbAgent, args: []string{mode, bbWriters + "/" + t.ID}, user: u}
 }
 
 type bbProcess struct {

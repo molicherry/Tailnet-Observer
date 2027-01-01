@@ -104,7 +104,6 @@ export interface Source {
   instance_id: string
   node_id: string
   machine_name?: string
-  primary: boolean
   local?: boolean
   registered: boolean
   sampled_at: string | null
@@ -395,7 +394,8 @@ export function project(snapshot: Snapshot, now: number) {
   const preview = nodes.slice(1).filter(n => !n.link?.observer_server && (local || n.link?.traffic_purpose !== 'mixed'))
     .sort((a, b) => priority[a.link!.activity] - priority[b.link!.activity]).slice(0, 5)
   const warnings: string[] = []
-  if (!c) warnings.push(ui('当前采集器尚未注册。请在对应设备上启动已批准的采集器。'))
+  if (!c && snapshot.roster?.sources.length === 0) warnings.push(ui('暂无已授权的采集器。'))
+  else if (!c) warnings.push(ui('当前采集器尚未注册。请在对应设备上启动已批准的采集器。'))
   else if (!c.sampled_at) warnings.push(ui('缺少有效采样时间，暂时无法判断当前链路。'))
   else if (stale) warnings.push(ui('快照已过期，已停止统计当前路径。节点列表保留上次可见的设备。'))
   if (reporting === 'unavailable') warnings.push(ui('90 秒未收到有效上报。采集器失联，VPN 状态未知。'))

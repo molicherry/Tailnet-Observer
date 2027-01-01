@@ -37,6 +37,7 @@
 .decision-message { background: var(--faint); color: var(--deep); padding: 14px 20px; border-radius: 10px }
 .requests > p { padding: 0 var(--pad) 15px }
 .source-list .panel-head { padding-bottom: 18px }
+.source-list .empty { min-height: 90px; text-align: center }
 .request-row, .source-row {
   display: grid; grid-template-columns: auto minmax(0,1fr) minmax(118px,.42fr) 137px;
   align-items: center; padding: 18px var(--pad); gap: 16px; border-top: 1px solid var(--line)
@@ -76,11 +77,11 @@
 .source-list .panel-head { flex-wrap: wrap; gap: 8px 14px }
 .source-list .server-version { margin-right: auto }
 .source-list .server-version b, .source-identity .client-version b { color: var(--ink); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; font-weight: 580 }
-.source-identity .current-source { color: var(--green); font-weight: 550 }
 .request-row .request-time, .source-last .late { color: #90511d }
 .source-actions { justify-content: flex-end; gap: 16px }
 .revoke { color: #ab3c38; font-size: 13px; font-weight: 550 }
 .revoke-confirm { grid-column: 1 / -1; background: #fff6ed; padding: 14px; border-radius: 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 12px }
+.revoke-confirm strong, .revoke-confirm span { display: block; margin-block-end: 4px; overflow-wrap: anywhere }
 .revoke-confirm p { flex: 1; min-width: 180px; font-size: 13px }
 
 @media (min-width: 681px) and (max-width: 900px) {

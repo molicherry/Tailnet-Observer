@@ -107,10 +107,14 @@ func TestCollectorAccessBoundaries(t *testing.T) {
 	from := machinePeer("100.64.0.5", token)
 	anon := machinePeer("100.64.0.5", "")
 	reader := machinePeer("100.64.0.3", f.reader)
-	for _, ip := range []string{"100.64.0.2", "100.64.0.3", "100.64.0.4", "100.64.0.7", "127.0.0.1"} {
+	for _, ip := range []string{"100.64.0.2", "100.64.0.3", "100.64.0.7", "127.0.0.1"} {
 		f.request(t, b, verify, body, 403, machinePeer(ip, ""))
 		f.request(t, b, request, body, 403, machinePeer(ip, token))
 	}
+	// An existing writer can verify its own target, but cannot request a
+	// grant using the binding derived for "second", even with that key.
+	f.request(t, b, verify, body, 200, machinePeer("100.64.0.4", ""))
+	f.request(t, b, request, body, 403, machinePeer("100.64.0.4", token))
 	f.request(t, b, verify, body, 401, from)
 	f.request(t, b, request, body, 401, anon)
 	f.request(t, b, request, body, 403, machinePeer("100.64.0.6", token))

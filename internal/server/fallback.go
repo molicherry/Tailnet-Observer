@@ -81,7 +81,7 @@ func (a *FallbackAccess) issue(host string, writer privateWriter) (ingest.Fallba
 			delete(g.byDigest, key)
 		}
 	}
-	if len(g.byDigest) >= storage.MaxAdditionalCollectors+1 {
+	if len(g.byDigest) >= storage.MaxCollectors {
 		return ingest.FallbackGrant{}, false
 	}
 	g.byDigest[digest] = accessTicket{writer: writer, expires: now.Add(ingest.FallbackLifetime)}

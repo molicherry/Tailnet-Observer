@@ -11,7 +11,7 @@ const relay='derp'
 function source(node,target,letter) {
   return {
     sampled_at:'2026-06-01T10:59:52.234567890Z', fresh_until:'2026-06-01T11:00:48Z',
-    reporting_until:'2026-06-01T11:01:20Z',registered:true,mode:'agent-full',primary:false,
+    reporting_until:'2026-06-01T11:01:20Z',registered:true,mode:'agent-full',
     agent_id:'fc-'+letter.repeat(32),node_id:node,machine_name:'shared',
     links:[{target,machine_name:'shared',activity:'idle',path:'unknown',confidence:'unknown'}],
     events:{limited:false,items:[{at,target,previous:direct,current:relay,event:'path.degraded',severity:'warn'}]}
@@ -23,7 +23,6 @@ test('event correlation preserves direction, writer and nanosecond time, even fo
   const b=source('node-b','node-a','b')
   const c=source('node-a','node-b','c')
   const original=a.events.items[0]
-  a.primary=true
   a.events.items.push({...original},{...original,at:'2026-06-01T10:59:30.123456789Z'})
   b.events.items.push({target:'node-a',at:'2026-06-01T10:59:31Z',event:'probe.completed',method:'icmp',outcome:'timeout',severity:'info'})
   c.events.limited=true
@@ -38,7 +37,7 @@ test('event correlation preserves direction, writer and nanosecond time, even fo
   const forward=activitiesIn(result.entries,{...empty,direction:result.entries[1].direction})
   assert.equal(forward.length,3)
   assert.ok(forward.every(r=>r.to==='shared · node-b'&&r.from==='shared · node-a'))
-  assert.equal(forward.find(r=>r.occurrences===2).url,'#topology/primary/node-b')
+  assert.equal(forward.find(r=>r.occurrences===2).url,'#topology/' + a.agent_id + '/node-b')
   assert.equal(activitiesIn(forward,{...empty,term:'NoDe-A',writer:c.agent_id})[0].url,'#topology/'+c.agent_id+'/node-b')
   assert.equal(activitiesIn(result.entries,{...empty,severity:'warn'}).length,4)
   assert.equal(activitiesIn(result.entries,{...empty,kind:'probe.completed'}).length,1)

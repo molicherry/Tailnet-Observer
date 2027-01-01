@@ -99,7 +99,7 @@ func TestSamplePeriodsBoundedAndConcurrent(t *testing.T) {
 		})
 	}
 	wg.Wait()
-	if len(p.byWriter) != storage.MaxAdditionalCollectors+1 {
+	if len(p.byWriter) != storage.MaxCollectors {
 		t.Fatal("unbounded confirmation records")
 	}
 	d.CapturedAt = now.Add(time.Minute)

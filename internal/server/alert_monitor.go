@@ -135,7 +135,7 @@ func (c *AlertCenter) scan(ctx context.Context, s *alerts.State, now time.Time, 
 		}
 		result.checks = append(result.checks, *item)
 	}
-	err = c.db.VisitAuthorizedNodes(ctx, c.cfg.Namespace.TailnetID, ids, func(n storage.Node) error {
+	visit := func(n storage.Node) error {
 		cfg, ok := byAgent[n.AgentID]
 		if !ok {
 			return storage.ErrInvalid
@@ -149,7 +149,7 @@ func (c *AlertCenter) scan(ctx context.Context, s *alerts.State, now time.Time, 
 			return nil
 		}
 		id := c.subject(cfg)
-		name := summarizeCollector(cfg, c.cfg.AgentID, src).MachineName
+		name := summarizeCollector(cfg, src).MachineName
 		if name == "" {
 			name = src.NodeID
 		}
@@ -193,9 +193,11 @@ func (c *AlertCenter) scan(ctx context.Context, s *alerts.State, now time.Time, 
 			result.directions = append(result.directions, jobs)
 		}
 		return nil
-	})
-	if err != nil {
-		return alertScan{}, err
+	}
+	if len(ids) > 0 {
+		if err := c.db.VisitAuthorizedNodes(ctx, c.cfg.Namespace.TailnetID, ids, visit); err != nil {
+			return alertScan{}, err
+		}
 	}
 	// Never hold the one telemetry read view while looking up history.
 	for _, row := range result.directions {

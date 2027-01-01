@@ -171,8 +171,8 @@ observer-server history-backup DIR restore-copy ID
 
 按 [ADR-0072](adr/0072-local-collection-and-rebind.md)，更换接收身份时先核验备份与恢复通路。确认新模式成功启动后再按[客户端重绑和回退](SERVER-MODES.md#4-保持原客户端目录并更换接收端)更换客户端选择。将各客户端的完整目录及权限纳入备份，包含 `receiver-bindings/`。原身份的账户、授权、队列与历史不随新目标启用。只更新同一模式的程序不必更换绑定。
 
-- 按 [ADR-0016](adr/0016-private-collectors.md)，已有固定目标的常驻服务升级时自动创建
-  `collectors.sqlite` 版本 3，保存新增采集器的授权绑定、凭据摘要、决定和撤销时刻，
+- 按 [ADR-0139](adr/0139-peer-collector-grants.md)，固定目标的常驻服务创建或升级
+  `collectors.sqlite` 至版本 4，保存所有采集器的授权绑定、凭据摘要、决定和撤销时刻，
   以及 [Embedded 一次性邀请](adr/0036-embedded-enrollment.md)的摘要、期限和使用结果。
   该库必须由服务账号私有，目录 0700，数据库 0600。它与 `private.sqlite` 版本 5、
   私网 `web.sqlite` 版本 2 分开保存，恢复时一起核对。升级本身不授权任何新设备。
@@ -202,12 +202,16 @@ observer-server history-backup DIR restore-copy ID
   `private.sqlite.before-v4-*.sqlite` 或 `private.sqlite.before-v5-*.sqlite`。
   v5 在原始帧上增加可空的被动质量记录，保留旧计数和历史。旧二进制需要匹配的旧库。
   `collectors.sqlite` 从 v1 升级时另存为 `collectors.sqlite.before-v2-*.sqlite`，
-  从 v2 升级时另存为 `collectors.sqlite.before-v3-*.sqlite`。回退前停用新版 Embedded 上报，
+  从 v2 或 v3 升级时分别另存为 `collectors.sqlite.before-v3-*.sqlite` 或 `collectors.sqlite.before-v4-*.sqlite`。
+  v4 仅在首次启用时登记原配对的 Lite 写入权限。请将同目录下的 `collectors.bound` 一并纳入私有备份。
+  它只记录配对作用域的摘要。若已绑定的授权库缺失、未初始化或版本过旧，服务会停止启动，防止旧凭据重新生效。
+  请恢复同一次备份的整套私有状态，禁止删除标记或仅凭配对文件重建。
+  旧版无法识别这份授权的撤销状态，已移除或替换时禁止直接用旧版本恢复写入。回退前停用新版 Embedded 上报，
   恢复后在隔离环境逐项复核已撤销的采集器及已使用、已取消的邀请，避免重新生效。
   各库分别核对应用标识、版本、结构和 `quick_check` 后再执行迁移。管理命令不升级旧授权库。
   任一库失败停止启动，保留原始备份。各库事务独立，前一个库可能已经升级。
   必须保留停服时完整一致的备份，含 `web.sqlite`、节点状态和配置。禁止将备份放入安装包或诊断导出。
-- 启动后核对服务专用账号、原绑定身份、`lite-status` 和 `lite-web`。使用新版客户端的
+- 启动后核对服务专用账号、原绑定身份、`lite-collectors` 和 `lite-web`。使用新版客户端的
   `lite-history` 核对两次连续观察后样本及覆盖时长增加。升级不会从旧快照推造历史。
   旧程序无法读取新版库，禁止直接修改 `user_version` 或将旧主库与新 WAL、SHM 文件混用。
   后台按来源回填仍保留的原始帧。若日志出现 `link history maintenance delayed`，

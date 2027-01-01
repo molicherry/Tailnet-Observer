@@ -62,13 +62,13 @@ func (p *collectorClocks) remember(b *protocol.TelemetryBatch, ack protocol.Batc
 		if receipt != nil {
 			next.complete(old, *receipt)
 		}
-	} else if len(p.slots) >= storage.MaxAdditionalCollectors+1 {
+	} else if len(p.slots) >= storage.MaxCollectors {
 		for id, s := range p.slots {
 			if next.t2.Sub(s.t3) >= protocol.ClockReceiptLifetime || s.t3.Sub(next.t2) > protocol.ClockReceiptLifetime {
 				delete(p.slots, id)
 			}
 		}
-		if len(p.slots) >= storage.MaxAdditionalCollectors+1 {
+		if len(p.slots) >= storage.MaxCollectors {
 			return
 		}
 	}

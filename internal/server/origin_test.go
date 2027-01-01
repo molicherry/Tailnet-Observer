@@ -329,6 +329,15 @@ func TestFallbackPrivateGrantAndRevocation(t *testing.T) {
 		t.Fatal(err)
 	}
 	originCall(t, h, e, ingestPath, mustJSON(t, second), 403, auth(otherTicket))
+
+	// A still-valid fallback ticket cannot outlive its paired Lite grant.
+	pairedTicket := issue(primary)
+	originCall(t, h, e, ingestPath, data, 200, auth(pairedTicket))
+	if err := f.cfg.Collectors.Decide(t.Context(), f.cfg.AgentID, "revoke", now); err != nil {
+		t.Fatal(err)
+	}
+	originCall(t, h, e, ingestPath, data, 403, auth(pairedTicket))
+	f.request(t, browser, fallbackPath, req, 403, primary)
 }
 
 func TestConcurrentTicketReplacement(t *testing.T) {

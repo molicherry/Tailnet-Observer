@@ -145,8 +145,8 @@ function tone(e: Edge) {
           </a>
         </li>
       </ul>
-      <div v-else class="empty">{{ ui('等待采集器注册') }}</div>
-      <a class="text-link drill" href="#source">{{ ui('单机概览') }}<ArrowRight/></a>
+      <div v-else-if="snapshot && !error" class="empty">{{ ui('暂无已授权的采集器。') }}</div>
+      <a v-if="sources.length" class="text-link drill" href="#source">{{ ui('单机概览') }}<ArrowRight/></a>
     </section>
   </div>
   <TrafficUsage v-if="snapshot && graph" :snapshot="snapshot" :now="now"/>

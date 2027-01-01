@@ -94,3 +94,31 @@ op=/opt/observer-busybox/observer-migrate
 若回执显示 `unconfirmed`，请先核对审批结果和接收端状态，不要重复发起申请。若停用后仍提示原进程在运行，请待其退出后再次检查。
 断报会按原有持久队列和限额恢复。暂停使用 `monitor off`，恢复使用 `monitor on`，两者均不切换 VPN。
 暂停不撤销服务端授权。确认后启动的采集会随设备开机恢复。切换接收端需要独立的重新绑定流程，不能直接更改本机记录。
+
+## 4. 已接管设备的监控兼容更新
+
+部分旧内核会拒绝普通账号绑定 `tailscale0`。新版首次申请时由管理程序核对本机和目标，固定两端的 Tailnet 地址。
+申请和后续上报使用已绑定的 TCP 连接。采集程序仍以专用账号核验设备和接收端，凭据、队列均留在私有目录。
+不需要给采集程序添加网络能力、开放端口或重启 VPN。接收端地址改变后需要重新核对，不能改用默认网卡。
+
+已经使用新版管理程序的设备直接按第 3 节申请。以下步骤只适用于**已确认接管、看护正常、尚未保存采集授权和队列**的旧版。
+先核实系统备份和独立控制台可用。取得与原管理包对应的 `observer-full-linux-arm64-busybox-monitor.zip` 并独立核对整个包和内层摘要。
+保留原来的两个程序目录。在同一文件系统的空闲路径 `/opt/.observer-busybox.monitor` 解开四个文件，仅允许 root 写入。
+核实所有者为 root，目录和采集程序为 0755，`observer-migrate` 为 0700，文档和 `SHA256SUMS` 为 0644。
+
+```sh
+next=/opt/.observer-busybox.monitor/observer-migrate
+"$next" check-monitor-update SERVER_IP SERVER_NODE_ID TAILNET_ID
+```
+
+不提供目标时只核对本地条件。提供目标时会以低权限账号匿名验证接收端，不创建授权或写入凭据。
+预检通过后，在独立终端核实相同的接收端再运行一次以下命令。使用 HTTPS 时两条命令都追加 `--https DOMAIN`。
+
+```sh
+"$next" install-monitor-update SERVER_IP SERVER_NODE_ID TAILNET_ID
+```
+
+程序重新核验后暂停旧看护，用系统的原子目录交换启用新组件，确认看护和原 VPN 进程后才申请监控。按第 3 节在面板核准。
+新看护未能就绪时会尝试恢复旧目录与看护。成功后旧组件保留在 `/opt/.observer-busybox.monitor`，日常管理仍用 `/opt/observer-busybox/observer-migrate`。
+如果已经提示组件已更新，只有申请没有完成，请先查看 `monitor status` 和接收端申请。不要重复交换目录、重新迁移、删除原版文件或重新登录。
+如果看护状态无法核实，保留两个目录和备份，在独立控制台检查当前 `status`，不要继续更新。

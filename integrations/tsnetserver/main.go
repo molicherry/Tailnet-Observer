@@ -44,6 +44,10 @@ func main() {
 	}
 }
 
+// Set only on Linux ARM64. The inherited socket is never selected from
+// environment variables or arbitrary additional flags on regular commands.
+var busyBoxWriter func(context.Context, []string) error
+
 func run(ctx context.Context, args []string) (err error) {
 	if len(args) > 0 && args[0] == "lite-auto" {
 		return autoLite(ctx, args[1:])
@@ -82,6 +86,11 @@ func run(ctx context.Context, args []string) (err error) {
 			return localRelaySurvey(ctx, args)
 		case "full-join", "full-run", "full-check", "full-inspect":
 			return fullCommand(ctx, args)
+		case "busybox-proof", "busybox-join", "busybox-run":
+			if busyBoxWriter == nil {
+				return errProfile
+			}
+			return busyBoxWriter(ctx, args)
 		case "collector-list", "collector-target", "collector-approve", "collector-deny", "collector-revoke", "embedded-issue", "embedded-bootstrap", "embedded-cancel":
 			return manageCollectors(ctx, args)
 		case "web-approve":
@@ -287,9 +296,13 @@ func serveProfile(ctx context.Context, root string, cfg *listenerConfig, withOri
 			err = errors.Join(err, errors.New("database close failed"))
 		}
 	}()
+	bound, err := collectorLedgerRequired(ctx, root, cfg.grant)
+	if err != nil {
+		return err
+	}
 	if cfg.grant.ServerIP != "" {
-		access, openErr := collectorStore(ctx, root, cfg, false)
-		if openErr != nil {
+		access, openErr := collectorStore(ctx, root, cfg, bound)
+		if openErr != nil || bound && access == nil {
 			return errors.New("cannot open private collector store")
 		}
 		if access != nil {
@@ -319,6 +332,12 @@ func serveProfile(ctx context.Context, root string, cfg *listenerConfig, withOri
 	}
 	if ctx.Err() != nil {
 		return ctx.Err()
+	}
+	// Record successful initialization before serving either interface.
+	if cfg.grant.Collectors != nil && !bound {
+		if err := bindCollectorLedger(ctx, root, cfg.grant); err != nil {
+			return err
+		}
 	}
 	// Do not publish the previous identity's data during a failed startup.
 	// After this check neither origin uses the private listener or WhoIs.

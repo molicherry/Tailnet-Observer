@@ -42,7 +42,7 @@ func publicClientRoot(root string) bool {
 // private directory, including its token, pending data and probe state.
 type receiverProfile struct {
 	writer liteCredential
-	reader liteCredential // only the Windows primary has a reader
+	reader liteCredential // only a paired Windows profile has a reader
 }
 
 func (p receiverProfile) paired() bool { return p.reader.Role == "reader" }

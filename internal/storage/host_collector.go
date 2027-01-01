@@ -32,7 +32,7 @@ func (s *CollectorAccess) EnableHost(ctx context.Context, target protocol.Namesp
 		if exists {
 			return ErrConflict
 		}
-		if count >= MaxAdditionalCollectors {
+		if count >= MaxCollectors {
 			return ErrCollectorLimit
 		}
 		_, err := tx.ExecContext(ctx, `INSERT INTO grants(agent,instance,node,digest,state,requested,deadline,decided)

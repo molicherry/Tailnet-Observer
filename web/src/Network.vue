@@ -104,7 +104,7 @@ function locate(id: string) {
     <p v-if="hosted && device.monitor" class="net-peer-note">{{ ui('宿主机兼接收端') }} · {{ ui('上报和业务可能共用此链路，不计入纯业务统计。') }}</p>
     <p v-else-if="!device.collectors.length" class="net-peer-note">{{ device.monitor ? ui('监控服务') : ui('仅对端') }} {{ ui('· 暂无本机采集记录。下方只列出其他采集器观测到的方向。') }}</p>
     <div v-for="s in device.collectors" :key="s.agent_id" class="net-local">
-      <div><strong>{{ modeName(s) }}{{ s.primary ? ui(' · 主采集器') : '' }}</strong> · {{ sourceState(s, now) }}
+      <div><strong>{{ modeName(s) }}</strong> · {{ sourceState(s, now) }}
         <div class="hint">{{ s.agent_id }} · {{ s.sampled_at ? ui('采样 ') + timeText(s.sampled_at, true) : ui('等待首次采样') }}</div>
       </div>
       <a v-if="s.registered && s.sampled_at" class="text-link" :href="networkURL(s, device.id)">{{ ui('本机详情') }}<ChevronRight/></a>

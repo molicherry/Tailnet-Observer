@@ -62,7 +62,8 @@ func TestReplaceCollectorFromPrivateDashboard(t *testing.T) {
 			f.request(t, admin, replacePath, request("third", old.agent, next.agent), 409)
 			f.request(t, admin, replacePath, request(node, old.agent, unrelated.agent), 409)
 			f.request(t, admin, replacePath, request(node, old.agent, old.agent), 400)
-			f.request(t, admin, replacePath, request(node, f.cfg.AgentID, next.agent), 400)
+			// A paired Lite is a valid grant, but belongs to another node.
+			f.request(t, admin, replacePath, request(node, f.cfg.AgentID, next.agent), 409)
 			f.request(t, admin, replacePath, request(f.cfg.Namespace.ServerNodeID, old.agent, next.agent), 400)
 			f.request(t, admin, replacePath, request(f.cfg.ReaderNodeID, old.agent, next.agent), 400)
 			for _, malformed := range []string{

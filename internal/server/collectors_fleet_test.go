@@ -43,9 +43,6 @@ func (w syntheticWriter) publish(ctx context.Context, f *webTest, b protocol.Tel
 		}
 		return err
 	}
-	if w.agent == f.cfg.AgentID {
-		return commit()
-	}
 	return f.cfg.Collectors.WithWriter(ctx, w.agent, w.ns.InstanceID, w.ns.LocalNodeID, w.digest, commit)
 }
 
@@ -57,7 +54,7 @@ func TestFullLiteRosterAndRotation(t *testing.T) {
 	now := time.Now().UTC()
 	sampleTime := now.Add(-5 * time.Second)
 	clock := func() time.Time { return now }
-	writers := []syntheticWriter{{agent: f.cfg.AgentID, ns: f.cfg.Namespace}}
+	writers := []syntheticWriter{{agent: f.cfg.AgentID, ns: f.cfg.Namespace, digest: f.cfg.AgentDigest}}
 	for i := 1; i < total; i++ {
 		w := requestSyntheticWriter(t, f, fmt.Sprintf("device-%02d", i), now)
 		if err := f.cfg.Collectors.Decide(ctx, w.agent, "approve", now); err != nil {

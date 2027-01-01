@@ -69,9 +69,13 @@ func (a *dashboardAPI) networkView(ctx context.Context, events bool) (networkTop
 	index := make(map[string]int, len(active))
 	ids := make([]string, len(active))
 	result := networkTopology{ReceiverMode: a.cfg.receiverMode(), Managed: a.cfg.Collectors != nil, Sources: make([]topologySource, len(active))}
+	if len(ids) == 0 {
+		result.ServerTime = a.now().UTC()
+		return result, ctx.Err()
+	}
 	for i, c := range active {
 		index[c.AgentID], ids[i] = i, c.AgentID
-		result.Sources[i] = topologySource{CollectorSummary: summarizeCollector(c, a.cfg.AgentID, nil), Links: []topologyLink{}}
+		result.Sources[i] = topologySource{CollectorSummary: summarizeCollector(c, nil), Links: []topologyLink{}}
 	}
 	err := a.db.VisitAuthorizedNodes(ctx, a.cfg.Namespace.TailnetID, ids, func(n storage.Node) error {
 		i, ok := index[n.AgentID]
@@ -83,7 +87,7 @@ func (a *dashboardAPI) networkView(ctx context.Context, events bool) (networkTop
 			return err
 		}
 		s := &result.Sources[i]
-		s.CollectorSummary = summarizeCollector(active[i], a.cfg.AgentID, v.Collector)
+		s.CollectorSummary = summarizeCollector(active[i], v.Collector)
 		if v.Collector != nil {
 			s.Presence = topologyPresence(v.Collector.dashboardPresence)
 		}
@@ -135,17 +139,8 @@ func (a *dashboardAPI) networkView(ctx context.Context, events bool) (networkTop
 	// The grant store is separate from telemetry. Never return an old
 	// writer if authorization rotated during the SQLite read.
 	if a.cfg.Collectors != nil {
-		after, _, err := sources(ctx, a.cfg, a.now())
-		if err != nil {
+		if err := recheckSources(ctx, a.cfg, active, a.now()); err != nil {
 			return networkTopology{}, err
-		}
-		if len(after) != len(active) {
-			return networkTopology{}, storage.ErrConflict
-		}
-		for i, c := range after {
-			if active[i].AgentID != c.AgentID || active[i].Namespace != c.Namespace {
-				return networkTopology{}, storage.ErrConflict
-			}
 		}
 	}
 	result.ServerTime = a.now().UTC()

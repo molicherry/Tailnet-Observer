@@ -64,7 +64,7 @@ func manageCollectors(parent context.Context, args []string) (err error) {
 	if issue && (len(args) != 3 || !ingest.ValidID(args[2])) {
 		return errors.New("expected embedded-issue or embedded-bootstrap ABSOLUTE_DIR NODE_ID")
 	}
-	if (read && len(args) != 2) || (!issue && !read && !cancelTicket && (len(args) != 3 || !ingest.ValidCollectorID(args[2]))) {
+	if (read && len(args) != 2) || (!issue && !read && !cancelTicket && (len(args) != 3 || !ingest.ValidCollectorID(args[2]) && (args[0] != "collector-revoke" || !ingest.ValidID(args[2])))) {
 		return errors.New("expected collector-list or collector-target ABSOLUTE_DIR, or collector-approve/deny/revoke ABSOLUTE_DIR COLLECTOR_ID")
 	}
 	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
@@ -72,6 +72,9 @@ func manageCollectors(parent context.Context, args []string) (err error) {
 	cfg, err := loadConfig(args[1])
 	if err != nil {
 		return err
+	}
+	if args[0] == "collector-revoke" && !ingest.ValidCollectorID(args[2]) && args[2] != cfg.grant.AgentID {
+		return errors.New("unknown collector ID")
 	}
 	access, err := collectorStore(ctx, args[1], cfg, true)
 	if err != nil {
@@ -109,9 +112,11 @@ func manageCollectors(parent context.Context, args []string) (err error) {
 		if err != nil {
 			return errors.New("cannot list collectors")
 		}
-		fmt.Println("primary", cfg.grant.AgentID, cfg.grant.Namespace.LocalNodeID)
 		for _, g := range list {
-			fmt.Print(g.State, " ", g.AgentID, " ", g.NodeID, " mode=", ingest.WriterMode(g.AgentID), " requested=", g.RequestedAt.Format(time.RFC3339))
+			fmt.Print(g.State, " ", g.AgentID, " ", g.NodeID, " mode=", ingest.WriterMode(g.AgentID))
+			if !g.RequestedAt.IsZero() {
+				fmt.Print(" requested=", g.RequestedAt.Format(time.RFC3339))
+			}
 			if g.ExpiresAt != nil {
 				fmt.Print(" deadline=", g.ExpiresAt.Format(time.RFC3339))
 			}

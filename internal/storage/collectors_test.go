@@ -57,7 +57,7 @@ func TestCollectorGrantLifecycle(t *testing.T) {
 		agent, _ := ingest.CollectorIdentity(ns, node, d)
 		return agent
 	}
-	for _, node := range []string{"primary", "server", "../other", ""} {
+	for _, node := range []string{"server", "../other", ""} {
 		request(node, "bad", now, "", ErrInvalid)
 	}
 	expired := request("extra", "alpha", now, "pending", nil)
@@ -187,6 +187,9 @@ func TestCollectorBounds(t *testing.T) {
 	ctx := t.Context()
 	a := collectorDB(t, filepath.Join(t.TempDir(), "collectors.sqlite"))
 	at, ns := time.Now().UTC(), collectorNS()
+	if err := a.ImportPairedLite(ctx, "one-scope", ns, "first", sha256.Sum256([]byte("paired"))); err != nil {
+		t.Fatal(err)
+	}
 	var ids []string
 	for i := range maxPendingCollectors + 1 {
 		node := fmt.Sprintf("node-%d", i)
@@ -206,7 +209,7 @@ func TestCollectorBounds(t *testing.T) {
 	}
 	for i, id := range ids {
 		err := a.Decide(ctx, id, "approve", at)
-		if i < MaxAdditionalCollectors && err != nil || i >= MaxAdditionalCollectors && !errors.Is(err, ErrCollectorLimit) {
+		if i+1 < MaxCollectors && err != nil || i+1 >= MaxCollectors && !errors.Is(err, ErrCollectorLimit) {
 			t.Fatalf("active count %d: %v", i, err)
 		}
 	}
@@ -218,11 +221,17 @@ func TestCollectorBounds(t *testing.T) {
 	if err := a.Replace(ctx, "node-0", ids[0], next, at); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.Decide(ctx, ids[MaxAdditionalCollectors], "approve", at); !errors.Is(err, ErrCollectorLimit) {
+	if err := a.Decide(ctx, ids[MaxCollectors-1], "approve", at); !errors.Is(err, ErrCollectorLimit) {
 		t.Fatalf("replacement freed an extra slot: %v", err)
 	}
+	if err := a.Decide(ctx, "first", "revoke", at); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Decide(ctx, ids[MaxCollectors-1], "approve", at); err != nil {
+		t.Fatal("revoked slot was not released", err)
+	}
 	store := mustOpen(t, filepath.Join(t.TempDir(), "private.sqlite"))
-	for _, list := range [][]string{nil, make([]string, MaxAdditionalCollectors+2)} {
+	for _, list := range [][]string{nil, make([]string, MaxCollectors+1)} {
 		if _, err := store.AuthorizedNodes(ctx, ns.TailnetID, list); !errors.Is(err, ErrInvalid) {
 			t.Fatal("invalid allowlist passed")
 		}

@@ -11,9 +11,11 @@
 
 ### 安装与监控同步
 
+- 管理员可以移除任一采集器，包括首次配对的 Lite 和最后一项。面板访问、其他采集器和历史记录保留。默认视图优先显示有新鲜样本的来源。请同时备份 `collectors.sqlite` 和 `collectors.bound`。见[升级说明](../adr/0139-peer-collector-grants.md)。
 - Linux Full 新增独立的 [ARM64 BusyBox 离线包](../../deploy/full/busybox/README.md)。管理员可以在保留现有 VPN 的情况下安装并核验程序，不会触发登录或开始采集。
 - 新增适用于已核对 ARM64 固件的 [BusyBox 管理包](../../deploy/full/busybox/BUSYBOX.md)。可复用匹配的离线安装，提供限时试用、开机恢复和专用账号后台上报。准备阶段保留当前 VPN 和启动项。
 - BusyBox 管理包支持从[指定 ARM64 原版 1.106.4](../adr/0137-busybox-preserve-1064.md)保留原节点试用 Full 1.106.6。可先用 `plan --preserve` 检查。试用期间出现登录要求或身份变化会触发回退。新建节点仍须主动选择。
+- 在较旧的 ARM64 内核上，BusyBox 看护可为低权限采集器[建立通向指定接收端的连接](../adr/0138-busybox-collector-socket.md)。已接管且尚未注册的设备可以先验证连接，再更新监控组件，VPN 保持运行。
 
 - Windows Full 25j 私有试用版识别已签发的 25i 桌面组件。[原地更新](../adr/0134-windows-update-readiness.md)时，同一已核实服务持续报告正在启动，向导会等待最多 60 秒。切换失败后，向导单独复核旧版程序和连接，分开说明更新停止的原因和当前连接状态。
 - [25i 私有试用包](../adr/0133-windows-25i-inventory.md)分别识别 25h 和 25h R4 桌面文件，保留原有恢复程序与记录，沿用原网络核心。
@@ -164,11 +166,11 @@
 - [Windows 同机迁移候选](../adr/0048-windows-preserve-identity.md)新增 `--preserve-identity`，适用于符合条件、已启用无人值守的 1.104.7 和 1.106.4 客户端。[Server 2025 签名实测](../../test/phase3c/PRESERVE-SERVER-2026-12-20.md)无需重新登录，保留原节点、地址、名称、账号、标签和设置。显式回退首次返回 `recovering`，独立恢复服务后续完成回退。首次 RDP 端口检查双栈均超时，后续五轮均通过。
 - Windows 迁移工具可识别原版目录的四条等价权限记录。后续命令行改动会报告恢复失败次数，原版就绪检查超时后可只读复查同一事务，最多等待 30 秒。该改动只在本地验证，未替换现场签名包。
 
-- [Embedded 注册与测量](../PHASE3B-EMBEDDED.md)支持一次性邀请、本机凭据引用、有界自适应探测和独立的探测历史。备用上报需要宿主保护和独立授权。先备份完整私有状态，再升级 Server 和采集授权库 v3。
+- [Embedded 注册与测量](../PHASE3B-EMBEDDED.md)支持一次性邀请、本机凭据引用、有界自适应探测和独立的探测历史。备用上报需要宿主保护和独立授权。升级 Server 前请备份完整私有状态。
 - 单独构建的 [Windows x64 迁移工具](../../deploy/full/WINDOWS-MIGRATION.md)校验独立发行签名、保留原安装，通过恢复服务约束 15 分钟试用。[Server 2025 实测](../../test/phase3c/SERVER-2026-12-20.md#真实切换与显式回退)已验证重新登录、RDP 端口连通和显式回退。跨重启和实际超时恢复仍待验证。当前源码允许状态查询和身份核验在独占锁忙时等待最多 2 秒。
 
 - Linux amd64 Full 开发包新增 [observer-migrate](../../deploy/full/MIGRATION.md)，适用于受支持的 systemd 安装。工具保留原客户端，在本机备份状态和配置，使用独立目录重登，检查失败或试用超时自动恢复原服务。实际主机切换仍待验证。
-- 新增 [Linux amd64 Full 开发包](../PHASE3A-FULL.md)，包含固定核心补丁、systemd 和隔离 Compose 示例、本机只读检查与独立的私网采集器。私网 Web 和 CLI 支持分路径流量和切换记录。Full 和 Lite 独立授权。升级监控库 v4、采集授权库 v3 前请备份完整服务状态。系统级 VPN 联网和迁移仍待实测。
+- 新增 [Linux amd64 Full 开发包](../PHASE3A-FULL.md)，包含固定核心补丁、systemd 和隔离 Compose 示例、本机只读检查与独立的私网采集器。私网 Web 和 CLI 支持分路径流量和切换记录。Full 和 Lite 独立授权。升级监控库和采集授权库前请备份完整服务状态。系统级 VPN 联网和迁移仍待实测。
 - 新增分别授权的[只读面板和备用批次 Tunnel 入口](../TUNNEL.md)，默认关闭。已注册的 Lite 在收到私网 ACK 后可申请独立授权，连续三次确认连接不可达才切换到 HTTPS 备用上报。参见[隔离验证](../../test/phase2/TUNNEL-2026-12-14.md)与[私网套件升级记录](../../test/phase2/PRIVATE-UPGRADE-2026-12-14.md)。
 - 新增[被动诊断](../adr/0017-lite-diagnostics.md)、不发送凭据的私网通路检查和本机 CLI。[监控库 v3](../adr/0018-history-rollups.md)支持 7 天和自选时段、分层保留及迟到重算。升级前请备份完整服务状态。[方案 C 实测](../adr/0019-transient-field-identity.md)可使用 Linux 临时专用身份。
 - 在 Windows 上构建的[私网试用包](../SYSTEMD.md)保留 Linux 程序的执行权限。离线校验同时检查归档内的 Unix 文件权限和内容摘要。

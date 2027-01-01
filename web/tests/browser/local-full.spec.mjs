@@ -201,7 +201,7 @@ test('local Full installation is explicit, one-use and separate from VPN sign-in
   // opt-in response from the real server, without these route handlers.
   const detailedReads = []
   const api = origin + '/api/web/v1/'
-  await page.route(api + 'snapshot', route => route.fulfill({ json: evidenceSnapshot(Date.now(), false) }))
+  await page.route(/\/api\/web\/v1\/(?:collectors\/agent-test\/)?snapshot$/, route => route.fulfill({ json: evidenceSnapshot(Date.now(), false) }))
   await page.route(api + 'collectors/' + testAgent + '/snapshot', route => {
     const headers = route.request().headers()
     detailedReads.push([route.request().method(), headers['x-observer-diagnostics'], headers['x-observer-overview']])

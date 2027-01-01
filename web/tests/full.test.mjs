@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { project, modeName } from '../src/model.ts'
 import { sourceRoute } from '../src/api.ts'
+import { enrollmentID } from '../src/source.ts'
 import { joinCommand } from '../src/collectors.ts'
 import { validReport, metrics, countText, rttText, day, hour, minute } from '../src/history.ts'
 
@@ -15,6 +16,9 @@ test('Windows and Linux Full require separate profiles and exact private reader 
   assert.equal(modeName({ agent_id: lite }), 'Lite')
   assert.equal(sourceRoute(source, 'snapshot'), 'collectors/' + source + '/snapshot')
   for (const id of [source.slice(1), source + '/', 'fc-ABC', 'fc-' + 'z'.repeat(32)]) {
+    assert.equal(enrollmentID(id), false)
+  }
+  for (const id of [source + '/', 'fc-../', 'fc-?', 'fc-#', 'fc-\\0', 'fc-%2f', 'fc-'.repeat(64)]) {
     assert.throws(() => sourceRoute(id, 'snapshot'))
   }
   const win = joinCommand(target, true, true)
@@ -36,7 +40,7 @@ test('Windows and Linux Full require separate profiles and exact private reader 
 test('one device, two views, independent path expiry and no stale preference', () => {
   const other = { agent_id: lite, node_id: 'b', registered: true, sampled_at: at(0), fresh_until: at(40000) }
   const full = { ...other, mode: 'agent-full', agent_id: source, fresh_until: at(20000) }
-  const c = { ...other, node_id: 'a', agent_id: 'primary', primary: true, ips: [] }
+  const c = { ...other, node_id: 'a', agent_id: 'local-lite', ips: [] }
   const selection = { comparable: true, preferred: source, outcome: 'conflict', observations: [
     { agent: source, mode: 'agent-full', path: 'derp', observed_at: at(0), path_until: at(20000) },
     { agent: lite, mode: 'agent-lite', path: 'direct_ipv4', observed_at: at(0), path_until: at(40000) },

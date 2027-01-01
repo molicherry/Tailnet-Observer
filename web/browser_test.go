@@ -130,7 +130,7 @@ func runBrowser(t *testing.T, suite string) {
 		AgentDigest: sha256.Sum256([]byte(writerKey)), ReaderDigest: sha256.Sum256([]byte(rand.Text())),
 		WhoIs: func(_ context.Context, remote string) (string, error) {
 			addr, _, err := net.SplitHostPort(remote)
-			if err != nil || addr != ip {
+			if err != nil || (addr != ip && addr != browserWriterIP) {
 				return "", errors.New("not test browser")
 			}
 			return ns.LocalNodeID, nil
@@ -339,7 +339,9 @@ func runBrowser(t *testing.T, suite string) {
 	defer poll.Stop()
 	var exchange *browserExchange
 	if preferences {
-		exchange = &browserExchange{handler: ts.Config.Handler, remote: ts.Listener.Addr().String(), key: writerKey}
+		// These requests go directly into the handler. Match the simulated
+		// Tailnet peer to the writer's binding, never the loopback browser.
+		exchange = &browserExchange{handler: ts.Config.Handler, remote: net.JoinHostPort(browserWriterIP, port), key: writerKey}
 	}
 	approved := false
 	reported := false
@@ -435,14 +437,14 @@ func runBrowser(t *testing.T, suite string) {
 				t.Fatal("browser did not revoke collector")
 			}
 			grants, err := access.List(ctx, time.Now(), true)
-			if err != nil || len(grants) != 4 {
+			if err != nil || len(grants) != 5 {
 				t.Fatal("incomplete browser decision audit")
 			}
 			states := map[string]string{}
 			for _, grant := range grants {
 				states[grant.AgentID] = grant.State
 			}
-			if states[rejected] != "denied" || states[extra] != "revoked" || states[fullID] != "revoked" || states[embeddedID] != "revoked" {
+			if states[cfg.AgentID] != "revoked" || states[rejected] != "denied" || states[extra] != "revoked" || states[fullID] != "revoked" || states[embeddedID] != "revoked" {
 				t.Fatal("browser decision applied to wrong request")
 			}
 			if _, err := access.Request(ctx, ns, "outside-view", otherDigest, time.Now()); !errors.Is(err, storage.ErrCollectorDenied) {
@@ -538,6 +540,7 @@ func runBrowser(t *testing.T, suite string) {
 	}
 }
 
+const browserWriterIP = "100.64.0.1"
 const browserCore = "mc-12341234123412341234123412341234"
 
 func seedReverse(t *testing.T, db *storage.Store, id string, ns protocol.NamespaceBinding, peer string) {
@@ -721,7 +724,7 @@ func seedBrowser(t *testing.T, ctx context.Context, db *storage.Store, cfg serve
 	}
 	ns := cfg.Namespace
 	binding := protocol.TailnetBinding{NodeID: ns.LocalNodeID, TailnetID: ns.TailnetID,
-		ControlURL: "https://controlplane.tailscale.com", TailnetIPv4: "100.64.0.1"}
+		ControlURL: "https://controlplane.tailscale.com", TailnetIPv4: browserWriterIP}
 	if err := db.Register(ctx, cfg.AgentID, ns.InstanceID, binding); err != nil {
 		t.Fatal(err)
 	}

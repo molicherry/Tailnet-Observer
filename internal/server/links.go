@@ -85,7 +85,12 @@ func (a *privateAPI) currentLinks(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	v, err := sourceSnapshotWithRelays(r.Context(), a.db, a.cfg, r.PathValue("agent"), time.Now, false, singleHeader(r, protocol.RelaysHeader, "1"))
+	agent := r.PathValue("agent")
+	if agent == "" && a.cfg.Collectors != nil {
+		// A legacy unscoped reader must never be redirected to someone else.
+		agent = a.cfg.AgentID
+	}
+	v, err := sourceSnapshotWithRelays(r.Context(), a.db, a.cfg, agent, time.Now, false, singleHeader(r, protocol.RelaysHeader, "1"))
 	if err != nil {
 		writeError(w, err)
 		return

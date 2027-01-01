@@ -158,7 +158,8 @@ func TestInvitationLostReceiptRestartAndRevocation(t *testing.T) {
 		}
 	}
 	rows, err := f.access.List(ctx, time.Now(), true)
-	if err != nil || len(rows) != 1 || rows[0].State != "pending" || f.uploads.Load() != 0 || f.claims.Load() != 1 {
+	if err != nil || len(rows) != 2 || rows[0].AgentID != "main" || rows[0].State != "active" ||
+		rows[1].State != "pending" || f.uploads.Load() != 0 || f.claims.Load() != 1 {
 		t.Fatal("pending state", err)
 	}
 	if _, err := resolveGrant(ctx, f.config, f.host, time.Second); !errors.Is(err, ingest.ErrEmbeddedBinding) {
@@ -168,13 +169,13 @@ func TestInvitationLostReceiptRestartAndRevocation(t *testing.T) {
 	if err := <-done; !errors.Is(err, context.Canceled) {
 		t.Fatal("cannot cancel approval", err)
 	}
-	if err := f.access.Decide(ctx, rows[0].AgentID, "approve", time.Now()); err != nil {
+	if err := f.access.Decide(ctx, rows[1].AgentID, "approve", time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	check := func(c Config) {
 		t.Helper()
 		g, err := resolveGrant(ctx, c, f.host, time.Second)
-		if err != nil || g.Agent != rows[0].AgentID || f.claims.Load() != 1 {
+		if err != nil || g.Agent != rows[1].AgentID || f.claims.Load() != 1 {
 			t.Fatal("wrong identity after reload", err)
 		}
 		defer g.Bearer.Clear()
@@ -208,7 +209,7 @@ func TestInvitationLostReceiptRestartAndRevocation(t *testing.T) {
 	if _, err := resolveGrant(ctx, lostFile, f.host, time.Second); !errors.Is(err, ingest.ErrEmbeddedBinding) || f.claims.Load() != 1 {
 		t.Fatal("spent ticket replayed after file loss", err)
 	}
-	if err := f.access.Decide(ctx, rows[0].AgentID, "revoke", time.Now()); err != nil {
+	if err := f.access.Decide(ctx, rows[1].AgentID, "revoke", time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := resolveGrant(ctx, ref, f.host, time.Second); !errors.Is(err, ingest.ErrEmbeddedBinding) || f.claims.Load() != 1 {

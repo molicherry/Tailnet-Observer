@@ -99,6 +99,10 @@ func (a *privateAPI) history(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
+	if _, err := resolveSource(r.Context(), a.cfg, cfg.AgentID, time.Now()); err != nil {
+		writeError(w, err)
+		return
+	}
 	if !singleHeader(r, protocol.RelaysHeader, "1") {
 		view.omitRelays()
 	}
@@ -177,26 +181,11 @@ func (a *dashboardAPI) read(w http.ResponseWriter, r *http.Request, now time.Tim
 		cfg, err = resolveSource(r.Context(), a.cfg, agent, now)
 		if err == nil && receipts {
 			data, err = a.db.RecentDeliveries(r.Context(), cfg.Namespace, cfg.AgentID, now)
-			if err == nil {
-				var fresh PrivateConfig
-				fresh, err = resolveSource(r.Context(), a.cfg, agent, a.now())
-				if err == nil && (fresh.AgentID != cfg.AgentID || fresh.Namespace.Key() != cfg.Namespace.Key()) {
-					err = storage.ErrLinkUnavailable
-				}
-			}
 		} else if err == nil && comparison {
 			if cfg.trafficPurpose(other) != "business" {
 				err = storage.ErrLinkUnavailable
 			} else {
 				data, err = a.db.CompareRelay(r.Context(), cfg.Namespace, cfg.AgentID, other, cut, hours, now)
-				// The grant may have changed while loading a long window.
-				if err == nil {
-					var fresh PrivateConfig
-					fresh, err = resolveSource(r.Context(), a.cfg, agent, a.now())
-					if err == nil && fresh.Namespace.Key() != cfg.Namespace.Key() {
-						err = storage.ErrLinkUnavailable
-					}
-				}
 			}
 		} else if err == nil {
 			var h LinkHistory
@@ -205,6 +194,14 @@ func (a *dashboardAPI) read(w http.ResponseWriter, r *http.Request, now time.Tim
 				h.omitRelays()
 			}
 			data = h
+		}
+		// All three projections can outlive a change of authorization.
+		if err == nil {
+			var fresh PrivateConfig
+			fresh, err = resolveSource(r.Context(), a.cfg, cfg.AgentID, a.now())
+			if err == nil && fresh.Namespace.Key() != cfg.Namespace.Key() {
+				err = storage.ErrLinkUnavailable
+			}
 		}
 	} else if topology || events {
 		if !a.topologyRead.TryLock() {
@@ -227,6 +224,9 @@ func (a *dashboardAPI) read(w http.ResponseWriter, r *http.Request, now time.Tim
 			}
 		} else if err == nil && !a.public && singleHeader(r, "X-Observer-Diagnostics", "1") && a.topologyRead.TryLock() {
 			defer a.topologyRead.Unlock()
+			if agent == "" && v.Collector != nil {
+				agent = v.Collector.AgentID
+			}
 			err = a.addCorrelations(r.Context(), &v, agent, !session.viewer)
 		}
 		data = v

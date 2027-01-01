@@ -82,6 +82,13 @@ func NewPrivateHandler(db *storage.Store, cfg PrivateConfig) (http.Handler, erro
 	if cfg.Fallback != nil && !cfg.Fallback.boundTo(db, cfg) {
 		return nil, errors.New("invalid fallback authorization scope")
 	}
+	if cfg.Collectors != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := cfg.Collectors.ImportPairedLite(ctx, WebScope(cfg), cfg.Namespace, cfg.AgentID, cfg.AgentDigest); err != nil {
+			return nil, errors.Join(errors.New("cannot verify paired collector grant"), err)
+		}
+	}
 	api := &privateAPI{cfg: cfg, db: db, host: target.Host, historyLimit: historyBudget(), joinLimit: webBudget{max: 300, period: time.Minute}, verifyLimit: webBudget{max: 2400, period: time.Minute}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/v1/agents/register", api.register)
@@ -339,6 +346,10 @@ func (a *privateAPI) nodes(w http.ResponseWriter, r *http.Request) {
 	if !a.reader(w, r) {
 		return
 	}
+	if _, err := resolveSource(r.Context(), a.cfg, "", time.Now()); err != nil {
+		writeError(w, err)
+		return
+	}
 	nodes, err := a.db.AuthorizedNodes(r.Context(), a.cfg.Namespace.TailnetID, []string{a.cfg.AgentID})
 	if err != nil {
 		writeError(w, err)
@@ -346,6 +357,10 @@ func (a *privateAPI) nodes(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(nodes) > 0 && (nodes[0].NodeID != a.cfg.Namespace.LocalNodeID || nodes[0].InstanceID != a.cfg.Namespace.InstanceID) {
 		writeError(w, storage.ErrConflict)
+		return
+	}
+	if _, err := resolveSource(r.Context(), a.cfg, "", time.Now()); err != nil {
+		writeError(w, err)
 		return
 	}
 	respond(w, nodes)

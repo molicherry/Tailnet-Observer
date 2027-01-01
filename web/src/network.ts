@@ -3,6 +3,7 @@ import { modeName, pathTitle } from './model.ts'
 import { relayName } from '../../ui/observer.ts'
 import { ui } from './locale.ts'
 import { confirmedQuality, type Quality } from './quality.ts'
+import { sourceLink } from './source.ts'
 
 interface Presence { online?: boolean; key_expired?: boolean; key_expiry?: string }
 export type Purpose = 'business' | 'monitoring' | 'mixed'
@@ -71,8 +72,7 @@ export function edgePath(edge: Edge) {
   const labels = [...new Set(reports.map(r => pathTitle(r.path, r.relay_name)))]
   return labels.length ? labels.join(' / ') : pathTitle('unknown')
 }
-export const networkURL = (source: Source, peer: string) =>
-  '#topology/' + (source.primary ? 'primary' : encodeURIComponent(source.agent_id)) + '/' + encodeURIComponent(peer)
+export const networkURL = (source: Source, peer: string) => sourceLink(source.agent_id, peer)
 
 const order = new Intl.Collator('en', { numeric: true, sensitivity: 'base' })
 const after = (t: string | null | undefined, now: number) => !!t && Date.parse(t) > now

@@ -368,7 +368,7 @@ func (s *Store) Nodes(ctx context.Context, tailnetID string) ([]Node, error) {
 // AuthorizedNodes excludes inactive identities in SQL, before allocating or
 // decoding any snapshot. A missing allowlist must never select every agent.
 func (s *Store) AuthorizedNodes(ctx context.Context, tailnetID string, agents []string) ([]Node, error) {
-	if len(agents) == 0 || len(agents) > MaxAdditionalCollectors+1 {
+	if len(agents) == 0 || len(agents) > MaxCollectors {
 		return nil, ErrInvalid
 	}
 	return s.nodes(ctx, tailnetID, agents, "", "")
@@ -378,7 +378,7 @@ func (s *Store) AuthorizedNodes(ctx context.Context, tailnetID string, agents []
 // pointing back to it per other collector. Discard unrelated peers per row,
 // before retaining the next snapshot. All rows share one SQLite read view.
 func (s *Store) ProjectionNodes(ctx context.Context, tailnetID string, agents []string, selected, node string) ([]Node, error) {
-	if len(agents) == 0 || len(agents) > MaxAdditionalCollectors+1 || selected == "" || node == "" {
+	if len(agents) == 0 || len(agents) > MaxCollectors || selected == "" || node == "" {
 		return nil, ErrInvalid
 	}
 	return s.nodes(ctx, tailnetID, agents, selected, node)
@@ -399,7 +399,7 @@ func (s *Store) nodes(ctx context.Context, tailnetID string, agents []string, se
 // VisitAuthorizedNodes uses a single read view and releases each decoded
 // snapshot in turn. The visitor must only project in memory, without I/O.
 func (s *Store) VisitAuthorizedNodes(ctx context.Context, tailnetID string, agents []string, visit func(Node) error) error {
-	if len(agents) == 0 || len(agents) > MaxAdditionalCollectors+1 || visit == nil {
+	if len(agents) == 0 || len(agents) > MaxCollectors || visit == nil {
 		return ErrInvalid
 	}
 	return s.visitNodes(ctx, tailnetID, agents, "", "", visit)

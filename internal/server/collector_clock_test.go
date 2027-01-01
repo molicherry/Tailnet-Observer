@@ -272,7 +272,7 @@ func TestPrivateClockBoundedConcurrentUpdates(t *testing.T) {
 	at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	p := new(collectorClocks)
 	var wg sync.WaitGroup
-	for i := range storage.MaxAdditionalCollectors + 8 {
+	for i := range storage.MaxCollectors + 8 {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -289,7 +289,7 @@ func TestPrivateClockBoundedConcurrentUpdates(t *testing.T) {
 		}()
 	}
 	wg.Wait()
-	if len(p.slots) != storage.MaxAdditionalCollectors+1 {
+	if len(p.slots) != storage.MaxCollectors {
 		t.Fatal("unbounded receipt state")
 	}
 	b, a, _ := clockTestSnapshot(5, at.Add(2*time.Minute), 0)

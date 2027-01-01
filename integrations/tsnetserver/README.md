@@ -43,7 +43,7 @@ Linux 服务运行期间独占状态目录。不能将临时测试身份、配�
 
 [默认合装](../../docs/SYSTEMD.md)的原生 x86_64 主机由 Full 完成唯一一次 Tailscale 登录。已准备但未启动的 Full 仍选择宿主模式。已有独立接收端加装时，标准安装路径的私网面板管理员只能请求一次由本机预置的固定内容，接收端没有系统管理权限。加装不改变现有接收端身份或开启 VPN。详见 [ADR-0071](../../docs/adr/0071-server-full-install.md)。
 
-宿主接收端管理员可在私网设置中授权[本机被动采集](../../docs/PRIVATE-RUNTIME.md#接收端本机采集)。网络请求仍不能以接收端身份注册。按 [ADR-0072](../../docs/adr/0072-local-collection-and-rebind.md)，已有 Lite 或 Full 通过 `lite-rebind`、`full-rebind` 保持运行目录不变，另行申请、核验新目标后提交选择。原主读取端使用 `lite-rebind DIR pair`。用法与失败恢复见[客户端重绑](../../docs/SERVER-MODES.md#4-保持原客户端目录并更换接收端)。
+宿主接收端管理员可在私网设置中授权[本机被动采集](../../docs/PRIVATE-RUNTIME.md#接收端本机采集)。网络请求仍不能以接收端身份注册。按 [ADR-0072](../../docs/adr/0072-local-collection-and-rebind.md)，已有 Lite 或 Full 通过 `lite-rebind`、`full-rebind` 保持运行目录不变，另行申请、核验新目标后提交选择。原配对读取端使用 `lite-rebind DIR pair`。用法与失败恢复见[客户端重绑](../../docs/SERVER-MODES.md#4-保持原客户端目录并更换接收端)。
 
 按 [ADR-0016](../../docs/adr/0016-private-collectors.md) 在原服务上[接入更多 Lite](../../docs/PRIVATE-RUNTIME.md#多采集器接入)。
 Windows 和 Linux 可用 `lite-join` 申请只写身份，`lite-run` 在批准后开始上报。

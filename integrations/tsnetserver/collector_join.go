@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -33,7 +34,10 @@ func proofTailnet(expected string) string {
 	return ""
 }
 
-func collectorPolicy(lc *local.Client, c liteCredential) (sdk.DialPolicyConfig, error) {
+type applianceOpener struct{}
+type applianceDial func(context.Context, netip.Addr, netip.AddrPort) (net.Conn, error)
+
+func collectorPolicy(ctx context.Context, lc *local.Client, c liteCredential) (sdk.DialPolicyConfig, error) {
 	if !validWriter(c) {
 		return sdk.DialPolicyConfig{}, errProfile
 	}
@@ -47,6 +51,14 @@ func collectorPolicy(lc *local.Client, c liteCredential) (sdk.DialPolicyConfig, 
 		return sdk.DialPolicyConfig{}, errProfile
 	}
 	pin.requireServerProof = required != ""
+	if open, guarded := ctx.Value(applianceOpener{}).(applianceDial); guarded {
+		if open == nil || !ingest.FullCollector(c.AgentID) || !pin.requireServerProof {
+			return sdk.DialPolicyConfig{}, errProfile
+		}
+		// Retain all identity checks, including both sides of the dial,
+		// and the anonymous server proof before using any credential.
+		pin.open = open
+	}
 	c.Token = ""
 	check := base.VerifyTailnetPeer
 	base.VerifyTailnetPeer = func(ctx context.Context, ip netip.Addr, id string) error {
@@ -167,7 +179,7 @@ func prepareWriter(ctx context.Context, root string, lc *local.Client, target jo
 			return liteCredential{}, sdk.DialPolicyConfig{}, err
 		}
 	}
-	policy, err := collectorPolicy(lc, c)
+	policy, err := collectorPolicy(ctx, lc, c)
 	if err != nil {
 		return liteCredential{}, sdk.DialPolicyConfig{}, err
 	}
@@ -218,7 +230,7 @@ func startAdditional(ctx context.Context, root, command string, browserDNS bool,
 		return true, nil
 	}
 	if command == "doctor" {
-		policy, err := collectorPolicy(new(local.Client), c)
+		policy, err := collectorPolicy(ctx, new(local.Client), c)
 		if err != nil {
 			return true, err
 		}
@@ -251,7 +263,7 @@ func runWriter(ctx context.Context, root string, lc *local.Client, c liteCredent
 	if err := originalReceiver(ctx, root); err != nil {
 		return err
 	}
-	policy, err := collectorPolicy(lc, c)
+	policy, err := collectorPolicy(ctx, lc, c)
 	if err != nil {
 		return err
 	}

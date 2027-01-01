@@ -1,13 +1,13 @@
-import type { Application, JoinTarget, Roster, Source } from './model'
+import { modeName, type Application, type JoinTarget, type Roster, type Source } from './model.ts'
+import { enrollmentID, sourceID } from './source.ts'
 
 // Match the unique active grant in storage. A signed-in device can have
 // different modes. Machine names and freshness cannot identify a grant.
 export function activeGrant(request: Application, sources: readonly Source[]): Source | undefined {
-  if (!request.node_id || !/^(lc|fc|ec)-[a-f0-9]{32}$/.test(request.agent_id)) return
-  const prefix = request.agent_id.slice(0, 3)
-  return sources.find(s => !s.primary && s.node_id === request.node_id &&
-    s.agent_id !== request.agent_id && s.agent_id.startsWith(prefix) &&
-    /^(lc|fc|ec)-[a-f0-9]{32}$/.test(s.agent_id))
+  if (!request.node_id || !enrollmentID(request.agent_id)) return
+  return sources.find(s => s.node_id === request.node_id && s.agent_id !== request.agent_id &&
+    sourceID(s.agent_id) && (enrollmentID(s.agent_id) || sourceID(s.instance_id)) &&
+    modeName(s) === modeName(request))
 }
 
 export type Replacement = { node_id: string; previous_agent_id: string }
@@ -17,8 +17,8 @@ export type Replacement = { node_id: string; previous_agent_id: string }
 export function replacementFor(item: Application, roster?: Roster): Replacement | undefined {
   if (roster?.can_replace !== true || item.node_id === roster.target?.server_node_id) return
   const match = activeGrant(item, roster.sources)
-  if (!match || match.local || roster.sources.some(s => s !== match && !s.primary &&
-    s.node_id === match.node_id && s.agent_id.startsWith(match.agent_id.slice(0, 3)))) return
+  if (!match || match.local || roster.sources.some(s => s !== match &&
+    s.node_id === match.node_id && modeName(s) === modeName(match))) return
   return { node_id: item.node_id, previous_agent_id: match.agent_id }
 }
 

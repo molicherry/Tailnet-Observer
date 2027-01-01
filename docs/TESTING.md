@@ -33,6 +33,11 @@ node --test scripts/ci/acceptance.test.mjs
 
 Windows CI 核对两个架构的核心、命令行、采集器、诊断和桌面程序，再扫描 x64 预览器和未配置发行密钥的恢复程序。交付前还须分别复扫实际发布程序、恢复与维护组件和最终单文件安装入口，核对扫描器、数据库时点与签名覆盖的摘要。预览器不包含交付内容，不得用它的通过结果代替成品核验。
 
+## 采集授权移除与替换
+
+按 T17、T35、T37、AT14、AT24 和 [ADR-0139](adr/0139-peer-collector-grants.md)，用 `go test -race ./internal/storage ./internal/server` 核对 v3 迁移、并发替换、上传途中撤销、重启后拒绝旧凭据、显式来源不串读及空名册。保留独立的读取权限和历史数据。在 `integrations/tsnetserver` 运行 `go test -tags=ts_omit_logtail -run 'TestCollectorLedgerSurvivesWriterRemoval|TestReceiverRosterWithoutPairedWriter' .`，核对授权库丢失时拒绝重建、读取端可识别空清单及替换后的来源。
+在 `web/` 中运行 `npm run build`、`npm test` 和 `npm run test:browser`。用合成账号核对移除确认与取消、最后一项移除后刷新、重新添加入口、全网拓扑与单机视角。
+
 ## 采集器上报详情
 
 按 [ADR-0110](adr/0110-private-collector-health.md) 核对 T35、T40、T64、T67、T77、T78。根模块执行 `go test -race -run 'QueueHealth|Outbox|LostACK|DeliverySwitch|FullPrivateEndToEnd|FallbackPrivateGrant' ./pkg/protocol ./pkg/sdk ./internal/lite ./internal/storage ./internal/server`。覆盖过期、容量、失败回滚、并发读取、旧进程补传、迟到确认、旧版缺字段、非法输入、重复和乱序。验证公网备用及只读视图不携带计数。面板运行 `npm test` 与下文的浏览器套件，分别核对零、缺失、过期、补传、窄屏、中英文、深色主题和刷新后仍可查看同一行。采集失败不能按网络丢包计数。
@@ -395,6 +400,30 @@ sha256sum "$out/operator.test"
 只读挂入测试程序和离线程序树 `/opt/observer-full`。不得挂入宿主启动目录、状态、套接字、TUN 或网络。缺少隔离条件即失败。
 在两次身份核验之间、核心异常退避期间检查状态，不能把未执行的新检查视为成功。
 采集回执还需覆盖旧进程、错事务、时间在未来及截断的记录。以上情况都不得计为当前进程的有效回执。
+
+按 [ADR-0138](adr/0138-busybox-collector-socket.md) 复核低权限申请和上报。上述管理测试应覆盖看护暂停、原子交换、恢复旧目录、
+重启看护、验证失败和匿名结果解析。另行编译连接交接测试。
+
+```sh
+GOOS=linux GOARCH=arm64 GOARM64=v8.0 CGO_ENABLED=0 go test -c -trimpath -buildvcs=false \
+  -tags=integration,busybox_field -o "$out/guardtcp.test" ./internal/guardtcp
+```
+
+连接测试单独使用一次性断网容器。只读挂入测试程序，不挂入离线程序或宿主设备。仅容器中的父进程保留
+`NET_RAW`、`SETUID` 和 `SETGID`。临时内存盘仅允许 root 写入，设为 0711，测试程序为 0755，以便无权限的子进程执行同一个文件。
+用 `-test.v -test.parallel=1` 核实回环收发、子进程降权、进程身份、地址和端口约束、异常描述符、取消和回收。
+这项测试不包含真实接收端或主机网卡上的业务。
+
+已接管设备需要兼容更新时，使用两份空输出目录和独立核实的**原管理包**，重复运行下面的命令。替换大写占位符。
+
+```sh
+go run -mod=readonly ./scripts/build-linux-full -busybox-dir FRESH_NAME \
+  -busybox-monitor-from PREVIOUS_MANAGED_ZIP -busybox-monitor-sha256 PREVIOUS_MANAGED_SHA256
+```
+
+逐项比对更新包和四个条目。管理程序内应有原离线清单、原管理程序与新采集程序的独立摘要。拒绝不符的包和已有采集记录。
+按[设备操作说明](../deploy/full/busybox/BUSYBOX.md)另验匿名检查不会注册、写入凭据或暂停看护。安装前后比对 VPN 进程实例、
+节点和两种地址。授权后同时检查服务端连续批次、实际采样时间、序列缺口和本机回执。只有真实重启后才能确认冷启动结果。
 
 记录各中断点的退出状态、重新读盘后的启动决策、双备份、原启动链接是否还原，以及内存状态核心的登录前检查。
 对 1.106.4 保留身份路径，使用合成登录档案和模拟服务，检查磁盘上停服前后两份备份不同，Full 只从停服后的副本初始化一次。

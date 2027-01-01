@@ -1,3 +1,5 @@
+import { sourceID } from './source.ts'
+
 export interface Session {
   viewer?: boolean
   read_only?: boolean
@@ -30,7 +32,7 @@ type Route = 'session' | 'login' | 'setup' | 'logout' | 'topology' | 'events' | 
 
 export function sourceRoute(agent: string, path: ViewRoute): Route {
   if (!agent) return path
-  if (!/^[lfe]c-[0-9a-f]{32}$/.test(agent)) throw new ApiError(404)
+  if (!sourceID(agent)) throw new ApiError(404)
   return `collectors/${agent}/${path}`
 }
 

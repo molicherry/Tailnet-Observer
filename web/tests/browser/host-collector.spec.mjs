@@ -94,7 +94,8 @@ test('receiver collects locally only after approval and can revoke each mode', a
   await swap.screenshot({ path: info.outputPath('replacement-zh.png'), animations: 'disabled' })
   expect(handover).toEqual([])
   const submitted = page.waitForRequest(r => r.url().endsWith('/collectors/replace'))
-  const changed = page.waitForResponse(r => r.url().endsWith('/api/web/v1/snapshot') && r.status() === 200)
+  const snapshotRoute = /\/api\/web\/v1\/(?:collectors\/agent-test\/)?snapshot$/
+  const changed = page.waitForResponse(r => snapshotRoute.test(r.url()) && r.status() === 200)
   await replacement.getByRole('button', { name: '替换并批准' }).click()
   expect((await submitted).postDataJSON()).toEqual({ agent_id: next, node_id: 'full-swap', previous_agent_id: previous })
   await expect(swap).toHaveCount(0)
@@ -108,7 +109,7 @@ test('receiver collects locally only after approval and can revoke each mode', a
   expect(legacy.roster.can_replace).toBe(true)
   expect(legacy.roster.sources.some(s => s.agent_id === next && !s.registered)).toBe(true)
   delete legacy.roster.can_replace
-  await page.route('**/api/web/v1/snapshot', route => route.fulfill({ json: legacy }))
+  await page.route(snapshotRoute, route => route.fulfill({ json: legacy }))
   await page.locator('nav a[href="#settings"]').click()
   await page.getByLabel('界面语言').selectOption('en')
   await page.locator('nav a[href="#collectors"]').click()
@@ -130,7 +131,7 @@ test('receiver collects locally only after approval and can revoke each mode', a
   await active.locator('.revoke-confirm button.text-link').click()
   await expect(pending.locator('button.primary')).toBeDisabled()
   expect(handover).toEqual([])
-  await page.unroute('**/api/web/v1/snapshot')
+  await page.unroute(snapshotRoute)
   await active.locator('.source-actions button.revoke').click()
   await active.locator('.revoke-confirm button.revoke').click()
   await expect(pending.locator('.grant-conflict')).toHaveCount(0)

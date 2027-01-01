@@ -54,13 +54,13 @@ func (p *samplePeriods) record(agent, instance string, d *protocol.DiagnosticSna
 	if old, ok := p.byWriter[agent]; ok && !d.CapturedAt.After(old.captured) && old.captured.Sub(now) <= liteInterval {
 		return
 	}
-	if len(p.byWriter) >= storage.MaxAdditionalCollectors+1 {
+	if len(p.byWriter) >= storage.MaxCollectors {
 		for k, v := range p.byWriter {
 			if !v.captured.After(now.Add(-2*liteInterval)) || v.captured.After(now.Add(liteInterval)) {
 				delete(p.byWriter, k)
 			}
 		}
-		if _, ok := p.byWriter[agent]; !ok && len(p.byWriter) >= storage.MaxAdditionalCollectors+1 {
+		if _, ok := p.byWriter[agent]; !ok && len(p.byWriter) >= storage.MaxCollectors {
 			return
 		}
 	}

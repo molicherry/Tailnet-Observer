@@ -13,6 +13,7 @@ import { networkURL, type NetworkSnapshot } from './network'
 import NodeDetail from './NodeDetail.vue'
 import Collectors from './Collectors.vue'
 import { replacementFor, type Replacement } from './collectors'
+import { enrollmentID, sourceID, topologyRoute } from './source'
 import Diagnostics from './Diagnostics.vue'
 import ActivityView from './ActivityView.vue'
 import AlertCenter from './AlertCenter.vue'
@@ -51,12 +52,12 @@ const admin = computed(() => !readOnly.value && !session.value?.viewer)
 const alertPage = computed(() => admin.value && hash.value === '#alerts')
 const relayPage = computed(() => admin.value && hash.value === '#derp')
 const settings = computed(() => !readOnly.value && hash.value === '#settings')
-const networkRoute = computed(() => readOnly.value ? null : /^#topology(?:\/(node|primary|[lfe]c-[a-f0-9]{32})\/([A-Za-z0-9][A-Za-z0-9._-]{0,127}))?$/.exec(hash.value))
-const networkNode = computed(() => networkRoute.value?.[1] === 'node' ? networkRoute.value[2] : '')
+const networkRoute = computed(() => readOnly.value ? null : topologyRoute(hash.value))
+const networkNode = computed(() => networkRoute.value?.node ?? '')
 const eventsPage = computed(() => !readOnly.value && hash.value === '#events')
 const section = computed(() => alertPage.value ? 'alerts' : relayPage.value ? 'derp' : settings.value ? 'settings' : eventsPage.value ? 'events' : !readOnly.value && hash.value === '#source' ? 'source' : networkRoute.value ? 'topology' : !admin.value && route.value?.[1] === 'collectors' ? 'overview' : route.value?.[1] || 'overview')
-const page = computed(() => (route.value?.[2] !== undefined && section.value !== 'overview') || networkRoute.value?.[2] ? 'detail' : section.value)
-const current = computed(() => networkRoute.value?.[2] || route.value?.[2] || '')
+const page = computed(() => (route.value?.[2] !== undefined && section.value !== 'overview') || networkRoute.value?.peer ? 'detail' : section.value)
+const current = computed(() => networkRoute.value?.peer || route.value?.[2] || '')
 const linkView = computed(() => ['links', 'matrix', 'topology'].includes(section.value))
 const networkPage = computed(() => eventsPage.value || page.value === 'topology' || !!networkNode.value)
 const home = computed(() => !readOnly.value && page.value === 'overview')
@@ -71,7 +72,7 @@ const localClock = ref(Date.now())
 const fullDiagnosis = computed(() => !readOnly.value && page.value === 'diagnostics' && /^fc-[a-f0-9]{32}$/.test(selected.value))
 const view = computed(() => snapshot.value && project(snapshot.value, now.value))
 const sources = computed(() => snapshot.value?.roster?.sources ?? [])
-const activeSource = computed(() => sources.value.find(s => selected.value ? s.agent_id === selected.value : s.primary))
+const activeSource = computed(() => sources.value.find(s => s.agent_id === selected.value))
 let localAt = 0
 let monotonicAt = 0
 let expires = 0
@@ -89,9 +90,9 @@ function routeChanged() {
   const wasHome = home.value
   const wasDiagnosing = fullDiagnosis.value
   hash.value = window.location.hash
+  if (page.value !== 'collectors') decisionMessage.value = ''
   if (wasAlert && !alertPage.value) alertData.value = null
-  const selector = networkNode.value ? undefined : networkRoute.value?.[1]
-  const next = selector === 'primary' ? '' : selector || selected.value
+  const next = networkRoute.value?.agent || selected.value
   // A private response can contain both the local view and the independent
   // all-writer graph. Switch projections without another network read.
   if (signedIn.value && (previous !== networkPage.value || wasAlert !== alertPage.value || wasRelay !== relayPage.value || wasEvents !== eventsPage.value ||
@@ -219,7 +220,7 @@ function switchSource(source: Source, peer?: string) {
   if (peer) location.hash = '#' + section.value + '/' + encodeURIComponent(peer)
   else if (page.value === 'detail') location.hash = '#' + section.value
   else if (page.value === 'collectors') location.hash = '#source'
-  const agent = source.primary ? '' : source.agent_id
+  const agent = source.agent_id
   if (selected.value === agent) return
   changeSource(agent)
 }
@@ -243,7 +244,8 @@ function chooseSource(event: Event) {
 }
 
 async function decide(action: Decision, agent: string, previous?: Replacement) {
-  if (!admin.value || !session.value || !signedIn.value || deciding.value || fetchError.value || !/^[lfe]c-[a-f0-9]{32}$/.test(agent)) return
+  if (!admin.value || !session.value || !signedIn.value || deciding.value || fetchError.value) return
+  if (action === 'revoke' ? !sourceID(agent) || !sources.value.some(s => s.agent_id === agent) : !enrollmentID(agent)) return
   let replacement: Replacement | undefined
   if (action === 'replace') {
     const item = view.value?.pending.find(p => p.agent_id === agent)
@@ -269,8 +271,8 @@ async function decide(action: Decision, agent: string, previous?: Replacement) {
     const approve = agent.startsWith('ec-') ? ui('已批准。在受信配置中启用 Observer，重新加载并使用对应的 Tailscale 出站后即可上报。')
       : agent.startsWith('fc-')
         ? ui('已批准。正在等待的客户端会自动同步。请在「已授权」核对首次上报。')
-        : ui('已批准。新设备运行 lite-run 后可独立上报。')
-    decisionMessage.value = { approve, replace: ui('已替换授权，原历史已保留。请在「已授权」查看新设备的首次同步。'), deny: ui('已拒绝申请。'), revoke: ui('已撤销上报权限。') }[action]
+        : ui('已批准。请在「已授权」查看首次上报。')
+    decisionMessage.value = { approve, replace: ui('已替换授权，原历史已保留。请在「已授权」查看新设备的首次同步。'), deny: ui('已拒绝申请。'), revoke: ui('已移除采集器，历史数据已保留。') }[action]
   } catch (err) {
     if (active !== epoch) return
     const code = err instanceof ApiError ? err.status : 0
@@ -324,9 +326,15 @@ async function refresh() {
         needOverview = true
         return
       }
-      if (agent && !data.roster?.sources.some(s => !s.primary && s.agent_id === agent)) throw new ApiError(404)
-      if (data.collector && data.roster && !data.roster.sources.some(s => (agent ? s.agent_id === agent : s.primary)
-        && s.node_id === data.collector?.node_id && s.agent_id === data.collector.agent_id && s.instance_id === data.collector.instance_id)) throw new ApiError(502)
+      if (agent && !data.roster?.sources.some(s => s.agent_id === agent)) throw new ApiError(404)
+      if (data.roster) {
+        const shown = agent || data.collector?.agent_id || data.roster.sources[0]?.agent_id || ''
+        if (shown && !sourceID(shown)) throw new ApiError(502)
+        if (data.collector && !data.roster.sources.some(s => s.agent_id === shown && s.node_id === data.collector?.node_id
+          && s.agent_id === data.collector.agent_id && s.instance_id === data.collector.instance_id)) throw new ApiError(502)
+        // A tab's local view never changes the roster or another user's view.
+        selected.value = shown
+      }
       snapshot.value = data
     }
     monotonicAt = start
@@ -365,7 +373,7 @@ async function refresh() {
       return
     }
     if (code === 404 && selected.value) {
-      sourceNotice.value = ui('所选采集器已不可用，已切回主采集器。')
+      sourceNotice.value = ui('所选采集器已不可用，已刷新可用列表。')
       if (page.value === 'detail') location.hash = '#' + section.value
       changeSource('')
       return
@@ -475,11 +483,15 @@ onUnmounted(() => {
       <ActivityView v-else-if="eventsPage && graph" :data="graph" :now="now"/>
       <NetworkView v-else-if="networkPage && graph" :data="graph" :now="now" :detail="networkNode"/>
       <NetworkPreview v-else-if="home && snapshot" :snapshot="snapshot.overview" :now="now" :error="!!fetchError" :admin="admin"/>
+      <div v-else-if="!home && page !== 'collectors' && view?.roster?.sources.length === 0" class="empty panel" role="status">
+        <Radio/>{{ ui('暂无已授权的采集器。') }}
+        <a v-if="admin" class="text-link" href="#collectors">{{ ui('管理采集器') }}<ChevronRight/></a>
+      </div>
       <template v-else-if="view && !home">
         <div v-if="!networkRoute && page !== 'overview' && page !== 'collectors' && sources.length > 1 && activeSource" class="source-bar">
           <label><Radio/>{{ ui('采集视角') }}
             <select :aria-label="ui('采集视角')" :value="activeSource.agent_id" :disabled="deciding" @change="chooseSource">
-              <option v-for="s in sources" :key="s.agent_id" :value="s.agent_id">{{ modeName(s) }} · {{ s.machine_name ? s.machine_name + ' · ' : '' }}{{ s.node_id }}{{ s.primary ? ui('（主）') : '' }}</option>
+              <option v-for="s in sources" :key="s.agent_id" :value="s.agent_id">{{ modeName(s) }} · {{ s.machine_name ? s.machine_name + ' · ' : '' }}{{ s.node_id }}</option>
             </select>
           </label>
           <span>{{ sourceState(activeSource, view.now) }}</span>
@@ -487,7 +499,7 @@ onUnmounted(() => {
         </div>
         <div v-if="page !== 'collectors' && view.warnings.length" class="notice" role="status"><AlertTriangle/><div><p v-for="msg in view.warnings" :key="msg">{{ msg }}</p></div></div>
         <Collectors v-if="admin && page === 'collectors'" :view="view" :busy="deciding || !!fetchError" :message="decisionMessage"
-          :selected="activeSource?.agent_id" @choose="switchSource" @decide="decide" @unauthorized="sessionRejected"/>
+          @choose="switchSource" @decide="decide" @dismiss="decisionMessage = ''" @unauthorized="sessionRejected"/>
         <Overview v-if="page === 'source' || readOnly && page === 'overview'" :view="view" :error="!!fetchError"/>
         <Diagnostics v-if="page === 'diagnostics'" :view="view" :full="fullDiagnosis" :snapshot="snapshot!"/>
         <KeepAlive><Nodes v-if="page === 'nodes'" :view="view"/></KeepAlive>
@@ -497,9 +509,9 @@ onUnmounted(() => {
       <div v-else class="empty panel" role="status">
         <RefreshCw v-if="loading || deciding" class="spin"/><WifiOff v-else/>
         {{ deciding ? ui('正在更新采集器授权…') : loading ? ui('正在读取节点和链路…') : ui('暂时无法读取快照') }}
-        <button class="text-link" v-if="!loading && selected && !networkRoute && !home" @click="changeSource('')">{{ ui('返回主采集器') }}</button>
+        <button class="text-link" v-if="!loading && selected && !networkRoute && !home" @click="changeSource('')">{{ ui('重新选择采集器') }}</button>
       </div>
-      <footer v-if="!settings && !relayPage && !alertPage">Observer {{ networkPage || page === 'overview' && !readOnly ? ui('全部采集器') : modeName(activeSource) }} <ChevronRight/> {{ ui('时间按浏览器本地时区显示') }}</footer>
+      <footer v-if="!settings && !relayPage && !alertPage">Observer <template v-if="networkPage || home || page === 'collectors'">{{ ui('全部采集器') }}</template><template v-else-if="activeSource">{{ modeName(activeSource) }}</template> <ChevronRight/> {{ ui('时间按浏览器本地时区显示') }}</footer>
     </main>
     <dialog ref="help" aria-labelledby="private-title">
       <div class="panel-head"><h2 id="private-title">{{ readOnly ? ui('公网只读访问说明') : ui('私网访问说明') }}</h2><button class="icon-button" :aria-label="ui('关闭')" @click="help?.close()"><X/></button></div>

@@ -3,7 +3,7 @@ import test from 'node:test'
 import {alertLink,bucket,reading,related,explanation,status} from '../src/alerts.ts'
 
 function event(id,from=30000) {
-  return {id,subject:id,rule:'sustained_derp',name:{agent:'primary',target:id},latest:{path:'derp',value:30,through:100000,from,expires:140000}}
+  return {id,subject:id,rule:'sustained_derp',name:{agent:'legacy',target:id},latest:{path:'derp',value:30,through:100000,from,expires:140000}}
 }
 test('no stale alert becomes a recovery, or crosses a grant',()=>{
   const a=event('a')
@@ -20,10 +20,12 @@ test('no stale alert becomes a recovery, or crosses a grant',()=>{
   assert.doesNotMatch(status(a,150000),/已恢复|Recovered/)
   a.resolution={...a.latest}
   assert.match(status(a,150000),/已恢复|Recovered/)
-  assert.equal(alertLink(a),'#topology/primary/a')
+  assert.equal(alertLink(a),'#topology/source/legacy/a')
   a.name.agent='fc-'+'e'.repeat(32)
   a.name.target='a/b'
-  assert.equal(alertLink(a),'#topology/'+a.name.agent+'/a%2Fb')
+  assert.equal(alertLink(a),'#topology')
+  a.name.target='a'
+  assert.equal(alertLink(a),'#topology/'+a.name.agent+'/a')
   assert.equal(reading('inbound_gaps',{total:100,value:3}),'3.00% · 3 / 100')
   assert.doesNotMatch(reading('inbound_gaps',{value:0}),/0%|NaN/)
   assert.match(explanation('report_silent')[2],/VPN/)

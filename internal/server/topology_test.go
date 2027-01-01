@@ -103,8 +103,8 @@ func TestReceiverIdentityAcrossCollectors(t *testing.T) {
 	if err := f.cfg.Collectors.Decide(ctx, extra.agent, "approve", now); err != nil {
 		t.Fatal(err)
 	}
-	primary := syntheticWriter{agent: f.cfg.AgentID, ns: f.cfg.Namespace}
-	for i, writer := range []syntheticWriter{primary, extra} {
+	paired := syntheticWriter{agent: f.cfg.AgentID, ns: f.cfg.Namespace, digest: f.cfg.AgentDigest}
+	for i, writer := range []syntheticWriter{paired, extra} {
 		ip := []string{"100.64.0.4", "100.64.0.5"}[i]
 		_, batch := collectorSample(writer.ns, writer.agent, ip, "business", protocol.PathTypeDirectIPv4, now)
 		batch.Node.Peers[0].PeerNodeID = f.cfg.Namespace.ServerNodeID
@@ -174,10 +174,10 @@ func TestNetworkTopologyRead(t *testing.T) {
 	if initial := read(); !initial.Managed || len(initial.Sources) != 2 || initial.Sources[1].Registered || initial.Sources[0].Links == nil {
 		t.Fatal("unregistered collector did not get an explicit empty list")
 	}
-	primary := syntheticWriter{agent: f.cfg.AgentID, ns: f.cfg.Namespace}
-	_, batch := collectorSample(primary.ns, primary.agent, "100.64.0.4", "shared", protocol.PathTypeDirectIPv4, now)
+	paired := syntheticWriter{agent: f.cfg.AgentID, ns: f.cfg.Namespace, digest: f.cfg.AgentDigest}
+	_, batch := collectorSample(paired.ns, paired.agent, "100.64.0.4", "shared", protocol.PathTypeDirectIPv4, now)
 	batch.Node.Peers[0].PeerNodeID = f.cfg.Namespace.ServerNodeID
-	if err := primary.publish(ctx, f, batch); err != nil {
+	if err := paired.publish(ctx, f, batch); err != nil {
 		t.Fatal(err)
 	}
 	_, second := collectorSample(w.ns, w.agent, "100.64.0.5", "shared", protocol.PathTypePeerRelay, now.Add(-20*time.Second))
@@ -190,7 +190,7 @@ func TestNetworkTopologyRead(t *testing.T) {
 	if err := json.Unmarshal(visible.Body.Bytes(), &all); err != nil || len(all.Sources) != 2 || all.Sources[0].Events != nil || all.Sources[1].Events != nil || strings.Contains(visible.Body.String(), pending.agent) {
 		t.Fatal("unapproved source or made-up Lite history", err)
 	}
-	if len(graph.Sources) != 2 || !graph.Sources[0].Primary || graph.Sources[1].AgentID != w.agent ||
+	if len(graph.Sources) != 2 || graph.Sources[0].Primary || graph.Sources[0].AgentID != f.cfg.AgentID || graph.Sources[1].AgentID != w.agent ||
 		len(graph.Sources[0].Links) != 2 || len(graph.Sources[1].Links) != 2 || !graph.Sources[0].Links[0].ObserverServer ||
 		graph.Sources[0].Links[1].Path != protocol.PathTypeDirectIPv4 || graph.Sources[1].Links[1].Path != protocol.PathTypePeerRelay {
 		t.Fatal("missing shared target or wrong direction")
@@ -221,7 +221,7 @@ func TestNetworkTopologyRead(t *testing.T) {
 		t.Fatal("revoked history still visible")
 	}
 	api.cfg.Collectors = nil
-	if view, err := api.topology(ctx); err != nil || view.Managed || len(view.Sources) != 1 || !view.Sources[0].Primary || len(view.Sources[0].Links) != 2 {
+	if view, err := api.topology(ctx); err != nil || view.Managed || len(view.Sources) != 1 || view.Sources[0].Primary || view.Sources[0].AgentID != f.cfg.AgentID || len(view.Sources[0].Links) != 2 {
 		t.Fatal("single collector read failed", err)
 	}
 }

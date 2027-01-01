@@ -13,7 +13,7 @@ const link = (target, path = 'direct_ipv4') => ({
 })
 function source(id, links, mode = 'lite') {
   return { node_id: id, agent_id: mode + id, machine_name: 'same-name', mode: 'agent-' + mode,
-    registered: true, primary: id === 'a' && mode === 'lite', fresh_until: iso(50000), sampled_at: iso(-10000), links }
+    registered: true, fresh_until: iso(50000), sampled_at: iso(-10000), links }
 }
 const data = { server_time: iso(0), sources: [
   source('a', [link('peer'), { ...link('monitor'), observer_server: true }, { ...link('b'), activity: 'idle' }]),
@@ -60,7 +60,7 @@ test('shared target and multiple reporters are different from a reverse observat
   assert.equal(back.active, true)
   assert.deepEqual(back.reports.map(r => r.path), ['peer_relay', 'derp'])
   assert.equal(networkURL(back.reports[1].source, 'a'), '#topology/fc-' + '1'.repeat(32) + '/a')
-  assert.equal(networkURL(data.sources[0], 'peer'), '#topology/primary/peer')
+  assert.equal(networkURL(data.sources[0], 'peer'), '#topology/source/litea/peer')
   assert.equal(g.edges.find(e => e.id === 'a/b').path, 'unknown')
   assert.equal(g.edges.filter(e => e.to.monitor).length, 1)
 })

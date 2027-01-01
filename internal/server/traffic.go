@@ -111,7 +111,7 @@ func (m *reportMeter) record(agent string, size int, at time.Time) {
 	}
 	s := m.byAgent[agent]
 	if s == nil {
-		if len(m.byAgent) >= storage.MaxAdditionalCollectors+1 {
+		if len(m.byAgent) >= storage.MaxCollectors {
 			var oldest string
 			for id, v := range m.byAgent {
 				if oldest == "" || v.last.Before(m.byAgent[oldest].last) {

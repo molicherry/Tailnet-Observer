@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -94,7 +95,7 @@ func bbStopWriter(ctx context.Context, t transaction) error {
 	if b.Run == "" {
 		return nil
 	}
-	p, e := bbFind(ctx, bbWriterSpec(t, bbAccount{b.UID, b.GID}))
+	p, e := bbFind(ctx, bbWriterSpec(t, bbAccount{b.UID, b.GID}, b.SocketPin))
 	if e != nil {
 		return e
 	}
@@ -109,7 +110,7 @@ func bbWriterReady(ctx context.Context, t transaction, u bbAccount) error {
 	if e != nil || account != u || bbWriterPath(t, u, false) != nil {
 		return errBBWriter
 	}
-	if bbCheckKit(ctx, kitDir, bbAgent, busyBoxManifest) != nil {
+	if bbCheckRuntime(ctx) != nil {
 		return errKit
 	}
 	return nil
@@ -162,7 +163,16 @@ func (m bbMachine) monitor(ctx context.Context, t transaction, args []string, ou
 		if e != nil || b.Run != "" && (b.UID != u.uid || b.GID != u.gid) {
 			return errBBWriter
 		}
-		p, e := bbFind(ctx, bbWriterSpec(t, u))
+		pin := b.SocketPin
+		if b.Run == "" || pin != "" {
+			addrs, readErr := linuxAddresses()
+			next, pinErr := bbSocketPin(addrs, id.Addresses, args[1])
+			if readErr != nil || pinErr != nil || pin != "" && next != pin {
+				return errBBWriter
+			}
+			pin = next
+		}
+		p, e := bbFind(ctx, bbWriterSpec(t, u, pin))
 		if e != nil || p.pid != 0 {
 			return errConflict
 		}
@@ -171,18 +181,27 @@ func (m bbMachine) monitor(ctx context.Context, t transaction, args []string, ou
 		}
 		// full-join uses the existing anonymous proof, pins the target
 		// and leaves the token in the writer UID's own private directory.
-		spec := bbWriterSpec(t, u)
+		spec := bbWriterSpec(t, u, pin)
 		spec.args[0] = "full-join"
+		if pin != "" {
+			spec.args[0] = "busybox-join"
+		}
 		spec.args = append(spec.args, args[1:]...)
 		joinCtx, cancel := context.WithTimeout(ctx, 55*time.Second)
 		defer cancel()
-		data, e := spec.command(joinCtx).Output()
+		var reply bytes.Buffer
+		_, done, e := spec.startWriter(joinCtx, pin, &reply)
+		if e != nil {
+			return errBBWriter
+		}
+		e = <-done
+		data := reply.Bytes()
 		defer clear(data)
 		collector, state, parseErr := bbJoinResult(data)
 		if e != nil || parseErr != nil || b.Run != "" && b.Collector != collector {
 			return errBBWriter
 		}
-		b = bbBinding{t.ID, target, collector, u.uid, u.gid, false}
+		b = bbBinding{Run: t.ID, Target: target, Collector: collector, UID: u.uid, GID: u.gid, SocketPin: pin}
 		if err = bbSaveBinding(t, b); err != nil {
 			return err
 		}
@@ -203,7 +222,7 @@ func bbWriterStatus(ctx context.Context, t transaction, b bbBinding, out io.Writ
 		_, e := fmt.Fprintln(out, "Monitoring off.")
 		return e
 	}
-	p, e := bbFind(ctx, bbWriterSpec(t, bbAccount{b.UID, b.GID}))
+	p, e := bbFind(ctx, bbWriterSpec(t, bbAccount{b.UID, b.GID}, b.SocketPin))
 	if e != nil {
 		return errBBWriter
 	}
@@ -232,6 +251,7 @@ type bbWriterLoop struct {
 	receipt  *bbReceipt
 	retry    time.Time
 	previous string
+	done     <-chan error
 }
 
 func (w *bbWriterLoop) step(ctx context.Context, t transaction, verifiedCore bool, now time.Time) error {
@@ -243,7 +263,8 @@ func (w *bbWriterLoop) step(ctx context.Context, t transaction, verifiedCore boo
 		return e
 	}
 	u := bbAccount{b.UID, b.GID}
-	p, e := bbFind(ctx, bbWriterSpec(t, u))
+	spec := bbWriterSpec(t, u, b.SocketPin)
+	p, e := bbFind(ctx, spec)
 	if e != nil {
 		return e
 	}
@@ -254,6 +275,17 @@ func (w *bbWriterLoop) step(ctx context.Context, t transaction, verifiedCore boo
 		return nil
 	}
 	if p.pid == 0 {
+		if w.done != nil {
+			select {
+			case waitErr := <-w.done:
+				w.done = nil
+				if waitErr != nil {
+					return errBBWriter
+				}
+			default:
+				return nil
+			}
+		}
 		if !verifiedCore || now.Before(w.retry) {
 			return nil
 		}
@@ -262,13 +294,26 @@ func (w *bbWriterLoop) step(ctx context.Context, t transaction, verifiedCore boo
 			return e
 		}
 		w.receipt = new(bbReceipt)
-		p, e = bbWriterSpec(t, u).launch(ctx, w.receipt)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		pid, done, launchErr := spec.startWriter(context.WithoutCancel(ctx), b.SocketPin, w.receipt)
+		if launchErr != nil {
+			return errBBWriter
+		}
+		w.done = done
+		p, e = bbIdentifyProcess(pid, spec)
 		if e != nil {
 			return errors.Join(errBBWriter, e)
 		}
 		w.instance = p.instance
 	}
 	if p.instance != w.instance || w.receipt == nil {
+		// A replacement watchdog cannot adopt an orphan's anonymous
+		// channel. Fence only this exact writer, never the network core.
+		if b.SocketPin != "" && verifiedCore {
+			return p.stop(ctx)
+		}
 		return nil
 	}
 	row := fmt.Sprintf("%s %s %s %d\n", t.ID, p.instance, bbReceiptState(w.receipt), w.receipt.at.Load())

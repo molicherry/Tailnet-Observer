@@ -148,7 +148,7 @@
 
 ## 8. Phase 2 首轮私有接口
 
-原配对保留一个 Lite 实例和独立查询身份。常驻模式可按 8.5 节增加已批准的只写实例。宿主必须提供可信对端查询函数，按连接地址验证节点。请求须符合绑定的 Host、A/C 模式和独立 Bearer 凭据。来源转发头不能用于身份判定。
+原配对提供独立查询身份和一份 Lite 写入授权，常驻授权库可单独撤销后者。常驻模式可按 8.5 节增加已批准的只写实例。宿主必须提供可信对端查询函数，按连接地址验证节点。请求须符合绑定的 Host、A/C 模式和独立 Bearer 凭据。来源转发头不能用于身份判定。
 
 - 注册接受至多 8 KiB 的 JSON [Registration](../pkg/protocol/registration.go)，字段为 `schema_version`、`agent_id`、`instance_id`、`target_namespace_key`、`binding`。绑定一致的重复注册幂等返回 204。凭据摘要由宿主提供，数据库不写入凭据。
 - 本节的 Lite 批次仅接受 v1 被动快照，事件数组须为空（Full 见 8.7），身份、实例及目标命名空间须匹配注册授权。线上报文上限 1 MiB，支持 gzip，解压上限 4 MiB。每次上报至少消耗一个配额。事务提交后返回 200 和 `BatchAck`。同一键重复投递不刷新接收时间，内容冲突返回 409。
@@ -216,7 +216,7 @@ WhoIs 不等于读取节点的请求。静态资源同样检查私网身份。We
 
 按 [ADR-0072](adr/0072-local-collection-and-rebind.md)，设置中的 `host_collection: true` 表示具备本机采集能力。启用状态另查 `host-collector`，取值为 `off`、`starting`、`collecting` 或 `unavailable`。管理员使用现有 `POST /api/web/v1/collectors/revoke` 撤销。只读会话、公网 Origin 和独立接收端不能授权。实时报文注册、申请和上报仍拒绝本机身份。本机写入只经过受保护的进程内采集器，最终写入前还会检查授权。
 
-私网采集器摘要用 `local: true` 标明本机来源，其 `node_id` 必须等于接收节点。CLI 读取端请求名册时用 `X-Observer-Host-Sources: 1` 选择包含本机的结果，旧客户端继续看到网络来源。此请求头不参与授权。更换接收身份时，客户端以独立凭据使用现有申请、查询与注册接口。主读取端还须完成新配对并能读回名册。注册 204 只确认绑定，不能替代首报。
+私网采集器摘要用 `local: true` 标明本机来源，其 `node_id` 必须等于接收节点。CLI 读取端请求名册时用 `X-Observer-Host-Sources: 1` 选择包含本机的结果，旧客户端继续看到网络来源。此请求头不参与授权。更换接收身份时，客户端以独立凭据使用现有申请、查询与注册接口。配对读取端还须完成新配对并能读回名册。注册 204 只确认绑定，不能替代首报。
 
 链路的 `traffic_purpose` 取 `business`、`monitoring` 或 `mixed`。全网投影每个来源的 `usage` 按用途分别提供 `purpose`、`directions`、`measured` 及可选的 `traffic`。只聚合相同窗口的有效方向。`reports` 可选，包含 `start`、`end`、`last`、`requests` 和十进制字符串 `bytes`，表示本次运行最近 300 个秒桶内接收成功的私网上报请求体，含成功重传。缺项不能推断为零。统计口径见[用途统计](PRIVATE-RUNTIME.md#用途统计)。
 
@@ -343,7 +343,7 @@ R15 只接受有效期内的过期标记。R02 只计有连续证据的直连转
 
 ### 8.5 追加只写 Lite（T1、T2、T11、T35、T40、T54、T66–T68、T78、AT05、AT14、AT23）
 
-按 [ADR-0016](adr/0016-private-collectors.md) 试行，限已固定 `server_tailnet_ip` 的常驻 Linux 私网服务。
+按 [ADR-0016](adr/0016-private-collectors.md) 和 [ADR-0139](adr/0139-peer-collector-grants.md) 实施，限已固定 `server_tailnet_ip` 的常驻 Linux 私网服务。
 原有注册和上报的 v1 载荷不变。每个新增实例使用独立凭据与 Agent ID、Instance ID。
 不能在其他来源、服务或网络上复用。未启用此授权库的临时监听器不注册追加路由。
 
@@ -351,22 +351,27 @@ R15 只接受有效期内的过期标记。R02 只计有连续证据的直连转
 |---|---|
 | `POST /api/v1/collectors/verify` | 新节点通过固定通道发随机挑战 `{"value":"…"}`，不带凭据。服务端核对自身和连接来源后返回 `proof`，客户端检查与预期目标及来源相符 |
 | `POST /api/v1/collectors/request` | 新节点在核对目标后提交独立 Bearer 和 `{"value":"…"}`，值为新增实例的命名空间键。返回 `agent_id` 和 `state`，状态仅为 `pending` 或 `active` |
-| `GET /api/v1/collectors` | 原读取端的独立凭据和 WhoIs。仅返回 `server_time` 和已批准的 `sources`，含主来源、Agent、实例、节点、名称、注册标志及采样与有效期 |
-| `GET /api/v1/collectors/{agent}/links`、`/topology`、`/links/{peer}/history` | 同一原读取端，选择一个生效来源。响应按 8.3 和 8.4 节，方向为该来源到可见目标。旧版无前缀请求仍只读主来源 |
+| `GET /api/v1/collectors` | 原读取端的独立凭据和 WhoIs。仅返回 `server_time` 和已批准的 `sources`，含 Agent、实例、节点、名称、注册标志及采样与有效期，可为空数组 |
+| `GET /api/v1/collectors/{agent}/links`、`/topology`、`/links/{peer}/history` | 同一原读取端，选择一个生效来源。响应按 8.3 和 8.4 节，方向为该来源到可见目标。旧版无前缀请求仍只读首次配对实例，该授权移除后返回 404 |
 | `GET /api/web/v1/collectors/{agent}/snapshot`、`/links/{peer}/history` | 8.2 节登录会话。快照含 `roster`，除已批准来源外还可见待审 `pending` 和公开接入参数 `target`。默认 `snapshot` 同样包含清单 |
-| `POST /api/web/v1/collectors/{approve,deny,revoke}` | 仅限原读取节点的已登录管理员，检查 Origin、会话和 CSRF，正文仅含 `{"agent_id":"lc-…"}`。按申请和当前状态原子执行，成功返回 204 |
+| `POST /api/web/v1/collectors/{approve,deny,revoke}` | 仅限原读取节点的已登录管理员，检查 Origin、会话和 CSRF，正文仅含 `{"agent_id":"…"}`。撤销也接受首次配对的完整 Agent ID。按申请和当前状态原子执行，成功返回 204 |
 
 申请和挑战的值均为 64 位小写十六进制。首次生成随机 32 字节写凭据，并以小写十六进制发送。
 以凭据文本的 SHA-256 摘要为 HMAC 密钥，绑定验证过的节点和目标，具体派生见
 [collector.go](../internal/ingest/collector.go)。服务仅在独立授权库存摘要。匿名核对是已固定
 Tailnet 内的一致性检查，不能替代双方的 WhoIs、路由和方案 C 的证书验证。
 追加 Linux 只写端的旧版 LocalAPI 缺少稳定 Tailnet ID 时必须由该检查补全验证。
-任何一端提供的显式 ID 冲突均拒绝。追加来源的注册及上报还须包含连接所用的节点地址。
+任何一端提供的显式 ID 冲突均拒绝。授权库内所有来源的私网注册及上报还须包含连接所用的节点地址。
 
 新增 POST 只接受最多 512 字节的未压缩 JSON，拒绝多余或重复字段。申请与挑战分别有每分钟
-300 和 2400 次的服务预算。最多 50 个并行申请和 49 个附加生效来源。10 分钟到期或拒绝后
+300 和 2400 次的服务预算。最多 50 个并行申请和 50 个生效来源。10 分钟到期或拒绝后
 不得重开。撤销与授权写入的最后一次校验串行。请求冲突返回 409，限额 429，非活动来源
 查询返回 404。不同 Agent 单独计算上传速率。浏览器会话和历史读限额仍按 8.2、8.3 节执行。
+
+首次配对的 Lite 授权按原实例和摘要一次性登记，与其他写入者共用同一撤销和替换流程。
+只有兼容旧客户端的机器名册还可能带 `primary: true`，仅标识旧版无前缀请求对应的实例，不授予管理或写入特权。
+面板和全网拓扑按明确的 Agent ID 区分来源。面板默认视图优先有新鲜样本的来源，无生效来源时保留空名册和管理入口。
+选择视角不改变权限。撤销最后一个写入者也不影响原读取端登录，重启不会重授。
 
 快照的 `links[].reverse` 只在目标有生效采集器且该实例可见当前源时存在。对象使用 8.4 节的
 出向字段，`target` 指回当前源。独立校验采样和路径时效，不能按名称合并、相加时长或对称补齐。
@@ -405,7 +410,7 @@ Secure、HttpOnly、SameSite=Strict、Path=/。无初始设置、授权、管理
 `POST /api/v1/collectors/full/verify` 与 `POST /api/v1/collectors/full/request` 使用 8.5 的请求结构，
 模式分别参与目标证明、身份派生与授权。Full 的 Agent 和实例为 `fc-` 与 `fi-` 加 32 位小写十六进制，
 Lite 的 `lc-`、`li-` 保持不变。管理接口按模式接受相应标识，Embedded 授权另见 8.8。
-同一新增节点的两种模式可各批准一份，分开注册、撤销、排队与上报。授权以服务端记录为准。
+同一节点的两种模式可各批准一份，分开注册、撤销、排队与上报。授权以服务端记录为准。
 原读取端权限不转移。8.6 的公网读接口排除 Full，备用投递不接受 Full 或带 `core_ref` 的 Lite。
 
 - 固定上游的 `agent-full` 被动快照按系统限制版本。Linux 使用 `linux`、`full-1`，Windows 见 8.9。
